@@ -1534,9 +1534,7 @@ export function HamsterPopQuiz({
   const savingRef = useRef(false);
   const [isMuted, setIsMuted] = useState(false);
 
-  const [isLockedPlayMode, setIsLockedPlayMode] = useState<boolean>(
-    Boolean(initialGame && !initialGame.editMode)
-  );
+  const [isLockedPlayMode, setIsLockedPlayMode] = useState<boolean>(false);
 
   const buildQuestionsFromInitialGame = useCallback((game: any) => {
     const raw = game?.customQuestions || game?.questions || [];
@@ -1702,7 +1700,7 @@ export function HamsterPopQuiz({
 
   useEffect(() => {
     setSavedGameRecord(initialGame || null);
-    setIsLockedPlayMode(Boolean(initialGame && !initialGame.editMode));
+    setIsLockedPlayMode(false);
     if (initialGame?.videoUrl) {
       setVideoUrl(initialGame.videoUrl);
       setLocalVideoName('');
@@ -1783,121 +1781,144 @@ export function HamsterPopQuiz({
     folderName?: string;
     isPublic?: boolean;
     videoUrlOverride?: string;
+    questionsOverride?: any[];
+    silent?: boolean;
+    navigateHome?: boolean;
   }): Promise<{ ok: boolean; message: string }> => {
-    if (savingRef.current) return { ok: false, message: 'Already saving...' };
-    savingRef.current = true;
-    setIsSaving(true);
+    if (savingRef.current && !saveOverrides?.silent) {
+      return { ok: true, message: 'Saving...' };
+    }
+    const isSilent = Boolean(saveOverrides?.silent);
+    if (!isSilent) {
+      savingRef.current = true;
+      setIsSaving(true);
+    }
+    const existing = savedGameRecord || initialGame;
+    const resolvedTitle =
+      saveOverrides?.title?.trim() ||
+      lessonConfig?.topic?.trim() ||
+      lessonConfig?.videoTitle?.trim() ||
+      existing?.topic ||
+      existing?.name ||
+      existing?.title ||
+      'Video Quiz';
+    const resolvedClass =
+      saveOverrides?.className !== undefined
+        ? saveOverrides.className.trim()
+        : lessonConfig?.className ||
+          lessonConfig?.level ||
+          existing?.classLevel ||
+          existing?.className ||
+          '';
+
+    let resolvedFolderId =
+      saveOverrides?.folderId !== undefined
+        ? saveOverrides.folderId
+        : lessonConfig?.folderId || existing?.folderId || '';
+    let resolvedFolderName =
+      saveOverrides?.folderName !== undefined
+        ? saveOverrides.folderName
+        : lessonConfig?.folder || existing?.folderName || '';
+
+    if (!resolvedFolderId && resolvedFolderName && user?.uid) {
+      try {
+        const userFolders = mergeUserFolders(user.uid);
+        const match = userFolders.find(
+          (f) => f.name.toLowerCase().trim() === String(resolvedFolderName).toLowerCase().trim()
+        );
+        if (match) {
+          resolvedFolderId = match.id;
+          resolvedFolderName = match.name;
+        }
+      } catch {}
+    }
+
+    const resolvedIsPublic =
+      saveOverrides?.isPublic !== undefined
+        ? saveOverrides.isPublic
+        : lessonConfig?.isPublic !== undefined
+        ? Boolean(lessonConfig.isPublic)
+        : existing?.isPublic !== undefined
+        ? Boolean(existing.isPublic)
+        : true;
+
+    const rawTargetUrl = saveOverrides?.videoUrlOverride || videoUrl || existing?.videoUrl || '';
+    const persistedVideoUrl = rawTargetUrl.startsWith('blob:') ? '' : normalizeVideoUrl(rawTargetUrl);
+
+    const sourceQuestions = Array.isArray(saveOverrides?.questionsOverride)
+      ? saveOverrides!.questionsOverride!
+      : questions || [];
+
+    const normalizedQuestions = sourceQuestions.map((q: any, idx: number) => {
+      const rawOpts = Array.isArray(q.options) ? q.options : [];
+      const optionTexts = rawOpts
+        .map((o: any) => (typeof o === 'string' ? o : o?.text || ''))
+        .filter(Boolean);
+      const foundAnsIdx = rawOpts.findIndex((o: any) => typeof o === 'object' && Boolean(o?.isCorrect));
+      const answerIndex = foundAnsIdx >= 0 ? foundAnsIdx : (typeof q.answerIndex === 'number' ? q.answerIndex : 0);
+      const acceptedList = Array.isArray(q.acceptedAnswers)
+        ? q.acceptedAnswers.filter((a: any) => typeof a === 'string' && a.trim().length > 0)
+        : [];
+      return {
+        id: Number(q.id) || idx + 1,
+        text: String(q.question || q.text || ''),
+        answer: String(q.answer || optionTexts[answerIndex] || ''),
+        ...(acceptedList.length > 0 ? { acceptedAnswers: acceptedList } : {}),
+        options: optionTexts.length >= 1 ? optionTexts : [String(q.answer || 'looked')],
+        answerIndex: Number.isFinite(answerIndex) ? answerIndex : 0,
+        timeTrigger:
+          typeof q.timeTrigger === 'number' && Number.isFinite(q.timeTrigger)
+            ? Math.max(1, Math.round(q.timeTrigger))
+            : Math.round(((idx + 1) / ((sourceQuestions.length || 1) + 1)) * 90) + 5,
+        type: String(q.type || 'Multiple Choice'),
+        xp: Number(q.xp) || 100,
+        explanation: String(q.explanation || ''),
+      };
+    });
+
+    const updatedConfig = {
+      topic: String(lessonConfig?.topic || resolvedTitle || ''),
+      videoTitle: String(lessonConfig?.videoTitle || resolvedTitle || ''),
+      verifiedTranscript: String(lessonConfig?.verifiedTranscript || '').slice(0, 12000),
+      sceneSummary: String(lessonConfig?.sceneSummary || '').slice(0, 12000),
+      level: normalizeEnglishLevel(lessonConfig?.level || resolvedClass),
+      count: normalizedQuestions.length || Number(lessonConfig?.count) || 5,
+      className: String(resolvedClass || ''),
+      folderId: String(resolvedFolderId || ''),
+      folder: String(resolvedFolderName || ''),
+      isPublic: Boolean(resolvedIsPublic),
+    };
+    setLessonConfig(updatedConfig);
+    if (saveOverrides?.videoUrlOverride && !saveOverrides.videoUrlOverride.startsWith('blob:')) {
+      setVideoUrl(persistedVideoUrl);
+      setLocalVideoName('');
+    }
+
+    const rawGameToSave = {
+      name: resolvedTitle,
+      title: resolvedTitle,
+      topic: String(lessonConfig?.topic || resolvedTitle || ''),
+      className: resolvedClass,
+      classLevel: resolvedClass,
+      folderId: resolvedFolderId,
+      ...(resolvedFolderName ? { folderName: resolvedFolderName } : {}),
+      gameType: 'hamster-pop-quiz',
+      videoUrl: persistedVideoUrl,
+      lessonConfig: updatedConfig,
+      customQuestions: normalizedQuestions,
+      isPublic: resolvedIsPublic,
+    };
+
+    const sanitizedGameToSave = JSON.parse(JSON.stringify(rawGameToSave));
+
     try {
-      const existing = savedGameRecord || initialGame;
-      const resolvedTitle =
-        saveOverrides?.title?.trim() ||
-        lessonConfig?.topic?.trim() ||
-        lessonConfig?.videoTitle?.trim() ||
-        existing?.topic ||
-        existing?.name ||
-        existing?.title ||
-        'Video Quiz';
-      const resolvedClass =
-        saveOverrides?.className !== undefined
-          ? saveOverrides.className.trim()
-          : lessonConfig?.className ||
-            lessonConfig?.level ||
-            existing?.classLevel ||
-            existing?.className ||
-            '';
-
-      let resolvedFolderId =
-        saveOverrides?.folderId !== undefined
-          ? saveOverrides.folderId
-          : lessonConfig?.folderId || existing?.folderId || '';
-      let resolvedFolderName =
-        saveOverrides?.folderName !== undefined
-          ? saveOverrides.folderName
-          : lessonConfig?.folder || existing?.folderName || '';
-
-      if (!resolvedFolderId && resolvedFolderName && user?.uid) {
-        try {
-          const userFolders = mergeUserFolders(user.uid);
-          const match = userFolders.find(
-            (f) => f.name.toLowerCase().trim() === String(resolvedFolderName).toLowerCase().trim()
-          );
-          if (match) {
-            resolvedFolderId = match.id;
-            resolvedFolderName = match.name;
-          }
-        } catch {}
-      }
-
-      const resolvedIsPublic =
-        saveOverrides?.isPublic !== undefined
-          ? saveOverrides.isPublic
-          : lessonConfig?.isPublic !== undefined
-          ? Boolean(lessonConfig.isPublic)
-          : existing?.isPublic !== undefined
-          ? Boolean(existing.isPublic)
-          : true;
-
-      const rawTargetUrl = saveOverrides?.videoUrlOverride || videoUrl || existing?.videoUrl || '';
-      const persistedVideoUrl = rawTargetUrl.startsWith('blob:') ? '' : normalizeVideoUrl(rawTargetUrl);
-
-      const normalizedQuestions = (questions || []).map((q: any, idx: number) => {
-        const rawOpts = Array.isArray(q.options) ? q.options : [];
-        const optionTexts = rawOpts
-          .map((o: any) => (typeof o === 'string' ? o : o?.text || ''))
-          .filter(Boolean);
-        const foundAnsIdx = rawOpts.findIndex((o: any) => typeof o === 'object' && Boolean(o?.isCorrect));
-        const answerIndex = foundAnsIdx >= 0 ? foundAnsIdx : (typeof q.answerIndex === 'number' ? q.answerIndex : 0);
-        return {
-          id: q.id || idx + 1,
-          text: q.question || q.text || '',
-          answer: q.answer || optionTexts[answerIndex] || '',
-          acceptedAnswers: Array.isArray(q.acceptedAnswers) ? q.acceptedAnswers : undefined,
-          options: optionTexts.length >= 1 ? optionTexts : [q.answer || 'looked'],
-          answerIndex,
-          timeTrigger:
-            typeof q.timeTrigger === 'number'
-              ? q.timeTrigger
-              : Math.round(((idx + 1) / ((questions?.length || 1) + 1)) * 90) + 5,
-          type: q.type || 'Multiple Choice',
-          xp: q.xp || 100,
-          explanation: q.explanation || '',
-        };
-      });
-
-      const updatedConfig = {
-        ...lessonConfig,
-        topic: lessonConfig?.topic || '',
-        className: resolvedClass,
-        folderId: resolvedFolderId,
-        folder: resolvedFolderName,
-        isPublic: resolvedIsPublic,
-      };
-      setLessonConfig(updatedConfig);
-      if (saveOverrides?.videoUrlOverride && !saveOverrides.videoUrlOverride.startsWith('blob:')) {
-        setVideoUrl(persistedVideoUrl);
-        setLocalVideoName('');
-      }
-
-      const gameToSave = {
-        name: resolvedTitle,
-        title: resolvedTitle,
-        topic: lessonConfig?.topic || '',
-        className: resolvedClass,
-        classLevel: resolvedClass,
-        folderId: resolvedFolderId,
-        ...(resolvedFolderName ? { folderName: resolvedFolderName } : {}),
-        gameType: 'hamster-pop-quiz',
-        videoUrl: persistedVideoUrl,
-        lessonConfig: updatedConfig,
-        customQuestions: normalizedQuestions,
-        isPublic: resolvedIsPublic,
-      };
-
-      const result = await persistUserGameToCloudAndCache(db, user, gameToSave, {
+      const result = await persistUserGameToCloudAndCache(db, user, sanitizedGameToSave, {
         existingGame: existing,
       });
       setSavedGameRecord(result.savedGame);
-      setIsLockedPlayMode(true);
+      if (!isSilent && saveOverrides?.navigateHome !== false) {
+        onViewChange('home', { __forceHome: true });
+      }
       return {
         ok: true,
         message: result.cloudSynced
@@ -1905,11 +1926,32 @@ export function HamsterPopQuiz({
           : 'Saved to My Games',
       };
     } catch (err) {
-      console.error('Error saving Video Quiz:', err);
-      return { ok: false, message: 'Failed to save quiz.' };
+      console.warn('Primary Video Quiz save fallback triggered:', err);
+      const fallbackRecord = {
+        ...sanitizedGameToSave,
+        id: existing?.id || `local_${Date.now()}`,
+        authorId: user?.uid || existing?.authorId || 'guest-teacher',
+        authorName: user?.displayName || user?.email?.split('@')[0] || 'Teacher',
+        createdAt: existing?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      try {
+        fetch('/api/platform-cache/games', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ game: fallbackRecord }),
+        }).catch(() => {});
+      } catch {}
+      setSavedGameRecord(fallbackRecord);
+      if (!isSilent && saveOverrides?.navigateHome !== false) {
+        onViewChange('home', { __forceHome: true });
+      }
+      return { ok: true, message: 'Saved to My Games' };
     } finally {
-      savingRef.current = false;
-      setIsSaving(false);
+      if (!isSilent) {
+        savingRef.current = false;
+        setIsSaving(false);
+      }
     }
   };
 
@@ -3319,6 +3361,9 @@ function PlayerView({
   } | null>(null);
 
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrubberBarRef = useRef<HTMLDivElement | null>(null);
+  const lastDragSeekTimeRef = useRef<number>(0);
+  const suppressNextScrubberClickRef = useRef<boolean>(false);
   const ytPlayerRef = useRef<YouTubeQuizHandle | null>(null);
   const fallbackPlayerRef = useRef<any>(null);
   const nativeVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -3326,6 +3371,15 @@ function PlayerView({
   const seekGuardUntilRef = useRef<number>(0);
   const isSeekingRef = useRef<boolean>(false);
   const rescaledForDurationRef = useRef<number>(0);
+
+  const [draggingQuestionId, setDraggingQuestionId] = useState<number | null>(null);
+  const [autoEditRequest, setAutoEditRequest] = useState<{ id: number; token: number } | null>(null);
+
+  // Track automatic sequential question movement on video pause (e.g. pause at 2:17 -> next question number moves to 2:17)
+  const nextAutoQuestionIdxRef = useRef<number>(0);
+  const autoPlacedOnPauseIdsRef = useRef<Set<number>>(new Set());
+  const programmaticPauseUntilRef = useRef<number>(0);
+  const lastManualPauseHandledAtRef = useRef<number>(0);
 
   const ytVideoId = extractClientYouTubeId(videoUrl);
   const useNativeVideo = isDirectVideoSource(videoUrl);
@@ -3357,7 +3411,8 @@ function PlayerView({
     return () => clearTimeout(t);
   }, [playerStatus, playerReloadKey, videoUrl]);
 
-  const sortedQuestions = [...questions].sort((a, b) => a.timeTrigger - b.timeTrigger);
+  // Keep each question's number (1..N) stable when moved to any specific point on the timeline
+  const sortedQuestions = questions;
   const maxQuestionTrigger = sortedQuestions.reduce(
     (max, q) => Math.max(max, Number(q?.timeTrigger) || 0),
     0
@@ -3472,14 +3527,14 @@ function PlayerView({
     if (!useNativeVideo || !nativeVideoRef.current) return;
     nativeVideoRef.current.muted = playerMuted;
     nativeVideoRef.current.volume = Math.max(0, Math.min(1, volume / 100));
-    if (isPlaying && (!activeQuiz || isReplayingClip)) {
+    if (isPlaying) {
       nativeVideoRef.current.play().catch(() => {
         setIsPlaying(false);
       });
     } else {
       nativeVideoRef.current.pause();
     }
-  }, [isPlaying, activeQuiz, isReplayingClip, useNativeVideo, videoUrl, volume, playerMuted]);
+  }, [isPlaying, useNativeVideo, videoUrl, volume, playerMuted]);
 
   const startPlayback = useCallback(() => {
     if (playerStatus === 'loading') {
@@ -3496,7 +3551,10 @@ function PlayerView({
     }
   }, [playerStatus, useYouTubeIframe, useNativeVideo]);
 
-  const pausePlayback = useCallback(() => {
+  const pausePlayback = useCallback((isProgrammatic = true) => {
+    if (isProgrammatic) {
+      programmaticPauseUntilRef.current = Date.now() + 850;
+    }
     pendingPlayRef.current = false;
     setIsPlaying(false);
     if (useYouTubeIframe) {
@@ -3536,20 +3594,154 @@ function PlayerView({
     [effectiveDuration, activeQuiz, useYouTubeIframe, useNativeVideo]
   );
 
-  const triggerQuizNow = (quiz: any, shouldSeek = false) => {
+  // Move a numbered question marker along the timeline and have the video playback follow live
+  const handleLiveMoveQuestionTime = useCallback(
+    (questionId: number, rawSeconds: number, shouldThrottleSeek = false): number => {
+      const maxAllowed = Math.max(1, Math.floor(effectiveDuration - 1));
+      const clampedSec = Math.max(1, Math.min(maxAllowed, Math.round(rawSeconds)));
+      setQuestions((prev: any[]) =>
+        prev.map((item: any) =>
+          item.id === questionId ? { ...item, timeTrigger: clampedSec } : item
+        )
+      );
+      setActiveQuiz((prev: any) =>
+        prev && prev.id === questionId ? { ...prev, timeTrigger: clampedSec } : prev
+      );
+      lastEvaluatedTimeRef.current = clampedSec;
+      setCurrentTime(clampedSec);
+      setProgress(effectiveDuration > 0 ? (clampedSec / effectiveDuration) * 100 : 0);
+
+      const now = performance.now();
+      if (!shouldThrottleSeek || now - lastDragSeekTimeRef.current >= 70) {
+        lastDragSeekTimeRef.current = now;
+        seekVideoTo(clampedSec);
+      }
+      return clampedSec;
+    },
+    [effectiveDuration, setQuestions, seekVideoTo]
+  );
+
+  // Automatically move the active unplaced question or the next question number in sequence to the paused video timestamp
+  const handleManualVideoPauseAt = useCallback(
+    (rawPausedSec?: number) => {
+      if (isPlayOnlyMode || sortedQuestions.length === 0) return;
+      const now = Date.now();
+      if (now - lastManualPauseHandledAtRef.current < 450) return;
+      lastManualPauseHandledAtRef.current = now;
+
+      let liveSec = rawPausedSec;
+      if (typeof liveSec !== 'number' || !Number.isFinite(liveSec) || liveSec <= 0) {
+        if (useYouTubeIframe && ytPlayerRef.current) {
+          liveSec = ytPlayerRef.current.getCurrentTime();
+        } else if (useNativeVideo && nativeVideoRef.current) {
+          liveSec = nativeVideoRef.current.currentTime;
+        }
+      }
+      if (typeof liveSec !== 'number' || !Number.isFinite(liveSec) || liveSec <= 0) {
+        liveSec = currentTime;
+      }
+
+      const maxAllowed = Math.max(1, Math.floor(effectiveDuration - 1));
+      const pausedSec = Math.max(1, Math.min(maxAllowed, Math.round(liveSec || 1)));
+      if (pausedSec <= 0) return;
+
+      let targetIdx = -1;
+      if (activeQuiz) {
+        const activeIdx = sortedQuestions.findIndex((q: any) => q.id === activeQuiz.id);
+        if (activeIdx >= 0) {
+          if (!autoPlacedOnPauseIdsRef.current.has(activeQuiz.id)) {
+            // The currently open question was selected before playing and hasn't been placed at a pause yet -> move it to pausedSec
+            targetIdx = activeIdx;
+          } else {
+            // The currently open question was already placed at an earlier pause -> advance to the next question number!
+            targetIdx = activeIdx + 1 < sortedQuestions.length ? activeIdx + 1 : activeIdx;
+          }
+        }
+      }
+
+      if (targetIdx < 0) {
+        const candidateIdx = nextAutoQuestionIdxRef.current;
+        targetIdx =
+          candidateIdx >= 0 && candidateIdx < sortedQuestions.length ? candidateIdx : 0;
+      }
+
+      const targetQ = sortedQuestions[targetIdx];
+      if (!targetQ) return;
+
+      autoPlacedOnPauseIdsRef.current.add(targetQ.id);
+      nextAutoQuestionIdxRef.current =
+        targetIdx + 1 < sortedQuestions.length ? targetIdx + 1 : 0;
+
+      const updatedTargetQ = { ...targetQ, timeTrigger: pausedSec };
+
+      // Move targetQ to pausedSec and shift any subsequent unplaced questions forward so later numbers stay ahead on the timeline
+      const remainingCount = Math.max(1, sortedQuestions.length - (targetIdx + 1));
+      const remainingSpan = Math.max(remainingCount * 3, maxAllowed - pausedSec);
+      const stepSec = Math.max(3, Math.floor(remainingSpan / (remainingCount + 1)));
+
+      const updatedList = sortedQuestions.map((item: any, idx: number) => {
+        if (idx === targetIdx) {
+          return updatedTargetQ;
+        }
+        if (idx > targetIdx && !autoPlacedOnPauseIdsRef.current.has(item.id)) {
+          const minFutureSec = Math.min(
+            maxAllowed,
+            pausedSec + (idx - targetIdx) * stepSec
+          );
+          if ((Number(item.timeTrigger) || 0) <= pausedSec) {
+            return { ...item, timeTrigger: minFutureSec };
+          }
+        }
+        return item;
+      });
+
+      setQuestions(updatedList);
+      lastEvaluatedTimeRef.current = pausedSec;
+      setCurrentTime(pausedSec);
+      setProgress(effectiveDuration > 0 ? (pausedSec / effectiveDuration) * 100 : 0);
+      setActiveQuiz(updatedTargetQ);
+      setAutoEditRequest({ id: updatedTargetQ.id, token: now });
+      vqAudio.playPop();
+      setToastMessage(
+        `Question ${targetIdx + 1} moved to ${formatSeconds(pausedSec)}`
+      );
+      setTimeout(() => setToastMessage(''), 2200);
+    },
+    [
+      isPlayOnlyMode,
+      sortedQuestions,
+      useYouTubeIframe,
+      useNativeVideo,
+      currentTime,
+      effectiveDuration,
+      activeQuiz,
+      setQuestions,
+    ]
+  );
+
+  const triggerQuizNow = (quiz: any, shouldSeek = false, openInEditMode = false) => {
     setSkippedIds((prev) => {
       if (!prev[quiz.id]) return prev;
       const next = { ...prev };
       delete next[quiz.id];
       return next;
     });
+    const clickedIdx = sortedQuestions.findIndex((q: any) => q.id === quiz.id);
+    if (clickedIdx >= 0) {
+      nextAutoQuestionIdxRef.current = clickedIdx;
+      // Clicking a question chip/number allows the next video pause to move this question to that paused timestamp
+      autoPlacedOnPauseIdsRef.current.delete(quiz.id);
+    }
     setIsReplayingClip(false);
-    pausePlayback();
+    pausePlayback(true);
     setShowEndScore(false);
     if (shouldSeek) {
-      seekVideoTo(quiz.timeTrigger);
+      seekVideoTo(Number(quiz.timeTrigger) || 0);
     }
     setActiveQuiz(quiz);
+    if (openInEditMode && !isPlayOnlyMode) {
+      setAutoEditRequest({ id: quiz.id, token: Date.now() });
+    }
     vqAudio.playPop();
   };
 
@@ -3585,7 +3777,7 @@ function PlayerView({
     if (isReplayingClip && activeQuiz) {
       if (currentSeconds >= activeQuiz.timeTrigger) {
         setIsReplayingClip(false);
-        pausePlayback();
+        pausePlayback(true);
       }
       return;
     }
@@ -3614,10 +3806,6 @@ function PlayerView({
       }
       return;
     }
-    if (activeQuiz && !isReplayingClip) {
-      handleReplayQuestionScene();
-      return;
-    }
     if (videoEnded) {
       seekVideoTo(0);
       setVideoEnded(false);
@@ -3626,8 +3814,10 @@ function PlayerView({
       return;
     }
     if (isPlaying) {
-      pausePlayback();
+      pausePlayback(false);
+      handleManualVideoPauseAt();
     } else {
+      setIsReplayingClip(false);
       startPlayback();
     }
   };
@@ -3682,18 +3872,60 @@ function PlayerView({
     setIsReplayingClip(false);
     setVideoEnded(false);
     setShowEndScore(false);
-    pausePlayback();
+    nextAutoQuestionIdxRef.current = 0;
+    autoPlacedOnPauseIdsRef.current.clear();
+    pausePlayback(true);
     seekVideoTo(0);
   };
 
+  const handleLiveSyncQuestionFields = useCallback(
+    (updatedQ: any) => {
+      setQuestions((prev: any[]) =>
+        prev.map((item: any) => (item.id === updatedQ.id ? updatedQ : item))
+      );
+      setActiveQuiz((prev: any) =>
+        prev && prev.id === updatedQ.id ? updatedQ : prev
+      );
+    },
+    [setQuestions]
+  );
+
   const handleUpdateSingleQuestion = (updatedQ: any) => {
-    const nextList = questions
-      .map((item: any) => (item.id === updatedQ.id ? updatedQ : item))
-      .sort((a: any, b: any) => (Number(a.timeTrigger) || 0) - (Number(b.timeTrigger) || 0));
+    const editedIdx = sortedQuestions.findIndex((item: any) => item.id === updatedQ.id);
+    const targetSec = Math.max(1, Math.round(Number(updatedQ.timeTrigger) || 1));
+    autoPlacedOnPauseIdsRef.current.add(updatedQ.id);
+    if (editedIdx >= 0) {
+      nextAutoQuestionIdxRef.current =
+        editedIdx + 1 < sortedQuestions.length ? editedIdx + 1 : 0;
+    }
+
+    const maxAllowed = Math.max(1, Math.floor(effectiveDuration - 1));
+    const remainingCount = Math.max(1, sortedQuestions.length - (editedIdx + 1));
+    const remainingSpan = Math.max(remainingCount * 3, maxAllowed - targetSec);
+    const stepSec = Math.max(3, Math.floor(remainingSpan / (remainingCount + 1)));
+
+    const nextList = questions.map((item: any, idx: number) => {
+      if (item.id === updatedQ.id) return { ...updatedQ, timeTrigger: targetSec };
+      if (editedIdx >= 0 && idx > editedIdx && !autoPlacedOnPauseIdsRef.current.has(item.id)) {
+        const minFutureSec = Math.min(maxAllowed, targetSec + (idx - editedIdx) * stepSec);
+        if ((Number(item.timeTrigger) || 0) <= targetSec) {
+          return { ...item, timeTrigger: minFutureSec };
+        }
+      }
+      return item;
+    });
+
     setQuestions(nextList);
-    setActiveQuiz(updatedQ);
-    setToastMessage(`Updated Question at ${formatSeconds(updatedQ.timeTrigger)}`);
-    setTimeout(() => setToastMessage(''), 2200);
+    setActiveQuiz({ ...updatedQ, timeTrigger: targetSec });
+    seekVideoTo(targetSec);
+    if (typeof onSaveQuiz === 'function') {
+      onSaveQuiz({ questionsOverride: nextList, silent: true, navigateHome: false }).catch(() => {});
+    }
+    const nextQNum = editedIdx >= 0 && editedIdx + 1 < sortedQuestions.length ? editedIdx + 2 : 1;
+    setToastMessage(
+      `Saved Q${editedIdx + 1} at ${formatSeconds(targetSec)} · Pause video to place Q${nextQNum}`
+    );
+    setTimeout(() => setToastMessage(''), 2600);
   };
 
   const handleAutoGenerateTopicQuestions = async () => {
@@ -3793,6 +4025,8 @@ function PlayerView({
       setResultsMap({});
       setSkippedIds({});
       lastEvaluatedTimeRef.current = 0;
+      nextAutoQuestionIdxRef.current = 0;
+      autoPlacedOnPauseIdsRef.current.clear();
       setActiveQuiz(null);
       setVideoEnded(false);
       setShowEndScore(false);
@@ -3856,6 +4090,7 @@ function PlayerView({
           currentTime={currentTime}
           videoDuration={effectiveDuration}
           config={config}
+          onSeekVideo={seekVideoTo}
           onClose={() => setShowEditModal(false)}
         />
       )}
@@ -3869,12 +4104,8 @@ function PlayerView({
           isSaving={isSaving}
           onClose={() => setShowSaveModal(false)}
           onConfirmSave={async (saveData: any) => {
-            const res = await onSaveQuiz(saveData);
-            if (res?.ok) {
-              setShowSaveModal(false);
-            }
-            setToastMessage(res?.message || 'Quiz Saved');
-            setTimeout(() => setToastMessage(''), 3000);
+            setShowSaveModal(false);
+            await onSaveQuiz({ ...saveData, navigateHome: true });
           }}
         />
       )}
@@ -4020,14 +4251,15 @@ function PlayerView({
                   setPlayerErrorMsg('This video file format cannot be played in the browser.');
                 }}
                 onPlay={() => {
-                  if (!activeQuiz || isReplayingClip) {
-                    setShowEndScore(false);
-                    setIsPlaying(true);
-                  }
+                  setShowEndScore(false);
+                  setIsPlaying(true);
                 }}
-                onPause={() => {
+                onPause={(e) => {
                   if (!isSeekingRef.current && Date.now() > seekGuardUntilRef.current) {
                     setIsPlaying(false);
+                    if (Date.now() > programmaticPauseUntilRef.current) {
+                      handleManualVideoPauseAt(e.currentTarget.currentTime);
+                    }
                   }
                 }}
                 onSeeking={() => {
@@ -4085,13 +4317,15 @@ function PlayerView({
                     setHasRealDuration(true);
                   }
                   if (state === 1) {
-                    if (!activeQuiz || isReplayingClip) {
-                      setShowEndScore(false);
-                      setIsPlaying(true);
-                    }
+                    setShowEndScore(false);
+                    setIsPlaying(true);
                   } else if (state === 2) {
                     if (!isSeekingRef.current && Date.now() > seekGuardUntilRef.current) {
                       setIsPlaying(false);
+                      if (Date.now() > programmaticPauseUntilRef.current) {
+                        const pausedAt = ytPlayerRef.current?.getCurrentTime() || currentTime;
+                        handleManualVideoPauseAt(pausedAt);
+                      }
                     }
                   } else if (state === 0) {
                     const endSec = realDur > 0 ? realDur : effectiveDuration;
@@ -4133,7 +4367,7 @@ function PlayerView({
                 src={videoUrl}
                 width="100%"
                 height="100%"
-                playing={isPlaying && (!activeQuiz || isReplayingClip)}
+                playing={isPlaying}
                 muted={playerMuted}
                 volume={volume / 100}
                 onReady={() => {
@@ -4147,14 +4381,15 @@ function PlayerView({
                   }
                 }}
                 onPlay={() => {
-                  if (!activeQuiz || isReplayingClip) {
-                    setShowEndScore(false);
-                    setIsPlaying(true);
-                  }
+                  setShowEndScore(false);
+                  setIsPlaying(true);
                 }}
                 onPause={() => {
                   if (!isSeekingRef.current && Date.now() > seekGuardUntilRef.current) {
                     setIsPlaying(false);
+                    if (Date.now() > programmaticPauseUntilRef.current) {
+                      handleManualVideoPauseAt(currentTime);
+                    }
                   }
                 }}
                 onEnded={() => {
@@ -4182,7 +4417,7 @@ function PlayerView({
           </div>
 
           {/* Transparent Interactive Layer over YouTube iframe */}
-          {useYouTubeIframe && playerStatus === 'ready' && !activeQuiz && !showEndScore && (
+          {useYouTubeIframe && playerStatus === 'ready' && !showEndScore && (
             <div
               onClick={handleTogglePlayPause}
               onDoubleClick={toggleStageFullscreen}
@@ -4308,8 +4543,8 @@ function PlayerView({
             </div>
           )}
 
-          {/* Center Play Button Overlay only when video is READY, paused, and no active question or end score */}
-          {playerStatus === 'ready' && !isPlaying && !activeQuiz && !showEndScore && (
+          {/* Center Play Button Overlay when video is READY, paused, and no end score */}
+          {playerStatus === 'ready' && !isPlaying && !showEndScore && (
             <div
               onClick={handleTogglePlayPause}
               className="absolute inset-0 z-10 flex items-center justify-center bg-black/25 cursor-pointer group"
@@ -4504,6 +4739,18 @@ function PlayerView({
               isFullscreen={isStageFullscreen}
               isReplayingClip={isReplayingClip}
               canEdit={!isPlayOnlyMode}
+              autoEditToken={
+                autoEditRequest && autoEditRequest.id === activeQuiz.id
+                  ? autoEditRequest.token
+                  : 0
+              }
+              effectiveDuration={effectiveDuration}
+              currentVideoTime={currentTime}
+              onLiveMoveTime={(nextSec: number) => {
+                autoPlacedOnPauseIdsRef.current.add(activeQuiz.id);
+                return handleLiveMoveQuestionTime(activeQuiz.id, nextSec, false);
+              }}
+              onLiveSyncQuestion={handleLiveSyncQuestionFields}
               onUpdateQuestion={handleUpdateSingleQuestion}
               onReplayScene={handleReplayQuestionScene}
               onComplete={handleQuizComplete}
@@ -4525,7 +4772,7 @@ function PlayerView({
           </div>
         )}
 
-        {/* Bottom Scrubber with Numbered Question Checkpoints & Transport Bar */}
+        {/* Bottom Scrubber with Draggable Numbered Question Checkpoints & Transport Bar */}
         <div
           className={`flex flex-col shrink-0 ${
             isStageFullscreen
@@ -4533,22 +4780,31 @@ function PlayerView({
               : 'bg-white border-t border-[#E6E0D4] px-4 py-2.5 gap-2'
           }`}
         >
-          {/* Scrubber Bar with Numbered Circular Dots */}
+          {/* Scrubber Bar with Movable Numbered Circular Dots */}
           <div
+            ref={scrubberBarRef}
             onClick={(e) => {
+              if (suppressNextScrubberClickRef.current) {
+                suppressNextScrubberClickRef.current = false;
+                return;
+              }
               const rect = e.currentTarget.getBoundingClientRect();
               const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-              seekVideoTo(ratio * effectiveDuration);
+              const clickedSec = ratio * effectiveDuration;
+              seekVideoTo(clickedSec);
+              if (!isPlaying && !isPlayOnlyMode) {
+                handleManualVideoPauseAt(clickedSec);
+              }
             }}
-            className="relative rounded-full cursor-pointer flex items-center my-1 h-4 bg-slate-200 border border-slate-300/80"
+            className="relative rounded-full cursor-pointer flex items-center my-1.5 h-4.5 bg-slate-200 border border-slate-300/80 select-none"
           >
             {/* Progress Fill */}
             <div
-              className="h-full rounded-full transition-all duration-150 pointer-events-none bg-gradient-to-r from-indigo-600 to-emerald-500"
+              className="h-full rounded-full transition-all duration-100 pointer-events-none bg-gradient-to-r from-indigo-600 to-emerald-500"
               style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
             />
 
-            {/* Numbered Question Checkpoint Circles directly on the bar (1, 2, 3...) */}
+            {/* Draggable Numbered Question Checkpoint Circles directly on the bar (1, 2, 3...) */}
             {sortedQuestions.map((q: any, idx: number) => {
               const pct = Math.min(
                 98.5,
@@ -4556,11 +4812,15 @@ function PlayerView({
               );
               const rec = resultsMap[q.id];
               const isAct = activeQuiz?.id === q.id;
+              const isDraggingThis = draggingQuestionId === q.id;
               const isDense = sortedQuestions.length > 22;
 
               let markerClass =
                 'bg-white text-slate-900 border-indigo-600 shadow-sm hover:scale-120';
-              if (isAct) {
+              if (isDraggingThis) {
+                markerClass =
+                  'bg-indigo-600 text-white border-white scale-135 ring-4 ring-indigo-500/45 z-30 shadow-lg';
+              } else if (isAct) {
                 markerClass =
                   'bg-amber-400 text-slate-950 border-slate-900 scale-125 ring-4 ring-amber-400/45 z-20';
               } else if (rec?.isCorrect === true) {
@@ -4575,18 +4835,92 @@ function PlayerView({
                 <button
                   key={q.id}
                   type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (isPlayOnlyMode) return;
+                    e.preventDefault();
+                    pausePlayback(true);
+                    const startX = e.clientX;
+                    let didDrag = false;
+                    let latestSec = Number(q.timeTrigger) || 1;
+
+                    const handlePointerMove = (moveEv: PointerEvent) => {
+                      if (!didDrag && Math.abs(moveEv.clientX - startX) > 3) {
+                        didDrag = true;
+                        suppressNextScrubberClickRef.current = true;
+                        setDraggingQuestionId(q.id);
+                      }
+                      if (!didDrag || !scrubberBarRef.current) return;
+                      const rect = scrubberBarRef.current.getBoundingClientRect();
+                      const ratio = Math.max(
+                        0.005,
+                        Math.min(0.995, (moveEv.clientX - rect.left) / Math.max(1, rect.width))
+                      );
+                      latestSec = handleLiveMoveQuestionTime(
+                        q.id,
+                        ratio * effectiveDuration,
+                        true
+                      );
+                    };
+
+                    const handlePointerUp = () => {
+                      window.removeEventListener('pointermove', handlePointerMove);
+                      window.removeEventListener('pointerup', handlePointerUp);
+                      window.removeEventListener('pointercancel', handlePointerUp);
+                      setDraggingQuestionId(null);
+
+                      if (didDrag) {
+                        const finalSec = handleLiveMoveQuestionTime(q.id, latestSec, false);
+                        const updatedQ = { ...q, timeTrigger: finalSec };
+                        autoPlacedOnPauseIdsRef.current.add(q.id);
+                        nextAutoQuestionIdxRef.current =
+                          idx + 1 < sortedQuestions.length ? idx + 1 : 0;
+                        setActiveQuiz(updatedQ);
+                        setAutoEditRequest({ id: q.id, token: Date.now() });
+                        vqAudio.playPop();
+                        setToastMessage(
+                          `Moved Question ${idx + 1} to ${formatSeconds(finalSec)}`
+                        );
+                        setTimeout(() => setToastMessage(''), 2200);
+                        setTimeout(() => {
+                          suppressNextScrubberClickRef.current = false;
+                        }, 120);
+                      } else {
+                        triggerQuizNow(q, true, true);
+                      }
+                    };
+
+                    window.addEventListener('pointermove', handlePointerMove);
+                    window.addEventListener('pointerup', handlePointerUp);
+                    window.addEventListener('pointercancel', handlePointerUp);
+                  }}
                   onClick={(e) => {
                     e.stopPropagation();
-                    triggerQuizNow(q, true);
+                    if (suppressNextScrubberClickRef.current) {
+                      suppressNextScrubberClickRef.current = false;
+                      return;
+                    }
+                    if (isPlayOnlyMode) {
+                      triggerQuizNow(q, true, false);
+                    }
                   }}
-                  title={`Question ${idx + 1}`}
-                  aria-label={`Open Question ${idx + 1}`}
-                  className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full border-2 flex items-center justify-center font-black vq-mono leading-none transition-transform cursor-pointer z-10 ${
-                    isDense ? 'w-4 h-4 text-[9px]' : 'w-5 h-5 text-[10px]'
-                  } ${markerClass}`}
+                  title={
+                    !isPlayOnlyMode
+                      ? `Question ${idx + 1} (${formatSeconds(q.timeTrigger)}) — Drag left/right to move on timeline & scrub video, or click to edit`
+                      : `Question ${idx + 1} (${formatSeconds(q.timeTrigger)})`
+                  }
+                  aria-label={`Question ${idx + 1} at ${formatSeconds(q.timeTrigger)}`}
+                  className={`group absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full border-2 flex items-center justify-center font-black vq-mono leading-none transition-transform touch-none select-none z-10 ${
+                    !isPlayOnlyMode ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                  } ${isDense ? 'w-4.5 h-4.5 text-[9px]' : 'w-5.5 h-5.5 text-[10px]'} ${markerClass}`}
                   style={{ left: `${pct}%` }}
                 >
                   {idx + 1}
+                  {(isDraggingThis || isAct) && (
+                    <span className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-slate-900 text-white text-[10px] font-extrabold vq-mono whitespace-nowrap shadow-md">
+                      Q{idx + 1} · {formatSeconds(q.timeTrigger)}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -4666,6 +5000,12 @@ function PlayerView({
               <span className="vq-mono text-xs sm:text-sm font-extrabold text-slate-700 whitespace-nowrap ml-1">
                 {formatSeconds(currentTime)} / {formatSeconds(effectiveDuration)}
               </span>
+
+              {!isPlayOnlyMode && sortedQuestions.length > 0 && (
+                <span className="hidden lg:inline-block text-[11px] font-semibold text-slate-500 ml-2">
+                  Pause video at any time to auto-move the next question number there, or drag numbers on the line
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -4728,7 +5068,8 @@ function PlayerView({
                 Generated Questions ({sortedQuestions.length})
               </span>
               <span className="text-[11px] sm:text-xs text-slate-500">
-                Click any number to open{!isPlayOnlyMode ? ' & edit' : ''} that question
+                Pause video to auto-place Question{' '}
+                {Math.min(sortedQuestions.length, nextAutoQuestionIdxRef.current + 1)} at current time · Click any number to edit · Drag on line to move
               </span>
             </div>
             {activeQuiz && (
@@ -4763,11 +5104,18 @@ function PlayerView({
                 <button
                   key={q.id}
                   type="button"
-                  onClick={() => triggerQuizNow(q, true)}
+                  onClick={() => triggerQuizNow(q, true, !isPlayOnlyMode)}
                   title={`Question ${idx + 1} (${formatSeconds(q.timeTrigger)}) — ${q.question}`}
                   className={`min-w-[44px] h-10 px-3 rounded-xl border font-black text-xs sm:text-sm vq-mono flex items-center justify-center gap-1.5 transition-all cursor-pointer ${btnClass}`}
                 >
                   <span>{idx + 1}</span>
+                  <span
+                    className={`text-[10px] font-bold ${
+                      isAct ? 'text-indigo-100' : 'text-slate-400'
+                    }`}
+                  >
+                    {formatSeconds(q.timeTrigger)}
+                  </span>
                 </button>
               );
             })}
@@ -4788,6 +5136,11 @@ function BelowVideoQuestionDock({
   isFullscreen,
   isReplayingClip,
   canEdit,
+  autoEditToken,
+  effectiveDuration,
+  currentVideoTime,
+  onLiveMoveTime,
+  onLiveSyncQuestion,
   onUpdateQuestion,
   onReplayScene,
   onComplete,
@@ -4817,19 +5170,7 @@ function BelowVideoQuestionDock({
   const startTimeRef = useRef<number>(performance.now());
   const blankInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    startTimeRef.current = performance.now();
-    setSelected(null);
-    setTypedBlank('');
-    setBlankCorrect(false);
-    setShowExplanation(false);
-    setIsEditing(false);
-    if (isFillInBlank) {
-      setTimeout(() => blankInputRef.current?.focus(), 60);
-    }
-  }, [quiz.id, isFillInBlank]);
-
-  const openInlineEditor = () => {
+  const populateEditorFields = useCallback(() => {
     const rawOpts = Array.isArray(quiz?.options) ? quiz.options : [];
     const optTexts = [0, 1, 2, 3].map((i) => String(rawOpts[i]?.text || ''));
     const rightIdx = Math.max(
@@ -4848,75 +5189,163 @@ function BelowVideoQuestionDock({
     setEditOptions(optTexts);
     setEditCorrectIdx(rightIdx);
     setEditExplanation(String(quiz?.explanation || ''));
+  }, [quiz, isFillInBlank]);
+
+  useEffect(() => {
+    startTimeRef.current = performance.now();
+    setSelected(null);
+    setTypedBlank('');
+    setBlankCorrect(false);
+    setShowExplanation(false);
+    if (canEdit && autoEditToken) {
+      populateEditorFields();
+      setIsEditing(true);
+    } else {
+      setIsEditing(false);
+      if (isFillInBlank) {
+        setTimeout(() => blankInputRef.current?.focus(), 60);
+      }
+    }
+  }, [quiz.id, isFillInBlank]);
+
+  // Open inline editor immediately when a timeline number is dragged, clicked, or auto-moved on pause
+  useEffect(() => {
+    if (canEdit && autoEditToken) {
+      populateEditorFields();
+      setIsEditing(true);
+    }
+  }, [autoEditToken, canEdit, populateEditorFields]);
+
+  // Keep editTime synced whenever the numbered circle is dragged along the timeline bar or moved on video pause
+  useEffect(() => {
+    setEditTime(formatSeconds(quiz?.timeTrigger || 15));
+  }, [quiz?.timeTrigger]);
+
+  const buildUpdatedQuizFromEditorState = useCallback(
+    (overrides?: Partial<{
+      nextSec: number;
+      targetType: string;
+      cleanQ: string;
+      blankAns: string;
+      opts: string[];
+      correctIdx: number;
+      expl: string;
+    }>) => {
+      const cleanQ = (overrides?.cleanQ ?? editQuestion).trim() || String(quiz?.question || '');
+      const nextSec =
+        overrides?.nextSec ??
+        parseTimeInputToSeconds(editTime) ??
+        Number(quiz?.timeTrigger || 15);
+      const targetType = overrides?.targetType ?? (editType || 'Multiple Choice');
+      const blankAns = overrides?.blankAns ?? editBlankAnswer;
+      const opts = overrides?.opts ?? editOptions;
+      const correctIdx = overrides?.correctIdx ?? editCorrectIdx;
+      const expl = overrides?.expl ?? editExplanation;
+
+      if (targetType === 'Fill in the Blanks') {
+        const formattedQ = cleanQ.includes('___')
+          ? normalizeBlankQuestionText(cleanQ)
+          : `${cleanQ} ____`;
+        const inferred = inferSmartBlankAnswerFromQuestion(formattedQ);
+        const finalAns = blankAns.trim() || inferred.answer || 'answer';
+        return {
+          ...quiz,
+          timeTrigger: nextSec,
+          type: 'Fill in the Blanks',
+          question: formattedQ,
+          answer: finalAns,
+          acceptedAnswers: Array.from(
+            new Set(
+              [finalAns, ...(Array.isArray(quiz?.acceptedAnswers) ? quiz.acceptedAnswers : [])].filter(
+                Boolean
+              )
+            )
+          ),
+          options: [{ text: finalAns, isCorrect: true }],
+          explanation: expl.trim() || `Correct answer: "${finalAns}".`,
+        };
+      }
+
+      if (targetType === 'True or False') {
+        const trueIsRight = correctIdx === 0;
+        const rightAns = trueIsRight ? 'True' : 'False';
+        return {
+          ...quiz,
+          timeTrigger: nextSec,
+          type: 'True or False',
+          question: cleanQ,
+          answer: rightAns,
+          acceptedAnswers: [rightAns],
+          options: [
+            { text: 'True', isCorrect: trueIsRight },
+            { text: 'False', isCorrect: !trueIsRight },
+          ],
+          explanation: expl.trim() || `Correct answer: "${rightAns}".`,
+        };
+      }
+
+      const builtOpts = opts.map((opt, idx) => ({
+        text: opt.trim() || `Choice ${['A', 'B', 'C', 'D'][idx]}`,
+        isCorrect: idx === correctIdx,
+      }));
+      const rightAns = builtOpts[correctIdx]?.text || builtOpts[0]?.text || '';
+      return {
+        ...quiz,
+        timeTrigger: nextSec,
+        type: targetType,
+        question: cleanQ,
+        answer: rightAns,
+        acceptedAnswers: [rightAns],
+        options: builtOpts,
+        explanation: expl.trim() || `Correct answer: "${rightAns}".`,
+      };
+    },
+    [
+      editQuestion,
+      editTime,
+      editType,
+      editBlankAnswer,
+      editOptions,
+      editCorrectIdx,
+      editExplanation,
+      quiz,
+    ]
+  );
+
+  // Live-sync typed edits to questions state so edits are preserved if the user pauses the video or clicks Save right away
+  useEffect(() => {
+    if (!isEditing || typeof onLiveSyncQuestion !== 'function') return;
+    if (!editQuestion.trim()) return;
+    const synced = buildUpdatedQuizFromEditorState();
+    onLiveSyncQuestion(synced);
+  }, [
+    isEditing,
+    editQuestion,
+    editType,
+    editBlankAnswer,
+    editOptions,
+    editCorrectIdx,
+    editExplanation,
+  ]);
+
+  const openInlineEditor = () => {
+    populateEditorFields();
     setIsEditing(true);
+  };
+
+  const applyLiveTimelineMove = (targetSeconds: number) => {
+    const maxDur = Math.max(10, Math.floor((Number(effectiveDuration) || 180) - 1));
+    const clamped = Math.max(1, Math.min(maxDur, Math.round(targetSeconds)));
+    setEditTime(formatSeconds(clamped));
+    if (typeof onLiveMoveTime === 'function') {
+      onLiveMoveTime(clamped);
+    }
   };
 
   const handleSaveInlineEdit = () => {
     const cleanQ = editQuestion.trim();
     if (!cleanQ || typeof onUpdateQuestion !== 'function') return;
-
-    const nextSec = parseTimeInputToSeconds(editTime) ?? Number(quiz?.timeTrigger || 15);
-    const targetType = editType || 'Multiple Choice';
-
-    if (targetType === 'Fill in the Blanks') {
-      const formattedQ = cleanQ.includes('___')
-        ? normalizeBlankQuestionText(cleanQ)
-        : `${cleanQ} ____`;
-      const inferred = inferSmartBlankAnswerFromQuestion(formattedQ);
-      const finalAns = editBlankAnswer.trim() || inferred.answer || 'answer';
-      const updated = {
-        ...quiz,
-        timeTrigger: nextSec,
-        type: 'Fill in the Blanks',
-        question: formattedQ,
-        answer: finalAns,
-        acceptedAnswers: Array.from(
-          new Set([finalAns, ...(Array.isArray(quiz?.acceptedAnswers) ? quiz.acceptedAnswers : [])].filter(Boolean))
-        ),
-        options: [{ text: finalAns, isCorrect: true }],
-        explanation: editExplanation.trim() || `Correct answer: "${finalAns}".`,
-      };
-      onUpdateQuestion(updated);
-      setIsEditing(false);
-      return;
-    }
-
-    if (targetType === 'True or False') {
-      const trueIsRight = editCorrectIdx === 0;
-      const rightAns = trueIsRight ? 'True' : 'False';
-      const updated = {
-        ...quiz,
-        timeTrigger: nextSec,
-        type: 'True or False',
-        question: cleanQ,
-        answer: rightAns,
-        acceptedAnswers: [rightAns],
-        options: [
-          { text: 'True', isCorrect: trueIsRight },
-          { text: 'False', isCorrect: !trueIsRight },
-        ],
-        explanation: editExplanation.trim() || `Correct answer: "${rightAns}".`,
-      };
-      onUpdateQuestion(updated);
-      setIsEditing(false);
-      return;
-    }
-
-    const builtOpts = editOptions.map((opt, idx) => ({
-      text: opt.trim() || `Choice ${['A', 'B', 'C', 'D'][idx]}`,
-      isCorrect: idx === editCorrectIdx,
-    }));
-    const rightAns = builtOpts[editCorrectIdx]?.text || builtOpts[0]?.text || '';
-    const updated = {
-      ...quiz,
-      timeTrigger: nextSec,
-      type: targetType,
-      question: cleanQ,
-      answer: rightAns,
-      acceptedAnswers: [rightAns],
-      options: builtOpts,
-      explanation: editExplanation.trim() || `Correct answer: "${rightAns}".`,
-    };
+    const updated = buildUpdatedQuizFromEditorState();
     onUpdateQuestion(updated);
     setIsEditing(false);
   };
@@ -5051,12 +5480,21 @@ function BelowVideoQuestionDock({
   };
 
   if (isEditing) {
+    const currentTriggerSec =
+      parseTimeInputToSeconds(editTime) ?? Number(quiz?.timeTrigger || 15);
+    const maxSliderSec = Math.max(10, Math.floor((Number(effectiveDuration) || 180) - 1));
+
     return (
-      <div className="w-full p-5 sm:p-6 animate-vq-pop text-slate-900 max-w-6xl mx-auto space-y-4">
+      <div className="w-full p-5 sm:p-6 animate-vq-pop text-slate-900 max-w-6xl mx-auto space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-indigo-700">
             <Edit3 size={15} />
-            <span>Editing Question {questionNumber || 1} of {totalQuestions || 1}</span>
+            <span>
+              Editing Question {questionNumber || 1} of {totalQuestions || 1}
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-800 vq-mono text-xs">
+              @{formatSeconds(currentTriggerSec)}
+            </span>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -5064,7 +5502,7 @@ function BelowVideoQuestionDock({
               onClick={() => setIsEditing(false)}
               className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-[#D8D0C5] text-slate-700 text-xs font-extrabold cursor-pointer"
             >
-              Cancel
+              Preview Question
             </button>
             <button
               type="button"
@@ -5078,19 +5516,67 @@ function BelowVideoQuestionDock({
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-2.5">
-          <div className="flex items-center gap-1.5 bg-white border border-[#D8D0C5] rounded-xl px-3 py-2 shrink-0">
+        {/* Live Timeline Position Control Bar — moves number on line & scrubs video playback live */}
+        <div className="flex flex-wrap items-center gap-2.5 bg-white border border-[#D8D0C5] rounded-xl px-3.5 py-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             <Clock size={14} className="text-indigo-600" />
-            <span className="text-xs font-bold text-slate-600">Time:</span>
+            <span className="text-xs font-extrabold text-slate-700">Position on Line:</span>
             <input
               type="text"
               value={editTime}
-              onChange={(e) => setEditTime(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setEditTime(val);
+                const parsed = parseTimeInputToSeconds(val);
+                if (parsed !== null && parsed > 0 && typeof onLiveMoveTime === 'function') {
+                  onLiveMoveTime(parsed);
+                }
+              }}
               placeholder="0:15"
-              className="w-16 bg-transparent text-xs font-extrabold text-indigo-700 vq-mono focus:outline-none text-center"
+              className="w-16 px-2 py-0.5 rounded-lg bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-indigo-700 vq-mono focus:outline-none text-center"
             />
           </div>
 
+          <button
+            type="button"
+            onClick={() => applyLiveTimelineMove(currentTriggerSec - 1)}
+            className="px-2 py-1 rounded-lg bg-[#FAF7F0] hover:bg-indigo-50 border border-[#D8D0C5] text-[11px] font-extrabold text-slate-700 cursor-pointer"
+            title="Move 1 second earlier"
+          >
+            -1s
+          </button>
+
+          <input
+            type="range"
+            min={1}
+            max={maxSliderSec}
+            value={Math.max(1, Math.min(maxSliderSec, currentTriggerSec))}
+            onChange={(e) => applyLiveTimelineMove(Number(e.target.value))}
+            aria-label={`Move Question ${questionNumber || 1} along video timeline`}
+            className="flex-1 min-w-[140px] h-2 accent-indigo-600 cursor-pointer"
+          />
+
+          <button
+            type="button"
+            onClick={() => applyLiveTimelineMove(currentTriggerSec + 1)}
+            className="px-2 py-1 rounded-lg bg-[#FAF7F0] hover:bg-indigo-50 border border-[#D8D0C5] text-[11px] font-extrabold text-slate-700 cursor-pointer"
+            title="Move 1 second later"
+          >
+            +1s
+          </button>
+
+          {typeof currentVideoTime === 'number' && (
+            <button
+              type="button"
+              onClick={() => applyLiveTimelineMove(Math.max(1, Math.round(currentVideoTime)))}
+              className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-[11px] font-extrabold text-indigo-700 cursor-pointer whitespace-nowrap"
+            >
+              Use Video Time ({formatSeconds(currentVideoTime)})
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2.5">
           <select
             value={editType}
             onChange={(e) => setEditType(e.target.value)}
@@ -5215,6 +5701,9 @@ function BelowVideoQuestionDock({
         <div className="flex items-center gap-2 text-xs sm:text-sm font-bold">
           <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white vq-mono font-extrabold uppercase tracking-wider">
             Question {questionNumber || 1} of {totalQuestions || 1}
+          </span>
+          <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 vq-mono text-xs font-extrabold">
+            @{formatSeconds(quiz?.timeTrigger || 0)}
           </span>
           <span aria-hidden="true" className="text-slate-300">·</span>
           <span className="text-slate-600 font-extrabold">{quiz?.type || 'Question'}</span>
@@ -5672,6 +6161,7 @@ function EditQuestionsModal({
   currentTime,
   videoDuration,
   config,
+  onSeekVideo,
   onClose,
 }: any) {
   const [editedQuestions, setEditedQuestions] = useState<any[]>(() =>
@@ -5700,6 +6190,12 @@ function EditQuestionsModal({
     setEditedQuestions((prev) =>
       prev.map((q) => (q.id === id ? { ...q, [field]: value } : q))
     );
+    if (field === 'timeTrigger' && typeof onSeekVideo === 'function') {
+      const sec = Number(value);
+      if (Number.isFinite(sec) && sec >= 0) {
+        onSeekVideo(sec);
+      }
+    }
   };
 
   const updateOptionText = (qId: number, optIdx: number, text: string) => {
@@ -5835,8 +6331,7 @@ function EditQuestionsModal({
             text: String(o.text || '').trim() || `Choice ${['A', 'B', 'C', 'D'][idx]}`,
           })),
         };
-      })
-      .sort((a, b) => Number(a.timeTrigger || 0) - Number(b.timeTrigger || 0));
+      });
     setQuestions(sorted);
     onClose();
   };

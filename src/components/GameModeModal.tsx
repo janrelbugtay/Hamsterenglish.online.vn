@@ -345,8 +345,40 @@ export const PLAYABLE_GAME_OPTIONS: GameOptionConfig[] = [
   },
 ];
 
+export function isVideoQuizData(gameData: any): boolean {
+  if (!gameData) return false;
+  if (typeof gameData === 'string') {
+    const norm = gameData.toLowerCase().trim().replace(/[-_ ]+/g, '');
+    return norm === 'hamsterpopquiz' || norm === 'hamsterpop' || norm === 'videoquiz';
+  }
+  const candidates = [gameData.gameType, gameData.originalGameType].filter(Boolean);
+  for (const rawCandidate of candidates) {
+    const normalized = String(rawCandidate).toLowerCase().trim().replace(/[-_ ]+/g, '');
+    if (normalized === 'hamsterpopquiz' || normalized === 'hamsterpop' || normalized === 'videoquiz') {
+      return true;
+    }
+  }
+  if (typeof gameData.videoUrl === 'string' && gameData.videoUrl.trim() !== '') {
+    return true;
+  }
+  const rawQuestions =
+    Array.isArray(gameData.customQuestions) && gameData.customQuestions.length > 0
+      ? gameData.customQuestions
+      : Array.isArray(gameData.questions) && gameData.questions.length > 0
+      ? gameData.questions
+      : null;
+  if (
+    rawQuestions &&
+    rawQuestions.some((q: any) => q && typeof q.timeTrigger === 'number' && q.timeTrigger > 0)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function hasSingleAnswerQuestions(gameData: any): boolean {
   if (!gameData || typeof gameData !== 'object') return false;
+  if (isVideoQuizData(gameData)) return false;
   const rawQuestions =
     Array.isArray(gameData.customQuestions) && gameData.customQuestions.length > 0
       ? gameData.customQuestions
@@ -373,6 +405,7 @@ export function hasSingleAnswerQuestions(gameData: any): boolean {
 
 export function detectOriginalGameMode(gameData: any): PlayableGameMode {
   if (!gameData) return 'mystery-box';
+  if (isVideoQuizData(gameData)) return 'hamster-pop-quiz';
   if (hasSingleAnswerQuestions(gameData)) return 'mystery-box';
 
   const candidates = [gameData.gameType, gameData.originalGameType].filter(Boolean);
@@ -621,20 +654,31 @@ export function GameModeModal({
     };
   }, []);
 
+  const isVideoQuizOnly = useMemo(() => isVideoQuizData(gameData), [gameData]);
   const isSingleAnswerOnly = useMemo(() => hasSingleAnswerQuestions(gameData), [gameData]);
   const originalModeId = useMemo(
-    () => (isSingleAnswerOnly ? 'mystery-box' : detectOriginalGameMode(gameData)),
-    [gameData, isSingleAnswerOnly]
+    () =>
+      isVideoQuizOnly
+        ? 'hamster-pop-quiz'
+        : isSingleAnswerOnly
+        ? 'mystery-box'
+        : detectOriginalGameMode(gameData),
+    [gameData, isVideoQuizOnly, isSingleAnswerOnly]
   );
 
   const publishedOptions = useMemo(() => {
+    if (isVideoQuizOnly) {
+      return PLAYABLE_GAME_OPTIONS.filter((opt) => opt.id === 'hamster-pop-quiz');
+    }
     if (isSingleAnswerOnly) {
       return PLAYABLE_GAME_OPTIONS.filter((opt) => opt.id === 'mystery-box');
     }
     return PLAYABLE_GAME_OPTIONS.filter(
-      (opt) => opt.id === originalModeId || isGameModePublished(opt.id, livePublishedGames)
+      (opt) =>
+        opt.id !== 'hamster-pop-quiz' &&
+        (opt.id === originalModeId || isGameModePublished(opt.id, livePublishedGames))
     );
-  }, [livePublishedGames, originalModeId, isSingleAnswerOnly]);
+  }, [livePublishedGames, originalModeId, isVideoQuizOnly, isSingleAnswerOnly]);
 
   const normalizedQuestions = useMemo(() => {
     if (!gameData) return [];
@@ -957,9 +1001,15 @@ export function GameModeModal({
   };
 
   const handlePlayInterchangeable = (targetType: PlayableGameMode) => {
-    const effectiveTarget: PlayableGameMode = isSingleAnswerOnly ? 'mystery-box' : targetType;
+    const effectiveTarget: PlayableGameMode = isVideoQuizOnly
+      ? 'hamster-pop-quiz'
+      : isSingleAnswerOnly
+      ? 'mystery-box'
+      : targetType;
     const supportsSingleAnswer =
+      isVideoQuizOnly ||
       isSingleAnswerOnly ||
+      effectiveTarget === 'hamster-pop-quiz' ||
       effectiveTarget === 'mystery-box' ||
       effectiveTarget === 'flashcards-match' ||
       effectiveTarget === 'family-feud';

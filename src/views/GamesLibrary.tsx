@@ -185,6 +185,23 @@ export const GamesLibrary = ({
     if (!game) return false;
     const gameType = typeof game === 'string' ? game : (game.gameType || '');
     const normalized = gameType.toLowerCase().trim().replace(/[-_ ]+/g, '');
+
+    if (['hamsterpopquiz', 'hamsterpop', 'videoquiz'].includes(normalized)) {
+      return false;
+    }
+    if (typeof game === 'object') {
+      const origNorm = String(game.originalGameType || '').toLowerCase().trim().replace(/[-_ ]+/g, '');
+      if (['hamsterpopquiz', 'hamsterpop', 'videoquiz'].includes(origNorm)) {
+        return false;
+      }
+      if (typeof game.videoUrl === 'string' && game.videoUrl.trim() !== '') {
+        return false;
+      }
+      const qList = game.customQuestions || game.questions;
+      if (Array.isArray(qList) && qList.some((q: any) => q && typeof q.timeTrigger === 'number' && q.timeTrigger > 0)) {
+        return false;
+      }
+    }
     
     if (['bubbleisland', 'bubblesentencepro'].includes(normalized)) {
       if (typeof game === 'object') {
@@ -203,7 +220,7 @@ export const GamesLibrary = ({
       return false;
     }
 
-    if (['bubblepop', 'rollercoasterquiz', 'hamsterpaintball', 'slapandchop', 'sharkattack', 'sumo', 'sumotags', 'yoga', 'yogaquiz', 'mysterybox', 'tictactoe', 'flashcardsmatch', 'hamsterpopquiz', 'familyfeud'].includes(normalized)) {
+    if (['bubblepop', 'rollercoasterquiz', 'hamsterpaintball', 'slapandchop', 'sharkattack', 'sumo', 'sumotags', 'yoga', 'yogaquiz', 'mysterybox', 'tictactoe', 'flashcardsmatch', 'familyfeud'].includes(normalized)) {
       return true;
     }
 
@@ -217,7 +234,8 @@ export const GamesLibrary = ({
         const hasOptions = questions.some((q: any) => q && (Array.isArray(q.options) && q.options.length >= 1 || Array.isArray(q.answers) && q.answers.length >= 1));
         const distinctOtherTypes = [
           'squidgamepicker', 'neonchain', 'bubbleisland', 'bubblesentencepro',
-          'letterlock', 'phonemicmaster', 'studentrace'
+          'letterlock', 'phonemicmaster', 'studentrace',
+          'hamsterpopquiz', 'hamsterpop', 'videoquiz'
         ];
         if (hasOptions && !distinctOtherTypes.includes(normalized)) {
           return true;

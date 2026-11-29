@@ -134,16 +134,8 @@ export const CLASSIC_YOGA_POSES: StandingPoseConfig[] = [
   { id: 'power-fist', type: 'emoji', value: '💪', name: 'Hero Flex', shortHint: 'Strong superhero double bicep flex', category: 'both', family: 'fist-family' },
 ];
 
-// One-Hand, Two-Hand & On-Head Gestures for Camera Mode (rotates fresh distinct poses on every question!)
+// One-Hand & Two-Hand Gestures for Camera Mode (rotates fresh distinct poses on every question!)
 export const CAMERA_HAND_POSES: StandingPoseConfig[] = [
-  // Two-Hand On-Head Poses (7)
-  { id: 'bunny-ears', type: 'image', value: '/src/assets/images/emoji_bunny_ears_1795109899253.jpg', name: 'Bunny Ears', shortHint: '✌️ 2 fingers on both sides of head', category: 'hand', family: 'finger-2', twoHands: true, headPose: true },
-  { id: 'deer-antlers', type: 'image', value: '/src/assets/images/emoji_deer_antlers_1795109899579.jpg', name: 'Deer Antlers', shortHint: '🖐️ 5 fingers on both sides of head', category: 'hand', family: 'open-palm', twoHands: true, headPose: true },
-  { id: 'bull-horns', type: 'image', value: '/src/assets/images/emoji_bull_horns_1795109899793.jpg', name: 'Bull Horns', shortHint: '☝️ 1 finger up on both sides of head', category: 'hand', family: 'finger-1', twoHands: true, headPose: true },
-  { id: 'royal-crown', type: 'image', value: '/src/assets/images/emoji_royal_crown_1795109906854.jpg', name: 'Crown', shortHint: '🙌 Both hands arched above head', category: 'hand', family: 'crown', twoHands: true, headPose: true },
-  { id: 'cat-ears', type: 'image', value: '/src/assets/images/emoji_cat_ears_1795109900070.jpg', name: 'Cat Ears', shortHint: '🤘 Rock horns on both sides of head', category: 'hand', family: 'rock', twoHands: true, headPose: true },
-  { id: 'hero-goggles', type: 'image', value: '/src/assets/images/emoji_hero_goggles_1795109899965.jpg', name: 'Goggles', shortHint: '👌 OK circles over both eyes', category: 'hand', family: 'ok', twoHands: true, headPose: true },
-  { id: 'bear-ears', type: 'image', value: '/src/assets/images/emoji_bear_ears_1795109899605.jpg', name: 'Bear Ears', shortHint: '✊ Closed fists on both sides of head', category: 'hand', family: 'fist', twoHands: true, headPose: true },
   // One-Hand Poses (11)
   { id: '1-finger', type: 'emoji', value: '☝️', name: '1 Finger', shortHint: 'Hold up 1 index finger', category: 'hand', family: 'finger-1' },
   { id: '2-finger', type: 'emoji', value: '✌️', name: '2 Fingers', shortHint: 'Hold up 2 fingers', category: 'hand', family: 'finger-2' },
@@ -2901,8 +2893,8 @@ function YogaLobbyPoseTester({
   onUpdateCalibration: (patch: Partial<YogaCalibrationConfig>) => void;
   onRegisterStopTest: (stopFn: (() => void) | null) => void;
 }) {
-  const [poseTab, setPoseTab] = useState<'all' | 'head-pose' | 'two-hand' | 'one-hand'>('all');
-  const [selectedPoseId, setSelectedPoseId] = useState<string>('bunny-ears');
+  const [poseTab, setPoseTab] = useState<'all' | 'two-hand' | 'one-hand'>('all');
+  const [selectedPoseId, setSelectedPoseId] = useState<string>('1-finger');
   const [isTesting, setIsTesting] = useState(false);
   const [isCamReady, setIsCamReady] = useState(false);
   const [camErr, setCamErr] = useState<string | null>(null);
@@ -2940,8 +2932,7 @@ function YogaLobbyPoseTester({
   const filteredPoses = React.useMemo(() => {
     const allInTab = CAMERA_HAND_POSES.filter(p => {
       if (poseTab === 'all') return true;
-      if (poseTab === 'head-pose') return Boolean(p.headPose);
-      if (poseTab === 'two-hand') return Boolean(p.twoHands) && !p.headPose;
+      if (poseTab === 'two-hand') return Boolean(p.twoHands);
       return !p.twoHands;
     });
     const activeInTab = allInTab.filter(p => activePoses.includes(p.value));
@@ -3348,17 +3339,6 @@ function YogaLobbyPoseTester({
               </button>
               <button
                 type="button"
-                onClick={() => setPoseTab('head-pose')}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-black cursor-pointer transition-all whitespace-nowrap ${
-                  poseTab === 'head-pose'
-                    ? 'bg-white text-rose-950 shadow-xs'
-                    : 'text-teal-800 hover:text-teal-950'
-                }`}
-              >
-                Head Poses ({CAMERA_HAND_POSES.filter(p => p.headPose).length})
-              </button>
-              <button
-                type="button"
                 onClick={() => setPoseTab('two-hand')}
                 className={`px-2.5 py-1.5 rounded-lg text-xs font-black cursor-pointer transition-all whitespace-nowrap ${
                   poseTab === 'two-hand'
@@ -3366,7 +3346,7 @@ function YogaLobbyPoseTester({
                     : 'text-teal-800 hover:text-teal-950'
                 }`}
               >
-                2-Hand ({CAMERA_HAND_POSES.filter(p => p.twoHands && !p.headPose).length})
+                2-Hand ({CAMERA_HAND_POSES.filter(p => p.twoHands).length})
               </button>
               <button
                 type="button"
@@ -3520,11 +3500,9 @@ function YogaGame({
     }
   };
 
-  const applyPosePreset = (preset: 'classic' | 'hand' | 'head-poses' | 'two-hands' | 'one-hand') => {
+  const applyPosePreset = (preset: 'classic' | 'hand' | 'two-hands' | 'one-hand') => {
     if (preset === 'classic') {
       setClassicPoses(DEFAULT_CLASSIC_POSE_VALUES);
-    } else if (preset === 'head-poses') {
-      setCameraHandPoses(CAMERA_HAND_POSES.filter(p => p.headPose).map(p => p.value));
     } else if (preset === 'two-hands') {
       setCameraHandPoses(CAMERA_HAND_POSES.filter(p => p.twoHands).map(p => p.value));
     } else if (preset === 'one-hand') {
@@ -5374,12 +5352,6 @@ function YogaGame({
                     className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-black text-xs cursor-pointer shadow-xs"
                   >
                     🙌 All ({CAMERA_HAND_POSES.length})
-                  </button>
-                  <button
-                    onClick={() => applyPosePreset('head-poses')}
-                    className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs cursor-pointer shadow-xs"
-                  >
-                    🐰 Head Poses ({CAMERA_HAND_POSES.filter(p => p.headPose).length})
                   </button>
                   <button
                     onClick={() => applyPosePreset('two-hands')}

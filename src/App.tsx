@@ -477,10 +477,11 @@ export default function App() {
         resolveLaunchedGameFromUrl()
           .then((launched) => {
             if (launched && launched.game) {
-              newTabRootGameRef.current = launched.game;
               if (launched.isMultiMode) {
+                newTabRootGameRef.current = launched.game;
                 setNewTabPickerGame(launched.game);
               } else {
+                newTabRootGameRef.current = null;
                 setSelectedGame(launched.game);
                 setCurrentView(launched.mode as ViewState);
               }
@@ -552,6 +553,16 @@ export default function App() {
     // Support 1-step-back navigation when data?.stepBack is passed or when navigating between views
     if (document.fullscreenElement && document.exitFullscreen) {
       document.exitFullscreen().catch(() => {});
+    }
+    if (data && data.__forceHome) {
+      newTabRootGameRef.current = null;
+      setNewTabPickerGame(null);
+      setSelectedGame(null);
+      setCurrentView("home");
+      try {
+        window.history.replaceState({ appStep: true, view: "home" }, document.title, window.location.pathname);
+      } catch {}
+      return;
     }
     if (data && data.__stepBack && newTabRootGameRef.current) {
       setNewTabPickerGame(newTabRootGameRef.current);
@@ -810,7 +821,7 @@ export default function App() {
         return isAdmin ? (
           <div className="w-full h-full flex flex-col bg-[#0b0c10]">
             <iframe
-              src="/form3d-studio.html?v=20261126_10"
+              src="/form3d-studio.html?v=20261128_libfullscreen"
               title="FORM3D – AI 3D Character Studio"
               className="w-full flex-1 border-0 bg-[#0b0c10]"
               allow="clipboard-read; clipboard-write"

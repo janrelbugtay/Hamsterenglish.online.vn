@@ -125,8 +125,8 @@ function getTransparentChestDataUrl(): Promise<string> {
         if (maxX > minX && maxY > minY) {
           const cxCenter = w / 2;
           const cyCenter = h / 2;
-          const padX = Math.round(w * 0.012);
-          const padY = Math.round(h * 0.012);
+          const padX = 2;
+          const padY = 2;
           const halfW = Math.min(cxCenter, Math.max(cxCenter - minX, maxX - cxCenter) + padX);
           const halfH = Math.min(cyCenter, Math.max(cyCenter - minY, maxY - cyCenter) + padY);
           const cropX = Math.max(0, Math.floor(cxCenter - halfW));
@@ -411,6 +411,7 @@ interface MainScoreboardProps {
   activeRevealDelta?: number | null;
   className?: string;
   isCompact?: boolean;
+  isUltraCompact?: boolean;
 }
 
 function MainScoreboard({
@@ -423,12 +424,19 @@ function MainScoreboard({
   activeRevealDelta,
   className = "",
   isCompact = false,
+  isUltraCompact = false,
 }: MainScoreboardProps) {
   const teamCount = teams.length;
   const isManyTeams = teamCount >= 4;
   const isCrowdedTeams = teamCount >= 5;
 
-  const cardSizeClass = isCrowdedTeams
+  const cardSizeClass = isUltraCompact
+    ? isCrowdedTeams
+      ? 'px-2.5 py-1.5 sm:px-3 sm:py-1.5 flex-1 min-w-[120px] max-w-[190px]'
+      : isManyTeams
+      ? 'px-3 py-1.5 sm:px-3.5 sm:py-2 flex-1 min-w-[145px] max-w-[225px]'
+      : 'px-3.5 py-1.5 sm:px-4 sm:py-2 w-[180px] sm:w-[225px] md:w-[250px]'
+    : isCrowdedTeams
     ? isCompact
       ? 'px-2.5 py-2 sm:px-3 sm:py-2.5 flex-1 min-w-[125px] max-w-[195px]'
       : 'px-3 py-2.5 sm:px-3.5 sm:py-3 flex-1 min-w-[135px] max-w-[210px]'
@@ -440,7 +448,13 @@ function MainScoreboard({
     ? 'px-3.5 py-2.5 sm:px-4 sm:py-3 w-[185px] sm:w-[235px] md:w-[265px]'
     : 'p-4 sm:p-5 w-[215px] sm:w-[260px] md:w-[290px]';
 
-  const avatarSizeClass = isCrowdedTeams
+  const avatarSizeClass = isUltraCompact
+    ? isCrowdedTeams
+      ? 'w-9 h-9 sm:w-10 sm:h-10'
+      : isManyTeams
+      ? 'w-10 h-10 sm:w-11 sm:h-11'
+      : 'w-11 h-11 sm:w-12 sm:h-12'
+    : isCrowdedTeams
     ? isCompact
       ? 'w-10 h-10 sm:w-12 sm:h-12 md:w-13 md:h-13'
       : 'w-11 h-11 sm:w-13 sm:h-13 md:w-14 md:h-14'
@@ -462,7 +476,11 @@ function MainScoreboard({
     ? 'text-sm sm:text-base md:text-lg'
     : 'text-base sm:text-lg md:text-xl';
 
-  const scoreValueSizeClass = isCrowdedTeams
+  const scoreValueSizeClass = isUltraCompact
+    ? isCrowdedTeams
+      ? 'text-xl sm:text-2xl md:text-[26px]'
+      : 'text-2xl sm:text-3xl md:text-[32px]'
+    : isCrowdedTeams
     ? isCompact
       ? 'text-2xl sm:text-3xl md:text-[32px]'
       : 'text-2xl sm:text-3xl md:text-4xl'
@@ -839,6 +857,12 @@ export function MysteryBox({
   const [revealScoreApplied, setRevealScoreApplied] = useState(false);
   const [targetTeamIdx, setTargetTeamIdx] = useState<number | null>(null);
   const [celebration, setCelebration] = useState<'win' | 'lose' | 'jackpot' | null>(null);
+  const [activeQuestionBounty, setActiveQuestionBounty] = useState<number>(100);
+  const [lockedBoxOutcome, setLockedBoxOutcome] = useState<Outcome | null>(null);
+  const [decisionRadarHints, setDecisionRadarHints] = useState<
+    Array<{ icon: string; text: string; category: Outcome['category'] }>
+  >([]);
+  const recentOutcomeIdsRef = useRef<string[]>([]);
   const [unboxPreviewItem, setUnboxPreviewItem] = useState<{ icon: string; text: string; color: string }>({
     icon: "🎁",
     text: "+300 PTS",
@@ -1872,6 +1896,84 @@ export function MysteryBox({
   const studyCorrectCount = Object.values(studyHistory).filter(h => h.isCorrect).length;
   const studyAccuracy = studyTotalAnswered > 0 ? Math.round((studyCorrectCount / studyTotalAnswered) * 100) : 0;
 
+  // Roll dynamic unpredictable point values rounded to 5 (e.g. 115, 185, 245, 365)
+  const rollDynamicPoints = (min: number, max: number, step = 5): number => {
+    const steps = Math.max(1, Math.floor((max - min) / step));
+    return min + Math.floor(Math.random() * (steps + 1)) * step;
+  };
+
+  // Pick a non-repeating outcome from the pool with balanced unpredictability + 3-choice Mystery Radar
+  const pickUnpredictableOutcome = (
+    outcomes: Outcome[]
+  ): {
+    chosen: Outcome;
+    radar: Array<{ icon: string; text: string; category: Outcome['category'] }>;
+  } => {
+    const recentIds = recentOutcomeIdsRef.current;
+    const freshPool = outcomes.filter((o) => !recentIds.includes(o.id));
+    const candidatePool = freshPool.length >= 3 ? freshPool : outcomes;
+
+    // Group into 3 strategic buckets so outcomes are genuinely 50/50 unpredictable:
+    // 1) Rewards (treasure / jackpot): ~36%
+    // 2) Traps & Bombs (trap / bomb): ~34%
+    // 3) Twists, Heists, Swaps & Chaos Multipliers (heist / multiplier): ~30%
+    const rewards = candidatePool.filter(
+      (o) => o.category === 'treasure' || o.category === 'jackpot'
+    );
+    const dangers = candidatePool.filter(
+      (o) => o.category === 'trap' || o.category === 'bomb'
+    );
+    const twists = candidatePool.filter(
+      (o) => o.category === 'heist' || o.category === 'multiplier'
+    );
+
+    const roll = Math.random();
+    let targetBucket: Outcome[] = candidatePool;
+    if (roll < 0.36 && rewards.length > 0) {
+      targetBucket = rewards;
+    } else if (roll < 0.70 && dangers.length > 0) {
+      targetBucket = dangers;
+    } else if (twists.length > 0) {
+      targetBucket = twists;
+    }
+
+    const chosen = targetBucket[Math.floor(Math.random() * targetBucket.length)];
+
+    // Remember recent outcome IDs so the same effect doesn't repeat back-to-back
+    const maxMemory = Math.min(9, Math.max(4, Math.floor(outcomes.length * 0.45)));
+    recentOutcomeIdsRef.current = [
+      chosen.id,
+      ...recentIds.filter((id) => id !== chosen.id),
+    ].slice(0, maxMemory);
+
+    // Build 3-item Mystery Scanner (1 true outcome + 2 contrasting decoys, shuffled)
+    const pickDecoy = (pool: Outcome[], excludeIds: Set<string>): Outcome => {
+      const valid = pool.filter((o) => !excludeIds.has(o.id));
+      const src = valid.length > 0 ? valid : outcomes.filter((o) => !excludeIds.has(o.id));
+      return src[Math.floor(Math.random() * src.length)] || chosen;
+    };
+
+    const usedIds = new Set<string>([chosen.id]);
+    const otherBuckets = [rewards, dangers, twists].filter(
+      (b) => !b.some((o) => o.id === chosen.id) && b.length > 0
+    );
+    const decoy1 = pickDecoy(otherBuckets[0] || outcomes, usedIds);
+    usedIds.add(decoy1.id);
+    const decoy2 = pickDecoy(otherBuckets[1] || outcomes, usedIds);
+
+    const radarItems = [chosen, decoy1, decoy2].map((o) => ({
+      icon: o.icon,
+      text: o.badgeText || o.text,
+      category: o.category,
+    }));
+    for (let i = radarItems.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [radarItems[i], radarItems[j]] = [radarItems[j], radarItems[i]];
+    }
+
+    return { chosen, radar: radarItems };
+  };
+
   // Box Click Handler
   const handleBoxClick = (num: number) => {
     if (openedBoxes.includes(num)) return;
@@ -1881,6 +1983,16 @@ export function MysteryBox({
     playSound('box_open');
     setSelectedBoxAnimation(num);
     setMysteryHint(MYSTERY_VIBE_HINTS[(num * 7 + openedBoxes.length) % MYSTERY_VIBE_HINTS.length]);
+
+    // Roll a surprise per-box Question Bounty (e.g. 50, 75, 90, 115, 140, 175, 200 PTS)
+    const bountyPool = [50, 65, 80, 95, 110, 125, 145, 165, 185, 210];
+    const rolledBounty = bountyPool[Math.floor(Math.random() * bountyPool.length)];
+    setActiveQuestionBounty(rolledBounty);
+
+    // Pre-lock the box's secret outcome & 1-of-3 Mystery Scanner possibilities
+    const { chosen, radar } = pickUnpredictableOutcome(getOutcomesList());
+    setLockedBoxOutcome(chosen);
+    setDecisionRadarHints(radar);
 
     setTimeout(() => {
       playSound('suspense');
@@ -1924,7 +2036,7 @@ export function MysteryBox({
         ...prev,
         [activeBoxNum]: {
           icon: "✗",
-          label: wrongAnswerPenalty ? "-50 pts" : "Missed",
+          label: wrongAnswerPenalty && lastAnswerPointChange < 0 ? `${lastAnswerPointChange} pts` : "Missed",
           isPositive: false,
           teamName: teams[currentTeamIdx]?.name
         }
@@ -1959,8 +2071,8 @@ export function MysteryBox({
     if (isCorrect) {
       setTimeout(() => playSound('correct'), 65);
       const newStreak = (activeTeam?.streak || 0) + 1;
-      const streakBonus = newStreak >= 2 ? (newStreak - 1) * 25 : 0;
-      const basePoints = answerBonusPoints ? 50 + streakBonus : 0;
+      const streakBonus = newStreak >= 2 ? (newStreak - 1) * 35 : 0;
+      const basePoints = answerBonusPoints ? activeQuestionBounty + streakBonus : 0;
       setLastAnswerPointChange(basePoints);
 
       setTeams(prev => prev.map((t, i) => i === currentTeamIdx ? {
@@ -1989,7 +2101,8 @@ export function MysteryBox({
       }, 1750);
     } else {
       setTimeout(() => playSound('incorrect'), 65);
-      const penalty = wrongAnswerPenalty ? -50 : 0;
+      const scaledLoss = Math.max(45, Math.round((activeQuestionBounty * 0.65) / 5) * 5);
+      const penalty = wrongAnswerPenalty ? -scaledLoss : 0;
       setLastAnswerPointChange(penalty);
 
       setTeams(prev => prev.map((t, i) => i === currentTeamIdx ? {
@@ -2046,8 +2159,8 @@ export function MysteryBox({
     if (isCorrect) {
       setTimeout(() => playSound('correct'), 65);
       const newStreak = (activeTeam?.streak || 0) + 1;
-      const streakBonus = newStreak >= 2 ? (newStreak - 1) * 25 : 0;
-      const basePoints = answerBonusPoints ? 50 + streakBonus : 0;
+      const streakBonus = newStreak >= 2 ? (newStreak - 1) * 35 : 0;
+      const basePoints = answerBonusPoints ? activeQuestionBounty + streakBonus : 0;
       setLastAnswerPointChange(basePoints);
 
       setTeams(prev => prev.map((t, i) => i === currentTeamIdx ? {
@@ -2075,7 +2188,8 @@ export function MysteryBox({
       }, 1500);
     } else {
       setTimeout(() => playSound('incorrect'), 65);
-      const penalty = wrongAnswerPenalty ? -50 : 0;
+      const scaledLoss = Math.max(45, Math.round((activeQuestionBounty * 0.65) / 5) * 5);
+      const penalty = wrongAnswerPenalty ? -scaledLoss : 0;
       setLastAnswerPointChange(penalty);
 
       setTeams(prev => prev.map((t, i) => i === currentTeamIdx ? {
@@ -2110,123 +2224,284 @@ export function MysteryBox({
     }
   };
 
-  // Rich, Exciting Mystery Box Outcomes Pool
+  // Unpredictable, Dynamic Mystery Box Outcomes Pool (with Randomized Rolls, Percentage Swings, Boomerangs & Chaos Twists)
   const getOutcomesList = (): Outcome[] => {
-    const makeSimpleOutcome = (
+    const makeDynamicOutcome = (
       id: string,
-      text: string,
+      titlePrefix: string,
       subtitle: string,
       icon: string,
       category: Outcome['category'],
       color: string,
-      badgeText: string,
-      deltaAmount: number
-    ): Outcome => ({
-      id,
-      text,
-      subtitle,
-      icon,
-      category,
-      color,
-      badgeText,
-      execute: (t, idx) => {
-        const updated = t.map((team, i) => i === idx ? { ...team, score: team.score + deltaAmount } : { ...team });
-        const sign = deltaAmount > 0 ? `+${deltaAmount}` : `${deltaAmount}`;
-        return {
-          teams: updated,
-          deltas: {
-            [t[idx].id]: { amount: deltaAmount, label: `${sign} PTS`, isPositive: deltaAmount >= 0 }
-          },
-          summaryText: `${t[idx].name} ${deltaAmount >= 0 ? 'gained' : 'lost'} ${Math.abs(deltaAmount)} points!`
-        };
-      }
-    });
-
-    const normal: Outcome[] = [
-      makeSimpleOutcome("add100", "+100 POINTS", "Lucky Bronze Coin Chest!", "🪙", "treasure", "from-teal-500 to-emerald-600", "+100", 100),
-      makeSimpleOutcome("add200", "+200 POINTS", "Silver Treasure Stash!", "💰", "treasure", "from-emerald-500 to-green-600", "+200", 200),
-      makeSimpleOutcome("add300", "+300 POINTS", "Golden Gem Vault!", "💎", "treasure", "from-amber-400 to-orange-500", "+300", 300),
-      makeSimpleOutcome("add150", "+150 POINTS", "Super Star Boost!", "⭐", "treasure", "from-cyan-500 to-blue-600", "+150", 150),
-      {
-        id: "double_score",
-        text: "DOUBLE POINTS (2X)!",
-        subtitle: "Doubles your positive score (or +250 pts boost)!",
-        icon: "⚡",
-        category: "multiplier",
-        color: "from-yellow-400 via-amber-500 to-orange-600",
-        badgeText: "2X PTS",
+      minAbs: number,
+      maxAbs: number,
+      isNegative = false
+    ): Outcome => {
+      const rolledAbs = rollDynamicPoints(minAbs, maxAbs, 5);
+      const deltaAmount = isNegative ? -rolledAbs : rolledAbs;
+      const sign = deltaAmount > 0 ? `+${deltaAmount}` : `${deltaAmount}`;
+      return {
+        id,
+        text: `${sign} ${titlePrefix}`,
+        subtitle,
+        icon,
+        category,
+        color,
+        badgeText: `${sign} PTS`,
         execute: (t, idx) => {
-          const currentScore = t[idx].score;
-          const gain = currentScore > 100 ? currentScore : 250;
-          const updated = t.map((team, i) => i === idx ? { ...team, score: team.score + gain } : { ...team });
+          const updated = t.map((team, i) =>
+            i === idx ? { ...team, score: team.score + deltaAmount } : { ...team }
+          );
           return {
             teams: updated,
             deltas: {
-              [t[idx].id]: { amount: gain, label: `+${gain} (2X!)`, isPositive: true }
+              [t[idx].id]: {
+                amount: deltaAmount,
+                label: `${sign} PTS`,
+                isPositive: deltaAmount >= 0,
+              },
             },
-            summaryText: `${t[idx].name} triggered a Power Multiplier for +${gain} points!`
+            summaryText: `${t[idx].name} ${deltaAmount >= 0 ? 'uncovered' : 'suffered'} ${Math.abs(deltaAmount)} points!`,
           };
-        }
-      },
-      makeSimpleOutcome("sub100", "-100 POINTS", "Booby-Trapped Crate!", "💣", "trap", "from-rose-500 to-red-600", "-100", -100),
-      makeSimpleOutcome("sub150", "-150 POINTS", "Hidden Trapdoor!", "🕳️", "trap", "from-red-500 to-rose-700", "-150", -150),
+        },
+      };
+    };
+
+    const normal: Outcome[] = [
+      // Rewards (Dynamic values)
+      makeDynamicOutcome("treasure_pouch", "COIN POUCH!", "Lucky Bronze Treasure!", "🪙", "treasure", "from-teal-500 to-emerald-600", 85, 165, false),
+      makeDynamicOutcome("treasure_stash", "SILVER STASH!", "Sparkling Silver Bullion!", "💰", "treasure", "from-emerald-500 to-green-600", 175, 275, false),
+      makeDynamicOutcome("treasure_gems", "GEM VAULT!", "Radiant Ruby & Emerald Chest!", "💎", "treasure", "from-amber-400 to-orange-500", 285, 420, false),
+      makeDynamicOutcome("star_surge", "STAR SURGE!", "Cosmic Shooting Star Boost!", "⭐", "treasure", "from-cyan-500 to-blue-600", 130, 240, false),
       {
-        id: "steal_150",
-        text: "STEAL 150 POINTS!",
-        subtitle: "Heist up to 150 points from another team!",
-        icon: "🥷",
-        category: "heist",
-        color: "from-indigo-500 to-violet-600",
-        badgeText: "STEAL 150",
-        requiresTarget: "steal",
-        execute: (t, idx, target) => {
-          const victimIdx = target !== undefined ? target : (idx + 1) % t.length;
-          if (victimIdx === idx || !t[victimIdx]) {
-            const updated = t.map((team, i) => i === idx ? { ...team, score: team.score + 150 } : { ...team });
+        id: "mystery_dice",
+        text: "🎲 MYSTERY DICE ROLL!",
+        subtitle: "Wild dice roll between -250 and +550 PTS!",
+        icon: "🎲",
+        category: "multiplier",
+        color: "from-violet-500 via-fuchsia-500 to-amber-500",
+        badgeText: "WILD DICE",
+        execute: (t, idx) => {
+          const isLucky = Math.random() >= 0.42;
+          const rolled = isLucky
+            ? rollDynamicPoints(160, 560, 10)
+            : -rollDynamicPoints(120, 280, 10);
+          const sign = rolled >= 0 ? `+${rolled}` : `${rolled}`;
+          const updated = t.map((team, i) =>
+            i === idx ? { ...team, score: team.score + rolled } : { ...team }
+          );
+          return {
+            teams: updated,
+            deltas: {
+              [t[idx].id]: {
+                amount: rolled,
+                label: `🎲 ${sign} PTS`,
+                isPositive: rolled >= 0,
+              },
+            },
+            summaryText: `The Mystery Dice rolled ${sign} points for ${t[idx].name}!`,
+          };
+        },
+      },
+      {
+        id: "double_score",
+        text: "⚡ POWER MULTIPLIER (1.5X–2X)!",
+        subtitle: "Multiplies positive score or flips negative into +260!",
+        icon: "⚡",
+        category: "multiplier",
+        color: "from-yellow-400 via-amber-500 to-orange-600",
+        badgeText: "MULTIPLIER",
+        execute: (t, idx) => {
+          const currentScore = t[idx].score;
+          const mult = Math.random() < 0.5 ? 1.0 : 0.65;
+          const gain =
+            currentScore > 120
+              ? Math.round((currentScore * mult) / 5) * 5
+              : rollDynamicPoints(210, 340, 10);
+          const updated = t.map((team, i) =>
+            i === idx ? { ...team, score: team.score + gain } : { ...team }
+          );
+          return {
+            teams: updated,
+            deltas: {
+              [t[idx].id]: { amount: gain, label: `+${gain} SURGE!`, isPositive: true },
+            },
+            summaryText: `${t[idx].name} hit a Power Multiplier for +${gain} points!`,
+          };
+        },
+      },
+      // Traps & Taxes (Dynamic values so Keep vs Give is a real gamble!)
+      makeDynamicOutcome("trap_crate", "BOOBY TRAP!", "Rigged Spring-Loaded Crate!", "💣", "trap", "from-rose-500 to-red-600", 110, 215, true),
+      makeDynamicOutcome("trap_pitfall", "TRAPDOOR PIT!", "Hidden Cavern Pitfall!", "🕳️", "trap", "from-red-500 to-rose-700", 180, 310, true),
+      {
+        id: "tax_collector",
+        text: "✂️ 40% TREASURE TAX!",
+        subtitle: "Drains 40% of positive points (or -165 PTS)!",
+        icon: "✂️",
+        category: "trap",
+        color: "from-rose-600 via-red-600 to-orange-700",
+        badgeText: "-40% TAX",
+        execute: (t, idx) => {
+          const currentScore = t[idx].score;
+          const taxLoss =
+            currentScore > 250
+              ? Math.round((currentScore * 0.4) / 5) * 5
+              : rollDynamicPoints(145, 225, 5);
+          const updated = t.map((team, i) =>
+            i === idx ? { ...team, score: team.score - taxLoss } : { ...team }
+          );
+          return {
+            teams: updated,
+            deltas: {
+              [t[idx].id]: {
+                amount: -taxLoss,
+                label: `-${taxLoss} TAX!`,
+                isPositive: false,
+              },
+            },
+            summaryText: `The Tax Collector took ${taxLoss} points from ${t[idx].name}!`,
+          };
+        },
+      },
+      {
+        id: "trojan_horse",
+        text: "🐴 TROJAN HORSE GIFT!",
+        subtitle: "Drains receiver and rewards a rival team!",
+        icon: "🐴",
+        category: "trap",
+        color: "from-amber-700 via-rose-700 to-slate-900",
+        badgeText: "TROJAN TRAP",
+        execute: (t, idx) => {
+          const swing = rollDynamicPoints(160, 260, 10);
+          if (t.length <= 1) {
+            const updated = t.map((team) => ({ ...team, score: team.score - swing }));
             return {
               teams: updated,
-              deltas: { [t[idx].id]: { amount: 150, label: "+150 PTS", isPositive: true } },
-              summaryText: `${t[idx].name} claimed +150 bonus points!`
+              deltas: { [t[0].id]: { amount: -swing, label: `-${swing} TROJAN!`, isPositive: false } },
+              summaryText: `Trojan Horse ambushed ${t[0].name} for -${swing} points!`,
             };
           }
+          // If the active team GAVE it away to someone else, the giver gets the reward!
+          // If the active team KEPT it, a random rival gets the reward!
+          const beneficiaryIdx =
+            idx !== currentTeamIdx
+              ? currentTeamIdx
+              : (idx + 1 + Math.floor(Math.random() * (t.length - 1))) % t.length;
           const updated = t.map((team, i) => {
-            if (i === idx) return { ...team, score: team.score + 150 };
-            if (i === victimIdx) return { ...team, score: team.score - 150 };
+            if (i === idx) return { ...team, score: team.score - swing };
+            if (i === beneficiaryIdx) return { ...team, score: team.score + swing };
             return { ...team };
           });
           return {
             teams: updated,
             deltas: {
-              [t[idx].id]: { amount: 150, label: "+150 STOLEN!", isPositive: true },
-              [t[victimIdx].id]: { amount: -150, label: "-150 ROBBED!", isPositive: false }
+              [t[idx].id]: { amount: -swing, label: `-${swing} AMBUSHED!`, isPositive: false },
+              [t[beneficiaryIdx].id]: { amount: swing, label: `+${swing} TROJAN LOOT!`, isPositive: true },
             },
-            summaryText: `${t[idx].name} stole 150 points from ${t[victimIdx].name}!`
+            summaryText: `Trojan Horse drained ${swing} PTS from ${t[idx].name} and gifted +${swing} PTS to ${t[beneficiaryIdx].name}!`,
           };
-        }
-      }
+        },
+      },
+      {
+        id: "steal_dynamic",
+        text: "🥷 SHADOW HEIST!",
+        subtitle: "Steal 25% (or 160–280 PTS) from another team!",
+        icon: "🥷",
+        category: "heist",
+        color: "from-indigo-500 to-violet-600",
+        badgeText: "SHADOW HEIST",
+        requiresTarget: "steal",
+        execute: (t, idx, target) => {
+          const victimIdx = target !== undefined ? target : (idx + 1) % t.length;
+          const baseSteal = rollDynamicPoints(160, 275, 5);
+          if (victimIdx === idx || !t[victimIdx]) {
+            const updated = t.map((team, i) =>
+              i === idx ? { ...team, score: team.score + baseSteal } : { ...team }
+            );
+            return {
+              teams: updated,
+              deltas: { [t[idx].id]: { amount: baseSteal, label: `+${baseSteal} PTS`, isPositive: true } },
+              summaryText: `${t[idx].name} claimed +${baseSteal} heist points!`,
+            };
+          }
+          const victimScore = t[victimIdx].score;
+          const stealAmount = Math.max(
+            baseSteal,
+            victimScore > 400 ? Math.round((victimScore * 0.25) / 5) * 5 : baseSteal
+          );
+          const updated = t.map((team, i) => {
+            if (i === idx) return { ...team, score: team.score + stealAmount };
+            if (i === victimIdx) return { ...team, score: team.score - stealAmount };
+            return { ...team };
+          });
+          return {
+            teams: updated,
+            deltas: {
+              [t[idx].id]: { amount: stealAmount, label: `+${stealAmount} STOLEN!`, isPositive: true },
+              [t[victimIdx].id]: { amount: -stealAmount, label: `-${stealAmount} ROBBED!`, isPositive: false },
+            },
+            summaryText: `${t[idx].name} stole ${stealAmount} points from ${t[victimIdx].name}!`,
+          };
+        },
+      },
+      {
+        id: "underdog_boost",
+        text: "🚀 UNDERDOG ROCKET!",
+        subtitle: "Massive comeback boost for trailing teams, small for leader!",
+        icon: "🚀",
+        category: "heist",
+        color: "from-cyan-500 via-blue-600 to-indigo-700",
+        badgeText: "UNDERDOG",
+        execute: (t, idx) => {
+          const maxScore = Math.max(...t.map((team) => team.score));
+          const minScore = Math.min(...t.map((team) => team.score));
+          const isLeader = t.length > 1 && t[idx].score === maxScore && maxScore > minScore;
+          const isLast = t.length > 1 && t[idx].score === minScore && maxScore > minScore;
+          const boost = isLast
+            ? rollDynamicPoints(380, 540, 10)
+            : isLeader
+            ? rollDynamicPoints(75, 120, 5)
+            : rollDynamicPoints(220, 330, 10);
+          const updated = t.map((team, i) =>
+            i === idx ? { ...team, score: team.score + boost } : { ...team }
+          );
+          return {
+            teams: updated,
+            deltas: {
+              [t[idx].id]: { amount: boost, label: `+${boost} ROCKET!`, isPositive: true },
+            },
+            summaryText: isLast
+              ? `Underdog Rocket! Last-place ${t[idx].name} blasted ahead by +${boost} points!`
+              : `${t[idx].name} rode the Underdog Rocket for +${boost} points!`,
+          };
+        },
+      },
     ];
 
     const medium: Outcome[] = [
       ...normal,
-      makeSimpleOutcome("add500", "+500 ROYAL JACKPOT!", "Legendary Crown Treasure!", "👑", "jackpot", "from-amber-400 via-yellow-500 to-orange-600", "+500", 500),
-      makeSimpleOutcome("sub250", "-250 DYNAMITE!", "Explosive TNT Barrel!", "💥", "bomb", "from-red-600 to-rose-800", "-250", -250),
+      makeDynamicOutcome("royal_jackpot", "ROYAL JACKPOT!", "Legendary Golden Crown Vault!", "👑", "jackpot", "from-amber-400 via-yellow-500 to-orange-600", 440, 680, false),
+      makeDynamicOutcome("tnt_dynamite", "TNT DYNAMITE!", "Explosive Powder Keg Detonation!", "💥", "bomb", "from-red-600 to-rose-800", 260, 420, true),
       {
         id: "swap_team",
-        text: "SWAP TOTAL SCORES!",
+        text: "🔄 SWAP TOTAL SCORES!",
         subtitle: "Switch your entire score with another team!",
         icon: "🔄",
         category: "heist",
         color: "from-purple-500 via-fuchsia-500 to-indigo-600",
-        badgeText: "SWAP",
+        badgeText: "SCORE SWAP",
         requiresTarget: "swap",
         execute: (t, idx, target) => {
           const otherIdx = target !== undefined ? target : (idx + 1) % t.length;
           if (otherIdx === idx || !t[otherIdx]) {
-            const updated = t.map((team, i) => i === idx ? { ...team, score: team.score + 200 } : { ...team });
+            const fallback = rollDynamicPoints(180, 280, 10);
+            const updated = t.map((team, i) =>
+              i === idx ? { ...team, score: team.score + fallback } : { ...team }
+            );
             return {
               teams: updated,
-              deltas: { [t[idx].id]: { amount: 200, label: "+200 PTS", isPositive: true } },
-              summaryText: `${t[idx].name} gained +200 bonus points!`
+              deltas: { [t[idx].id]: { amount: fallback, label: `+${fallback} PTS`, isPositive: true } },
+              summaryText: `${t[idx].name} gained +${fallback} bonus points!`,
             };
           }
           const scoreA = t[idx].score;
@@ -2241,132 +2516,361 @@ export function MysteryBox({
           return {
             teams: updated,
             deltas: {
-              [t[idx].id]: { amount: diffA, label: `SWAPPED (${diffA >= 0 ? '+' : ''}${diffA})`, isPositive: diffA >= 0 },
-              [t[otherIdx].id]: { amount: diffB, label: `SWAPPED (${diffB >= 0 ? '+' : ''}${diffB})`, isPositive: diffB >= 0 }
+              [t[idx].id]: {
+                amount: diffA,
+                label: `SWAPPED (${diffA >= 0 ? '+' : ''}${diffA})`,
+                isPositive: diffA >= 0,
+              },
+              [t[otherIdx].id]: {
+                amount: diffB,
+                label: `SWAPPED (${diffB >= 0 ? '+' : ''}${diffB})`,
+                isPositive: diffB >= 0,
+              },
             },
-            summaryText: `${t[idx].name} (${scoreA}→${scoreB}) swapped scores with ${t[otherIdx].name} (${scoreB}→${scoreA})!`
+            summaryText: `${t[idx].name} (${scoreA}→${scoreB}) swapped total scores with ${t[otherIdx].name} (${scoreB}→${scoreA})!`,
           };
-        }
+        },
       },
       {
-        id: "steal_250",
-        text: "PIRATE HEIST: STEAL 250!",
-        subtitle: "Plunder 250 points from any rival team!",
+        id: "pirate_plunder_pct",
+        text: "🏴‍☠️ PIRATE PLUNDER (35%)!",
+        subtitle: "Plunder 35% of any rival team's fortune (min 220 PTS)!",
         icon: "🏴‍☠️",
         category: "heist",
         color: "from-blue-600 via-indigo-600 to-purple-700",
-        badgeText: "STEAL 250",
+        badgeText: "PLUNDER 35%",
         requiresTarget: "steal",
         execute: (t, idx, target) => {
           const victimIdx = target !== undefined ? target : (idx + 1) % t.length;
+          const minPlunder = rollDynamicPoints(215, 315, 5);
           if (victimIdx === idx || !t[victimIdx]) {
-            const updated = t.map((team, i) => i === idx ? { ...team, score: team.score + 250 } : { ...team });
+            const updated = t.map((team, i) =>
+              i === idx ? { ...team, score: team.score + minPlunder } : { ...team }
+            );
             return {
               teams: updated,
-              deltas: { [t[idx].id]: { amount: 250, label: "+250 PTS", isPositive: true } },
-              summaryText: `${t[idx].name} plundered +250 points!`
+              deltas: { [t[idx].id]: { amount: minPlunder, label: `+${minPlunder} PTS`, isPositive: true } },
+              summaryText: `${t[idx].name} plundered +${minPlunder} points!`,
             };
           }
+          const victimScore = t[victimIdx].score;
+          const plunder = Math.max(
+            minPlunder,
+            victimScore > 500 ? Math.round((victimScore * 0.35) / 5) * 5 : minPlunder
+          );
           const updated = t.map((team, i) => {
-            if (i === idx) return { ...team, score: team.score + 250 };
-            if (i === victimIdx) return { ...team, score: team.score - 250 };
+            if (i === idx) return { ...team, score: team.score + plunder };
+            if (i === victimIdx) return { ...team, score: team.score - plunder };
             return { ...team };
           });
           return {
             teams: updated,
             deltas: {
-              [t[idx].id]: { amount: 250, label: "+250 PLUNDERED!", isPositive: true },
-              [t[victimIdx].id]: { amount: -250, label: "-250 LOOTED!", isPositive: false }
+              [t[idx].id]: { amount: plunder, label: `+${plunder} PLUNDERED!`, isPositive: true },
+              [t[victimIdx].id]: { amount: -plunder, label: `-${plunder} LOOTED!`, isPositive: false },
             },
-            summaryText: `${t[idx].name} plundered 250 points from ${t[victimIdx].name}!`
+            summaryText: `${t[idx].name} plundered ${plunder} points from ${t[victimIdx].name}!`,
           };
-        }
+        },
       },
       {
-        id: "gift_rain",
-        text: "GOLDEN GIFT RAIN!",
-        subtitle: "+350 PTS to receiver, +100 PTS to everyone else!",
-        icon: "🎁",
-        category: "treasure",
-        color: "from-emerald-400 via-teal-500 to-cyan-600",
-        badgeText: "+350 ALL",
+        id: "boomerang_twist",
+        text: "🪃 BOOMERANG CHEST!",
+        subtitle: "Backfires if KEPT (-240), rewards Giver (+360) if GIVEN AWAY!",
+        icon: "🪃",
+        category: "heist",
+        color: "from-orange-500 via-amber-500 to-pink-600",
+        badgeText: "BOOMERANG",
         execute: (t, idx) => {
+          const wasKept = idx === currentTeamIdx || t.length <= 1;
+          if (wasKept) {
+            const loss = rollDynamicPoints(210, 290, 10);
+            const updated = t.map((team, i) =>
+              i === idx ? { ...team, score: team.score - loss } : { ...team }
+            );
+            return {
+              teams: updated,
+              deltas: {
+                [t[idx].id]: { amount: -loss, label: `-${loss} BACKFIRE!`, isPositive: false },
+              },
+              summaryText: `Boomerang Chest backfired on ${t[idx].name} for keeping it (-${loss} PTS)!`,
+            };
+          } else {
+            const giverGain = rollDynamicPoints(310, 420, 10);
+            const receiverLoss = rollDynamicPoints(140, 210, 10);
+            const updated = t.map((team, i) => {
+              if (i === currentTeamIdx) return { ...team, score: team.score + giverGain };
+              if (i === idx) return { ...team, score: team.score - receiverLoss };
+              return { ...team };
+            });
+            return {
+              teams: updated,
+              deltas: {
+                [t[currentTeamIdx].id]: {
+                  amount: giverGain,
+                  label: `+${giverGain} BOOMERANG!`,
+                  isPositive: true,
+                },
+                [t[idx].id]: {
+                  amount: -receiverLoss,
+                  label: `-${receiverLoss} HIT!`,
+                  isPositive: false,
+                },
+              },
+              summaryText: `Boomerang! Giving the box away rewarded ${t[currentTeamIdx].name} +${giverGain} PTS and hit ${t[idx].name} for -${receiverLoss} PTS!`,
+            };
+          }
+        },
+      },
+      {
+        id: "half_score_bomb",
+        text: "💣 50% GUILLOTINE BOMB!",
+        subtitle: "Slices a positive score in HALF (or -280 PTS)!",
+        icon: "💣",
+        category: "bomb",
+        color: "from-rose-700 via-red-700 to-slate-900",
+        badgeText: "-50% SCORE",
+        execute: (t, idx) => {
+          const cur = t[idx].score;
+          const cut =
+            cur > 360
+              ? Math.round((cur * 0.5) / 5) * 5
+              : rollDynamicPoints(230, 320, 10);
+          const updated = t.map((team, i) =>
+            i === idx ? { ...team, score: team.score - cut } : { ...team }
+          );
+          return {
+            teams: updated,
+            deltas: {
+              [t[idx].id]: { amount: -cut, label: `-${cut} (-50%!)`, isPositive: false },
+            },
+            summaryText: `The 50% Guillotine Bomb sliced ${cut} points off ${t[idx].name}!`,
+          };
+        },
+      },
+      {
+        id: "chaos_shuffle",
+        text: "🔀 CHAOS SCORE SHUFFLE!",
+        subtitle: "Randomly scrambles all teams' current scores across the board!",
+        icon: "🔀",
+        category: "multiplier",
+        color: "from-fuchsia-600 via-purple-600 to-cyan-500",
+        badgeText: "SCRAMBLE ALL",
+        execute: (t, idx) => {
+          if (t.length <= 1) {
+            const bonus = rollDynamicPoints(200, 350, 10);
+            const updated = t.map((team) => ({ ...team, score: team.score + bonus }));
+            return {
+              teams: updated,
+              deltas: { [t[0].id]: { amount: bonus, label: `+${bonus} CHAOS!`, isPositive: true } },
+              summaryText: `Chaos Energy boosted ${t[0].name} by +${bonus} points!`,
+            };
+          }
+          const currentScores = t.map((team) => team.score);
+          const allSame = currentScores.every((s) => s === currentScores[0]);
+          if (allSame) {
+            const deltas: OutcomeResult['deltas'] = {};
+            const updated = t.map((team, i) => {
+              const swing = (i === idx ? 1 : Math.random() < 0.5 ? 1 : -1) * rollDynamicPoints(120, 260, 10);
+              deltas[team.id] = {
+                amount: swing,
+                label: `${swing >= 0 ? '+' : ''}${swing} CHAOS!`,
+                isPositive: swing >= 0,
+              };
+              return { ...team, score: team.score + swing };
+            });
+            return {
+              teams: updated,
+              deltas,
+              summaryText: `Chaos Storm scrambled everyone's points with wild surges!`,
+            };
+          }
+          // Derangement shuffle so scores genuinely move between teams
+          const pool = [...currentScores];
+          for (let attempt = 0; attempt < 12; attempt++) {
+            for (let i = pool.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              [pool[i], pool[j]] = [pool[j], pool[i]];
+            }
+            if (pool.some((s, i) => s !== currentScores[i])) break;
+          }
           const deltas: OutcomeResult['deltas'] = {};
           const updated = t.map((team, i) => {
-            const gain = i === idx ? 350 : 100;
-            deltas[team.id] = { amount: gain, label: `+${gain} GIFT!`, isPositive: true };
-            return { ...team, score: team.score + gain };
+            const diff = pool[i] - team.score;
+            deltas[team.id] = {
+              amount: diff,
+              label: `SHUFFLED (${diff >= 0 ? '+' : ''}${diff})`,
+              isPositive: diff >= 0,
+            };
+            return { ...team, score: pool[i] };
           });
           return {
             teams: updated,
             deltas,
-            summaryText: `${t[idx].name} got +350 PTS and every other team got +100 PTS!`
+            summaryText: `CHAOS SHUFFLE! Every team's score on the scoreboard was randomly scrambled!`,
           };
-        }
-      }
-    ];
-
-    const difficult: Outcome[] = [
-      ...medium,
-      makeSimpleOutcome("add1000", "+1,000 MEGA JACKPOT!!", "Ultimate Diamond Vault Unlocked!", "🎰", "jackpot", "from-yellow-400 via-amber-500 to-red-500", "+1000", 1000),
-      makeSimpleOutcome("sub500", "-500 CURSED SKULL!", "Ancient Curse Drains Your Vault!", "💀", "bomb", "from-slate-800 via-rose-900 to-black", "-500", -500),
-      {
-        id: "nuke_all",
-        text: "METEOR STRIKE: ALL -200!",
-        subtitle: "Every team on the board loses 200 points!",
-        icon: "☄️",
-        category: "bomb",
-        color: "from-orange-600 via-red-700 to-slate-900",
-        badgeText: "ALL -200",
-        execute: (t) => {
-          const deltas: OutcomeResult['deltas'] = {};
-          const updated = t.map((team) => {
-            deltas[team.id] = { amount: -200, label: "-200 METEOR!", isPositive: false };
-            return { ...team, score: team.score - 200 };
-          });
-          return {
-            teams: updated,
-            deltas,
-            summaryText: `Meteor Strike hit the arena! All teams lost 200 points!`
-          };
-        }
+        },
       },
       {
         id: "robin_hood",
-        text: "ROBIN HOOD: DRAIN LEADER!",
-        subtitle: "Takes 300 PTS from 1st Place and gives to you!",
+        text: "🏹 ROBIN HOOD STRIKE!",
+        subtitle: "Drains 35% from 1st Place to trailing team (or backfires on Leader)!",
         icon: "🏹",
         category: "heist",
         color: "from-emerald-600 via-green-600 to-teal-700",
         badgeText: "ROBIN HOOD",
         execute: (t, idx) => {
           let leaderIdx = 0;
+          let lastIdx = 0;
           t.forEach((team, i) => {
             if (team.score > t[leaderIdx].score) leaderIdx = i;
+            if (team.score < t[lastIdx].score) lastIdx = i;
           });
-          if (leaderIdx === idx || t.length === 1) {
-            const updated = t.map((team, i) => i === idx ? { ...team, score: team.score + 300 } : { ...team });
+          const drain = Math.max(
+            rollDynamicPoints(240, 340, 10),
+            t[leaderIdx].score > 600
+              ? Math.round((t[leaderIdx].score * 0.35) / 5) * 5
+              : 260
+          );
+          if (t.length === 1) {
+            const updated = t.map((team) => ({ ...team, score: team.score + drain }));
             return {
               teams: updated,
-              deltas: { [t[idx].id]: { amount: 300, label: "+300 HERO!", isPositive: true } },
-              summaryText: `${t[idx].name} is already in the lead and claimed +300 Hero Points!`
+              deltas: { [t[0].id]: { amount: drain, label: `+${drain} ROBIN HOOD!`, isPositive: true } },
+              summaryText: `${t[0].name} claimed +${drain} Robin Hood points!`,
+            };
+          }
+          // If the 1st-place leader opens Robin Hood, Robin Hood taxes the leader and gives to Last Place!
+          if (leaderIdx === idx && lastIdx !== idx) {
+            const updated = t.map((team, i) => {
+              if (i === idx) return { ...team, score: team.score - drain };
+              if (i === lastIdx) return { ...team, score: team.score + drain };
+              return { ...team };
+            });
+            return {
+              teams: updated,
+              deltas: {
+                [t[idx].id]: { amount: -drain, label: `-${drain} TAXED!`, isPositive: false },
+                [t[lastIdx].id]: { amount: drain, label: `+${drain} GIFTED!`, isPositive: true },
+              },
+              summaryText: `Robin Hood taxed 1st-place leader ${t[idx].name} (-${drain} PTS) and gave it to ${t[lastIdx].name}!`,
             };
           }
           const updated = t.map((team, i) => {
-            if (i === idx) return { ...team, score: team.score + 300 };
-            if (i === leaderIdx) return { ...team, score: team.score - 300 };
+            if (i === idx) return { ...team, score: team.score + drain };
+            if (i === leaderIdx) return { ...team, score: team.score - drain };
             return { ...team };
           });
           return {
             teams: updated,
             deltas: {
-              [t[idx].id]: { amount: 300, label: "+300 ROBIN HOOD!", isPositive: true },
-              [t[leaderIdx].id]: { amount: -300, label: "-300 DRAINED!", isPositive: false }
+              [t[idx].id]: { amount: drain, label: `+${drain} ROBIN HOOD!`, isPositive: true },
+              [t[leaderIdx].id]: { amount: -drain, label: `-${drain} DRAINED!`, isPositive: false },
             },
-            summaryText: `${t[idx].name} drained 300 points from 1st-place leader ${t[leaderIdx].name}!`
+            summaryText: `${t[idx].name} drained ${drain} points from 1st-place leader ${t[leaderIdx].name}!`,
           };
-        }
-      }
+        },
+      },
+    ];
+
+    const difficult: Outcome[] = [
+      ...medium,
+      makeDynamicOutcome("mega_jackpot", "MEGA DIAMOND JACKPOT!!", "Ultimate Royal Diamond Vault Unlocked!", "🎰", "jackpot", "from-yellow-400 via-amber-500 to-red-500", 750, 1150, false),
+      makeDynamicOutcome("cursed_skull", "CURSED SKULL BOMB!", "Ancient Pharaoh Curse Drains Your Vault!", "💀", "bomb", "from-slate-800 via-rose-900 to-black", 420, 680, true),
+      {
+        id: "great_equalizer",
+        text: "⚖️ THE GREAT EQUALIZER!",
+        subtitle: "Pools ALL teams' points and splits them equally (+125 bonus to you)!",
+        icon: "⚖️",
+        category: "multiplier",
+        color: "from-sky-500 via-indigo-600 to-purple-700",
+        badgeText: "EQUALIZER",
+        execute: (t, idx) => {
+          const totalPool = t.reduce((acc, team) => acc + team.score, 0);
+          const avg = Math.round(totalPool / Math.max(1, t.length) / 5) * 5;
+          const finderBonus = 125;
+          const deltas: OutcomeResult['deltas'] = {};
+          const updated = t.map((team, i) => {
+            const newScore = i === idx ? avg + finderBonus : avg;
+            const diff = newScore - team.score;
+            deltas[team.id] = {
+              amount: diff,
+              label: `EQUALIZED (${diff >= 0 ? '+' : ''}${diff})`,
+              isPositive: diff >= 0,
+            };
+            return { ...team, score: newScore };
+          });
+          return {
+            teams: updated,
+            deltas,
+            summaryText: `The Great Equalizer split all scores to ${avg} PTS (plus +${finderBonus} PTS finder's bonus for ${t[idx].name})!`,
+          };
+        },
+      },
+      {
+        id: "chain_explosion",
+        text: "🧨 CHAIN REACTION BOMB!",
+        subtitle: "Heavy blast on receiver AND splash damage on a random team!",
+        icon: "🧨",
+        category: "bomb",
+        color: "from-orange-600 via-red-700 to-slate-900",
+        badgeText: "CHAIN BOMB",
+        execute: (t, idx) => {
+          const mainLoss = rollDynamicPoints(310, 440, 10);
+          const splashLoss = rollDynamicPoints(130, 210, 10);
+          const otherIndices = t.map((_, i) => i).filter((i) => i !== idx);
+          const splashIdx =
+            otherIndices.length > 0
+              ? otherIndices[Math.floor(Math.random() * otherIndices.length)]
+              : -1;
+          const deltas: OutcomeResult['deltas'] = {};
+          const updated = t.map((team, i) => {
+            if (i === idx) {
+              deltas[team.id] = { amount: -mainLoss, label: `-${mainLoss} BLAST!`, isPositive: false };
+              return { ...team, score: team.score - mainLoss };
+            }
+            if (i === splashIdx) {
+              deltas[team.id] = { amount: -splashLoss, label: `-${splashLoss} SPLASH!`, isPositive: false };
+              return { ...team, score: team.score - splashLoss };
+            }
+            return { ...team };
+          });
+          return {
+            teams: updated,
+            deltas,
+            summaryText:
+              splashIdx >= 0
+                ? `Chain Reaction hit ${t[idx].name} for -${mainLoss} PTS and splashed ${t[splashIdx].name} for -${splashLoss} PTS!`
+                : `Chain Reaction hit ${t[idx].name} for -${mainLoss} PTS!`,
+          };
+        },
+      },
+      {
+        id: "black_hole",
+        text: "🌀 BLACK HOLE WIPEOUT!",
+        subtitle: "Swallows 70% of a positive score (or -450 PTS)!",
+        icon: "🌀",
+        category: "bomb",
+        color: "from-slate-900 via-purple-950 to-black",
+        badgeText: "-70% WIPEOUT",
+        execute: (t, idx) => {
+          const cur = t[idx].score;
+          const loss =
+            cur > 450
+              ? Math.round((cur * 0.7) / 5) * 5
+              : rollDynamicPoints(360, 490, 10);
+          const updated = t.map((team, i) =>
+            i === idx ? { ...team, score: team.score - loss } : { ...team }
+          );
+          return {
+            teams: updated,
+            deltas: {
+              [t[idx].id]: { amount: -loss, label: `-${loss} BLACK HOLE!`, isPositive: false },
+            },
+            summaryText: `A Black Hole swallowed ${loss} points from ${t[idx].name}!`,
+          };
+        },
+      },
     ];
 
     if (difficulty === 'normal') return normal;
@@ -2386,7 +2890,6 @@ export function MysteryBox({
       const after = result.teams[i]?.score ?? before;
       const delta = after - before;
       const dInfo = result.deltas[t.id];
-      const cfg = DEFAULT_TEAM_CONFIGS[i % DEFAULT_TEAM_CONFIGS.length];
       return {
         id: t.id,
         name: t.name,
@@ -2423,7 +2926,7 @@ export function MysteryBox({
       outcome.category !== 'trap' &&
       mainDelta >= 0;
 
-    if (outcome.category === 'bomb' || outcome.id.startsWith('sub500')) {
+    if (outcome.category === 'bomb' || outcome.id.startsWith('sub500') || outcome.id === 'black_hole') {
       playSound('bomb');
       setTimeout(() => playSound('lose'), 180);
       setTimeout(() => playSound('point_deduct'), 340);
@@ -2493,12 +2996,13 @@ export function MysteryBox({
     }, isWinOutcome ? 4800 : 3400);
   };
 
-  // Exciting Mystery Unboxing Spin before landing on Outcome
+  // Exciting Mystery Unboxing Spin before landing on the Box's Locked Unpredictable Outcome
   const handleExecuteDecision = (receiverIdx: number) => {
     playSound('select');
     setTargetTeamIdx(receiverIdx);
     const outcomes = getOutcomesList();
-    const chosenOutcome = outcomes[Math.floor(Math.random() * outcomes.length)];
+    const chosenOutcome =
+      lockedBoxOutcome || pickUnpredictableOutcome(outcomes).chosen;
     setCurrentOutcome(chosenOutcome);
 
     // Start 0.95s unboxing reel spin
@@ -2943,25 +3447,59 @@ export function MysteryBox({
       {screen === 'game' && (() => {
         const activeQuestions = activeQuiz.questions.slice(0, effectiveTotalBoxes);
         const totalBoxes = activeQuestions.length;
+        const isManyBoxes = totalBoxes >= 16;
+        const isVeryManyBoxes = totalBoxes >= 25;
+
+        // Widescreen-optimized columns so row count stays low (3-4 rows up to 40 boxes)
+        // preventing vertical row compression that makes square chests look tiny.
         const numCols =
           totalBoxes <= 4
             ? Math.max(2, totalBoxes)
             : totalBoxes <= 8
             ? 4
+            : totalBoxes <= 10
+            ? 5
             : totalBoxes <= 12
             ? 4
-            : totalBoxes <= 20
+            : totalBoxes <= 15
             ? 5
+            : totalBoxes <= 18
+            ? 6
+            : totalBoxes <= 21
+            ? 7
             : totalBoxes <= 24
             ? 6
-            : 6;
+            : totalBoxes <= 28
+            ? 7
+            : totalBoxes <= 32
+            ? 8
+            : totalBoxes <= 36
+            ? 9
+            : 10;
         const numRows = Math.max(1, Math.ceil(totalBoxes / numCols));
-        const shieldNumSizeClass =
+
+        const minRowHeightCss =
           numRows >= 5
-            ? 'text-lg sm:text-2xl md:text-3xl lg:text-4xl'
+            ? 'clamp(96px, 16.5vh, 145px)'
             : numRows === 4
-            ? 'text-xl sm:text-3xl md:text-4xl lg:text-[44px]'
-            : 'text-2xl sm:text-4xl md:text-[46px] lg:text-[52px]';
+            ? 'clamp(108px, 18.5vh, 170px)'
+            : numRows === 3
+            ? 'clamp(124px, 23vh, 210px)'
+            : 'clamp(140px, 28vh, 250px)';
+
+        const chestImgScaleClass =
+          numRows >= 4
+            ? 'scale-[1.18] sm:scale-[1.24]'
+            : numRows === 3
+            ? 'scale-[1.14] sm:scale-[1.18]'
+            : 'scale-[1.08] sm:scale-[1.12]';
+
+        const shieldNumSizeClass =
+          numCols >= 9 || numRows >= 5
+            ? 'text-lg sm:text-2xl md:text-[28px] lg:text-[32px]'
+            : numCols >= 7 || numRows === 4
+            ? 'text-xl sm:text-2xl md:text-3xl lg:text-[38px]'
+            : 'text-2xl sm:text-4xl md:text-[44px] lg:text-[50px]';
 
         const isWinReveal =
           modalStep === 'reveal' &&
@@ -3157,13 +3695,14 @@ export function MysteryBox({
             </header>
 
             {/* 3. TEAM SCOREBOARD (Upper Center Directly Below Nav Bar with Golden Laurels) */}
-            <div className="shrink-0 w-full max-w-7xl mx-auto px-2 sm:px-5 pt-2.5 pb-1 z-20 relative">
+            <div className={`shrink-0 w-full max-w-7xl mx-auto px-2 sm:px-5 ${isManyBoxes ? 'pt-1 pb-0.5' : 'pt-2.5 pb-1'} z-20 relative`}>
               <MainScoreboard
                 teams={teams}
                 currentTeamIdx={currentTeamIdx}
                 scoreDeltas={scoreDeltas}
                 highestScore={highestScore}
                 isCompact={true}
+                isUltraCompact={isManyBoxes}
                 onSelectTeam={(idx) => {
                   playSound('select');
                   setCurrentTeamIdx(idx);
@@ -3172,15 +3711,15 @@ export function MysteryBox({
             </div>
 
             {/* 4 & 5. GAME INSTRUCTION BAR + MAIN WOODEN TREASURE CHEST BOARD */}
-            <main className="flex-1 min-h-0 w-full flex flex-col items-center justify-between px-3 sm:px-6 pb-3 sm:pb-5 pt-1 z-20 relative">
+            <main className={`flex-1 min-h-0 w-full flex flex-col items-center justify-between ${isManyBoxes ? 'px-2 sm:px-4 pb-1.5 sm:pb-2.5 pt-0.5' : 'px-3 sm:px-6 pb-3 sm:pb-5 pt-1'} z-20 relative`}>
               {/* 4. Game Instruction Bar Capsule */}
-              <div className="shrink-0 w-[90%] sm:w-[80%] lg:w-[73%] max-w-[1060px] mx-auto mb-1.5 sm:mb-2 rounded-full bg-gradient-to-r from-[#2c1d52]/90 via-[#382666]/90 to-[#2c1d52]/90 backdrop-blur-xl border-[2px] border-[#a78bfa]/60 shadow-[0_0_22px_rgba(139,92,246,0.4),inset_0_1px_8px_rgba(255,255,255,0.2)] px-3 sm:px-5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+              <div className={`shrink-0 ${isVeryManyBoxes ? 'w-[96%] sm:w-[92%] lg:w-[88%] max-w-[1380px] mb-1 py-1' : isManyBoxes ? 'w-[94%] sm:w-[88%] lg:w-[82%] max-w-[1240px] mb-1 py-1' : 'w-[90%] sm:w-[80%] lg:w-[73%] max-w-[1060px] mb-1.5 sm:mb-2 py-1.5'} mx-auto rounded-full bg-gradient-to-r from-[#2c1d52]/90 via-[#382666]/90 to-[#2c1d52]/90 backdrop-blur-xl border-[2px] border-[#a78bfa]/60 shadow-[0_0_22px_rgba(139,92,246,0.4),inset_0_1px_8px_rgba(255,255,255,0.2)] px-3 sm:px-5 flex flex-wrap items-center justify-between gap-2`}>
                 {/* LEFT: Blue Team Pill Indicator */}
                 <div className="flex items-center gap-2.5 sm:gap-3.5">
-                  <span className="pl-1.5 pr-4 py-1 rounded-full bg-gradient-to-b from-[#38bdf8] via-[#2563eb] to-[#1d4ed8] border border-[#93c5fd] text-white font-black text-xs sm:text-sm md:text-base shadow-[0_2px_8px_rgba(37,99,235,0.6)] flex items-center gap-2">
+                  <span className="pl-1.5 pr-4 py-0.5 sm:py-1 rounded-full bg-gradient-to-b from-[#38bdf8] via-[#2563eb] to-[#1d4ed8] border border-[#93c5fd] text-white font-black text-xs sm:text-sm md:text-base shadow-[0_2px_8px_rgba(37,99,235,0.6)] flex items-center gap-2">
                     <CuteHamsterAvatar
                       avatarId={teams[currentTeamIdx]?.avatarId || ((currentTeamIdx % 20) + 1)}
-                      className="w-8 h-8 sm:w-9 sm:h-9 !border-2"
+                      className={`${isManyBoxes ? 'w-7 h-7 sm:w-8 sm:h-8' : 'w-8 h-8 sm:w-9 sm:h-9'} !border-2`}
                     />
                     <span>{teams[currentTeamIdx]?.name || `Team ${currentTeamIdx + 1}`}</span>
                   </span>
@@ -3198,9 +3737,15 @@ export function MysteryBox({
                 </div>
               </div>
 
-              {/* 5. MAIN MYSTERY BOX WOODEN TREASURE BOARD (Balanced, Larger Chests & Tighter Inner Frame) */}
+              {/* 5. MAIN MYSTERY BOX WOODEN TREASURE BOARD (Responsive Width & Prominent Chest Scaling) */}
               <div
-                className="flex-1 min-h-0 w-[92%] sm:w-[82%] lg:w-[75%] max-w-[1180px] mx-auto rounded-[28px] sm:rounded-[34px] p-2 sm:p-2.5 md:p-3 relative flex flex-col justify-center"
+                className={`flex-1 min-h-0 ${
+                  isVeryManyBoxes
+                    ? 'w-[99%] sm:w-[97%] lg:w-[96%] max-w-[1680px] p-1.5 sm:p-2'
+                    : isManyBoxes
+                    ? 'w-[97%] sm:w-[93%] lg:w-[90%] max-w-[1480px] p-1.5 sm:p-2.5'
+                    : 'w-[94%] sm:w-[86%] lg:w-[80%] max-w-[1260px] p-2 sm:p-2.5 md:p-3'
+                } mx-auto rounded-[24px] sm:rounded-[32px] relative flex flex-col justify-center`}
                 style={{
                   background:
                     'linear-gradient(180deg, #d99b4e 0%, #a86825 18%, #7c4714 52%, #a66724 85%, #e2a556 100%)',
@@ -3211,7 +3756,9 @@ export function MysteryBox({
               >
                 {/* Decorative Carved Inner Wooden Bevel & Dark Purple Treasure Cavern Recess */}
                 <div
-                  className="w-full h-full min-h-0 rounded-[20px] sm:rounded-[26px] px-2 py-1.5 sm:px-3.5 sm:py-2 relative flex flex-col justify-center overflow-hidden"
+                  className={`w-full h-full min-h-0 rounded-[18px] sm:rounded-[24px] ${
+                    isManyBoxes ? 'px-1.5 py-1 sm:px-2.5 sm:py-1.5' : 'px-2 py-1.5 sm:px-3.5 sm:py-2'
+                  } relative flex flex-col justify-center overflow-y-auto overflow-x-hidden custom-scrollbar`}
                   style={{
                     background:
                       'radial-gradient(circle at 50% 45%, rgba(84,56,128,0.92) 0%, rgba(49,33,82,0.96) 58%, rgba(32,20,58,0.98) 100%)',
@@ -3222,10 +3769,16 @@ export function MysteryBox({
                 >
                   {/* Dynamic Grid of 3D Treasure Chests on Stone Pedestals */}
                   <div
-                    className="w-full h-full min-h-0 grid gap-1 sm:gap-1.5 md:gap-2 mx-auto my-auto place-items-center"
+                    className={`w-full h-full min-h-0 grid ${
+                      isVeryManyBoxes
+                        ? 'gap-0.5 sm:gap-1'
+                        : isManyBoxes
+                        ? 'gap-1 sm:gap-1.5'
+                        : 'gap-1.5 sm:gap-2'
+                    } mx-auto my-auto place-items-center`}
                     style={{
                       gridTemplateColumns: `repeat(${numCols}, minmax(0, 1fr))`,
-                      gridTemplateRows: `repeat(${numRows}, minmax(0, 1fr))`,
+                      gridTemplateRows: `repeat(${numRows}, minmax(${minRowHeightCss}, 1fr))`,
                     }}
                   >
                     {activeQuestions.map((q, idx) => {
@@ -3245,14 +3798,14 @@ export function MysteryBox({
                             }
                           }}
                           disabled={isOpened || selectedBoxAnimation !== null}
-                          className={`group relative w-full h-full min-h-0 flex items-center justify-center p-0.5 transition-all duration-300 select-none ${
+                          className={`group relative w-full h-full min-h-0 flex items-center justify-center p-0 transition-all duration-300 select-none overflow-visible ${
                             isOpened
                               ? 'cursor-not-allowed opacity-85 scale-[0.96]'
                               : isAnimating
                               ? 'scale-110 z-50 drop-shadow-[0_0_35px_rgba(251,191,36,0.95)] rotate-2 cursor-pointer'
                               : otherAnimating
                               ? 'opacity-30 blur-[1px] scale-95'
-                              : 'cursor-pointer hover:-translate-y-1.5 hover:scale-[1.06] active:scale-95'
+                              : 'cursor-pointer hover:-translate-y-1.5 hover:scale-[1.07] hover:z-20 active:scale-95'
                           }`}
                         >
                           {/* Subtle Golden Pedestal Glow Underneath Unopened Chests */}
@@ -3267,11 +3820,11 @@ export function MysteryBox({
                           )}
 
                           {/* 3D Treasure Chest on Stone Pedestal (Cropped tightly & scaled prominently) */}
-                          <div className="relative h-full w-full max-h-full max-w-full flex items-center justify-center">
+                          <div className="relative h-full w-full max-h-full max-w-full flex items-center justify-center overflow-visible">
                             <img
                               src={transparentChestSrc}
                               alt={`Treasure Chest ${boxNum}`}
-                              className={`w-full h-full max-h-full object-contain pointer-events-none select-none transition-all duration-300 scale-[1.06] sm:scale-[1.1] ${
+                              className={`w-full h-full max-h-full object-contain pointer-events-none select-none transition-all duration-300 ${chestImgScaleClass} ${
                                 isOpened
                                   ? 'brightness-50 saturate-50 contrast-110'
                                   : 'drop-shadow-[0_10px_16px_rgba(0,0,0,0.68)] group-hover:drop-shadow-[0_14px_24px_rgba(251,191,36,0.6)]'
@@ -3300,7 +3853,7 @@ export function MysteryBox({
 
                             {/* Opened Chest Outcome Badge Overlay */}
                             {isOpened && (
-                              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-1.5 text-center">
+                              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-1 text-center">
                                 <div
                                   className={`px-2.5 py-1 rounded-2xl border-2 backdrop-blur-md shadow-lg flex flex-col items-center justify-center ${
                                     record?.isPositive
@@ -3534,8 +4087,15 @@ export function MysteryBox({
                         const qDisplayText = qParsed.text || currentQ?.text;
                         return (
                           <div className="w-full bg-white text-slate-900 rounded-3xl sm:rounded-[2.5rem] p-6 sm:p-10 lg:p-12 border-4 border-amber-400 shadow-[0_20px_60px_rgba(0,0,0,0.5)] text-center flex flex-col items-center justify-center min-h-[160px] sm:min-h-[220px]">
-                            <span className="px-4 py-1 rounded-full bg-amber-100 text-amber-800 font-black text-xs sm:text-sm uppercase tracking-widest mb-3">
-                              Question #{activeBoxNum} • 50 PTS Question
+                            <span
+                              className={`px-4 py-1 rounded-full font-black text-xs sm:text-sm uppercase tracking-widest mb-3 ${
+                                activeQuestionBounty >= 150
+                                  ? 'bg-gradient-to-r from-amber-500 to-rose-500 text-white shadow-md'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              Question #{activeBoxNum} • {activeQuestionBounty} PTS{' '}
+                              {activeQuestionBounty >= 150 ? '🔥 High-Stakes ' : ''}Bounty
                             </span>
                             {qImg && (
                               <div className="mb-4 max-h-56 sm:max-h-72 w-full flex items-center justify-center">
@@ -3569,8 +4129,8 @@ export function MysteryBox({
                           ) : (
                             <>
                               {/* Revealed Single Answer Card */}
-                              <div className="w-full rounded-3xl sm:rounded-[2.25rem] p-6 sm:p-10 bg-emerald-500 border-4 border-emerald-300 text-white shadow-[0_20px_55px_rgba(16,185,129,0.5)] ring-4 ring-emerald-300/40 flex flex-col items-center justify-center text-center gap-4 animate-pop-in">
-                                <span className="px-4 py-1 rounded-full bg-white text-emerald-700 font-black text-xs sm:text-sm uppercase tracking-widest shadow">
+                              <div className="w-full rounded-3xl sm:rounded-[2.25rem] p-5 sm:p-8 lg:p-10 bg-emerald-500 border-4 border-emerald-300 text-white shadow-[0_20px_55px_rgba(16,185,129,0.5)] ring-4 ring-emerald-300/40 flex flex-col items-center justify-center text-center gap-3 sm:gap-4 animate-pop-in">
+                                <span className="px-4 py-1 rounded-full bg-white text-emerald-700 font-black text-xs sm:text-sm uppercase tracking-widest shadow shrink-0">
                                   ✓ Answer
                                 </span>
                                 {singleAnswerParsed.imageUrl && (
@@ -3581,7 +4141,17 @@ export function MysteryBox({
                                   />
                                 )}
                                 {singleAnswerParsed.text && (
-                                  <p className="text-2xl sm:text-4xl lg:text-5xl font-black leading-snug break-words max-w-4xl">
+                                  <p
+                                    className={` break-words max-w-4xl ${
+                                      singleAnswerParsed.text.length > 260
+                                        ? 'text-base sm:text-xl lg:text-2xl font-bold leading-relaxed max-h-[34vh] overflow-y-auto custom-scrollbar px-2'
+                                        : singleAnswerParsed.text.length > 130
+                                        ? 'text-lg sm:text-2xl lg:text-3xl font-extrabold leading-snug max-h-[36vh] overflow-y-auto custom-scrollbar px-2'
+                                        : singleAnswerParsed.text.length > 65
+                                        ? 'text-xl sm:text-3xl lg:text-4xl font-black leading-snug'
+                                        : 'text-2xl sm:text-4xl lg:text-5xl font-black leading-snug'
+                                    }`}
+                                  >
                                     {singleAnswerParsed.text}
                                   </p>
                                 )}
@@ -3838,9 +4408,30 @@ export function MysteryBox({
                         </div>
                       </div>
 
-                      <h3 className="text-3xl sm:text-5xl font-black text-white tracking-tight mb-6 sm:mb-7 drop-shadow-[0_3px_10px_rgba(0,0,0,0.55)]">
+                      <h3 className="text-3xl sm:text-5xl font-black text-white tracking-tight mb-3 sm:mb-4 drop-shadow-[0_3px_10px_rgba(0,0,0,0.55)]">
                         Keep or Give?
                       </h3>
+
+                      {/* Mystery Box Scanner: 3 Unpredictable Possibilities (1 of 3 is Locked Inside!) */}
+                      {decisionRadarHints.length > 0 && (
+                        <div className="mb-5 sm:mb-6 mx-auto max-w-2xl rounded-2xl bg-black/35 border border-white/15 px-3.5 py-2.5 flex flex-col items-center gap-2">
+                          <span className="text-[11px] sm:text-xs font-black uppercase tracking-widest text-amber-300/95 flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                            <span>Mystery Radar — 1 of these 3 is inside Box #{activeBoxNum}:</span>
+                          </span>
+                          <div className="flex flex-wrap items-center justify-center gap-2">
+                            {decisionRadarHints.map((hint, hIdx) => (
+                              <span
+                                key={hIdx}
+                                className="px-3 py-1 rounded-xl bg-white/10 border border-white/20 text-white font-black text-xs sm:text-sm flex items-center gap-1.5 shadow-sm"
+                              >
+                                <span>{hint.icon}</span>
+                                <span>{hint.text}</span>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Two Character-Driven Action Cards */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
@@ -4824,7 +5415,7 @@ function QuizEditor({
                   />
                 </div>
 
-                <div className="ml-12 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className={`ml-12 grid grid-cols-1 ${q.options.length === 1 ? '' : 'sm:grid-cols-2'} gap-3`}>
                   {q.options.map((opt, optIndex) => (
                     <SmartOptionInput
                       key={optIndex}
@@ -5092,7 +5683,7 @@ function parsePastedQuiz(rawText: string): Partial<Question>[] {
   // so they are parsed as numbered questions & lettered options rather than falsely triggering Excel TSV mode.
   const cleanedText = rawText
     .replace(/^[\t ]+/gm, "")
-    .replace(/^((?:question\s*\d+|q\s*\d+|\d+)[\.\)\:\-])\t+/gim, "$1 ")
+    .replace(/^((?:question\s*#?\d+|q\s*#?\d+|#?\d+)[\.\)\:\-])\t+/gim, "$1 ")
     .replace(/^((?:[\(\[]?[A-Fa-f][\)\]\.\:\-]|[\(\[][A-Fa-f1-6][\)\]]|[1-6]\)|[\-\•\*]))\t+/gim, "$1 ");
 
   const stripLeadingOptionPrefix = (val: string) =>
@@ -5100,11 +5691,11 @@ function parsePastedQuiz(rawText: string): Partial<Question>[] {
 
   const isOptionLine = (line: string) => {
     // Explicit letter options: A., A), A:, A -, (A), [A], a., a), (a), [a]
-    if (/^(?:[\(\[]?[A-Da-d][\)\]\.\:\-]|[\(\[][A-Da-d][\)\]])\s*(.*)/.test(line)) {
+    if (/^(?:[\(\[]?[A-Da-d][\)\]\.\:\-]|[\(\[][A-Da-d][\)\]])\s+(.*)/.test(line)) {
       return true;
     }
     // Numbered option: (1), [1], 1) - but NEVER 1. (which is a numbered question)
-    if (/^(?:[\(\[][1-4][\)\]]|[1-4]\))\s*(.*)/.test(line)) {
+    if (/^(?:[\(\[][1-4][\)\]]|[1-4]\))\s+(.*)/.test(line)) {
       return true;
     }
     // Bullet option: - Option, • Option, * Option
@@ -5114,15 +5705,64 @@ function parsePastedQuiz(rawText: string): Partial<Question>[] {
     return false;
   };
 
-  const isAnswerLine = (line: string) => {
-    return /^(?:correct\s*)?(?:ans(?:wer)?|key)\s*(?:is)?\s*[:=\-]?\s*(.+)/i.test(line);
+  const matchAnswerLine = (line: string): { isAnswer: boolean; payload: string; hasModifier: boolean } => {
+    // 1. With modifier: "Sample answer:", "Sample answer: Well...", "Model answer:", "Suggested answer:", "Correct answer is B", etc.
+    const modMatch = line.match(
+      /^(?:correct|sample|model|suggested|example|possible|full|ideal|student|teacher|reference|expected|standard)\s+(?:ans(?:wer)?s?|key|response|solution)(?:\s+is)?\s*[:=\-]?\s*(.*)$/i
+    );
+    if (modMatch) {
+      return { isAnswer: true, payload: modMatch[1].trim(), hasModifier: true };
+    }
+
+    // 2. Without modifier, with explicit separator (: = -) or "is":
+    // e.g., "Answer:", "Answer: B", "Ans: Yes...", "Answer is B", "Key: C", "Response: ..."
+    const sepMatch = line.match(
+      /^(?:ans(?:wer)?s?|key|response|solution)(?:\s+is\b\s*[:=\-]?|\s*[:=\-])\s*(.*)$/i
+    );
+    if (sepMatch) {
+      return { isAnswer: true, payload: sepMatch[1].trim(), hasModifier: false };
+    }
+
+    // 3. Standalone header line without colon: "Answer", "Ans"
+    if (/^(?:ans(?:wer)?s?)$/i.test(line)) {
+      return { isAnswer: true, payload: "", hasModifier: false };
+    }
+
+    // 4. Short "Ans B" / "Answer 2" without colon
+    const shortMatch = line.match(/^(?:ans(?:wer)?)\s+([\(\[]?[A-Da-d1-4][\)\]]?)$/i);
+    if (shortMatch) {
+      return { isAnswer: true, payload: shortMatch[1].trim(), hasModifier: false };
+    }
+
+    return { isAnswer: false, payload: "", hasModifier: false };
+  };
+
+  const isAnswerLine = (line: string) => matchAnswerLine(line).isAnswer;
+
+  const isQuestionStart = (line: string) => {
+    // Matches "1. Question...", "Q1: Question...", "Question 1 - ...", or standalone "Question 1" / "1."
+    return (
+      /^(?:question\s*#?\d+|q\s*#?\d+|#?\d+)[\.\)\:\-]\s*(.*)/i.test(line) ||
+      /^(?:question\s*#?\d+|q\s*#?\d+)\s+(.+)/i.test(line) ||
+      /^(?:question\s*#?\d+|q\s*#?\d+)\s*$/i.test(line)
+    );
+  };
+
+  const getQuestionText = (line: string) => {
+    const m1 = line.match(/^(?:question\s*#?\d+|q\s*#?\d+|#?\d+)[\.\)\:\-]\s*(.*)/i);
+    if (m1) return m1[1].trim();
+    const m2 = line.match(/^(?:question\s*#?\d+|q\s*#?\d+)\s+(.+)/i);
+    if (m2) return m2[1].trim();
+    if (/^(?:question\s*#?\d+|q\s*#?\d+)\s*$/i.test(line)) return "";
+    return line;
   };
 
   const rawLines = cleanedText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const hasMultiLineOptions = rawLines.some(l => isOptionLine(l) || isAnswerLine(l));
+  const tabLineCount = rawLines.filter(l => l.includes('\t')).length;
 
-  // 1. TSV / Excel paste check (only when tabs exist and it's not a multi-line option list)
-  if (cleanedText.includes('\t') && !hasMultiLineOptions) {
+  // 1. TSV / Excel paste check (only when most lines contain tabs and it's not a multi-line option/answer list)
+  if (cleanedText.includes('\t') && !hasMultiLineOptions && tabLineCount >= Math.max(1, Math.ceil(rawLines.length * 0.5))) {
     const lines = cleanedText.split(/\r?\n/).filter(line => line.trim());
     lines.forEach(line => {
       const parts = line.split('\t').map(p => p.trim()).filter((_, idx, arr) => idx === 0 || arr.length >= 2);
@@ -5133,7 +5773,7 @@ function parsePastedQuiz(rawText: string): Partial<Question>[] {
           return;
         }
 
-        let qText = parts[0].replace(/^(?:question\s*\d+|q\s*\d+|\d+)[\.\)\:\-]\s+/i, '').trim() || parts[0];
+        let qText = parts[0].replace(/^(?:question\s*#?\d+|q\s*#?\d+|#?\d+)[\.\)\:\-]\s+/i, '').trim() || parts[0];
         let opts = ["", "", "", ""];
         let ansRaw = "";
 
@@ -5203,23 +5843,15 @@ function parsePastedQuiz(rawText: string): Partial<Question>[] {
   // 2. Multi-line / Standard Text Parsing
   const lines = rawLines;
   let currentQ: Partial<Question> | null = null;
+  let collectingSingleAnswer = false;
+  let collectingWithExplicitAnswerHeader = false;
+  let awaitingMultiChoiceAnswerKey = false;
+  let lastOptionIdx = -1;
 
-  const isQuestionStart = (line: string) => {
-    return /^(?:question\s*\d+|q\s*\d+|\d+)[\.\)\:\-]\s*(.+)/i.test(line);
-  };
+  // Detect whether this paste uses numbered questions (e.g. "1. ...", "2. ...", "Q1. ...")
+  const hasNumberedQuestions = lines.some((l) => isQuestionStart(l));
 
-  const getQuestionText = (line: string) => {
-    const m = line.match(/^(?:question\s*\d+|q\s*\d+|\d+)[\.\)\:\-]\s*(.+)/i);
-    return m ? m[1].trim() : line;
-  };
-
-  const extractAnswerPayload = (line: string) => {
-    const m = line.match(/^(?:correct\s*)?(?:ans(?:wer)?|key)\s*(?:is)?\s*[:=\-]?\s*(.+)/i);
-    return m ? m[1].trim() : "";
-  };
-
-  const extractAnswerIndex = (line: string, opts: string[] = ["", "", "", ""]) => {
-    const raw = extractAnswerPayload(line);
+  const extractAnswerIndexFromPayload = (raw: string, opts: string[] = ["", "", "", ""]) => {
     if (!raw) return -1;
 
     // 1. Check if raw matches an existing option text directly (or with prefix stripped)
@@ -5250,13 +5882,13 @@ function parsePastedQuiz(rawText: string): Partial<Question>[] {
   };
 
   const extractOption = (line: string, currentOpts: string[] = ["", "", "", ""]) => {
-    const mLetter = line.match(/^(?:[\(\[]?([A-Da-d])[\)\]\.\:\-]|[\(\[]([A-Da-d])[\)\]])\s*(.*)/);
+    const mLetter = line.match(/^(?:[\(\[]?([A-Da-d])[\)\]\.\:\-]|[\(\[]([A-Da-d])[\)\]])\s+(.*)/);
     if (mLetter) {
       const char = (mLetter[1] || mLetter[2]).toUpperCase();
       const idx = char.charCodeAt(0) - 65;
       return { index: idx, text: mLetter[3].trim() };
     }
-    const mNum = line.match(/^(?:[\(\[]([1-4])[\)\]]|([1-4])\))\s*(.*)/);
+    const mNum = line.match(/^(?:[\(\[]([1-4])[\)\]]|([1-4])\))\s+(.*)/);
     if (mNum) {
       const num = parseInt(mNum[1] || mNum[2]) - 1;
       return { index: num, text: mNum[3].trim() };
@@ -5273,7 +5905,32 @@ function parsePastedQuiz(rawText: string): Partial<Question>[] {
   const hasExplicitOptionLinesAhead = (startIdx: number) => {
     for (let j = startIdx; j < lines.length; j++) {
       if (isQuestionStart(lines[j])) return false;
+      if (isAnswerLine(lines[j])) return false;
       if (isOptionLine(lines[j])) return true;
+    }
+    return false;
+  };
+
+  // Helper to check if an explicit answer header/line (e.g. "Sample answer:") exists before the next question start
+  const hasExplicitAnswerLineAhead = (startIdx: number) => {
+    for (let j = startIdx; j < lines.length; j++) {
+      if (isQuestionStart(lines[j])) return false;
+      if (isOptionLine(lines[j])) return false;
+      if (isAnswerLine(lines[j])) return true;
+    }
+    return false;
+  };
+
+  // Helper for unnumbered pastes: checks if lines[idx] is the start of a new unnumbered question
+  // (e.g. immediately followed by "Sample answer:" or options A/B/C/D)
+  const isUnnumberedQuestionStartAt = (idx: number) => {
+    if (idx >= lines.length) return false;
+    const nextLine = lines[idx + 1];
+    if (nextLine && (isAnswerLine(nextLine) || isOptionLine(nextLine))) {
+      return true;
+    }
+    if (lines[idx].trim().endsWith('?') && lines[idx + 2] && (isAnswerLine(lines[idx + 2]) || isOptionLine(lines[idx + 2]))) {
+      return true;
     }
     return false;
   };
@@ -5282,37 +5939,144 @@ function parsePastedQuiz(rawText: string): Partial<Question>[] {
     let line = lines[i];
     if (!line) continue;
 
-    // 1. Check if the line is an Answer line (e.g. "Answer: B", "Ans: Paris", "Answer: My name is ...")
-    if (isAnswerLine(line)) {
+    // 0. If the previous line was a standalone "Answer:" after multiple-choice options, use this line as the key
+    if (awaitingMultiChoiceAnswerKey && currentQ && !isQuestionStart(line)) {
+      awaitingMultiChoiceAnswerKey = false;
+      const ansIdx = extractAnswerIndexFromPayload(line, currentQ.options || []);
+      if (ansIdx >= 0) currentQ.answerIndex = ansIdx;
+      continue;
+    }
+    awaitingMultiChoiceAnswerKey = false;
+
+    // 1. Check if the line is an Answer line (e.g. "Sample answer:", "Sample answer: Well...", "Answer: B", "Ans: Paris")
+    const ansMatch = matchAnswerLine(line);
+    if (ansMatch.isAnswer) {
       if (currentQ) {
-        const hasAnyOption = currentQ.options?.some((o) => Boolean(o && o.trim()));
-        if (!hasAnyOption) {
-          // No options were listed before "Answer: ..."; use the answer payload directly as the single option!
-          const payload = stripLeadingOptionPrefix(extractAnswerPayload(line));
+        const populatedOpts = (currentQ.options || []).filter((o) => Boolean(o && o.trim()));
+        const isMultiChoice =
+          !collectingSingleAnswer &&
+          (populatedOpts.length >= 2 || hasExplicitOptionLinesAhead(i + 1));
+
+        if (!isMultiChoice) {
+          // Single-answer question (either payload is on this line or on the following line(s)/paragraph(s))
+          collectingSingleAnswer = true;
+          collectingWithExplicitAnswerHeader = true;
+          lastOptionIdx = 0;
+          if (!currentQ.options) currentQ.options = ["", "", "", ""];
+          currentQ.answerIndex = 0;
+
+          const payload = stripLeadingOptionPrefix(ansMatch.payload);
           if (payload) {
-            currentQ.options = [payload, "", "", ""];
-            currentQ.answerIndex = 0;
+            currentQ.options[0] = currentQ.options[0]
+              ? `${currentQ.options[0]} ${payload}`
+              : payload;
           }
         } else {
-          const ansIdx = extractAnswerIndex(line, currentQ.options || []);
-          if (ansIdx >= 0) currentQ.answerIndex = ansIdx;
+          // Multiple-choice answer key
+          if (ansMatch.payload) {
+            const ansIdx = extractAnswerIndexFromPayload(ansMatch.payload, currentQ.options || []);
+            if (ansIdx >= 0) currentQ.answerIndex = ansIdx;
+          } else {
+            awaitingMultiChoiceAnswerKey = true;
+          }
         }
       }
       continue;
     }
 
-    // 2. Check for inline answer at the end of the line (e.g. "... (Answer: B)")
-    const inlineAnsMatch = line.match(/(?:\[|\(|\b)(?:ans(?:wer)?|correct)\s*[:=\-]?\s*([A-Da-d1-4])(?:\b|\)|\])/i);
+    // 2. Check if line is a numbered question start (e.g. "1. Where will most people live...?", "2) Question text")
+    // Note: Check numbered question start BEFORE option lines when it's not a lettered option,
+    // or if we haven't started any question yet.
+    if (isQuestionStart(line) && (!isOptionLine(line) || !currentQ || collectingSingleAnswer)) {
+      let qText = getQuestionText(line);
+      const initialOptions = ["", "", "", ""];
+      collectingSingleAnswer = false;
+      collectingWithExplicitAnswerHeader = false;
+      awaitingMultiChoiceAnswerKey = false;
+      lastOptionIdx = -1;
+
+      // Check if "Sample answer: ..." or "Answer: ..." was placed on the same line as the question
+      const inlineAnsText = qText.match(
+        /^(.*?(?:[\?\.\!]|___+|\.\.\.+))\s+(?:(?:correct|sample|model|suggested|example|possible|full|ideal|student|teacher|reference|expected|standard)\s+(?:ans(?:wer)?s?|key|response|solution)\s*[:=\-]?\s*|(?:\b(?:ans(?:wer)?s?|response|solution)\s*[:=]\s*))(.*)$/i
+      );
+      if (inlineAnsText) {
+        qText = inlineAnsText[1].trim();
+        const ansPayload = stripLeadingOptionPrefix(inlineAnsText[2].trim());
+        collectingSingleAnswer = true;
+        collectingWithExplicitAnswerHeader = true;
+        lastOptionIdx = 0;
+        if (ansPayload) {
+          initialOptions[0] = ansPayload;
+        }
+      } else {
+        // Check if an option like "a. My name is ............" was placed on the same line as the question
+        const inlineSingleOpt = qText.match(
+          /^(.*?(?:[\?\.\:\!]|___+|\.\.\.+))\s+(?:[\(\[]?([A-Da-d])[\)\]\.\:\-]|[\(\[]([A-Da-d])[\)\]])\s+(.+)$/
+        );
+        if (inlineSingleOpt) {
+          qText = inlineSingleOpt[1].trim();
+          const optChar = (inlineSingleOpt[2] || inlineSingleOpt[3]).toUpperCase();
+          const optIdx = optChar.charCodeAt(0) - 65;
+          if (optIdx >= 0 && optIdx < 4) {
+            initialOptions[optIdx] = inlineSingleOpt[4].trim();
+            lastOptionIdx = optIdx;
+          }
+        }
+      }
+
+      currentQ = {
+        text: qText,
+        options: initialOptions,
+        answerIndex: 0,
+      };
+      items.push(currentQ);
+      continue;
+    }
+
+    // 3. If we are already collecting a single answer after an explicit "Sample answer:" / "Answer:" header,
+    // keep appending all lines/paragraphs until the next question starts!
+    if (currentQ && collectingWithExplicitAnswerHeader) {
+      if (!hasNumberedQuestions && currentQ.options?.[0]?.trim() && isUnnumberedQuestionStartAt(i)) {
+        // In an unnumbered paste, this line is followed by another "Sample answer:" / option, so start a new question
+        currentQ = {
+          text: line,
+          options: ["", "", "", ""],
+          answerIndex: 0,
+        };
+        items.push(currentQ);
+        collectingSingleAnswer = false;
+        collectingWithExplicitAnswerHeader = false;
+        lastOptionIdx = -1;
+        continue;
+      }
+
+      if (!currentQ.options) currentQ.options = ["", "", "", ""];
+      const cleanChunk = currentQ.options[0] ? line : stripLeadingOptionPrefix(line);
+      currentQ.options[0] = currentQ.options[0]
+        ? `${currentQ.options[0]} ${cleanChunk}`
+        : cleanChunk;
+      currentQ.answerIndex = 0;
+      lastOptionIdx = 0;
+      continue;
+    }
+
+    // 4. Check for inline multiple-choice answer key at the end of a question/option line (e.g. "... (Answer: B)" or "[Ans: C]")
+    // Require brackets/parens OR explicit colon/equals at end of line so normal prose like "answer a question" never matches!
+    const inlineAnsMatch = !collectingSingleAnswer
+      ? line.match(
+          /(?:[\[\(]\s*(?:correct\s+)?(?:ans(?:wer)?|key|correct)\s*[:=\-]?\s*([A-Da-d1-4])\s*[\]\)]|(?:^|\s)(?:correct\s+)?(?:ans(?:wer)?|key)\s*[:=]\s*([A-Da-d1-4]))\s*$/i
+        )
+      : null;
     let inlineAnswerIndex = -1;
     if (inlineAnsMatch) {
-      const val = inlineAnsMatch[1].toUpperCase();
+      const val = (inlineAnsMatch[1] || inlineAnsMatch[2]).toUpperCase();
       if (/[A-D]/.test(val)) inlineAnswerIndex = val.charCodeAt(0) - 65;
       else if (/[1-4]/.test(val)) inlineAnswerIndex = parseInt(val) - 1;
       line = line.replace(inlineAnsMatch[0], "").trim();
     }
     if (!line) continue;
 
-    // 3. Check if line is an option (e.g. "a. My name is ............", "A) London", "(B) Paris")
+    // 5. Check if line is an option (e.g. "a. My name is ............", "A) London", "(B) Paris")
     if (isOptionLine(line)) {
       const opt = extractOption(line, currentQ?.options || ["", "", "", ""]);
       if (opt && opt.index >= 0 && opt.index < 4) {
@@ -5322,6 +6086,7 @@ function parsePastedQuiz(rawText: string): Partial<Question>[] {
         }
         if (!currentQ.options) currentQ.options = ["", "", "", ""];
         currentQ.options[opt.index] = opt.text;
+        lastOptionIdx = opt.index;
         if (inlineAnswerIndex >= 0) currentQ.answerIndex = inlineAnswerIndex;
 
         // Support multiple inline options on the same line if separated by 2+ spaces or tab (e.g. "A) London   B) Paris")
@@ -5331,58 +6096,73 @@ function parsePastedQuiz(rawText: string): Partial<Question>[] {
           currentQ.options[opt.index] = rest.substring(0, inlineOpts[0].index).trim();
           inlineOpts.forEach(m => {
             const extraIdx = m[1].toUpperCase().charCodeAt(0) - 65;
-            if (extraIdx < 4 && currentQ && currentQ.options) currentQ.options[extraIdx] = m[2].trim();
+            if (extraIdx < 4 && currentQ && currentQ.options) {
+              currentQ.options[extraIdx] = m[2].trim();
+              lastOptionIdx = extraIdx;
+            }
           });
         }
       }
       continue;
     }
 
-    // 4. Check if line is a numbered question start (e.g. "1. What's your name?", "2) Question text")
-    if (isQuestionStart(line)) {
-      let qText = getQuestionText(line);
-      const initialOptions = ["", "", "", ""];
-
-      // Check if an option like "a. My name is ............" was placed on the same line as the question
-      const inlineSingleOpt = qText.match(/^(.*?(?:[\?\.\:\!]|___+|\.\.\.+))\s+(?:[\(\[]?([A-Da-d])[\)\]\.\:\-]|[\(\[]([A-Da-d])[\)\]])\s+(.+)$/);
-      if (inlineSingleOpt) {
-        qText = inlineSingleOpt[1].trim();
-        const optChar = (inlineSingleOpt[2] || inlineSingleOpt[3]).toUpperCase();
-        const optIdx = optChar.charCodeAt(0) - 65;
-        if (optIdx >= 0 && optIdx < 4) {
-          initialOptions[optIdx] = inlineSingleOpt[4].trim();
-        }
+    // 6. Line does not match option, answer header, or numbered question start
+    if (currentQ) {
+      // If question text was empty (e.g. standalone "Question 1" or "1." on previous line), populate question text first
+      if (!currentQ.text || !currentQ.text.trim()) {
+        currentQ.text = line;
+        if (inlineAnswerIndex >= 0) currentQ.answerIndex = inlineAnswerIndex;
+        continue;
       }
 
-      currentQ = {
-        text: qText,
-        options: initialOptions,
-        answerIndex: inlineAnswerIndex >= 0 ? inlineAnswerIndex : 0
-      };
-      items.push(currentQ);
-      continue;
-    }
-
-    // 5. Line does not match option, answer, or numbered question start
-    if (currentQ) {
       const hasOptions = currentQ.options?.some(o => Boolean(o && o.trim()));
-      if (!hasOptions) {
-        // If there are no explicit a./b./c./d. option lines ahead for this question,
-        // treat this line directly as the single answer option!
-        if (!hasExplicitOptionLinesAhead(i + 1)) {
+      if (!hasOptions && !collectingSingleAnswer) {
+        // If explicit a./b./c./d. options OR an explicit "Sample answer:" / "Answer:" line exists ahead for this question,
+        // then this line is a continuation of a multi-line question prompt.
+        if (hasExplicitOptionLinesAhead(i + 1) || hasExplicitAnswerLineAhead(i + 1)) {
+          currentQ.text += " " + line;
+        } else {
+          // Otherwise, treat this line directly as the start of a single answer!
           if (!currentQ.options) currentQ.options = ["", "", "", ""];
           currentQ.options[0] = stripLeadingOptionPrefix(line);
           currentQ.answerIndex = 0;
-        } else {
-          currentQ.text += " " + line;
+          collectingSingleAnswer = true;
+          lastOptionIdx = 0;
         }
+      } else if (hasNumberedQuestions) {
+        // In a numbered-question paste, any non-numbered continuation line belongs to the current question's answer/option
+        // (supports very long multi-line and multi-paragraph single answers!).
+        if (!currentQ.options) currentQ.options = ["", "", "", ""];
+        const targetIdx = collectingSingleAnswer ? 0 : Math.max(0, lastOptionIdx);
+        currentQ.options[targetIdx] = currentQ.options[targetIdx]
+          ? `${currentQ.options[targetIdx]} ${line}`
+          : stripLeadingOptionPrefix(line);
       } else {
-        currentQ = {
-          text: line,
-          options: ["", "", "", ""],
-          answerIndex: inlineAnswerIndex >= 0 ? inlineAnswerIndex : 0
-        };
-        items.push(currentQ);
+        // Unnumbered paste where currentQ already has an option/answer:
+        // Start a new question if this line looks like a new question (ends with '?' or followed by answer/option line)
+        // or if currentQ already has multiple-choice options.
+        const populatedCount = (currentQ.options || []).filter(o => Boolean(o && o.trim())).length;
+        if (
+          populatedCount >= 2 ||
+          line.trim().endsWith('?') ||
+          isUnnumberedQuestionStartAt(i) ||
+          !collectingSingleAnswer
+        ) {
+          currentQ = {
+            text: line,
+            options: ["", "", "", ""],
+            answerIndex: inlineAnswerIndex >= 0 ? inlineAnswerIndex : 0
+          };
+          items.push(currentQ);
+          collectingSingleAnswer = false;
+          collectingWithExplicitAnswerHeader = false;
+          lastOptionIdx = -1;
+        } else {
+          if (!currentQ.options) currentQ.options = ["", "", "", ""];
+          currentQ.options[0] = currentQ.options[0]
+            ? `${currentQ.options[0]} ${line}`
+            : stripLeadingOptionPrefix(line);
+        }
       }
     } else {
       currentQ = {
@@ -5391,10 +6171,13 @@ function parsePastedQuiz(rawText: string): Partial<Question>[] {
         answerIndex: inlineAnswerIndex >= 0 ? inlineAnswerIndex : 0
       };
       items.push(currentQ);
+      collectingSingleAnswer = false;
+      collectingWithExplicitAnswerHeader = false;
+      lastOptionIdx = -1;
     }
   }
 
-  // 6. Final Patch: If a question has ONLY 1 option (e.g. "1. What's your name? \n a. My name is ............"),
+  // 7. Final Patch: If a question has ONLY 1 option (e.g. "1. What's your name? \n Sample answer: ..."),
   // detect that single option directly as the correct answer!
   items.forEach((q) => {
     if (!q.options) {

@@ -2,8 +2,39 @@ const LAUNCH_KEY_PREFIX = 'hamster_tab_launch_';
 const LATEST_LAUNCH_KEY = 'hamster_tab_launch_latest';
 const LAUNCH_TTL_MS = 60 * 60 * 1000; // 1 hour
 
+export function isVideoQuizGame(game: any): boolean {
+  if (!game) return false;
+  if (typeof game === 'string') {
+    const clean = game.toLowerCase().trim().replace(/[-_ ]+/g, '');
+    return clean === 'hamsterpopquiz' || clean === 'hamsterpop' || clean === 'videoquiz';
+  }
+  if (typeof game === 'object') {
+    const candidates = [game.gameType, game.originalGameType].filter(Boolean);
+    for (const raw of candidates) {
+      const clean = String(raw).toLowerCase().trim().replace(/[-_ ]+/g, '');
+      if (clean === 'hamsterpopquiz' || clean === 'hamsterpop' || clean === 'videoquiz') {
+        return true;
+      }
+    }
+    if (typeof game.videoUrl === 'string' && game.videoUrl.trim() !== '') {
+      return true;
+    }
+    const questions = game.customQuestions || game.questions;
+    if (
+      Array.isArray(questions) &&
+      questions.length > 0 &&
+      questions.some((q: any) => q && typeof q.timeTrigger === 'number' && q.timeTrigger > 0)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isInterchangeableGame(game: any): boolean {
   if (!game) return false;
+  if (isVideoQuizGame(game)) return false;
+
   const gameType = typeof game === 'string' ? game : (game.gameType || '');
   const normalized = gameType.toLowerCase().trim().replace(/[-_ ]+/g, '');
 
@@ -40,7 +71,6 @@ export function isInterchangeableGame(game: any): boolean {
       'mysterybox',
       'tictactoe',
       'flashcardsmatch',
-      'hamsterpopquiz',
       'familyfeud',
     ].includes(normalized)
   ) {
@@ -78,6 +108,9 @@ export function isInterchangeableGame(game: any): boolean {
         'letterlock',
         'phonemicmaster',
         'studentrace',
+        'hamsterpopquiz',
+        'hamsterpop',
+        'videoquiz',
       ];
       if (hasOptions && !distinctOtherTypes.includes(normalized)) {
         return true;
@@ -125,6 +158,7 @@ export function hasTabLaunchUrlParams(): boolean {
 
 function gameHasSingleAnswerQuestions(gameData: any): boolean {
   if (!gameData || typeof gameData !== 'object') return false;
+  if (isVideoQuizGame(gameData)) return false;
   const rawQuestions =
     Array.isArray(gameData.customQuestions) && gameData.customQuestions.length > 0
       ? gameData.customQuestions
@@ -154,7 +188,9 @@ export function openGameInNewTab(game: any, targetMode?: string): void {
 
   cleanupOldLaunchKeys();
 
-  const resolvedMode = gameHasSingleAnswerQuestions(game)
+  const resolvedMode = isVideoQuizGame(game)
+    ? 'hamster-pop-quiz'
+    : gameHasSingleAnswerQuestions(game)
     ? 'mystery-box'
     : targetMode || game.gameType || 'mystery-box';
   const gameToLaunch = {
@@ -383,7 +419,10 @@ export function resolveLaunchedGameFromUrl(): Promise<{
 
       if (!loadedGame) return null;
 
-      const finalMode = gameHasSingleAnswerQuestions(loadedGame)
+      const isVideoGame = isVideoQuizGame(loadedGame);
+      const finalMode = isVideoGame
+        ? 'hamster-pop-quiz'
+        : gameHasSingleAnswerQuestions(loadedGame)
         ? 'mystery-box'
         : loadedMode || loadedGame.gameType || 'mystery-box';
       const normalizedGame = {
@@ -392,7 +431,7 @@ export function resolveLaunchedGameFromUrl(): Promise<{
         editMode: false,
       };
 
-      const isMultiMode = !playModeParam && isInterchangeableGame(normalizedGame);
+      const isMultiMode = !isVideoGame && !playModeParam && isInterchangeableGame(normalizedGame);
 
       return {
         game: normalizedGame,
