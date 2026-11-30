@@ -502,13 +502,19 @@ interface EscapeJump {
 }
 
 interface CrocodileState {
-    phase: 'PATROL' | 'STALKING' | 'LILY_ROAM' | 'LILY_STALK' | 'LILY_LUNGE' | 'LILY_MISS_GRUMP' | 'SURFACING' | 'OPEN_JAWS' | 'CHOMP' | 'HAPPY_CHEW';
+    phase: 'PATROL' | 'STALKING' | 'LILY_ROAM' | 'LILY_STALK' | 'LILY_LUNGE' | 'LILY_MISS_GRUMP' | 'FINAL_APPROACH' | 'FINAL_BITE' | 'SURFACING' | 'OPEN_JAWS' | 'CHOMP' | 'HAPPY_CHEW';
     initialized: boolean;
     x: number;
     y: number;
+    vx: number;
+    vy: number;
     angle: number;
     facingDir: number;
     patrolAngle: number;
+    patrolDir: number;
+    needsPatrolSync: boolean;
+    orbitDir: number;
+    stalkOrbitAngle: number;
     swimPhase: number;
     jawOpen: number;
     jawTarget: number;
@@ -519,6 +525,8 @@ interface CrocodileState {
     chompImpact: number;
     chompTextTimer: number;
     chewTimer: number;
+    biteTimer: number;
+    chompHoldTimer: number;
     targetX: number;
     targetY: number;
     caughtHamsters: HamsterStudent[];
@@ -1542,7 +1550,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
     const soundRef = useRef<CoconutSoundEngine>(new CoconutSoundEngine());
 
     const gameRef = useRef({
-        state: 'IDLE' as 'IDLE' | 'READY' | 'SLOW_SPIN' | 'CHAOS_SPIN' | 'LILY_HUNT' | 'LAUNCHING' | 'RESULT',
+        state: 'IDLE' as 'IDLE' | 'READY' | 'SLOW_SPIN' | 'CHAOS_SPIN' | 'LILY_HUNT' | 'CROCODILE_BITE' | 'LAUNCHING' | 'RESULT',
         boatAngle: 0,
         boatSpeed: 0.28,
         boatRockPhase: 0,
@@ -1564,6 +1572,9 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
         flyingHamsters: [] as FlyingHamster[],
         lilyFlights: [] as LilySafeFlight[],
         escapeJumps: [] as EscapeJump[],
+        biteQueue: [] as HamsterStudent[],
+        biteTargetId: '',
+        biteEliminatedNames: [] as string[],
         nextLilyFlightTime: 1.15,
         didClimaxLilyFlight: false,
         particles: [] as Particle[],
@@ -1576,9 +1587,15 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             initialized: false,
             x: 0,
             y: 0,
+            vx: 0,
+            vy: 0,
             angle: 0,
             facingDir: 1,
             patrolAngle: 0.9,
+            patrolDir: 1,
+            needsPatrolSync: false,
+            orbitDir: 0,
+            stalkOrbitAngle: 0,
             swimPhase: 0,
             jawOpen: 0,
             jawTarget: 0,
@@ -1589,6 +1606,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             chompImpact: 0,
             chompTextTimer: 0,
             chewTimer: 0,
+            biteTimer: 0,
+            chompHoldTimer: 0,
             targetX: 0,
             targetY: 0,
             caughtHamsters: [],
@@ -1846,6 +1865,9 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             pad.ripple = 0;
         });
         g.escapeJumps = [];
+        g.biteQueue = [];
+        g.biteTargetId = '';
+        g.biteEliminatedNames = [];
         g.students.forEach(s => {
             s.onLilyPadIndex = null;
             s.lilyLandTime = 0;
@@ -1855,12 +1877,18 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             s.relievedUntil = 0;
         });
         g.crocodile.phase = 'PATROL';
+        g.crocodile.needsPatrolSync = g.crocodile.initialized;
+        g.crocodile.orbitDir = 0;
+        g.crocodile.vx = 0;
+        g.crocodile.vy = 0;
         g.crocodile.jawTarget = 0;
         g.crocodile.jawOpen = 0;
         g.crocodile.surfaceHeight = 0;
         g.crocodile.chompImpact = 0;
         g.crocodile.chompTextTimer = 0;
         g.crocodile.chewTimer = 0;
+        g.crocodile.biteTimer = 0;
+        g.crocodile.chompHoldTimer = 0;
         g.crocodile.caughtHamsters = [];
         g.crocodile.huntTargetPadIndex = null;
         g.crocodile.huntTimer = 0;
@@ -2409,9 +2437,21 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 .map((pad, idx) => ({ pad, idx }))
                 .filter(({ pad, idx }) => pad.occupantId === null && !targetedPadIndices.has(idx))
                 .map(({ idx }) => idx);
-            // In 20s+ Crocodile Lily Hunt, always keep at least 2 free water lilies open so escaping players can leap from lily to lily!
-            const minReservePads = g.roundDuration >= 20 ? (preferTarget ? 1 : 2) : 0;
-            if (freePadIndices.length <= minReservePads) return false;
+            // In >10s Crocodile Hunt, reserve pads for target victims still on the boat + at least 1 free pad for escapes
+            const isExtended = g.roundDuration > 10;
+            const remainingTargetsOnBoat = isExtended
+                ? g.students.filter(s => !s.eliminated && targetSet.has(s.name) && s.onLilyPadIndex === null && !inFlightIds.has(s.id)).length
+                : 0;
+            if (isExtended) {
+                if (preferTarget) {
+                    if (freePadIndices.length < 1) return false;
+                } else {
+                    const reserveForTargetsAndEscapes = Math.max(2, remainingTargetsOnBoat + 1);
+                    if (freePadIndices.length <= reserveForTargetsAndEscapes) return false;
+                }
+            } else if (freePadIndices.length === 0) {
+                return false;
+            }
 
             const chosen = candidates[Math.floor(Math.random() * candidates.length)];
             const layout = getBoatLayoutMetrics(w, h);
@@ -2444,7 +2484,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 targetX: padPos.x,
                 targetY: padPos.y,
                 t: 0,
-                duration: isClimaxFlight ? 1.12 : (g.roundDuration >= 20 ? 0.84 : 1.02),
+                duration: isClimaxFlight ? 1.12 : (isExtended ? 0.80 : 1.02),
                 isClimaxFlight,
                 trail: [{ x: startProj.x, y: startProj.y }]
             });
@@ -2674,11 +2714,12 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 };
             }
 
-            // Set crocodile to rush to the catch spot and open its jaws wide!
+            // Set crocodile to swim smoothly to the catch spot and open its jaws wide (10s quick-chomp mode)
             const croc = g.crocodile;
             croc.phase = 'SURFACING';
             croc.huntTargetPadIndex = null;
             croc.petalOnNose = false;
+            croc.orbitDir = 0;
             croc.targetX = catchSpot.x;
             croc.targetY = catchSpot.y;
             croc.facingDir = catchSpot.x >= cx ? -1 : 1;
@@ -2730,9 +2771,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
 
             g.state = 'LAUNCHING';
             const label = victims.length === 1
-                ? (primaryOnLily
-                    ? `🐊 NO ESCAPE!! ${victims[0].name.toUpperCase()} SLIPPED INTO THE CROCODILE'S MOUTH!!`
-                    : `🐊 WATCH OUT!! ${victims[0].name.toUpperCase()} IS FALLING INTO THE CROCODILE'S MOUTH!!`)
+                ? `🐊 WATCH OUT!! ${victims[0].name.toUpperCase()} IS FALLING INTO THE CROCODILE'S MOUTH!!`
                 : `🐊 WATCH OUT!! ${victims.length} STUDENTS ARE HEADED FOR THE CROCODILE!!`;
             g.activeBanner = label;
             g.bannerExpiry = performance.now() + 2400;
@@ -2741,6 +2780,102 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
 
             onStateChangeRef.current?.({
                 phase: 'LAUNCHING',
+                msg: label,
+                eliminatedThisRound: [],
+                activeCount: active.length,
+                chaseSecondsLeft: 0,
+                cameraMode: g.cameraMode
+            });
+        };
+
+        // Extended mode (>10s): Hamsters NEVER jump into the crocodile — the crocodile swims straight to the hamster and bites them!
+        const startDirectCrocodileBite = (w: number, h: number, time: number) => {
+            const g = gameRef.current;
+            const active = g.students.filter(s => !s.eliminated);
+            if (active.length === 0) return;
+
+            // Settle any active mid-air escape jumps cleanly on their water lily pads
+            g.escapeJumps.forEach(ej => {
+                let landIdx = ej.targetPadIndex;
+                if (!g.lotusPads[landIdx] || g.lotusPads[landIdx].occupantId !== null) {
+                    const fallbackIdx = g.lotusPads.findIndex(p => p.occupantId === null);
+                    if (fallbackIdx !== -1) landIdx = fallbackIdx;
+                }
+                const landPad = g.lotusPads[landIdx];
+                if (landPad) {
+                    landPad.occupantId = ej.hamster.id;
+                    ej.hamster.onLilyPadIndex = landIdx;
+                    ej.hamster.lilyLandTime = time;
+                }
+                ej.hamster.expression = 'happy';
+                ej.hamster.wobbleAngle = 0;
+            });
+            g.escapeJumps = [];
+
+            // Settle any in-flight lily flights cleanly onto their destination water lilies
+            g.lilyFlights.forEach(lf => {
+                const pad = g.lotusPads[lf.padIndex];
+                if (pad && pad.occupantId === null) {
+                    pad.occupantId = lf.hamster.id;
+                    lf.hamster.onLilyPadIndex = lf.padIndex;
+                    lf.hamster.lilyLandTime = time;
+                }
+            });
+            g.lilyFlights = [];
+
+            const targetSet = new Set(g.targetsToEliminate);
+            let victims = active.filter(s => targetSet.has(s.name));
+            if (victims.length === 0) {
+                const lilyRiders = active.filter(s => s.onLilyPadIndex !== null);
+                const pool = lilyRiders.length > 0 ? lilyRiders : active;
+                victims = [pool[Math.floor(Math.random() * pool.length)]];
+            }
+
+            // Order multiple victims by distance from the crocodile so it hunts smoothly from nearest to next
+            const layout = getBoatLayoutMetrics(w, h);
+            const croc = g.crocodile;
+            const getVictimPos = (v: HamsterStudent) => {
+                if (v.onLilyPadIndex !== null && g.lotusPads[v.onLilyPadIndex]) {
+                    return getLotusPadScreenPos(g.lotusPads[v.onLilyPadIndex], v.onLilyPadIndex, w, h, time, layout);
+                }
+                const proj = projectBoatPoint(v.curX * layout.usableRadius, v.curY * layout.usableRadius, -layout.boatRadius * 0.06, layout.cx, layout.cy);
+                return { x: proj.x, y: proj.y, r: 30 };
+            };
+            victims.sort((a, b) => {
+                const pa = getVictimPos(a);
+                const pb = getVictimPos(b);
+                return Math.hypot(pa.x - croc.x, pa.y - croc.y) - Math.hypot(pb.x - croc.x, pb.y - croc.y);
+            });
+
+            g.biteQueue = [...victims];
+            g.biteEliminatedNames = [];
+            g.flyingHamsters = [];
+            g.state = 'CROCODILE_BITE';
+
+            const firstVictim = g.biteQueue[0];
+            g.biteTargetId = firstVictim.id;
+            firstVictim.expression = 'terrified';
+            firstVictim.speechBubble = "OH NO!! HE'S COMING!! 😱";
+            firstVictim.speechExpiry = time + 3.2;
+
+            croc.phase = 'FINAL_APPROACH';
+            croc.huntTargetPadIndex = firstVictim.onLilyPadIndex;
+            croc.huntTimer = 0;
+            croc.biteTimer = 0;
+            croc.chompHoldTimer = 0;
+            croc.orbitDir = 0;
+            croc.petalOnNose = false;
+            croc.caughtHamsters = [];
+            croc.chewTimer = 0;
+
+            const label = `🐊 WATCH OUT!! THE CROCODILE IS SWIMMING RIGHT FOR ${firstVictim.name.toUpperCase()}!! 😱`;
+            g.activeBanner = label;
+            g.bannerExpiry = performance.now() + 2600;
+            soundRef.current.playCrocGrowl();
+            soundRef.current.playSqueak();
+
+            onStateChangeRef.current?.({
+                phase: 'CROCODILE_BITE',
                 msg: label,
                 eliminatedThisRound: [],
                 activeCount: active.length,
@@ -2812,8 +2947,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
         const getBoatExclusionEllipse = (layout: BoatLayoutMetrics, sinCam: number) => ({
             bx: layout.cx,
             by: layout.cy + layout.bowlDepth * 0.16,
-            rx: layout.boatRadius * 1.13 + 48,
-            ry: layout.boatRadius * sinCam * 1.14 + layout.bowlDepth * 0.44 + 44
+            rx: layout.boatRadius * 1.13 + 46,
+            ry: layout.boatRadius * sinCam * 1.14 + layout.bowlDepth * 0.44 + 42
         });
 
         const clampPointOutsideBoat = (
@@ -2835,8 +2970,10 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             let y = Math.max(minY, Math.min(maxY, py));
 
             const { bx, by, rx, ry } = getBoatExclusionEllipse(layout, sinCam);
-            let u = (x - bx) / Math.max(1, rx);
-            let v = (y - by) / Math.max(1, ry);
+            const safeRx = Math.max(1, rx);
+            const safeRy = Math.max(1, ry);
+            let u = (x - bx) / safeRx;
+            let v = (y - by) / safeRy;
             const d = Math.hypot(u, v);
 
             if (d < padScale) {
@@ -2848,38 +2985,72 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     u *= scale;
                     v *= scale;
                 }
-                x = bx + u * rx;
-                y = by + v * ry;
+                let candX = bx + u * safeRx;
+                let candY = by + v * safeRy;
 
-                // If pushing upward hits the shoreline or screen top, wrap cleanly to the closer side/front lagoon
-                if (y < minY) {
-                    y = minY;
-                    const clampedV = (y - by) / Math.max(1, ry);
-                    const reqU = Math.sqrt(Math.max(0.04, padScale * padScale - clampedV * clampedV));
-                    const sideSign = u >= 0 ? 1 : -1;
-                    x = bx + sideSign * reqU * rx;
+                // Continuous projection when hitting top/bottom/side water boundaries:
+                // evaluate both left/right (or upper/lower) ellipse intersections and pick the strictly closest valid point
+                // so the crocodile NEVER teleports across the boat!
+                if (candY < minY || candY > maxY || candX < minX || candX > maxX) {
+                    const candidates: { x: number; y: number }[] = [];
+                    const addClampedY = (ty: number) => {
+                        const cv = (ty - by) / safeRy;
+                        const rem = padScale * padScale - cv * cv;
+                        if (rem >= 0) {
+                            const reqU = Math.sqrt(rem);
+                            candidates.push({ x: Math.max(minX, Math.min(maxX, bx + reqU * safeRx)), y: ty });
+                            candidates.push({ x: Math.max(minX, Math.min(maxX, bx - reqU * safeRx)), y: ty });
+                        } else {
+                            candidates.push({ x: Math.max(minX, Math.min(maxX, candX)), y: ty });
+                        }
+                    };
+                    const addClampedX = (tx: number) => {
+                        const cu = (tx - bx) / safeRx;
+                        const rem = padScale * padScale - cu * cu;
+                        if (rem >= 0) {
+                            const reqV = Math.sqrt(rem);
+                            candidates.push({ x: tx, y: Math.max(minY, Math.min(maxY, by + reqV * safeRy)) });
+                            candidates.push({ x: tx, y: Math.max(minY, Math.min(maxY, by - reqV * safeRy)) });
+                        } else {
+                            candidates.push({ x: tx, y: Math.max(minY, Math.min(maxY, candY)) });
+                        }
+                    };
+                    if (candY < minY) addClampedY(minY);
+                    if (candY > maxY) addClampedY(maxY);
+                    if (candX < minX) addClampedX(minX);
+                    if (candX > maxX) addClampedX(maxX);
+
+                    let bestPt = {
+                        x: Math.max(minX, Math.min(maxX, candX)),
+                        y: Math.max(minY, Math.min(maxY, candY))
+                    };
+                    let bestDist = Infinity;
+                    candidates.forEach(pt => {
+                        const pd = Math.hypot((pt.x - bx) / safeRx, (pt.y - by) / safeRy);
+                        const penalty = pd < padScale * 0.96 ? 1200 : 0;
+                        const score = Math.hypot(pt.x - px, pt.y - py) + penalty;
+                        if (score < bestDist) {
+                            bestDist = score;
+                            bestPt = pt;
+                        }
+                    });
+                    x = bestPt.x;
+                    y = bestPt.y;
+                } else {
+                    x = candX;
+                    y = candY;
                 }
-                if (y > maxY) {
-                    y = maxY;
-                    const clampedV = (y - by) / Math.max(1, ry);
-                    const reqU = Math.sqrt(Math.max(0.04, padScale * padScale - clampedV * clampedV));
-                    const sideSign = u >= 0 ? 1 : -1;
-                    x = bx + sideSign * reqU * rx;
-                }
-                if (x < minX || x > maxX) {
-                    x = Math.max(minX, Math.min(maxX, x));
-                    const clampedU = (x - bx) / Math.max(1, rx);
-                    if (Math.abs(clampedU) < padScale) {
-                        const reqV = Math.sqrt(Math.max(0.04, padScale * padScale - clampedU * clampedU));
-                        const lowerY = by + reqV * ry;
-                        const upperY = by - reqV * ry;
-                        y = lowerY <= maxY ? lowerY : Math.max(minY, upperY);
-                    }
-                }
-                x = Math.max(minX, Math.min(maxX, x));
-                y = Math.max(minY, Math.min(maxY, y));
             }
             return { x, y };
+        };
+
+        const steerAngleSmooth = (current: number, target: number, maxRadPerSec: number, dt: number) => {
+            let diff = target - current;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            const maxStep = maxRadPerSec * dt;
+            if (Math.abs(diff) <= maxStep) return current + diff;
+            return current + Math.sign(diff) * maxStep;
         };
 
         const swimCrocAvoidingBoat = (
@@ -2891,16 +3062,20 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             layout: BoatLayoutMetrics,
             sinCam: number,
             w: number,
-            h: number
+            h: number,
+            turnRate = 6.2,
+            overrideAimAngle?: number
         ) => {
-            const safeGoal = clampPointOutsideBoat(rawGoalX, rawGoalY, layout, sinCam, w, h, 1.04);
+            const safeGoal = clampPointOutsideBoat(rawGoalX, rawGoalY, layout, sinCam, w, h, 1.03);
             const { bx, by, rx, ry } = getBoatExclusionEllipse(layout, sinCam);
+            const safeRx = Math.max(1, rx);
+            const safeRy = Math.max(1, ry);
             const horizonY = Math.max(130, h * 0.25);
 
-            const u0 = (croc.x - bx) / Math.max(1, rx);
-            const v0 = (croc.y - by) / Math.max(1, ry);
-            const u1 = (safeGoal.x - bx) / Math.max(1, rx);
-            const v1 = (safeGoal.y - by) / Math.max(1, ry);
+            const u0 = (croc.x - bx) / safeRx;
+            const v0 = (croc.y - by) / safeRy;
+            const u1 = (safeGoal.x - bx) / safeRx;
+            const v1 = (safeGoal.y - by) / safeRy;
 
             // Check if the straight line from crocodile to goal intersects the boat exclusion ellipse
             const du = u1 - u0;
@@ -2914,35 +3089,39 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             let steerX = safeGoal.x;
             let steerY = safeGoal.y;
 
-            if (segMinDist < 1.03 && segLenSq > 0.01) {
+            if (segMinDist < 1.03 && segLenSq > 0.015) {
                 const ang0 = Math.atan2(v0, u0);
                 const ang1 = Math.atan2(v1, u1);
                 let delta = ang1 - ang0;
                 while (delta > Math.PI) delta -= Math.PI * 2;
                 while (delta < -Math.PI) delta += Math.PI * 2;
 
-                // Check whether the shorter arc goes through the top shoreline; if top water is tight, curve under the front of the boat!
-                const midAng = ang0 + delta * 0.5;
-                const midY = by + Math.sin(midAng) * ry * 1.1;
-                if (midY < horizonY + 42) {
-                    // Flip to the opposite arc around the wide open lower/front lagoon
-                    delta = delta > 0 ? delta - Math.PI * 2 : delta + Math.PI * 2;
+                // Sticky orbit direction prevents frame-to-frame left/right whiplash near top shoreline or antipodal points
+                if (croc.orbitDir === 0) {
+                    const topPassageClear = (by - safeRy * 1.08) > (horizonY + 38);
+                    const midAng = ang0 + delta * 0.5;
+                    if (!topPassageClear && Math.sin(midAng) < -0.1) {
+                        delta = delta >= 0 ? delta - Math.PI * 2 : delta + Math.PI * 2;
+                    }
+                    croc.orbitDir = delta >= 0 ? 1 : -1;
                 }
 
-                const stepAng = Math.sign(delta || 1) * Math.min(Math.abs(delta), 0.52);
+                const stepAng = croc.orbitDir * Math.min(Math.max(0.28, Math.abs(delta)), 0.48);
                 const nextAng = ang0 + stepAng;
-                const orbitScale = 1.11;
+                const orbitScale = 1.10;
                 const wp = clampPointOutsideBoat(
-                    bx + Math.cos(nextAng) * rx * orbitScale,
-                    by + Math.sin(nextAng) * ry * orbitScale,
+                    bx + Math.cos(nextAng) * safeRx * orbitScale,
+                    by + Math.sin(nextAng) * safeRy * orbitScale,
                     layout,
                     sinCam,
                     w,
                     h,
-                    1.05
+                    1.04
                 );
                 steerX = wp.x;
                 steerY = wp.y;
+            } else {
+                croc.orbitDir = 0;
             }
 
             const prevX = croc.x;
@@ -2951,28 +3130,68 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const dy = steerY - croc.y;
             const dist = Math.hypot(dx, dy);
 
-            if (dist > 1) {
-                const moveStep = Math.min(dist, maxSpeed * dt);
-                croc.x += (dx / dist) * moveStep;
-                croc.y += (dy / dist) * moveStep;
+            // Smooth arrival deceleration + velocity damping eliminates all jerky snaps
+            const desiredSpeed = dist > 60 ? maxSpeed : maxSpeed * (dist / 60);
+            const desiredVx = dist > 0.8 ? (dx / dist) * desiredSpeed : 0;
+            const desiredVy = dist > 0.8 ? (dy / dist) * desiredSpeed : 0;
+            const blend = 1 - Math.exp(-turnRate * dt);
+            croc.vx += (desiredVx - croc.vx) * blend;
+            croc.vy += (desiredVy - croc.vy) * blend;
+
+            // Clamp velocity magnitude
+            const curSpeed = Math.hypot(croc.vx, croc.vy);
+            if (curSpeed > maxSpeed) {
+                croc.vx = (croc.vx / curSpeed) * maxSpeed;
+                croc.vy = (croc.vy / curSpeed) * maxSpeed;
             }
 
-            // Hard safety invariant: crocodile can NEVER step inside the boat footprint
-            const clamped = clampPointOutsideBoat(croc.x, croc.y, layout, sinCam, w, h, 1.02);
-            croc.x = clamped.x;
-            croc.y = clamped.y;
+            const nextX = croc.x + croc.vx * dt;
+            const nextY = croc.y + croc.vy * dt;
 
-            const moveX = croc.x - prevX;
-            const moveY = croc.y - prevY;
-            if (Math.hypot(moveX, moveY) > 0.35) {
-                const desiredAngle = Math.atan2(moveY, moveX);
-                let diff = desiredAngle - croc.angle;
-                while (diff > Math.PI) diff -= Math.PI * 2;
-                while (diff < -Math.PI) diff += Math.PI * 2;
-                croc.angle += diff * Math.min(1, 7.5 * dt);
+            // Continuous safety invariant: keep outside boat footprint WITHOUT ever teleporting in a single frame
+            const clamped = clampPointOutsideBoat(nextX, nextY, layout, sinCam, w, h, 1.02);
+            const maxFrameStep = Math.max(8, maxSpeed * dt * 1.25);
+            const stepDx = clamped.x - prevX;
+            const stepDy = clamped.y - prevY;
+            const stepDist = Math.hypot(stepDx, stepDy);
+            if (stepDist > maxFrameStep) {
+                croc.x = prevX + (stepDx / stepDist) * maxFrameStep;
+                croc.y = prevY + (stepDy / stepDist) * maxFrameStep;
+            } else {
+                croc.x = clamped.x;
+                croc.y = clamped.y;
+            }
+
+            if (overrideAimAngle !== undefined) {
+                croc.angle = steerAngleSmooth(croc.angle, overrideAimAngle, 5.2, dt);
+            } else {
+                const vSpeed = Math.hypot(croc.vx, croc.vy);
+                if (vSpeed > 18) {
+                    const desiredAngle = Math.atan2(croc.vy, croc.vx);
+                    croc.angle = steerAngleSmooth(croc.angle, desiredAngle, 4.6, dt);
+                }
             }
 
             return Math.hypot(safeGoal.x - croc.x, safeGoal.y - croc.y);
+        };
+
+        const getTargetVictimScreenPos = (
+            victim: HamsterStudent,
+            w: number,
+            h: number,
+            time: number,
+            layout: BoatLayoutMetrics
+        ) => {
+            const g = gameRef.current;
+            if (victim.onLilyPadIndex !== null && g.lotusPads[victim.onLilyPadIndex]) {
+                const pad = g.lotusPads[victim.onLilyPadIndex];
+                const pos = getLotusPadScreenPos(pad, victim.onLilyPadIndex, w, h, time, layout);
+                return { x: pos.x, y: pos.y, r: pos.r, onLily: true };
+            }
+            const lx = victim.curX * layout.usableRadius;
+            const ly = victim.curY * layout.usableRadius;
+            const proj = projectBoatPoint(lx, ly, -layout.boatRadius * 0.06, layout.cx, layout.cy);
+            return { x: proj.x, y: proj.y, r: 28, onLily: false };
         };
 
         const updateCrocodile = (dt: number, time: number, w: number, h: number, layout: BoatLayoutMetrics) => {
@@ -2998,6 +3217,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 );
                 croc.x = initPt.x;
                 croc.y = initPt.y;
+                croc.vx = 0;
+                croc.vy = 0;
                 croc.angle = croc.patrolAngle + Math.PI * 0.5;
             }
 
@@ -3022,30 +3243,48 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             }
 
             if (croc.phase === 'PATROL' || croc.phase === 'STALKING') {
+                if (croc.needsPatrolSync) {
+                    croc.needsPatrolSync = false;
+                    croc.patrolAngle = Math.atan2(
+                        (croc.y - by) / Math.max(1, orbitRy),
+                        (croc.x - bx) / Math.max(1, orbitRx)
+                    );
+                }
                 const isStalking = g.state === 'CHAOS_SPIN';
                 croc.phase = isStalking ? 'STALKING' : 'PATROL';
-                const angularSpeed = isStalking ? 0.62 : 0.26;
-                croc.patrolAngle += angularSpeed * dt;
-                croc.swimPhase += dt * (isStalking ? 10.5 : 4.8);
+                const angularSpeed = isStalking ? 0.52 : 0.24;
 
-                // If the boat fills near the upper riverbank, cruise smoothly back and forth around the front & sides of the boat
-                const effectiveAngle = hasTopWater
-                    ? croc.patrolAngle
-                    : Math.PI * 0.5 + Math.sin(croc.patrolAngle * 0.72) * (Math.PI * 0.52);
+                // Smoothly cruise around the full ring if top water is open, or smoothly sweep the lower/side lagoon arc without discontinuity
+                if (hasTopWater) {
+                    croc.patrolAngle += angularSpeed * dt;
+                } else {
+                    // Normalize patrolAngle smoothly into [-PI, PI]
+                    while (croc.patrolAngle > Math.PI) croc.patrolAngle -= Math.PI * 2;
+                    while (croc.patrolAngle < -Math.PI) croc.patrolAngle += Math.PI * 2;
+                    const minArc = 0.12;
+                    const maxArc = Math.PI - 0.12;
+                    if (croc.patrolAngle < minArc) {
+                        croc.patrolDir = 1;
+                    } else if (croc.patrolAngle > maxArc) {
+                        croc.patrolDir = -1;
+                    }
+                    croc.patrolAngle += croc.patrolDir * angularSpeed * dt;
+                }
 
-                const desiredX = bx + Math.cos(effectiveAngle) * orbitRx;
-                const desiredY = by + Math.sin(effectiveAngle) * orbitRy;
-                const patrolSpeed = isStalking ? 290 : 145;
-                swimCrocAvoidingBoat(croc, desiredX, desiredY, patrolSpeed, dt, layout, sinCam, w, h);
+                croc.swimPhase += dt * (isStalking ? 9.5 : 4.6);
+                const desiredX = bx + Math.cos(croc.patrolAngle) * orbitRx;
+                const desiredY = by + Math.sin(croc.patrolAngle) * orbitRy;
+                const patrolSpeed = isStalking ? 235 : 135;
+                swimCrocAvoidingBoat(croc, desiredX, desiredY, patrolSpeed, dt, layout, sinCam, w, h, 5.2);
 
                 croc.surfaceHeight += (0 - croc.surfaceHeight) * Math.min(1, 6 * dt);
 
                 if (isStalking) {
                     croc.teaseSnapTimer -= dt;
                     if (croc.teaseSnapTimer <= 0) {
-                        croc.jawTarget = 0.58;
+                        croc.jawTarget = 0.56;
                         croc.teaseSnapTimer = 1.25 + Math.random() * 0.7;
-                    } else if (croc.jawOpen > 0.45) {
+                    } else if (croc.jawOpen > 0.44) {
                         croc.jawTarget = 0;
                     }
                 } else {
@@ -3055,7 +3294,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
 
                 croc.bubbleTimer -= dt;
                 if (croc.bubbleTimer <= 0) {
-                    croc.bubbleTimer = isStalking ? 0.16 : 0.42;
+                    croc.bubbleTimer = isStalking ? 0.18 : 0.44;
                     const snoutX = croc.x + Math.cos(croc.angle) * 44;
                     const snoutY = croc.y + Math.sin(croc.angle) * 26;
                     g.particles.push({
@@ -3072,13 +3311,12 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     });
                 }
             } else if (croc.phase === 'LILY_ROAM') {
-                // Extended 20s+ Hunt: Crocodile prowls menacingly around the water lilies (always steering around the boat!)
-                croc.swimPhase += dt * 9.5;
+                // Extended >10s Hunt: Crocodile prowls smoothly around the water lilies (always steering smoothly around the boat!)
+                croc.swimPhase += dt * 9.0;
                 croc.surfaceHeight += (0 - croc.surfaceHeight) * Math.min(1, 7 * dt);
                 croc.petalOnNose = false;
                 croc.huntTimer += dt;
 
-                // Pick an occupied lily pad to stalk! Prefer non-targets (or any pad if only 1 player)
                 const targetSet = new Set(g.targetsToEliminate);
                 const occupied = g.lotusPads
                     .map((pad, idx) => {
@@ -3099,27 +3337,30 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                         const pick = huntPool[Math.floor(Math.random() * huntPool.length)];
                         croc.huntTargetPadIndex = pick.idx;
                         croc.huntTimer = 0;
+                        croc.orbitDir = 0;
                     }
                 }
 
                 if (croc.huntTargetPadIndex !== null) {
                     const pad = g.lotusPads[croc.huntTargetPadIndex];
                     const padPos = getLotusPadScreenPos(pad, croc.huntTargetPadIndex, w, h, time, layout);
-                    // Approach the lily pad from its open-water side (away from the boat!)
                     const outDx = padPos.x - bx;
                     const outDy = padPos.y - by;
                     const outLen = Math.hypot(outDx, outDy) || 1;
                     const desiredX = padPos.x + (outDx / outLen) * (padPos.r + 36) * 0.45;
                     const desiredY = padPos.y + padPos.r * 0.72 + 24;
 
-                    const dist = swimCrocAvoidingBoat(croc, desiredX, desiredY, 315, dt, layout, sinCam, w, h);
+                    const dist = swimCrocAvoidingBoat(croc, desiredX, desiredY, 260, dt, layout, sinCam, w, h, 5.8);
 
                     croc.jawTarget = 0.25 + Math.sin(time * 9) * 0.14;
                     croc.jawOpen += (croc.jawTarget - croc.jawOpen) * Math.min(1, 12 * dt);
 
-                    if (dist < 48 || croc.huntTimer > 3.6) {
+                    if (dist < 52 || croc.huntTimer > 3.6) {
                         croc.phase = 'LILY_STALK';
                         croc.huntTimer = 0;
+                        croc.orbitDir = 0;
+                        // Start orbiting smoothly from the crocodile's EXACT current angle relative to the pad (no jump!)
+                        croc.stalkOrbitAngle = Math.atan2(croc.y - padPos.y, croc.x - padPos.x);
                         const victimHam = g.students.find(s => s.id === pad.occupantId);
                         if (victimHam) {
                             soundRef.current.playSqueak();
@@ -3137,58 +3378,52 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                         }
                     }
                 } else {
-                    // Fallback cruise around the boat while waiting for a pad to fill
-                    croc.patrolAngle += 0.55 * dt;
-                    const effectiveAngle = hasTopWater
-                        ? croc.patrolAngle
-                        : Math.PI * 0.5 + Math.sin(croc.patrolAngle * 0.72) * (Math.PI * 0.52);
+                    // Fallback smooth cruise around the boat while waiting for a pad to fill
+                    if (hasTopWater) {
+                        croc.patrolAngle += 0.48 * dt;
+                    } else {
+                        while (croc.patrolAngle > Math.PI) croc.patrolAngle -= Math.PI * 2;
+                        while (croc.patrolAngle < -Math.PI) croc.patrolAngle += Math.PI * 2;
+                        if (croc.patrolAngle < 0.12) croc.patrolDir = 1;
+                        else if (croc.patrolAngle > Math.PI - 0.12) croc.patrolDir = -1;
+                        croc.patrolAngle += croc.patrolDir * 0.48 * dt;
+                    }
                     swimCrocAvoidingBoat(
                         croc,
-                        bx + Math.cos(effectiveAngle) * orbitRx,
-                        by + Math.sin(effectiveAngle) * orbitRy,
-                        220,
+                        bx + Math.cos(croc.patrolAngle) * orbitRx,
+                        by + Math.sin(croc.patrolAngle) * orbitRy,
+                        200,
                         dt,
                         layout,
                         sinCam,
                         w,
-                        h
+                        h,
+                        5.2
                     );
                 }
             } else if (croc.phase === 'LILY_STALK') {
-                // Tight menacing circling right around the targeted water lily (always staying outside the boat!)
-                croc.swimPhase += dt * 13;
+                // Smooth continuous circling around the targeted water lily (zero sudden jumps!)
+                croc.swimPhase += dt * 11.5;
                 croc.huntTimer += dt;
                 const padIdx = croc.huntTargetPadIndex;
                 const pad = padIdx !== null ? g.lotusPads[padIdx] : null;
                 if (!pad || !pad.occupantId) {
                     croc.phase = 'LILY_ROAM';
                     croc.huntTargetPadIndex = null;
+                    croc.orbitDir = 0;
                 } else {
                     const padPos = getLotusPadScreenPos(pad, padIdx!, w, h, time, layout);
-                    const orbitAng = time * 3.6;
-                    const rawX = padPos.x + Math.cos(orbitAng) * (padPos.r + 38);
-                    const rawY = padPos.y + Math.sin(orbitAng) * (padPos.r * 0.65 + 24);
-                    const safeOrbit = clampPointOutsideBoat(rawX, rawY, layout, sinCam, w, h, 1.04);
-                    const dx = safeOrbit.x - croc.x;
-                    const dy = safeOrbit.y - croc.y;
-                    croc.x += dx * Math.min(1, 7.5 * dt);
-                    croc.y += dy * Math.min(1, 7.5 * dt);
-                    const enforced = clampPointOutsideBoat(croc.x, croc.y, layout, sinCam, w, h, 1.02);
-                    croc.x = enforced.x;
-                    croc.y = enforced.y;
-
-                    // Keep snout pointed wickedly toward the trembling lily pad!
+                    croc.stalkOrbitAngle += 1.6 * dt;
+                    const rawX = padPos.x + Math.cos(croc.stalkOrbitAngle) * (padPos.r + 38);
+                    const rawY = padPos.y + Math.sin(croc.stalkOrbitAngle) * (padPos.r * 0.65 + 24);
                     const aimAngle = Math.atan2(padPos.y - croc.y, padPos.x - croc.x);
-                    let diff = aimAngle - croc.angle;
-                    while (diff > Math.PI) diff -= Math.PI * 2;
-                    while (diff < -Math.PI) diff += Math.PI * 2;
-                    croc.angle += diff * Math.min(1, 9 * dt);
 
-                    croc.jawTarget = 0.45 + Math.sin(time * 14) * 0.18;
-                    croc.jawOpen += (croc.jawTarget - croc.jawOpen) * Math.min(1, 16 * dt);
+                    swimCrocAvoidingBoat(croc, rawX, rawY, 195, dt, layout, sinCam, w, h, 6.2, aimAngle);
 
-                    // Dramatic bubbles around lily pad
-                    if (Math.random() < 0.35) {
+                    croc.jawTarget = 0.42 + Math.sin(time * 13) * 0.16;
+                    croc.jawOpen += (croc.jawTarget - croc.jawOpen) * Math.min(1, 15 * dt);
+
+                    if (Math.random() < 0.32) {
                         g.particles.push({
                             x: padPos.x + (Math.random() - 0.5) * 45,
                             y: padPos.y + (Math.random() - 0.5) * 20,
@@ -3203,12 +3438,13 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                         });
                     }
 
-                    // Time remaining check: only lunge if enough time left before finale!
+                    // Only trigger teaser lunge if enough time left before finale
                     const timeLeft = g.roundDuration - g.phaseTimer;
-                    if (croc.huntTimer >= 1.15 && timeLeft > 1.35) {
+                    if (croc.huntTimer >= 1.15 && timeLeft > 1.55) {
                         croc.phase = 'LILY_LUNGE';
                         croc.huntTimer = 0;
                         croc.huntEscapeTriggered = false;
+                        croc.orbitDir = 0;
                         const lungeTarget = clampPointOutsideBoat(padPos.x, padPos.y + 10, layout, sinCam, w, h, 1.02);
                         croc.targetX = lungeTarget.x;
                         croc.targetY = lungeTarget.y;
@@ -3218,8 +3454,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     }
                 }
             } else if (croc.phase === 'LILY_LUNGE') {
-                // Crocodile lunges UP with wide-open jaws at the water lily — BUT THE STUDENT ESCAPES AT THE LAST SECOND!
-                croc.swimPhase += dt * 15;
+                // Teaser lunge during LILY_HUNT — student escapes to another water lily at the last second!
+                croc.swimPhase += dt * 13.5;
                 croc.huntTimer += dt;
                 const padIdx = croc.huntTargetPadIndex;
                 const pad = padIdx !== null ? g.lotusPads[padIdx] : null;
@@ -3230,16 +3466,15 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     croc.targetY = safeLunge.y;
                 }
 
-                swimCrocAvoidingBoat(croc, croc.targetX, croc.targetY, 440, dt, layout, sinCam, w, h);
-                croc.surfaceHeight += (1 - croc.surfaceHeight) * Math.min(1, 10 * dt);
+                swimCrocAvoidingBoat(croc, croc.targetX, croc.targetY, 310, dt, layout, sinCam, w, h, 8.0);
+                croc.surfaceHeight += (1 - croc.surfaceHeight) * Math.min(1, 9 * dt);
 
                 if (croc.huntTimer < 0.52) {
                     croc.jawTarget = 1.0;
                     croc.jawOpen += (croc.jawTarget - croc.jawOpen) * Math.min(1, 16 * dt);
                 }
 
-                // Trigger last-second hilarious escape jump right before the jaws slam shut!
-                if (!croc.huntEscapeTriggered && croc.huntTimer >= 0.32 && pad && padIdx !== null && pad.occupantId) {
+                if (!croc.huntEscapeTriggered && croc.huntTimer >= 0.34 && pad && padIdx !== null && pad.occupantId) {
                     croc.huntEscapeTriggered = true;
                     const victimHam = g.students.find(s => s.id === pad.occupantId);
                     if (victimHam) {
@@ -3248,8 +3483,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     }
                 }
 
-                // Jaws SLAM SHUT on empty air — missed bite!
-                if (croc.huntTimer >= 0.54) {
+                if (croc.huntTimer >= 0.56) {
                     croc.phase = 'LILY_MISS_GRUMP';
                     croc.grumpTimer = 0;
                     croc.jawOpen = 0;
@@ -3257,40 +3491,185 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     croc.chompImpact = 0.85;
                     croc.petalOnNose = true;
                     croc.huntTargetPadIndex = null;
+                    croc.vx *= 0.25;
+                    croc.vy *= 0.25;
                     g.screenShake = 5.5;
                     spawnWaterSplash(croc.x, croc.y - 6);
                     soundRef.current.playCrocMissSnap();
                 }
             } else if (croc.phase === 'LILY_MISS_GRUMP') {
-                // Comical grumpy crocodile reaction after snapping empty air!
-                croc.swimPhase += dt * 8;
+                croc.swimPhase += dt * 7.5;
                 croc.grumpTimer += dt;
                 croc.jawOpen = Math.abs(Math.sin(croc.grumpTimer * 18)) * 0.08;
                 croc.surfaceHeight += (0.78 - croc.surfaceHeight) * Math.min(1, 6 * dt);
-                const enforced = clampPointOutsideBoat(croc.x, croc.y, layout, sinCam, w, h, 1.02);
-                croc.x = enforced.x;
-                croc.y = enforced.y;
+                croc.vx *= Math.exp(-7 * dt);
+                croc.vy *= Math.exp(-7 * dt);
 
-                if (croc.grumpTimer >= 1.05) {
+                if (croc.grumpTimer >= 1.0) {
                     croc.phase = 'LILY_ROAM';
                     croc.petalOnNose = false;
                     croc.huntTimer = 0;
+                    croc.orbitDir = 0;
+                }
+            } else if (croc.phase === 'FINAL_APPROACH') {
+                // Extended >10s Finale: Crocodile swims smoothly straight to the target hamster to bite them!
+                croc.swimPhase += dt * 12;
+                croc.huntTimer += dt;
+                croc.surfaceHeight += (0 - croc.surfaceHeight) * Math.min(1, 7 * dt);
+                const victim = g.biteQueue[0];
+                if (!victim) {
+                    croc.phase = 'HAPPY_CHEW';
+                    croc.chewTimer = 0;
+                } else {
+                    const vPos = getTargetVictimScreenPos(victim, w, h, time, layout);
+                    const approachSide = croc.x <= vPos.x ? -1 : 1;
+                    const desiredX = vPos.onLily ? vPos.x + approachSide * 26 : vPos.x;
+                    const desiredY = vPos.onLily ? vPos.y + 8 : vPos.y;
+                    const dist = swimCrocAvoidingBoat(croc, desiredX, desiredY, 285, dt, layout, sinCam, w, h, 6.8);
+
+                    croc.jawTarget = 0.45 + Math.sin(time * 13) * 0.18;
+                    croc.jawOpen += (croc.jawTarget - croc.jawOpen) * Math.min(1, 14 * dt);
+
+                    if (Math.random() < 0.35) {
+                        const snoutX = croc.x + Math.cos(croc.angle) * 44;
+                        const snoutY = croc.y + Math.sin(croc.angle) * 26;
+                        g.particles.push({
+                            x: snoutX + (Math.random() - 0.5) * 10,
+                            y: snoutY + (Math.random() - 0.5) * 8,
+                            vx: (Math.random() - 0.5) * 20,
+                            vy: -20 - Math.random() * 24,
+                            gravity: -4,
+                            size: 3 + Math.random() * 3.5,
+                            color: '#E0F2FE',
+                            life: 0.4,
+                            maxLife: 0.4,
+                            shape: 'circle'
+                        });
+                    }
+
+                    if (dist < 44 || croc.huntTimer > 4.2) {
+                        croc.phase = 'FINAL_BITE';
+                        croc.biteTimer = 0;
+                        croc.facingDir = croc.x <= vPos.x ? 1 : -1;
+                        croc.targetX = vPos.x - croc.facingDir * 14;
+                        croc.targetY = vPos.y + 8;
+                        croc.jawTarget = 1.0;
+                        croc.vx *= 0.3;
+                        croc.vy *= 0.3;
+                        soundRef.current.playCrocGrowl();
+                    }
+                }
+            } else if (croc.phase === 'FINAL_BITE') {
+                // Extended >10s Finale: Crocodile opens jaws right at the hamster and BITES them directly!
+                croc.swimPhase += dt * 13;
+                croc.biteTimer += dt;
+                const victim = g.biteQueue[0];
+                if (!victim) {
+                    croc.phase = 'HAPPY_CHEW';
+                    croc.chewTimer = 0;
+                } else {
+                    const vPos = getTargetVictimScreenPos(victim, w, h, time, layout);
+                    const biteGoalX = vPos.x - croc.facingDir * 12;
+                    const biteGoalY = vPos.y + 8;
+                    const safeBite = vPos.onLily
+                        ? { x: Math.max(layout.safeLeft + 44, Math.min(layout.safeRight - 44, biteGoalX)), y: Math.max(horizonY + 32, Math.min(h - 40, biteGoalY)) }
+                        : clampPointOutsideBoat(biteGoalX, biteGoalY, layout, sinCam, w, h, 1.0);
+
+                    const dx = safeBite.x - croc.x;
+                    const dy = safeBite.y - croc.y;
+                    const d = Math.hypot(dx, dy);
+                    if (d > 1) {
+                        const step = Math.min(d, 195 * dt);
+                        croc.x += (dx / d) * step;
+                        croc.y += (dy / d) * step;
+                    }
+
+                    croc.surfaceHeight += (1 - croc.surfaceHeight) * Math.min(1, 9.5 * dt);
+                    croc.jawTarget = 1.0;
+                    croc.jawOpen += (croc.jawTarget - croc.jawOpen) * Math.min(1, 16 * dt);
+
+                    if (Math.random() < 0.4) {
+                        const ang = Math.random() * Math.PI * 2;
+                        g.particles.push({
+                            x: croc.x + Math.cos(ang) * (22 + Math.random() * 20),
+                            y: croc.y + Math.sin(ang) * 12 + 12,
+                            vx: Math.cos(ang) * 24,
+                            vy: -18 - Math.random() * 24,
+                            gravity: 50,
+                            size: 3 + Math.random() * 4,
+                            color: Math.random() < 0.5 ? '#FFFFFF' : '#CAF0F8',
+                            life: 0.4,
+                            maxLife: 0.4,
+                            shape: 'circle'
+                        });
+                    }
+
+                    // CHOMP!! Bite the hamster directly!
+                    if (croc.biteTimer >= 0.44) {
+                        if (victim.onLilyPadIndex !== null) {
+                            const pad = g.lotusPads[victim.onLilyPadIndex];
+                            if (pad) {
+                                pad.occupantId = null;
+                                pad.bounce = 1.35;
+                                pad.bounceVel = -10.5;
+                                pad.ripple = 1.0;
+                            }
+                            victim.onLilyPadIndex = null;
+                        }
+                        victim.eliminated = true;
+                        victim.chompedByCroc = true;
+                        victim.expression = 'shocked';
+                        victim.wobbleAngle = 0;
+
+                        croc.phase = 'CHOMP';
+                        croc.jawOpen = 0;
+                        croc.jawTarget = 0;
+                        croc.chompImpact = 1.0;
+                        croc.chompTextTimer = 1.3;
+                        croc.chompHoldTimer = 0;
+                        croc.huntTargetPadIndex = null;
+                        croc.caughtHamsters.push(victim);
+                        g.biteEliminatedNames.push(victim.name);
+                        g.biteQueue.shift();
+                        g.biteTargetId = '';
+                        g.screenShake = 11;
+
+                        spawnWaterSplash(vPos.x, vPos.y - 4);
+                        spawnSaveSparkles(vPos.x, vPos.y - 14, true);
+                        soundRef.current.playCrocChomp();
+
+                        const chompMsg = `🐊 CHOMP!! THE CROCODILE CAUGHT AND BIT ${victim.name.toUpperCase()}!!`;
+                        g.activeBanner = chompMsg;
+                        g.bannerExpiry = performance.now() + 2300;
+                        onStateChangeRef.current?.({
+                            phase: 'CROCODILE_BITE',
+                            msg: chompMsg,
+                            eliminatedThisRound: croc.caughtHamsters.map(hItem => hItem.name),
+                            activeCount: g.students.filter(s => !s.eliminated).length,
+                            chaseSecondsLeft: 0,
+                            cameraMode: g.cameraMode,
+                            isMusicPlaying: g.biteQueue.length > 0
+                        });
+                    }
                 }
             } else if (croc.phase === 'SURFACING' || croc.phase === 'OPEN_JAWS') {
-                croc.swimPhase += dt * 13;
+                // Short <=10s Quick-Chomp catch spot positioning
+                croc.swimPhase += dt * 12;
                 const safeCatch = clampPointOutsideBoat(croc.targetX, croc.targetY, layout, sinCam, w, h, 1.02);
                 croc.targetX = safeCatch.x;
                 croc.targetY = safeCatch.y;
-                const distToCatch = swimCrocAvoidingBoat(croc, croc.targetX, croc.targetY, 540, dt, layout, sinCam, w, h);
-                croc.surfaceHeight += (1 - croc.surfaceHeight) * Math.min(1, 8.5 * dt);
-                croc.jawTarget = 1.0;
+                const distToCatch = swimCrocAvoidingBoat(croc, croc.targetX, croc.targetY, 340, dt, layout, sinCam, w, h, 7.5);
+                const nearCatch = distToCatch < 90;
+                const targetSurface = nearCatch ? 1 : 0;
+                croc.surfaceHeight += (targetSurface - croc.surfaceHeight) * Math.min(1, 8.5 * dt);
+                croc.jawTarget = nearCatch ? 1.0 : 0.45;
                 croc.jawOpen += (croc.jawTarget - croc.jawOpen) * Math.min(1, 13 * dt);
 
-                if (distToCatch < 20 && croc.surfaceHeight > 0.72) {
+                if (distToCatch < 24 && croc.surfaceHeight > 0.72) {
                     croc.phase = 'OPEN_JAWS';
                 }
 
-                if (Math.random() < 0.45) {
+                if (nearCatch && Math.random() < 0.42) {
                     const ang = Math.random() * Math.PI * 2;
                     g.particles.push({
                         x: croc.x + Math.cos(ang) * (24 + Math.random() * 24),
@@ -3309,11 +3688,15 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 croc.swimPhase += dt * 9;
                 croc.jawOpen += (0 - croc.jawOpen) * Math.min(1, 30 * dt);
                 croc.surfaceHeight += (0.88 - croc.surfaceHeight) * Math.min(1, 6 * dt);
+                croc.vx *= Math.exp(-8 * dt);
+                croc.vy *= Math.exp(-8 * dt);
             } else if (croc.phase === 'HAPPY_CHEW') {
                 croc.swimPhase += dt * 7;
                 croc.chewTimer += dt;
                 croc.jawOpen = Math.abs(Math.sin(croc.chewTimer * 14)) * 0.16;
                 croc.surfaceHeight += (0.76 - croc.surfaceHeight) * Math.min(1, 5 * dt);
+                croc.vx *= Math.exp(-8 * dt);
+                croc.vy *= Math.exp(-8 * dt);
             }
         };
 
@@ -3322,7 +3705,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const activeList = g.students.filter(s => !s.eliminated);
             const activeCount = activeList.length;
             const eliminatedCount = g.students.length - activeCount;
-            const isExtendedHunt = g.roundDuration >= 20;
+            // Only <=10s rounds have the hamster jump into the crocodile; >10s rounds run Crocodile Hunt & Direct Bite!
+            const isExtendedHunt = g.roundDuration > 10;
 
             if (g.screenShake > 0) {
                 g.screenShake = Math.max(0, g.screenShake - dt * 28);
@@ -3391,6 +3775,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             if (g.state === 'SLOW_SPIN') tiltIntensity = 0.20;
             else if (g.state === 'CHAOS_SPIN') tiltIntensity = 0.34;
             else if (g.state === 'LILY_HUNT') tiltIntensity = 0.15;
+            else if (g.state === 'CROCODILE_BITE') tiltIntensity = 0.12;
             else if (g.state === 'LAUNCHING') tiltIntensity = 0.28;
             const stabilityFactor = 1 / (1 + Math.max(0, g.currentBoatScale - 1) * 0.35);
             tiltIntensity *= stabilityFactor;
@@ -3404,7 +3789,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             } else if (g.state === 'SLOW_SPIN') {
                 g.phaseTimer += dt;
                 const totalDur = g.roundDuration;
-                const slowEnd = isExtendedHunt ? totalDur * 0.14 : totalDur * 0.32;
+                const slowEnd = isExtendedHunt ? Math.min(2.1, totalDur * 0.14) : totalDur * 0.32;
                 g.boatSpeed = 1.2 + (g.phaseTimer / Math.max(1, slowEnd)) * 1.4;
                 g.boatAngle += g.boatSpeed * dt;
                 g.captainPaddlePhase += dt * 9;
@@ -3416,7 +3801,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 updateLilyFlights(dt, time, w, h);
                 if (g.lilyFlights.length === 0 && g.phaseTimer >= g.nextLilyFlightTime && g.phaseTimer < totalDur - 0.9) {
                     if (startLilySafeFlight(w, h, time, false, isExtendedHunt, false)) {
-                        g.nextLilyFlightTime = g.phaseTimer + (isExtendedHunt ? 0.72 : 1.55);
+                        g.nextLilyFlightTime = g.phaseTimer + (isExtendedHunt ? 0.65 : 1.55);
                     } else {
                         g.nextLilyFlightTime = g.phaseTimer + 1.4;
                     }
@@ -3458,8 +3843,10 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             } else if (g.state === 'CHAOS_SPIN') {
                 g.phaseTimer += dt;
                 const totalDur = g.roundDuration;
-                const chaosStart = isExtendedHunt ? totalDur * 0.14 : totalDur * 0.32;
-                const chaosEnd = isExtendedHunt ? totalDur * 0.36 : totalDur;
+                const chaosStart = isExtendedHunt ? Math.min(2.1, totalDur * 0.14) : totalDur * 0.32;
+                const chaosEnd = isExtendedHunt
+                    ? Math.min(totalDur * 0.36, Math.max(chaosStart + 1.8, totalDur - 5.5))
+                    : totalDur;
                 const chaosProgress = Math.min(1, (g.phaseTimer - chaosStart) / Math.max(0.1, chaosEnd - chaosStart));
                 g.boatSpeed = 2.2 + chaosProgress * 5.8;
                 g.boatAngle += g.boatSpeed * dt;
@@ -3475,24 +3862,26 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 updateLilyFlights(dt, time, w, h);
 
                 const occupiedCount = g.lotusPads.filter(p => p.occupantId !== null).length;
-                const maxConcurrentFlights = isExtendedHunt ? 2 : 2;
-                const lilyCooldown = isExtendedHunt ? 0.58 : 1.35;
+                const maxConcurrentFlights = 2;
+                const lilyCooldown = isExtendedHunt ? 0.52 : 1.35;
 
                 if (
                     g.lilyFlights.length < maxConcurrentFlights &&
                     g.phaseTimer >= g.nextLilyFlightTime &&
-                    g.phaseTimer < chaosEnd - 0.35
+                    g.phaseTimer < chaosEnd - 0.3
                 ) {
-                    // In 20s+ mode, ensure the target also flies onto a lily pad so everyone's guessing during the hunt!
+                    // In >10s mode, ensure all target victims land safely on water lilies so the crocodile hunts & bites them!
                     const targetSet = new Set(g.targetsToEliminate);
-                    const targetOnLily = activeList.some(s => targetSet.has(s.name) && s.onLilyPadIndex !== null);
-                    const targetInFlight = g.lilyFlights.some(f => targetSet.has(f.hamster.name));
-                    const preferTarget = isExtendedHunt && !targetOnLily && !targetInFlight && (occupiedCount >= 2 || activeCount <= 2);
+                    const inFlightTargetIds = new Set(g.lilyFlights.map(f => f.hamster.id));
+                    const anyTargetStillOnBoat = activeList.some(
+                        s => targetSet.has(s.name) && s.onLilyPadIndex === null && !inFlightTargetIds.has(s.id)
+                    );
+                    const preferTarget = isExtendedHunt && anyTargetStillOnBoat && (occupiedCount >= 1 || activeCount <= 2 || chaosProgress > 0.45);
 
                     if (startLilySafeFlight(w, h, time, false, isExtendedHunt, preferTarget)) {
                         g.nextLilyFlightTime = g.phaseTimer + lilyCooldown;
                     } else {
-                        g.nextLilyFlightTime = g.phaseTimer + 1.2;
+                        g.nextLilyFlightTime = g.phaseTimer + 1.1;
                     }
                 }
 
@@ -3578,23 +3967,23 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
 
                 updateLilyFlights(dt, time, w, h);
 
-                // Keep lily pads lively if a pad opens up and there's plenty of time left
+                // Keep lily pads lively & guarantee every target lands on a water lily before the finale
                 const occupiedCount = g.lotusPads.filter(p => p.occupantId !== null).length;
                 const targetSet = new Set(g.targetsToEliminate);
-                const targetOnLily = activeList.some(s => targetSet.has(s.name) && s.onLilyPadIndex !== null);
-                const targetInFlight = g.lilyFlights.some(f => targetSet.has(f.hamster.name));
+                const inFlightTargetIds = new Set(g.lilyFlights.map(f => f.hamster.id));
+                const anyTargetStillOnBoat = activeList.some(
+                    s => targetSet.has(s.name) && s.onLilyPadIndex === null && !inFlightTargetIds.has(s.id)
+                );
 
                 if (
                     g.lilyFlights.length === 0 &&
-                    g.phaseTimer < totalDur - 3.2 &&
-                    g.phaseTimer >= g.nextLilyFlightTime &&
-                    (occupiedCount < Math.min(6, activeCount) || !targetOnLily)
+                    g.phaseTimer < totalDur - 1.4 &&
+                    (anyTargetStillOnBoat || (g.phaseTimer < totalDur - 3.0 && g.phaseTimer >= g.nextLilyFlightTime && occupiedCount < Math.min(6, activeCount)))
                 ) {
-                    const preferTarget = !targetOnLily && !targetInFlight;
-                    if (startLilySafeFlight(w, h, time, false, true, preferTarget)) {
-                        g.nextLilyFlightTime = g.phaseTimer + 2.4;
+                    if (startLilySafeFlight(w, h, time, false, true, anyTargetStillOnBoat)) {
+                        g.nextLilyFlightTime = g.phaseTimer + (anyTargetStillOnBoat ? 0.9 : 2.3);
                     } else {
-                        g.nextLilyFlightTime = g.phaseTimer + 2.0;
+                        g.nextLilyFlightTime = g.phaseTimer + 1.8;
                     }
                 }
 
@@ -3640,13 +4029,83 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     });
                 }
 
-                // Grand Finale! Once timer finishes (and any active mid-lunge completes), catch the real target!
+                // Grand Finale (>10s): Crocodile swims directly to the target hamster and bites them — hamster NEVER jumps into the croc!
                 const crocReadyForFinale =
                     g.crocodile.phase !== 'LILY_LUNGE' &&
                     g.lilyFlights.length === 0 &&
                     g.escapeJumps.length === 0;
                 if (g.phaseTimer >= totalDur && crocReadyForFinale) {
-                    launchTargetVictims(w, h, time);
+                    startDirectCrocodileBite(w, h, time);
+                }
+            } else if (g.state === 'CROCODILE_BITE') {
+                // Extended >10s Finale: Crocodile swims to each target hamster and bites them directly!
+                g.boatSpeed += (0.55 - g.boatSpeed) * Math.min(1, 2.5 * dt);
+                g.boatAngle += g.boatSpeed * dt;
+                g.captainPaddlePhase += dt * 4.5;
+                g.slowMoFactor = 1.0;
+
+                // Keep targeted hamster terrified in place while others watch nervously
+                activeList.forEach((ham, idx) => {
+                    if (ham.id === g.biteTargetId) {
+                        ham.expression = 'terrified';
+                        if (time > ham.speechExpiry) {
+                            ham.speechBubble = LILY_PANIC_QUOTES[Math.floor(Math.random() * LILY_PANIC_QUOTES.length)];
+                            ham.speechExpiry = time + 1.8;
+                        }
+                    } else if (ham.onLilyPadIndex !== null) {
+                        ham.expression = ham.relievedUntil > time ? 'relieved_smug' : 'shocked';
+                    } else {
+                        ham.wobbleAngle = Math.sin(time * 6 + idx) * 0.1;
+                        ham.expression = 'shocked';
+                    }
+                });
+
+                const croc = g.crocodile;
+                if (croc.phase === 'CHOMP') {
+                    croc.chompHoldTimer += dt;
+                    if (croc.chompHoldTimer >= 0.62) {
+                        if (g.biteQueue.length > 0) {
+                            // Swim to the next target hamster and bite them!
+                            const nextVictim = g.biteQueue[0];
+                            g.biteTargetId = nextVictim.id;
+                            nextVictim.expression = 'terrified';
+                            nextVictim.speechBubble = "WAIT!! NOT ME TOO!! 😱";
+                            nextVictim.speechExpiry = time + 3.0;
+                            croc.phase = 'FINAL_APPROACH';
+                            croc.huntTargetPadIndex = nextVictim.onLilyPadIndex;
+                            croc.huntTimer = 0;
+                            croc.biteTimer = 0;
+                            croc.orbitDir = 0;
+                            const nextMsg = `🐊 NOW THE CROCODILE IS SWIMMING FOR ${nextVictim.name.toUpperCase()}!! 😱`;
+                            g.activeBanner = nextMsg;
+                            g.bannerExpiry = performance.now() + 2400;
+                            soundRef.current.playCrocGrowl();
+                            onStateChangeRef.current?.({
+                                phase: 'CROCODILE_BITE',
+                                msg: nextMsg,
+                                eliminatedThisRound: g.biteEliminatedNames,
+                                activeCount: g.students.filter(s => !s.eliminated).length,
+                                chaseSecondsLeft: 0,
+                                cameraMode: g.cameraMode,
+                                isMusicPlaying: true
+                            });
+                        } else {
+                            croc.phase = 'HAPPY_CHEW';
+                            croc.chewTimer = 0;
+                        }
+                    }
+                } else if (croc.phase === 'HAPPY_CHEW' && croc.chewTimer >= 1.2) {
+                    const eliminatedNames = [...g.biteEliminatedNames];
+                    g.biteQueue = [];
+                    g.biteTargetId = '';
+                    arrangeHamstersInBoat(false);
+                    g.students.filter(s => !s.eliminated).forEach(ham => {
+                        ham.expression = 'happy';
+                        ham.wobbleAngle = 0;
+                    });
+                    soundRef.current.stopTropicalMusic();
+                    g.state = 'RESULT';
+                    onRoundCompleteRef.current?.(eliminatedNames);
                 }
             } else if (g.state === 'LAUNCHING') {
                 g.boatAngle += g.boatSpeed * 0.35 * dt;
@@ -5096,12 +5555,16 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
 
             // Comic "CHOMP!!", "MISSED! GRRR!", & caught student playful badges (rendered upright in front pass)
             if (pass === 'front') {
-                if (croc.phase === 'OPEN_JAWS' || croc.phase === 'SURFACING' || croc.phase === 'LILY_LUNGE') {
+                if (croc.phase === 'OPEN_JAWS' || croc.phase === 'SURFACING' || croc.phase === 'LILY_LUNGE' || croc.phase === 'FINAL_BITE') {
                     ctx.save();
                     const pulse = 1 + Math.sin(time * 16) * 0.08;
                     ctx.translate(croc.x, croc.y + 42 * scale);
                     ctx.scale(pulse, pulse);
-                    const lbl = croc.phase === 'LILY_LUNGE' ? '🐊 SNAPPING!!' : '🐊 OPEN WIDE!!';
+                    const lbl = croc.phase === 'FINAL_BITE'
+                        ? '🐊 BITING!!'
+                        : croc.phase === 'LILY_LUNGE'
+                            ? '🐊 SNAPPING!!'
+                            : '🐊 OPEN WIDE!!';
                     ctx.font = "900 13px 'Fredoka', sans-serif";
                     const bw = ctx.measureText(lbl).width + 20;
                     ctx.fillStyle = '#EF233C';
@@ -5263,7 +5726,9 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 croc.phase === 'PATROL' ||
                 croc.phase === 'STALKING' ||
                 croc.phase === 'LILY_ROAM' ||
-                croc.phase === 'LILY_STALK';
+                croc.phase === 'LILY_STALK' ||
+                croc.phase === 'FINAL_APPROACH' ||
+                (croc.phase === 'SURFACING' && Math.hypot(croc.targetX - croc.x, croc.targetY - croc.y) > 85);
             const crocBehindBoat = isCrocSwimming && croc.y < cy - boatRadius * Math.sin(g.cameraPitch) * 0.32;
 
             // Draw patrolling/stalking crocodile behind the boat only when clearly on the far water side
@@ -5681,12 +6146,14 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             drawEliminatedSet(true);
 
             // Students perched on floating water lilies — bigger hamsters with funny scared/relieved expressions & crisp names!
-            active.forEach(ham => {
+            const drawLilyHamster = (ham: HamsterStudent) => {
                 if (ham.onLilyPadIndex === null) return;
                 const pad = g.lotusPads[ham.onLilyPadIndex];
                 if (!pad) return;
                 const pos = getLotusPadScreenPos(pad, ham.onLilyPadIndex, w, h, time, layout);
-                const isStalked = croc.huntTargetPadIndex === ham.onLilyPadIndex && (croc.phase === 'LILY_STALK' || croc.phase === 'LILY_LUNGE');
+                const isStalked =
+                    (croc.huntTargetPadIndex === ham.onLilyPadIndex && (croc.phase === 'LILY_STALK' || croc.phase === 'LILY_LUNGE')) ||
+                    (g.state === 'CROCODILE_BITE' && g.biteTargetId === ham.id);
                 const isScared = ham.expression === 'terrified' || ham.expression === 'crying_funny' || ham.expression === 'hiding';
                 const isRelieved = ham.expression === 'relieved_smug';
 
@@ -5712,7 +6179,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 const sy = pos.y + pad.bounce * 8 - 14 - happyHop;
                 const safeR = Math.max(22, Math.min(31, hamRadius * 1.06));
 
-                if (g.state !== 'LILY_HUNT') {
+                if (g.state !== 'LILY_HUNT' && g.state !== 'CROCODILE_BITE') {
                     ham.expression = ham.relievedUntil > time ? 'relieved_smug' : 'happy';
                 }
                 ham.wobbleAngle = isScared
@@ -5768,9 +6235,20 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     paddingX: Math.max(10, tagTier.paddingX),
                     maxWidth: Math.max(210, tagTier.maxWidth)
                 });
+            };
+
+            const bitingLilyHamster =
+                g.state === 'CROCODILE_BITE' && croc.phase === 'FINAL_BITE' && g.biteTargetId
+                    ? active.find(hItem => hItem.id === g.biteTargetId && hItem.onLilyPadIndex !== null) || null
+                    : null;
+
+            active.forEach(ham => {
+                if (ham.onLilyPadIndex === null) return;
+                if (bitingLilyHamster && ham.id === bitingLilyHamster.id) return;
+                drawLilyHamster(ham);
             });
 
-            // Foreground patrolling/stalking crocodile
+            // Foreground patrolling/stalking/approaching crocodile
             if (isCrocSwimming && !crocBehindBoat) {
                 drawCrocodileSwimming(croc, time, crocScale * 1.05);
             }
@@ -5778,6 +6256,11 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             // Lunging crocodile BACK pass (water foam, body, tail, open throat, tongue, lower jaw)
             if (!isCrocSwimming) {
                 drawCrocodileLunging(croc, time, crocScale * 1.15, 'back');
+            }
+
+            // Draw the hamster currently being bitten right between the crocodile's lower and upper jaws!
+            if (bitingLilyHamster) {
+                drawLilyHamster(bitingLilyHamster);
             }
 
             // Resolve overlapping name tags cleanly within safe HUD bounds and render upright badges

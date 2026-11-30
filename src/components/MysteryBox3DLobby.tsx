@@ -410,7 +410,7 @@ function TransparentBannerImage({ src, alt }: { src: string; alt: string }) {
           const b = data[p + 2];
           const maxC = Math.max(r, g, b);
           const minC = Math.min(r, g, b);
-          if (minC >= 246 && maxC - minC <= 12) {
+          if (minC >= 244 && maxC - minC <= 14) {
             isBg[idx] = 1;
             push(x + 1, y);
             push(x - 1, y);
@@ -419,8 +419,8 @@ function TransparentBannerImage({ src, alt }: { src: string; alt: string }) {
           }
         }
 
-        // Secondary pass in the bottom floor-shadow strip (y >= 90%) to clear soft neutral floor shadows
-        const shadowStartY = Math.floor(h * 0.9);
+        // Secondary pass in the bottom floor-shadow strip (y >= 88%) to clear soft neutral floor shadows
+        const shadowStartY = Math.floor(h * 0.88);
         const shadowVisited = new Uint8Array(w * h);
         let sHead = 0;
         let sTail = 0;
@@ -461,6 +461,47 @@ function TransparentBannerImage({ src, alt }: { src: string; alt: string }) {
           pushShadow(x, y - 1);
         }
 
+        // Compute the bottom edge of the central wooden sign (38%..62% width)
+        // so that side mascots align flush along the bottom edge of the banner
+        let centerMaxY = 0;
+        const centerStartX = Math.floor(w * 0.38);
+        const centerEndX = Math.floor(w * 0.62);
+        for (let y = 0; y < h; y++) {
+          for (let x = centerStartX; x <= centerEndX; x++) {
+            if (!isBg[y * w + x] && y > centerMaxY) {
+              centerMaxY = y;
+            }
+          }
+        }
+
+        // Seed additional background flood-fill from the flush bottom cut line
+        // to clear any enclosed white pockets between the mascot arm and wooden sign
+        if (centerMaxY > Math.floor(h * 0.5)) {
+          qHead = 0;
+          qTail = 0;
+          for (let x = 0; x < w; x++) {
+            push(x, centerMaxY);
+          }
+          while (qHead < qTail) {
+            const x = queue[qHead++];
+            const y = queue[qHead++];
+            const idx = y * w + x;
+            const p = idx * 4;
+            const r = data[p];
+            const g = data[p + 1];
+            const b = data[p + 2];
+            const maxC = Math.max(r, g, b);
+            const minC = Math.min(r, g, b);
+            if (minC >= 244 && maxC - minC <= 14) {
+              isBg[idx] = 1;
+              push(x + 1, y);
+              push(x - 1, y);
+              push(x, y + 1);
+              push(x, y - 1);
+            }
+          }
+        }
+
         let minX = w;
         let minY = h;
         let maxX = 0;
@@ -470,7 +511,7 @@ function TransparentBannerImage({ src, alt }: { src: string; alt: string }) {
           for (let x = 0; x < w; x++) {
             const idx = y * w + x;
             const p = idx * 4;
-            if (isBg[idx]) {
+            if (isBg[idx] || (centerMaxY > Math.floor(h * 0.5) && y > centerMaxY)) {
               data[p + 3] = 0;
             } else {
               let bgNeighbors = 0;
@@ -485,8 +526,8 @@ function TransparentBannerImage({ src, alt }: { src: string; alt: string }) {
                 const maxC = Math.max(r, g, b);
                 const minC = Math.min(r, g, b);
                 const brightness = (r + g + b) / 3;
-                if (brightness > 240 && maxC - minC <= 12) {
-                  data[p + 3] = Math.max(70, Math.round(255 * (1 - (brightness - 240) / 18)));
+                if (brightness > 238 && maxC - minC <= 14) {
+                  data[p + 3] = Math.max(60, Math.round(255 * (1 - (brightness - 238) / 18)));
                 }
               }
               if (x < minX) minX = x;
@@ -1143,7 +1184,7 @@ const GAME_TIME_STEPS = [
 ];
 
 let sharedLobbyAudioCtx: AudioContext | null = null;
-function playLobbySfx(type: 'select' | 'tick' = 'select') {
+export function playLobbySfx(type: 'select' | 'tick' = 'select') {
   try {
     if (!sharedLobbyAudioCtx) {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
@@ -1174,7 +1215,7 @@ function playLobbySfx(type: 'select' | 'tick' = 'select') {
   }
 }
 
-function BaamboozleBlueButton({
+export function BaamboozleBlueButton({
   onClick,
   children,
   className = '',
@@ -1202,7 +1243,7 @@ function BaamboozleBlueButton({
   );
 }
 
-function BaamboozleSlider({
+export function BaamboozleSlider({
   min,
   max,
   value,

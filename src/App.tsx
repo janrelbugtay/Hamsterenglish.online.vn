@@ -821,7 +821,7 @@ export default function App() {
         return isAdmin ? (
           <div className="w-full h-full flex flex-col bg-[#0b0c10]">
             <iframe
-              src="/form3d-studio.html?v=20261128_libfullscreen"
+              src="/form3d-studio.html?v=20261130_fastdrop"
               title="FORM3D – AI 3D Character Studio"
               className="w-full flex-1 border-0 bg-[#0b0c10]"
               allow="clipboard-read; clipboard-write"

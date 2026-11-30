@@ -6527,18 +6527,18 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       proportions: {
         type: Type.OBJECT,
         properties: {
-          headScale: { type: Type.NUMBER, description: "Chibi head size 0.85 to 1.45" },
-          headWidth: { type: Type.NUMBER, description: "Head horizontal plumpness 0.9 to 1.25" },
-          headHeight: { type: Type.NUMBER, description: "Head vertical scale 0.85 to 1.15" },
-          cheekFullness: { type: Type.NUMBER, description: "0.0 slim to 1.0 chubby cheeks" },
-          torsoWidth: { type: Type.NUMBER, description: "0.75 slender to 1.45 chubby/sumo" },
-          torsoHeight: { type: Type.NUMBER, description: "0.8 compact chibi to 1.25 taller anime" },
-          bellyRoundness: { type: Type.NUMBER, description: "0.0 flat to 1.0 round sumo belly" },
-          armLength: { type: Type.NUMBER, description: "0.8 to 1.25" },
-          armThickness: { type: Type.NUMBER, description: "0.75 to 1.35" },
-          legLength: { type: Type.NUMBER, description: "0.75 to 1.25" },
-          legThickness: { type: Type.NUMBER, description: "0.8 to 1.35" },
-          footScale: { type: Type.NUMBER, description: "0.85 to 1.4" },
+          headScale: { type: Type.NUMBER, description: "Balanced Pixar chibi head size 0.94 to 1.08" },
+          headWidth: { type: Type.NUMBER, description: "Head horizontal balance 0.95 to 1.06" },
+          headHeight: { type: Type.NUMBER, description: "Head vertical scale 0.95 to 1.04" },
+          cheekFullness: { type: Type.NUMBER, description: "0.15 sleek to 0.44 soft cute cheeks" },
+          torsoWidth: { type: Type.NUMBER, description: "0.86 slender to 1.06 balanced athletic chibi" },
+          torsoHeight: { type: Type.NUMBER, description: "0.90 compact chibi to 1.08 taller stylized" },
+          bellyRoundness: { type: Type.NUMBER, description: "0.12 sleek to 0.38 soft rounded chibi belly" },
+          armLength: { type: Type.NUMBER, description: "0.94 to 1.08" },
+          armThickness: { type: Type.NUMBER, description: "0.78 sleek to 0.96 smooth arms" },
+          legLength: { type: Type.NUMBER, description: "0.96 to 1.10" },
+          legThickness: { type: Type.NUMBER, description: "0.82 sleek to 1.00 smooth tapered legs" },
+          footScale: { type: Type.NUMBER, description: "0.88 to 1.04" },
         },
       },
       facePaint: {
@@ -6786,18 +6786,18 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         outlineColor: sanitizeHex(p.outlineColor, "#1b1626"),
       },
       proportions: {
-        headScale: clampNum(pr.headScale, 0.85, 1.45, isSumo ? 1.24 : 1.15),
-        headWidth: clampNum(pr.headWidth, 0.9, 1.25, isSumo ? 1.15 : 1.06),
-        headHeight: clampNum(pr.headHeight, 0.85, 1.15, isSumo ? 0.96 : 0.98),
-        cheekFullness: clampNum(pr.cheekFullness, 0.0, 1.0, isSumo ? 0.92 : 0.55),
-        torsoWidth: clampNum(pr.torsoWidth, 0.75, 1.45, isSumo ? 1.32 : 1.05),
-        torsoHeight: clampNum(pr.torsoHeight, 0.8, 1.25, isSumo ? 0.94 : 1.0),
-        bellyRoundness: clampNum(pr.bellyRoundness, 0.0, 1.0, isSumo ? 0.88 : 0.35),
-        armLength: clampNum(pr.armLength, 0.8, 1.25, 0.96),
-        armThickness: clampNum(pr.armThickness, 0.75, 1.35, isSumo ? 1.24 : 1.0),
-        legLength: clampNum(pr.legLength, 0.75, 1.25, isSumo ? 0.88 : 1.0),
-        legThickness: clampNum(pr.legThickness, 0.8, 1.35, isSumo ? 1.28 : 1.0),
-        footScale: clampNum(pr.footScale, 0.85, 1.4, isSumo ? 1.24 : 1.05),
+        headScale: clampNum(pr.headScale, 0.94, 1.08, isSumo ? 1.03 : 1.02),
+        headWidth: clampNum(pr.headWidth, 0.95, 1.06, isSumo ? 1.03 : 1.01),
+        headHeight: clampNum(pr.headHeight, 0.95, 1.04, isSumo ? 0.99 : 1.0),
+        cheekFullness: clampNum(pr.cheekFullness, 0.15, 0.44, isSumo ? 0.36 : 0.28),
+        torsoWidth: clampNum(pr.torsoWidth, 0.86, 1.06, isSumo ? 1.02 : 0.95),
+        torsoHeight: clampNum(pr.torsoHeight, 0.90, 1.08, isSumo ? 0.96 : 1.0),
+        bellyRoundness: clampNum(pr.bellyRoundness, 0.12, 0.38, isSumo ? 0.32 : 0.20),
+        armLength: clampNum(pr.armLength, 0.94, 1.08, 1.0),
+        armThickness: clampNum(pr.armThickness, 0.78, 0.96, isSumo ? 0.92 : 0.86),
+        legLength: clampNum(pr.legLength, 0.96, 1.10, isSumo ? 1.00 : 1.02),
+        legThickness: clampNum(pr.legThickness, 0.82, 1.00, isSumo ? 0.96 : 0.90),
+        footScale: clampNum(pr.footScale, 0.88, 1.04, isSumo ? 0.98 : 0.96),
       },
       facePaint: {
         eyeStyle: String(fp.eyeStyle || (isSumo ? "determined_sumo" : "anime_sparkle")),
@@ -7016,44 +7016,43 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     const hairColor = extractExactColorForTarget(
       p,
       ["hair", "topknot", "chonmage", "bangs", "ponytail", "braids", "mane"],
-      species === "kitsune" ? "#e2e8f0" : "#1c1815"
+      species === "kitsune" ? "#e2e8f0" : species === "panda" ? "#2e241f" : "#1c1815"
     );
 
     const eyeColor = extractExactColorForTarget(
       p,
       ["eyes", "iris", "pupil", "gaze"],
-      isSumo || species === "panda" || species === "hamster" ? "#3b2214" : "#2563eb"
+      species === "panda" ? "#2b4c6f" : isSumo || species === "hamster" ? "#3b2214" : "#2563eb"
     );
 
     const isChubby = isSumo || species === "panda" || species === "hamster" || species === "bear" || p.includes("chubby") || p.includes("round") || p.includes("stout") || p.includes("plump") || p.includes("heavy");
-    const isBigHead = p.includes("large round head") || p.includes("oversized head") || p.includes("big head") || p.includes("chibi") || isSumo;
-    const isBigFeet = p.includes("oversized feet") || p.includes("large feet") || p.includes("big feet") || isSumo;
+    const isBigHead = p.includes("large round head") || p.includes("oversized head") || p.includes("big head") || p.includes("chibi") || isSumo || species === "panda";
+    const isBigFeet = p.includes("oversized feet") || p.includes("large feet") || p.includes("big feet") || isSumo || species === "panda";
 
     let hairStyle = "spiky_shonen";
-    if (isSumo || p.includes("topknot") || p.includes("chonmage") || p.includes("bun")) hairStyle = "chonmage_topknot";
+    if (species === "panda" || species === "dragon" || species === "dinosaur" || species === "robot") {
+      hairStyle = "bald_smooth";
+    } else if (isSumo || p.includes("topknot") || p.includes("chonmage") || p.includes("bun")) hairStyle = "chonmage_topknot";
     else if (p.includes("twin tail") || p.includes("pigtail")) hairStyle = "twin_tails";
     else if (p.includes("ponytail")) hairStyle = "ponytail_high";
     else if (p.includes("bob") || p.includes("short hair")) hairStyle = "bob_bangs";
     else if (p.includes("long") || p.includes("flowing") || p.includes("mage") || p.includes("kitsune")) hairStyle = "long_flowing";
     else if (p.includes("mohawk")) hairStyle = "mohawk";
-    else if (species === "panda" || species === "dragon" || species === "dinosaur" || species === "robot") {
-      hairStyle = isSumo ? "chonmage_topknot" : "bald_smooth";
-    }
 
     let outfitType = "anime_uniform";
-    if (isSumo || p.includes("mawashi") || p.includes("sumo belt")) outfitType = "sumo_mawashi";
+    if (isSumo || species === "panda" || p.includes("mawashi") || p.includes("sumo belt")) outfitType = "sumo_mawashi";
     else if (p.includes("kimono") || p.includes("robe") || p.includes("yukata")) outfitType = "kimono_robe";
     else if (p.includes("armor") || p.includes("knight") || p.includes("paladin")) outfitType = "fantasy_armor";
     else if (p.includes("mecha") || p.includes("cyber") || species === "robot") outfitType = "mecha_plating";
     else if (p.includes("hoodie") || p.includes("jacket") || p.includes("street")) outfitType = "hoodie_street";
     else if (p.includes("ninja") || p.includes("gi") || p.includes("martial")) outfitType = "ninja_gi";
-    else if (species === "panda" || species === "hamster" || species === "bear" || species === "tiger" || species === "shiba" || species === "dragon" || species === "dinosaur") {
+    else if (species === "hamster" || species === "bear" || species === "tiger" || species === "shiba" || species === "dragon" || species === "dinosaur") {
       outfitType = "animal_fur";
     }
 
-    const hasHeadband = isSumo || p.includes("headband") || p.includes("hachimaki") || p.includes("bandana");
+    const hasHeadband = isSumo || species === "panda" || p.includes("headband") || p.includes("hachimaki") || p.includes("bandana");
     const hasWristWraps = p.includes("wristband") || p.includes("bracer") || p.includes("gauntlet");
-    const hasAnkleTape = p.includes("ankle wrap") || p.includes("ankle tape");
+    const hasAnkleTape = species === "panda" || p.includes("ankle wrap") || p.includes("ankle tape");
     const hasShoes = !isSumo && !["panda", "hamster", "bear", "tiger", "shiba", "dragon", "dinosaur"].includes(species);
     const hasCape = p.includes("cape") || p.includes("cloak") || p.includes("mantle");
     const hasWings = p.includes("wing") || species === "dragon";
@@ -7067,10 +7066,18 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       .split(/\r?\n/)
       .map((l) => l.replace(/^[#*\-\d.\s]+/, "").trim())
       .filter((l) => l.length > 3 && !/^(main objective|important|do not|reproduce|deliver|animations?|movements?)/i.test(l));
-    const rawTitleLine = isSumo && isReferenceReproductionPrompt ? "Blue Sumo Wrestler" : (cleanLines[0] || "Custom 3D Character");
-    let strippedTitle = rawTitleLine.replace(/^(create|make|build|generate|design)\s+(an?\s+)?/i, "");
+    let rawTitleLine = isSumo && isReferenceReproductionPrompt ? "Blue Sumo Wrestler" : (cleanLines[0] || "Custom 3D Character");
+    if (/^task\s*:/i.test(rawTitleLine) && /[–—-]/.test(rawTitleLine)) {
+      const afterDash = rawTitleLine.split(/[–—-]/).pop()?.trim();
+      if (afterDash && afterDash.length >= 3) {
+        rawTitleLine = afterDash
+          .toLowerCase()
+          .replace(/\b\w/g, (ch) => ch.toUpperCase());
+      }
+    }
+    let strippedTitle = rawTitleLine.replace(/^(task\s*:\s*)?(create|make|build|generate|design|refine|professional)\s+(an?\s+)?/i, "");
     for (let pass = 0; pass < 6; pass++) {
-      const nextTitle = strippedTitle.replace(/^(adorable|cute|premium|3d|cartoon|stylized|anime|chibi|round|chubby)\s+/i, "");
+      const nextTitle = strippedTitle.replace(/^(adorable|cute|premium|3d|cartoon|stylized|anime|chibi|round|chubby|character|model|refinement)\s+/i, "");
       if (nextTitle === strippedTitle) break;
       strippedTitle = nextTitle;
     }
@@ -7078,7 +7085,10 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       strippedTitle
         .split(/[.,;!\n]/)[0]
         .trim()
-        .slice(0, 32) || (isSumo ? "Sumo Wrestler" : "Custom 3D Character");
+        .slice(0, 32) || (species === "panda" ? "Panda Warrior" : isSumo ? "Sumo Wrestler" : "Custom 3D Character");
+
+    const resolvedHeadbandColor = species === "panda" && !mentionsBlueTeam ? "#dc2626" : headbandColor;
+    const resolvedBeltColor = species === "panda" && !mentionsBlueTeam ? "#dc2626" : beltColor;
 
     const customParts: any[] = [];
     if (hasHeadband) {
@@ -7089,10 +7099,10 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
           partGroup: "headgear",
           bone: "head",
           geometryType: "headband_wrap",
-          position: [0, 0.20, 0],
+          position: [0, 0.258, 0],
           rotation: [0, 0, 0],
           scale: [1.0, 1.0, 1.0],
-          colorHex: headbandColor,
+          colorHex: resolvedHeadbandColor,
           materialType: "toon_matte",
           mirrorX: false,
           visible: true,
@@ -7103,7 +7113,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
           partGroup: "headgear",
           bone: "head",
           geometryType: "sphere",
-          position: [0, 0.20, 0.54],
+          position: [0, 0.258, 0.50],
           rotation: [0, 0, 0],
           scale: [0.1, 0.1, 0.045],
           colorHex: accentColor,
@@ -7117,10 +7127,10 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
           partGroup: "headgear",
           bone: "head",
           geometryType: "ribbon_tail",
-          position: [0.09, 0.16, -0.52],
-          rotation: [0.18, 0.25, -0.22],
-          scale: [0.85, 0.9, 0.85],
-          colorHex: headbandColor,
+          position: [0.06, 0.23, -0.49],
+          rotation: [0.14, 0.16, -0.14],
+          scale: [0.85, 0.88, 0.85],
+          colorHex: resolvedHeadbandColor,
           materialType: "toon_matte",
           mirrorX: true,
           visible: true,
@@ -7189,7 +7199,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         position: [0.3, 0.14, -0.36],
         rotation: [0.1, -0.35, 0.15],
         scale: [0.95, 0.95, 0.95],
-        colorHex: beltColor,
+        colorHex: resolvedBeltColor,
         materialType: "toon_glossy",
         mirrorX: true,
         visible: true,
@@ -7231,44 +7241,44 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     const baseBlueprint = {
       title: title.charAt(0).toUpperCase() + title.slice(1),
       variantLabel: "Exact Reference Match",
-      artSummary: `High-detail 15-bone 3D ${species.replace("_", " ")} sculpt with royal blue headband & mawashi, gold boss medallions, sculpted hair strands, and sumo fighting guard stance.`,
+      artSummary: `High-detail 15-bone 3D ${species.replace("_", " ")} sculpt with contoured headband & mawashi belt, gold boss medallions, smooth pear-shaped body, and natural martial arts guard stance.`,
       enhancedPrompt: text.slice(0, 480),
       species,
       hasAnkleTape,
       hasHeadband,
-      headbandColor,
+      headbandColor: resolvedHeadbandColor,
       palette: {
         skin: skinColor,
         skinShadow,
         hair: hairColor,
         hairHighlight: "#5c432c",
-        primaryOutfit: outfitType === "sumo_mawashi" ? beltColor : outfitColor,
-        secondaryOutfit: "#fff7ed",
+        primaryOutfit: outfitType === "sumo_mawashi" ? resolvedBeltColor : outfitColor,
+        secondaryOutfit: species === "panda" ? "#2e241f" : "#fff7ed",
         accent: accentColor,
         eyeColor,
-        eyeSecondary: "#784426",
+        eyeSecondary: species === "panda" ? "#7dd3fc" : "#784426",
         blushColor: "#f4837d",
         outlineColor: "#1b1626",
       },
       proportions: {
-        headScale: isBigHead ? 1.14 : 1.08,
-        headWidth: isChubby ? 1.12 : 1.04,
-        headHeight: isChubby ? 0.96 : 0.99,
-        cheekFullness: isChubby ? 0.78 : 0.42,
-        torsoWidth: isChubby ? 1.16 : 0.98,
-        torsoHeight: isSumo ? 0.88 : 0.98,
-        bellyRoundness: isChubby ? 0.58 : 0.22,
-        armLength: 0.98,
-        armThickness: isChubby ? 1.14 : 0.95,
-        legLength: isSumo ? 0.96 : 1.0,
-        legThickness: isChubby ? 1.18 : 0.96,
-        footScale: isBigFeet ? 1.16 : 1.04,
+        headScale: isBigHead ? 1.03 : 1.01,
+        headWidth: isChubby ? 1.04 : 1.01,
+        headHeight: 0.96,
+        cheekFullness: isChubby ? 0.36 : 0.26,
+        torsoWidth: isChubby ? 1.02 : 0.94,
+        torsoHeight: isSumo || species === "panda" ? 0.95 : 1.0,
+        bellyRoundness: isChubby ? 0.32 : 0.18,
+        armLength: 1.0,
+        armThickness: isChubby ? 0.94 : 0.86,
+        legLength: isSumo || species === "panda" ? 0.98 : 1.03,
+        legThickness: isChubby ? 0.98 : 0.89,
+        footScale: isBigFeet ? 1.0 : 0.96,
       },
       facePaint: {
-        eyeStyle: isSumo ? "determined_sumo" : species === "robot" ? "cyber_visor" : "anime_sparkle",
-        eyeSize: 1.12,
+        eyeStyle: species === "panda" ? "chibi_glossy" : isSumo ? "determined_sumo" : species === "robot" ? "cyber_visor" : "anime_sparkle",
+        eyeSize: 1.08,
         eyeSpacing: 1.0,
-        eyebrowStyle: isSumo || p.includes("confident") || p.includes("fighting") ? "thick_sumo" : p.includes("fierce") ? "fierce" : "confident",
+        eyebrowStyle: isSumo || species === "panda" || p.includes("confident") || p.includes("fighting") ? "thick_sumo" : p.includes("fierce") ? "fierce" : "confident",
         mouthStyle: p.includes("shout") || p.includes("roar") ? "battle_shout" : p.includes("cat") ? "cat_smile" : "confident_grin",
         blushStyle: "soft_pink",
         faceMarkings:
@@ -7293,33 +7303,33 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         beltDetail: true,
         tasselCount: p.includes("tassel") || p.includes("sagari") ? 7 : 0,
         hasCape,
-        hasCollar: !isSumo && outfitType !== "animal_fur",
+        hasCollar: !isSumo && species !== "panda" && outfitType !== "animal_fur",
         hasWristWraps,
         hasShoes,
       },
       surfaceDetail: {
         subdivisionLevel: 3,
         reliefDepth: 1.2,
-        muscleDefinition: isSumo ? 1.1 : 0.85,
+        muscleDefinition: isSumo ? 1.05 : 0.85,
         clothFolds: 1.1,
         textureProjectionMode: "hybrid",
       },
       anatomicalDetail: {
         jawSharpness: isChubby ? 0.52 : 0.95,
         noseProjection: 0.95,
-        browDepth: isSumo ? 1.15 : 0.85,
-        neckLength: isSumo ? 0.8 : 1.0,
-        shoulderWidth: isChubby ? 1.28 : 1.06,
-        chestDepth: isChubby ? 1.32 : 1.04,
-        waistTaper: isChubby ? 1.26 : 0.9,
-        hipWidth: isChubby ? 1.28 : 1.02,
+        browDepth: isSumo ? 1.05 : 0.85,
+        neckLength: isSumo || species === "panda" ? 0.82 : 1.0,
+        shoulderWidth: isChubby ? 1.06 : 1.02,
+        chestDepth: isChubby ? 1.08 : 1.02,
+        waistTaper: isChubby ? 0.94 : 0.9,
+        hipWidth: isChubby ? 1.06 : 1.02,
         fingerDetail: true,
         toeDetail: true,
       },
       layeredArmorAndCloth: {
-        chestPlate: !isSumo && outfitType !== "animal_fur",
+        chestPlate: !isSumo && species !== "panda" && outfitType !== "animal_fur",
         shoulderPauldrons: outfitType === "fantasy_armor" || outfitType === "mecha_plating" || outfitType === "kimono_robe",
-        collarLapels: !isSumo && outfitType !== "animal_fur",
+        collarLapels: !isSumo && species !== "panda" && outfitType !== "animal_fur",
         waistSash: true,
         kneeGuards: outfitType === "fantasy_armor" || outfitType === "mecha_plating" || outfitType === "ninja_gi",
         bracers: hasWristWraps,
@@ -7334,18 +7344,18 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
 
     const v2Raw = JSON.parse(JSON.stringify(baseBlueprint));
     v2Raw.variantLabel = "Dynamic Fighter Sculpt";
-    v2Raw.proportions.torsoWidth = Math.min(1.45, baseBlueprint.proportions.torsoWidth * 1.05);
-    v2Raw.proportions.headScale = Math.max(0.95, baseBlueprint.proportions.headScale * 0.95);
-    v2Raw.surfaceDetail.muscleDefinition = Math.min(1.5, baseBlueprint.surfaceDetail.muscleDefinition + 0.25);
-    v2Raw.surfaceDetail.reliefDepth = 1.4;
+    v2Raw.proportions.torsoWidth = Math.min(1.06, baseBlueprint.proportions.torsoWidth * 1.03);
+    v2Raw.proportions.headScale = Math.max(0.96, baseBlueprint.proportions.headScale * 0.97);
+    v2Raw.surfaceDetail.muscleDefinition = Math.min(1.3, baseBlueprint.surfaceDetail.muscleDefinition + 0.15);
+    v2Raw.surfaceDetail.reliefDepth = 1.25;
     v2Raw.facePaint.mouthStyle = "battle_shout";
     const v2 = normalizeSculptBlueprint(v2Raw, 1);
 
     const v3Raw = JSON.parse(JSON.stringify(baseBlueprint));
-    v3Raw.variantLabel = "Ultra-Chibi Collectible";
-    v3Raw.proportions.headScale = Math.min(1.42, baseBlueprint.proportions.headScale * 1.08);
-    v3Raw.proportions.cheekFullness = Math.min(1.0, baseBlueprint.proportions.cheekFullness + 0.1);
-    v3Raw.facePaint.eyeSize = Math.min(1.32, baseBlueprint.facePaint.eyeSize * 1.08);
+    v3Raw.variantLabel = "Kawaii Collectible";
+    v3Raw.proportions.headScale = Math.min(1.07, baseBlueprint.proportions.headScale * 1.04);
+    v3Raw.proportions.cheekFullness = Math.min(0.42, baseBlueprint.proportions.cheekFullness + 0.05);
+    v3Raw.facePaint.eyeSize = Math.min(1.22, baseBlueprint.facePaint.eyeSize * 1.05);
     v3Raw.surfaceDetail.subdivisionLevel = 3;
     const v3 = normalizeSculptBlueprint(v3Raw, 2);
 
@@ -8056,59 +8066,145 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     });
   });
 
-  // STAGE 1: POST /api/form3d/generate-image -> Generates a 2D Character Turnaround / Concept Sheet
+  function distillVisualPromptDeterministic(rawText: string, blueprintPreview: any): string {
+    const cleaned = String(rawText || "").trim();
+    if (cleaned.length <= 320 && !cleaned.includes("#") && !cleaned.includes("**")) {
+      return cleaned;
+    }
+
+    // Filter out markdown headers, meta-instructions, and negative engineering rules
+    const keptLines = cleaned
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^[#>*\-\d.)\s]+/, "").replace(/\*\*/g, "").trim())
+      .filter((line) => {
+        if (!line || line.length < 6) return false;
+        if (
+          /^(task\s*:|fix the|the current|rebuild the|avoid\s+|do not\s+|important\s*:|success criterion|when the character rotates|ensure both|prevent mesh|must look like|refine and reconstruct|the arms currently|the legs currently|make it proportional)/i.test(
+            line
+          )
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+    const extractedText = keptLines.slice(0, 8).join(". ").slice(0, 420);
+    const bpTitle = blueprintPreview?.title || "3D Character";
+    const bpSpecies = blueprintPreview?.species || "humanoid";
+    const bpSummary =
+      blueprintPreview?.artSummary ||
+      "Balanced Pixar chibi 3D cartoon proportions, smooth limbs, expressive glossy 3D eyes with sculpted eyelids and eyelashes, natural martial arts guard stance.";
+
+    if (bpSpecies === "panda" || /\bpanda\b/i.test(cleaned)) {
+      return `Adorable Pixar-quality 3D cartoon Panda Warrior (${bpTitle}) with balanced chibi proportions, soft pear-shaped white panda torso, smooth dark brown ears, arms, hands, and rounded panda feet with white ankle wraps, expressive glossy blue-brown 3D eyes with dark panda eye patches and clean sculpted upper eyelids and eyelashes, red martial arts headband with a central golden medallion and hanging back ribbon tails, red sumo mawashi belt with a rectangular gold-bordered front apron and gold boss emblem, standing in a natural relaxed martial arts stance. ${extractedText}`.slice(
+        0,
+        680
+      );
+    }
+
+    return `${bpTitle}: ${extractedText || bpSummary}. ${bpSummary}`.slice(0, 680);
+  }
+
+  let geminiImageBlockedUntil = 0;
+  let geminiImageBlockCode = "";
+
+  // IMAGE GENERATION: POST /api/form3d/generate-image -> Instant Studio Render or Nano Banana (gemini-nano-banana-2.1 / gemini-3.1-flash-lite-image)
   app.post("/api/form3d/generate-image", async (req, res) => {
     const {
       prompt,
-      model = "gemini-nano-banana-2.1",
+      model = "studio-instant",
       imageSize = "1K",
-      sheetMode = "turnaround",
+      sheetMode = "front",
       stylePreset = "anime_cel",
       referenceColors,
+      referenceImages,
+      referenceImageBase64,
     } = req.body || {};
 
-    const rawPromptStr = String(prompt || "").trim() || "Adorable 3D blue sumo wrestler character with warm peach human skin, black chonmage topknot, royal blue hachimaki headband with gold emblem, and royal blue sumo mawashi belt with gold details.";
+    const rawPromptStr =
+      String(prompt || "").trim() ||
+      "Adorable 3D blue sumo wrestler character with warm peach human skin, black chonmage topknot, royal blue hachimaki headband with gold emblem, and royal blue sumo mawashi belt with gold details.";
     const { visualPrompt, motionHint } = splitCharacterAndMotionPrompt(rawPromptStr);
-    const basePrompt = visualPrompt.slice(0, 900);
 
-    const chosenModel = model === "gemini-3.1-flash-lite-image" ? "gemini-3.1-flash-lite-image" : "gemini-nano-banana-2.1";
     const chosenSize = imageSize === "2K" ? "2K" : "1K";
     const blueprintPreview = compilePromptFaithfulVariants(
-      basePrompt,
+      visualPrompt,
       Array.isArray(referenceColors) ? referenceColors : undefined
     )[0];
     if (motionHint) {
       (blueprintPreview as any).motionHint = motionHint;
     }
 
-    const sheetInstruction =
-      sheetMode === "turnaround"
-        ? "Full-body 3D character turnaround reference sheet showing Front orthographic pose and Side profile view side-by-side on a clean dark studio background."
-        : "Full-body front orthographic 3D character concept reference sheet centered on a clean dark studio background.";
+    const rawRefList: string[] = Array.isArray(referenceImages)
+      ? referenceImages.slice(0, 5)
+      : referenceImageBase64
+      ? [referenceImageBase64]
+      : [];
 
-    const fullImagePrompt = `${sheetInstruction} Style: ${stylePreset === "vinyl_figure" ? "Smooth designer vinyl collectible 3D figure" : "Smooth rounded chibi stylized 3D character render"}, appealing proportional chibi anatomy, expressive glossy eyes, soft studio lighting, clear full body head-to-toe visibility. Character visual design: ${basePrompt}`;
+    // Fast path: Instant Studio 3D Render or cached billing/key block (< 2ms response!)
+    if (model === "studio-instant" || !hasValidGeminiKey() || Date.now() < geminiImageBlockedUntil) {
+      return res.json({
+        ok: true,
+        isAiGenerated: false,
+        fallbackStudioRender: true,
+        errorCode: model === "studio-instant" ? "" : geminiImageBlockCode || "API_KEY_MISSING",
+        source: "Instant 3D Studio Render",
+        model: "Studio 3D Render",
+        imageSize: chosenSize,
+        sheetMode,
+        distilledPrompt: distillVisualPromptDeterministic(visualPrompt, blueprintPreview),
+        referenceCount: rawRefList.length,
+        blueprintPreview,
+      });
+    }
 
-    try {
-      if (hasValidGeminiKey()) {
-        const ai = getAiClient();
+    const primaryModel = model === "gemini-3.1-flash-lite-image" ? "gemini-3.1-flash-lite-image" : "gemini-nano-banana-2.1";
+    const secondaryModel = primaryModel === "gemini-nano-banana-2.1" ? "gemini-3.1-flash-lite-image" : "gemini-nano-banana-2.1";
+    const refImageParts = rawRefList
+      .map((b64) => buildImagePartFromBase64(b64))
+      .filter((part): part is NonNullable<ReturnType<typeof buildImagePartFromBase64>> => Boolean(part));
+
+    // Deterministic visual distillation (<1ms — no extra round-trip latency before image gen)
+    const distilledVisualPrompt = distillVisualPromptDeterministic(visualPrompt, blueprintPreview);
+
+    const refInstruction =
+      refImageParts.length > 0
+        ? `Match the character identity, color palette, proportions, and key outfit details from the ${refImageParts.length} attached reference image(s) while applying this character description: `
+        : "Character design: ";
+
+    const fullImagePrompt = `Full-body 3D character render centered head-to-toe on a clean dark studio background. Style: ${
+      stylePreset === "vinyl_figure"
+        ? "Smooth designer vinyl collectible 3D figure, Pixar and Nintendo Amiibo studio render"
+        : "Polished 3D cartoon character render, Pixar and Overwatch chibi style"
+    }, balanced anatomical 3D cartoon proportions with smooth limbs, expressive glossy 3D eyes with clean sculpted upper eyelids and lashes, soft three-point studio rim lighting, full body head-to-toe visibility with comfortable margin above head and below feet, no text, no UI, no watermarks. ${refInstruction}${distilledVisualPrompt}`;
+
+    const ai = getAiClient();
+    const candidateModels = [primaryModel, secondaryModel];
+    let lastErrorMessage = "Image generation did not return an image.";
+    let errorCode = "GENERATION_FAILED";
+
+    for (const candidateModel of candidateModels) {
+      try {
         const imageConfig: Record<string, any> = {
           aspectRatio: "1:1",
         };
-        if (chosenModel === "gemini-nano-banana-2.1") {
+        if (candidateModel === "gemini-nano-banana-2.1") {
           imageConfig.imageSize = chosenSize;
         }
 
+        const contentParts: any[] = [...refImageParts, { text: fullImagePrompt }];
+
         const response = await withFastTimeout(
           ai.models.generateContent({
-            model: chosenModel,
+            model: candidateModel,
             contents: {
-              parts: [{ text: fullImagePrompt }],
+              parts: contentParts,
             },
             config: {
               imageConfig,
             },
           }),
-          2500
+          14000
         );
 
         const parts = response.candidates?.[0]?.content?.parts || [];
@@ -8118,28 +8214,71 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
             const imageDataUrl = `data:${mime};base64,${part.inlineData.data}`;
             return res.json({
               ok: true,
-              source: chosenModel,
-              model: chosenModel,
+              isAiGenerated: true,
+              fallbackStudioRender: false,
+              source: candidateModel,
+              model: candidateModel,
               imageSize: chosenSize,
               sheetMode,
+              distilledPrompt: distilledVisualPrompt,
+              referenceCount: refImageParts.length,
               imageDataUrl,
               blueprintPreview,
             });
           }
         }
+        lastErrorMessage = `Model ${candidateModel} returned no image data.`;
+      } catch (err: any) {
+        const rawMsg = String(err?.message || err || "Unknown image generation error");
+        console.warn(`FORM3D Image Generation (${candidateModel}) attempt failed:`, rawMsg);
+        lastErrorMessage = rawMsg;
+
+        let parsedCode = Number(err?.status || err?.code || 0);
+        let parsedMsg = rawMsg;
+        try {
+          const jsonStart = rawMsg.indexOf("{");
+          if (jsonStart !== -1) {
+            const parsed = JSON.parse(rawMsg.slice(jsonStart));
+            if (parsed?.error?.code) parsedCode = Number(parsed.error.code);
+            if (parsed?.error?.message) parsedMsg = String(parsed.error.message);
+          }
+        } catch {}
+
+        if (
+          parsedCode === 402 ||
+          /prepayment credits|billing|RESOURCE_EXHAUSTED/i.test(rawMsg)
+        ) {
+          errorCode = "BILLING_REQUIRED";
+          geminiImageBlockedUntil = Date.now() + 5 * 60 * 1000;
+          geminiImageBlockCode = errorCode;
+          lastErrorMessage = parsedMsg;
+          break;
+        }
+        if (parsedCode === 401 || parsedCode === 403 || /API_KEY_INVALID|permission/i.test(rawMsg)) {
+          errorCode = "API_KEY_INVALID";
+          geminiImageBlockedUntil = Date.now() + 5 * 60 * 1000;
+          geminiImageBlockCode = errorCode;
+          lastErrorMessage = parsedMsg;
+          break;
+        }
       }
-    } catch (err: any) {
-      console.warn(`FORM3D Stage 1 (${chosenModel}) using instant Turnaround Concept Sheet fallback:`, err?.message || err);
     }
 
-    const fallbackDataUrl = generateProceduralConceptSheetSvgDataUrl(blueprintPreview, sheetMode, chosenModel);
     return res.json({
       ok: true,
-      source: `${chosenModel} (Instant Turnaround Sheet)`,
-      model: chosenModel,
+      isAiGenerated: false,
+      fallbackStudioRender: true,
+      errorCode,
+      notice:
+        errorCode === "BILLING_REQUIRED"
+          ? "Rendered with Instant 3D Studio Engine."
+          : lastErrorMessage,
+      source: "Instant 3D Studio Render",
+      model: "Studio 3D Render",
       imageSize: chosenSize,
       sheetMode,
-      imageDataUrl: fallbackDataUrl,
+      distilledPrompt: distilledVisualPrompt,
+      referenceCount: refImageParts.length,
       blueprintPreview,
     });
   });
@@ -8389,13 +8528,20 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     });
   });
 
-  // Vite middleware for development
+  // Vite middleware for development (non-blocking port bind so port 3000 opens immediately)
   if (process.env.NODE_ENV !== "production") {
-    const vite = await createViteServer({
+    const vitePromise = createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
     });
-    app.use(vite.middlewares);
+    app.use(async (req, res, next) => {
+      try {
+        const vite = await vitePromise;
+        return vite.middlewares(req, res, next);
+      } catch (err) {
+        return next(err);
+      }
+    });
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
@@ -8410,3 +8556,4 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
 }
 
 startServer();
+

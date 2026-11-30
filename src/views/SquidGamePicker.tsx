@@ -8734,13 +8734,13 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                                 <span>30s</span>
                             </div>
                             <div className={`mt-1 text-[11px] font-bold px-2.5 py-1.5 rounded-lg border text-center ${
-                                coconutDuration >= 20
+                                coconutDuration > 10
                                     ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
                                     : 'bg-amber-950/50 border-amber-500/40 text-amber-200'
                             }`}>
-                                {coconutDuration >= 20
-                                    ? '🐊 Crocodile Lily Hunt: Scared reactions, chases & escapes!'
-                                    : '🐊 Quick Chomp: Fast spin into the crocodile’s mouth'}
+                                {coconutDuration > 10
+                                    ? '🐊 Crocodile Hunt (>10s): Crocodile swims to hamsters & bites them!'
+                                    : '🐊 Quick Chomp (≤10s): Hamster jumps into the crocodile’s mouth'}
                             </div>
                         </div>
                     ) : activeGame === 'tag' ? (
