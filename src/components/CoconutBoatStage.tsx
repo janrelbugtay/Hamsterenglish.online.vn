@@ -2944,12 +2944,47 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             }
         };
 
-        const getBoatExclusionEllipse = (layout: BoatLayoutMetrics, sinCam: number) => ({
-            bx: layout.cx,
-            by: layout.cy + layout.bowlDepth * 0.16,
-            rx: layout.boatRadius * 1.13 + 46,
-            ry: layout.boatRadius * sinCam * 1.14 + layout.bowlDepth * 0.44 + 42
-        });
+        const getCrocPatrolOrbit = (layout: BoatLayoutMetrics, sinCam: number, w: number, h: number) => {
+            const horizonY = Math.max(130, h * 0.25);
+            const minX = layout.safeLeft + 44;
+            const maxX = layout.safeRight - 44;
+            const minY = horizonY + 18;
+            const maxY = h - 36;
+
+            const bx = layout.cx;
+            const desiredRx = layout.boatRadius * 1.24 + 34;
+            const maxAllowedRx = Math.max(70, Math.min(bx - minX, maxX - bx));
+            const orbitRx = Math.min(desiredRx, maxAllowedRx);
+
+            const hullBottomY = layout.cy + layout.boatRadius * sinCam + layout.bowlDepth * 0.40;
+            const bottomY = Math.min(maxY, Math.max(hullBottomY + 28, layout.cy + 90));
+
+            const hullTopY = layout.cy - layout.boatRadius * sinCam * 0.95;
+            const topY = Math.max(minY, Math.min(hullTopY - 14, layout.cy - 75));
+
+            const orbitCy = (topY + bottomY) * 0.5;
+            const orbitRy = Math.max(60, (bottomY - topY) * 0.5);
+
+            return { bx, by: orbitCy, orbitRx, orbitRy, topY, bottomY, minX, maxX, minY, maxY };
+        };
+
+        const getBoatExclusionEllipse = (layout: BoatLayoutMetrics, sinCam: number, w?: number, h?: number) => {
+            const bx = layout.cx;
+            const by = layout.cy + layout.bowlDepth * 0.10;
+            let rx = layout.boatRadius * 1.07 + 20;
+            let ry = layout.boatRadius * sinCam * 1.03 + layout.bowlDepth * 0.36 + 16;
+
+            // Always guarantee an open navigable water channel around the sides and bottom of the boat
+            if (w !== undefined) {
+                const maxRx = Math.max(60, Math.min(bx - (layout.safeLeft + 56), (layout.safeRight - 56) - bx));
+                rx = Math.min(rx, maxRx);
+            }
+            if (h !== undefined) {
+                const maxBottomRy = Math.max(50, (h - 32) - by - 28);
+                ry = Math.min(ry, maxBottomRy);
+            }
+            return { bx, by, rx, ry };
+        };
 
         const clampPointOutsideBoat = (
             px: number,
@@ -2961,17 +2996,24 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             padScale = 1.04
         ) => {
             const horizonY = Math.max(130, h * 0.25);
-            const minX = layout.safeLeft + 46;
-            const maxX = layout.safeRight - 46;
-            const minY = horizonY + 34;
-            const maxY = h - 42;
+            const minX = layout.safeLeft + 36;
+            const maxX = layout.safeRight - 36;
+            const minY = horizonY + 14;
+            const maxY = h - 30;
 
             let x = Math.max(minX, Math.min(maxX, px));
             let y = Math.max(minY, Math.min(maxY, py));
 
-            const { bx, by, rx, ry } = getBoatExclusionEllipse(layout, sinCam);
+            const { bx, by, rx, ry } = getBoatExclusionEllipse(layout, sinCam, w, h);
             const safeRx = Math.max(1, rx);
             const safeRy = Math.max(1, ry);
+
+            // When swimming behind the upper half of the boat, the boat renders IN FRONT of the crocodile,
+            // so allow smooth passage through the upper lagoon behind the hull without hitting an impossible wall!
+            if (y < layout.cy - layout.boatRadius * sinCam * 0.12) {
+                return { x, y };
+            }
+
             let u = (x - bx) / safeRx;
             let v = (y - by) / safeRy;
             const d = Math.hypot(u, v);
@@ -2988,9 +3030,6 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 let candX = bx + u * safeRx;
                 let candY = by + v * safeRy;
 
-                // Continuous projection when hitting top/bottom/side water boundaries:
-                // evaluate both left/right (or upper/lower) ellipse intersections and pick the strictly closest valid point
-                // so the crocodile NEVER teleports across the boat!
                 if (candY < minY || candY > maxY || candX < minX || candX > maxX) {
                     const candidates: { x: number; y: number }[] = [];
                     const addClampedY = (ty: number) => {
@@ -3067,7 +3106,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             overrideAimAngle?: number
         ) => {
             const safeGoal = clampPointOutsideBoat(rawGoalX, rawGoalY, layout, sinCam, w, h, 1.03);
-            const { bx, by, rx, ry } = getBoatExclusionEllipse(layout, sinCam);
+            const { bx, by, rx, ry } = getBoatExclusionEllipse(layout, sinCam, w, h);
             const safeRx = Math.max(1, rx);
             const safeRy = Math.max(1, ry);
             const horizonY = Math.max(130, h * 0.25);
@@ -3077,7 +3116,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const u1 = (safeGoal.x - bx) / safeRx;
             const v1 = (safeGoal.y - by) / safeRy;
 
-            // Check if the straight line from crocodile to goal intersects the boat exclusion ellipse
+            // Check if the straight line from crocodile to goal intersects the foreground boat footprint
             const du = u1 - u0;
             const dv = v1 - v0;
             const segLenSq = du * du + dv * dv;
@@ -3085,30 +3124,33 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const cu = u0 + du * tClosest;
             const cv = v0 + dv * tClosest;
             const segMinDist = Math.hypot(cu, cv);
+            const closestY = by + cv * safeRy;
+            const crossesForegroundHull = segMinDist < 1.03 && segLenSq > 0.015 && closestY >= layout.cy - layout.boatRadius * sinCam * 0.12;
 
             let steerX = safeGoal.x;
             let steerY = safeGoal.y;
 
-            if (segMinDist < 1.03 && segLenSq > 0.015) {
+            if (crossesForegroundHull) {
                 const ang0 = Math.atan2(v0, u0);
                 const ang1 = Math.atan2(v1, u1);
                 let delta = ang1 - ang0;
                 while (delta > Math.PI) delta -= Math.PI * 2;
                 while (delta < -Math.PI) delta += Math.PI * 2;
 
-                // Sticky orbit direction prevents frame-to-frame left/right whiplash near top shoreline or antipodal points
+                // Sticky orbit direction prevents frame-to-frame left/right whiplash
                 if (croc.orbitDir === 0) {
-                    const topPassageClear = (by - safeRy * 1.08) > (horizonY + 38);
+                    const topPassageClear = (by - safeRy * 1.06) > (horizonY + 24);
                     const midAng = ang0 + delta * 0.5;
                     if (!topPassageClear && Math.sin(midAng) < -0.1) {
+                        // Prefer the guaranteed-open bottom lagoon channel
                         delta = delta >= 0 ? delta - Math.PI * 2 : delta + Math.PI * 2;
                     }
                     croc.orbitDir = delta >= 0 ? 1 : -1;
                 }
 
-                const stepAng = croc.orbitDir * Math.min(Math.max(0.28, Math.abs(delta)), 0.48);
+                const stepAng = croc.orbitDir * Math.min(Math.max(0.32, Math.abs(delta)), 0.52);
                 const nextAng = ang0 + stepAng;
-                const orbitScale = 1.10;
+                const orbitScale = 1.08;
                 const wp = clampPointOutsideBoat(
                     bx + Math.cos(nextAng) * safeRx * orbitScale,
                     by + Math.sin(nextAng) * safeRy * orbitScale,
@@ -3116,7 +3158,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     sinCam,
                     w,
                     h,
-                    1.04
+                    1.03
                 );
                 steerX = wp.x;
                 steerY = wp.y;
@@ -3131,14 +3173,13 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const dist = Math.hypot(dx, dy);
 
             // Smooth arrival deceleration + velocity damping eliminates all jerky snaps
-            const desiredSpeed = dist > 60 ? maxSpeed : maxSpeed * (dist / 60);
+            const desiredSpeed = dist > 55 ? maxSpeed : maxSpeed * (dist / 55);
             const desiredVx = dist > 0.8 ? (dx / dist) * desiredSpeed : 0;
             const desiredVy = dist > 0.8 ? (dy / dist) * desiredSpeed : 0;
             const blend = 1 - Math.exp(-turnRate * dt);
             croc.vx += (desiredVx - croc.vx) * blend;
             croc.vy += (desiredVy - croc.vy) * blend;
 
-            // Clamp velocity magnitude
             const curSpeed = Math.hypot(croc.vx, croc.vy);
             if (curSpeed > maxSpeed) {
                 croc.vx = (croc.vx / curSpeed) * maxSpeed;
@@ -3148,8 +3189,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const nextX = croc.x + croc.vx * dt;
             const nextY = croc.y + croc.vy * dt;
 
-            // Continuous safety invariant: keep outside boat footprint WITHOUT ever teleporting in a single frame
-            const clamped = clampPointOutsideBoat(nextX, nextY, layout, sinCam, w, h, 1.02);
+            const clamped = clampPointOutsideBoat(nextX, nextY, layout, sinCam, w, h, 1.01);
             const maxFrameStep = Math.max(8, maxSpeed * dt * 1.25);
             const stepDx = clamped.x - prevX;
             const stepDy = clamped.y - prevY;
@@ -3168,7 +3208,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 const vSpeed = Math.hypot(croc.vx, croc.vy);
                 if (vSpeed > 18) {
                     const desiredAngle = Math.atan2(croc.vy, croc.vx);
-                    croc.angle = steerAngleSmooth(croc.angle, desiredAngle, 4.6, dt);
+                    croc.angle = steerAngleSmooth(croc.angle, desiredAngle, 4.8, dt);
                 }
             }
 
@@ -3199,27 +3239,21 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const croc = g.crocodile;
             const sinCam = Math.sin(g.cameraPitch);
             const horizonY = Math.max(130, h * 0.25);
-            const { bx, by, rx: exRx, ry: exRy } = getBoatExclusionEllipse(layout, sinCam);
-            const orbitRx = Math.max(exRx + 18, Math.min(w * 0.45, layout.boatRadius * 1.38 + 48));
-            const orbitRy = Math.max(exRy + 12, Math.min(h * 0.34, layout.boatRadius * sinCam * 1.35 + layout.bowlDepth * 0.38 + 42));
-            const hasTopWater = (by - orbitRy) > (horizonY + 42);
+            const { bx, by: exBy } = getBoatExclusionEllipse(layout, sinCam, w, h);
+            const patrolOrbit = getCrocPatrolOrbit(layout, sinCam, w, h);
+            const { by: orbitCy, orbitRx, orbitRy } = patrolOrbit;
+            const by = exBy;
 
             if (!croc.initialized) {
                 croc.initialized = true;
-                const initPt = clampPointOutsideBoat(
-                    bx + Math.cos(croc.patrolAngle) * orbitRx,
-                    by + Math.sin(croc.patrolAngle) * orbitRy,
-                    layout,
-                    sinCam,
-                    w,
-                    h,
-                    1.08
-                );
-                croc.x = initPt.x;
-                croc.y = initPt.y;
+                croc.x = patrolOrbit.bx + Math.cos(croc.patrolAngle) * orbitRx;
+                croc.y = orbitCy + Math.sin(croc.patrolAngle) * orbitRy;
                 croc.vx = 0;
                 croc.vy = 0;
-                croc.angle = croc.patrolAngle + Math.PI * 0.5;
+                croc.angle = Math.atan2(
+                    Math.cos(croc.patrolAngle) * orbitRy,
+                    -Math.sin(croc.patrolAngle) * orbitRx
+                );
             }
 
             // Blinking animation
@@ -3246,36 +3280,52 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 if (croc.needsPatrolSync) {
                     croc.needsPatrolSync = false;
                     croc.patrolAngle = Math.atan2(
-                        (croc.y - by) / Math.max(1, orbitRy),
-                        (croc.x - bx) / Math.max(1, orbitRx)
+                        (croc.y - orbitCy) / Math.max(1, orbitRy),
+                        (croc.x - patrolOrbit.bx) / Math.max(1, orbitRx)
                     );
                 }
                 const isStalking = g.state === 'CHAOS_SPIN';
                 croc.phase = isStalking ? 'STALKING' : 'PATROL';
-                const angularSpeed = isStalking ? 0.52 : 0.24;
+                // Continuous 360-degree patrol around the coconut boat for ALL round durations (0s–10s–30s)
+                const angularSpeed = isStalking ? 0.82 : 0.42;
+                croc.patrolAngle += angularSpeed * dt;
+                if (croc.patrolAngle > Math.PI * 2) croc.patrolAngle -= Math.PI * 2;
 
-                // Smoothly cruise around the full ring if top water is open, or smoothly sweep the lower/side lagoon arc without discontinuity
-                if (hasTopWater) {
-                    croc.patrolAngle += angularSpeed * dt;
+                croc.swimPhase += dt * (isStalking ? 10.5 : 5.4);
+                const desiredX = patrolOrbit.bx + Math.cos(croc.patrolAngle) * orbitRx;
+                const desiredY = orbitCy + Math.sin(croc.patrolAngle) * orbitRy;
+
+                // Ensure speed comfortably tracks the 360° orbit tangent without lagging or cutting inside
+                const tangentSpeed = Math.hypot(
+                    -Math.sin(croc.patrolAngle) * orbitRx,
+                    Math.cos(croc.patrolAngle) * orbitRy
+                ) * angularSpeed;
+                const patrolSpeed = Math.max(isStalking ? 300 : 185, tangentSpeed * 1.45);
+                const dx = desiredX - croc.x;
+                const dy = desiredY - croc.y;
+                const dist = Math.hypot(dx, dy);
+
+                // Smoothly follow the guaranteed-clear 360° orbit ring (use boat avoidance only if returning from afar)
+                if (dist > 140) {
+                    swimCrocAvoidingBoat(croc, desiredX, desiredY, patrolSpeed, dt, layout, sinCam, w, h, 6.0);
                 } else {
-                    // Normalize patrolAngle smoothly into [-PI, PI]
-                    while (croc.patrolAngle > Math.PI) croc.patrolAngle -= Math.PI * 2;
-                    while (croc.patrolAngle < -Math.PI) croc.patrolAngle += Math.PI * 2;
-                    const minArc = 0.12;
-                    const maxArc = Math.PI - 0.12;
-                    if (croc.patrolAngle < minArc) {
-                        croc.patrolDir = 1;
-                    } else if (croc.patrolAngle > maxArc) {
-                        croc.patrolDir = -1;
-                    }
-                    croc.patrolAngle += croc.patrolDir * angularSpeed * dt;
-                }
+                    const desiredVx = dist > 0.5 ? (dx / dist) * Math.min(patrolSpeed, Math.max(tangentSpeed, dist * 5.2)) : 0;
+                    const desiredVy = dist > 0.5 ? (dy / dist) * Math.min(patrolSpeed, Math.max(tangentSpeed, dist * 5.2)) : 0;
+                    const blend = 1 - Math.exp(-7.5 * dt);
+                    croc.vx += (desiredVx - croc.vx) * blend;
+                    croc.vy += (desiredVy - croc.vy) * blend;
+                    croc.x += croc.vx * dt;
+                    croc.y += croc.vy * dt;
+                    croc.orbitDir = 0;
 
-                croc.swimPhase += dt * (isStalking ? 9.5 : 4.6);
-                const desiredX = bx + Math.cos(croc.patrolAngle) * orbitRx;
-                const desiredY = by + Math.sin(croc.patrolAngle) * orbitRy;
-                const patrolSpeed = isStalking ? 235 : 135;
-                swimCrocAvoidingBoat(croc, desiredX, desiredY, patrolSpeed, dt, layout, sinCam, w, h, 5.2);
+                    const tangentAngle = Math.atan2(
+                        Math.cos(croc.patrolAngle) * orbitRy,
+                        -Math.sin(croc.patrolAngle) * orbitRx
+                    );
+                    const moveSpeed = Math.hypot(croc.vx, croc.vy);
+                    const targetAngle = moveSpeed > 24 ? Math.atan2(croc.vy, croc.vx) : tangentAngle;
+                    croc.angle = steerAngleSmooth(croc.angle, targetAngle, 5.2, dt);
+                }
 
                 croc.surfaceHeight += (0 - croc.surfaceHeight) * Math.min(1, 6 * dt);
 
@@ -3378,27 +3428,20 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                         }
                     }
                 } else {
-                    // Fallback smooth cruise around the boat while waiting for a pad to fill
-                    if (hasTopWater) {
-                        croc.patrolAngle += 0.48 * dt;
-                    } else {
-                        while (croc.patrolAngle > Math.PI) croc.patrolAngle -= Math.PI * 2;
-                        while (croc.patrolAngle < -Math.PI) croc.patrolAngle += Math.PI * 2;
-                        if (croc.patrolAngle < 0.12) croc.patrolDir = 1;
-                        else if (croc.patrolAngle > Math.PI - 0.12) croc.patrolDir = -1;
-                        croc.patrolAngle += croc.patrolDir * 0.48 * dt;
-                    }
+                    // Fallback continuous 360° cruise around the boat while waiting for a pad to fill
+                    croc.patrolAngle += 0.62 * dt;
+                    if (croc.patrolAngle > Math.PI * 2) croc.patrolAngle -= Math.PI * 2;
                     swimCrocAvoidingBoat(
                         croc,
-                        bx + Math.cos(croc.patrolAngle) * orbitRx,
-                        by + Math.sin(croc.patrolAngle) * orbitRy,
-                        200,
+                        patrolOrbit.bx + Math.cos(croc.patrolAngle) * orbitRx,
+                        orbitCy + Math.sin(croc.patrolAngle) * orbitRy,
+                        245,
                         dt,
                         layout,
                         sinCam,
                         w,
                         h,
-                        5.2
+                        5.6
                     );
                 }
             } else if (croc.phase === 'LILY_STALK') {
@@ -5729,7 +5772,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 croc.phase === 'LILY_STALK' ||
                 croc.phase === 'FINAL_APPROACH' ||
                 (croc.phase === 'SURFACING' && Math.hypot(croc.targetX - croc.x, croc.targetY - croc.y) > 85);
-            const crocBehindBoat = isCrocSwimming && croc.y < cy - boatRadius * Math.sin(g.cameraPitch) * 0.32;
+            const crocBehindBoat = isCrocSwimming && croc.y < cy - boatRadius * Math.sin(g.cameraPitch) * 0.08;
 
             // Draw patrolling/stalking crocodile behind the boat only when clearly on the far water side
             if (crocBehindBoat) {
