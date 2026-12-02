@@ -66,6 +66,15 @@ export interface MysteryBox3DLobbyProps {
   startButtonText?: string;
   showModeAndTheme?: boolean;
   fixedTeamCount?: number;
+  teamsSubtitle?: string;
+  customCharacterOptions?: Array<{
+    id: number;
+    name: string;
+    subtitle: string;
+    badge?: string;
+    swatches?: string[];
+    renderAvatar: (teamIdx: number) => React.ReactNode;
+  }>;
 }
 
 /* ============================================================================
@@ -1350,10 +1359,13 @@ export function MysteryBox3DLobby({
   optionsSubtitle = 'Choose your Mystery Box mode, bonus rules, and sound settings',
   showModeAndTheme = true,
   fixedTeamCount,
+  teamsSubtitle,
+  customCharacterOptions,
 }: MysteryBox3DLobbyProps) {
   const [lobbyStep, setLobbyStep] = useState<'sliders' | 'teams' | 'picker'>('sliders');
   const [editingTeamIdx, setEditingTeamIdx] = useState<number>(0);
   const [showOptionsModal, setShowOptionsModal] = useState<boolean>(false);
+  const totalCharacterCount = customCharacterOptions?.length || 20;
 
   const effectiveNumPlayers = fixedTeamCount ?? numPlayers;
   const maxQuestions = Math.max(1, questionCount);
@@ -1399,7 +1411,7 @@ export function MysteryBox3DLobby({
       onRandomizeTeamAvatars();
       return;
     }
-    const pool = Array.from({ length: 20 }, (_, i) => i + 1);
+    const pool = Array.from({ length: totalCharacterCount }, (_, i) => i + 1);
     for (let i = pool.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [pool[i], pool[j]] = [pool[j], pool[i]];
@@ -1413,7 +1425,7 @@ export function MysteryBox3DLobby({
     const usedByOthers = new Set(
       effectiveAvatars.slice(0, effectiveNumPlayers).filter((_, idx) => idx !== teamIdx)
     );
-    const available = Array.from({ length: 20 }, (_, i) => i + 1).filter(
+    const available = Array.from({ length: totalCharacterCount }, (_, i) => i + 1).filter(
       (id) => !usedByOthers.has(id) && id !== effectiveAvatars[teamIdx]
     );
     if (available.length > 0) {
@@ -1604,16 +1616,21 @@ export function MysteryBox3DLobby({
                   TEAMS
                 </h2>
                 <p className="text-xs sm:text-sm font-extrabold text-[#0369a1] mt-1">
-                  Click any hamster character or team name to choose from 20 unique hamsters!
+                  {teamsSubtitle ||
+                    (customCharacterOptions
+                      ? `Click any character or team name to choose from ${customCharacterOptions.length} unique characters!`
+                      : 'Click any hamster character or team name to choose from 20 unique hamsters!')}
                 </p>
               </div>
 
-              {/* Active Teams Large 3D Hamster Avatars + Golden Nameplates */}
+              {/* Active Teams Large 3D Avatars + Golden Nameplates */}
               <div className="w-full flex flex-wrap items-center justify-center gap-6 sm:gap-8 py-2">
                 {Array.from({ length: effectiveNumPlayers }).map((_, idx) => {
-                  const avatarId = ((Math.max(1, effectiveAvatars[idx] || idx + 1) - 1) % 20) + 1;
+                  const avatarId =
+                    ((Math.max(1, effectiveAvatars[idx] || idx + 1) - 1) % totalCharacterCount) + 1;
                   const teamName =
                     playerNames[idx] || (effectiveNumPlayers === 1 ? 'Player 1' : `Team ${idx + 1}`);
+                  const customChar = customCharacterOptions?.find((c) => c.id === avatarId) || customCharacterOptions?.[0];
                   return (
                     <div
                       key={idx}
@@ -1622,12 +1639,23 @@ export function MysteryBox3DLobby({
                         setLobbyStep('picker');
                       }}
                       className="group flex flex-col items-center gap-3.5 cursor-pointer select-none transition-transform duration-150 hover:-translate-y-1.5"
-                      title={`Click to choose hamster character & name for ${teamName}`}
+                      title={`Click to choose character & name for ${teamName}`}
                     >
-                      <CuteHamsterAvatar
-                        avatarId={avatarId}
-                        className="w-28 h-28 sm:w-36 sm:h-36 md:w-40 md:h-40 group-hover:scale-105 transition-transform"
-                      />
+                      {customChar ? (
+                        <div
+                          className="w-36 h-36 sm:w-44 sm:h-44 md:w-48 md:h-48 rounded-3xl border-[3px] border-white/90 ring-4 ring-[#0284c7]/70 shadow-[0_12px_28px_rgba(12,45,87,0.42)] flex items-center justify-center overflow-hidden p-1 group-hover:scale-105 transition-transform"
+                          style={{
+                            background: 'radial-gradient(circle at 50% 42%, #232635 0%, #10121a 100%)',
+                          }}
+                        >
+                          {customChar.renderAvatar(idx)}
+                        </div>
+                      ) : (
+                        <CuteHamsterAvatar
+                          avatarId={avatarId}
+                          className="w-28 h-28 sm:w-36 sm:h-36 md:w-40 md:h-40 group-hover:scale-105 transition-transform"
+                        />
+                      )}
 
                       {/* Chunky 3D Golden-Yellow Team Nameplate Button */}
                       <button
@@ -1740,64 +1768,164 @@ export function MysteryBox3DLobby({
                 </button>
               </div>
 
-              {/* 20 Unique New 3D Hamsters in a Clean Full-Screen 10x2 Grid (Big Characters, Never Wraps 9+1) */}
-              <div className="w-full flex-1 grid grid-cols-4 sm:grid-cols-5 lg:grid-cols-10 gap-3 sm:gap-4 md:gap-5 items-center justify-items-center py-2 px-1 sm:px-3">
-                {CUTE_HAMSTER_ICONS.map((icon) => {
-                  const ownerIdx = effectiveAvatars
-                    .slice(0, effectiveNumPlayers)
-                    .findIndex((id) => ((Math.max(1, id) - 1) % 20) + 1 === icon.id);
-                  const isCurrentTeamIcon = ownerIdx === editingTeamIdx;
-                  const isOtherTeamIcon = ownerIdx !== -1 && ownerIdx !== editingTeamIdx;
-                  const ownerName =
-                    ownerIdx !== -1
-                      ? playerNames[ownerIdx] || `Team ${ownerIdx + 1}`
-                      : `${icon.id}`;
+              {/* Character Grid: Character Library Style Cards (e.g., 4 Sumo Fighters) OR 20 Hamsters */}
+              {customCharacterOptions ? (
+                <div className="w-full max-w-[1360px] mx-auto flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6 items-stretch py-3 px-2 sm:px-4">
+                  {customCharacterOptions.map((charOpt) => {
+                    const ownerIdx = effectiveAvatars
+                      .slice(0, effectiveNumPlayers)
+                      .findIndex(
+                        (id) =>
+                          ((Math.max(1, id) - 1) % totalCharacterCount) + 1 === charOpt.id
+                      );
+                    const isCurrentTeamIcon = ownerIdx === editingTeamIdx;
+                    const isOtherTeamIcon = ownerIdx !== -1 && ownerIdx !== editingTeamIdx;
+                    const ownerName =
+                      ownerIdx !== -1
+                        ? playerNames[ownerIdx] || `Team ${ownerIdx + 1}`
+                        : charOpt.name;
 
-                  return (
-                    <button
-                      key={icon.id}
-                      type="button"
-                      onClick={() => handleAssignAvatar(editingTeamIdx, icon.id)}
-                      className="group w-full max-w-[148px] flex flex-col items-center gap-2 cursor-pointer select-none transition-transform duration-150 hover:-translate-y-1.5"
-                      title={`${icon.name} — ${icon.personality}`}
-                    >
-                      <div
-                        className={`rounded-full p-1 transition-all ${
+                    return (
+                      <button
+                        key={charOpt.id}
+                        type="button"
+                        onClick={() => handleAssignAvatar(editingTeamIdx, charOpt.id)}
+                        className={`group w-full rounded-2xl overflow-hidden bg-[#12141e] border-[2.5px] flex flex-col text-left cursor-pointer select-none transition-all duration-150 hover:-translate-y-1.5 ${
                           isCurrentTeamIcon
-                            ? 'ring-4 ring-[#f97316] scale-105 shadow-[0_0_22px_rgba(249,115,22,0.9)]'
+                            ? 'border-[#22d3ee] ring-2 ring-[#22d3ee]/70 shadow-[0_0_28px_rgba(6,182,212,0.38)]'
                             : isOtherTeamIcon
-                            ? 'opacity-50'
-                            : 'group-hover:scale-105'
+                            ? 'border-indigo-400/70 shadow-[0_8px_22px_rgba(0,0,0,0.4)]'
+                            : 'border-white/15 hover:border-indigo-400 shadow-[0_10px_24px_rgba(0,0,0,0.42)]'
                         }`}
+                        title={`${charOpt.name} — ${charOpt.subtitle}`}
                       >
-                        <CuteHamsterAvatar
-                          avatarId={icon.id}
-                          className="w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28 xl:w-[126px] xl:h-[126px]"
-                        />
-                      </div>
+                        {/* Dark Studio Character Library Preview Viewport */}
+                        <div
+                          className="relative w-full h-[220px] sm:h-[245px] md:h-[265px] flex items-center justify-center overflow-hidden border-b border-white/10"
+                          style={{
+                            background:
+                              'radial-gradient(circle at 50% 42%, #232635 0%, #10121a 100%)',
+                          }}
+                        >
+                          <span className="absolute top-3 left-3 z-10 px-2.5 py-1 rounded bg-[#0b0c10]/85 border border-white/15 text-[10px] font-bold uppercase tracking-wider text-slate-300">
+                            {charOpt.badge || 'Built-In Preset'}
+                          </span>
+                          <div className="w-full h-full p-2">
+                            {charOpt.renderAvatar(editingTeamIdx)}
+                          </div>
+                        </div>
 
-                      {/* Crisp Number Plate (Yellow 1-20) or Blue Team Plate (Team 1 / Team 2) */}
-                      <div
-                        className={`w-full max-w-[128px] py-1 px-2 rounded-xl border-[2.5px] flex items-center justify-center ${
-                          ownerIdx !== -1
-                            ? 'bg-gradient-to-b from-[#38bdf8] via-[#0ea5e9] to-[#0284c7] border-[#0c2d57] shadow-[0_3px_0_#0c2d57]'
-                            : 'bg-gradient-to-b from-[#fff380] via-[#ffd426] to-[#f59e0b] border-[#78350f] shadow-[0_3px_0_#78350f]'
-                        }`}
+                        {/* Character Library Card Body */}
+                        <div className="p-4 flex flex-col gap-2.5 flex-1 bg-[#141724]">
+                          <div>
+                            <div className="text-base sm:text-lg font-extrabold text-white leading-tight">
+                              {charOpt.name}
+                            </div>
+                            <div className="text-xs font-medium text-slate-400 mt-1 line-clamp-2 min-h-[32px]">
+                              {charOpt.subtitle}
+                            </div>
+                          </div>
+
+                          {charOpt.swatches && charOpt.swatches.length > 0 && (
+                            <div className="flex items-center justify-between pt-0.5">
+                              <div className="flex items-center gap-1.5">
+                                {charOpt.swatches.map((hex, sIdx) => (
+                                  <span
+                                    key={sIdx}
+                                    className="w-3.5 h-3.5 rounded-xs border border-white/25"
+                                    style={{ backgroundColor: hex }}
+                                  />
+                                ))}
+                              </div>
+                              <span className="text-[11px] font-semibold text-slate-500">
+                                15-Bone · Built-In Rig
+                              </span>
+                            </div>
+                          )}
+
+                          <div className="mt-auto pt-2 border-t border-white/10">
+                            <div
+                              className={`w-full py-2 px-3 rounded-xl border-[2px] flex items-center justify-center transition-all ${
+                                ownerIdx !== -1
+                                  ? 'bg-gradient-to-b from-[#38bdf8] via-[#0ea5e9] to-[#0284c7] border-[#0c2d57] shadow-[0_3px_0_#0c2d57]'
+                                  : 'bg-gradient-to-b from-[#fff380] via-[#ffd426] to-[#f59e0b] border-[#78350f] shadow-[0_3px_0_#78350f]'
+                              }`}
+                            >
+                              <span
+                                className={`text-xs sm:text-sm font-black truncate leading-tight ${
+                                  ownerIdx !== -1
+                                    ? 'text-white drop-shadow-[0_1px_0_#035388]'
+                                    : 'text-[#2d1203] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)]'
+                                }`}
+                              >
+                                {ownerIdx !== -1 ? ownerName : 'Select Fighter'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="w-full flex-1 grid grid-cols-4 sm:grid-cols-5 lg:grid-cols-10 gap-3 sm:gap-4 md:gap-5 items-center justify-items-center py-2 px-1 sm:px-3">
+                  {CUTE_HAMSTER_ICONS.map((icon) => {
+                    const ownerIdx = effectiveAvatars
+                      .slice(0, effectiveNumPlayers)
+                      .findIndex((id) => ((Math.max(1, id) - 1) % 20) + 1 === icon.id);
+                    const isCurrentTeamIcon = ownerIdx === editingTeamIdx;
+                    const isOtherTeamIcon = ownerIdx !== -1 && ownerIdx !== editingTeamIdx;
+                    const ownerName =
+                      ownerIdx !== -1
+                        ? playerNames[ownerIdx] || `Team ${ownerIdx + 1}`
+                        : `${icon.id}`;
+
+                    return (
+                      <button
+                        key={icon.id}
+                        type="button"
+                        onClick={() => handleAssignAvatar(editingTeamIdx, icon.id)}
+                        className="group w-full max-w-[148px] flex flex-col items-center gap-2 cursor-pointer select-none transition-transform duration-150 hover:-translate-y-1.5"
+                        title={`${icon.name} — ${icon.personality}`}
                       >
-                        <span
-                          className={`text-xs sm:text-sm md:text-base font-black truncate leading-tight ${
-                            ownerIdx !== -1
-                              ? 'text-white drop-shadow-[0_1px_0_#035388]'
-                              : 'text-[#2d1203] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)]'
+                        <div
+                          className={`rounded-full p-1 transition-all ${
+                            isCurrentTeamIcon
+                              ? 'ring-4 ring-[#f97316] scale-105 shadow-[0_0_22px_rgba(249,115,22,0.9)]'
+                              : isOtherTeamIcon
+                              ? 'opacity-50'
+                              : 'group-hover:scale-105'
                           }`}
                         >
-                          {ownerName}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                          <CuteHamsterAvatar
+                            avatarId={icon.id}
+                            className="w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28 xl:w-[126px] xl:h-[126px]"
+                          />
+                        </div>
+
+                        {/* Crisp Number Plate (Yellow 1-20) or Blue Team Plate (Team 1 / Team 2) */}
+                        <div
+                          className={`w-full max-w-[128px] py-1 px-2 rounded-xl border-[2.5px] flex items-center justify-center ${
+                            ownerIdx !== -1
+                              ? 'bg-gradient-to-b from-[#38bdf8] via-[#0ea5e9] to-[#0284c7] border-[#0c2d57] shadow-[0_3px_0_#0c2d57]'
+                              : 'bg-gradient-to-b from-[#fff380] via-[#ffd426] to-[#f59e0b] border-[#78350f] shadow-[0_3px_0_#78350f]'
+                          }`}
+                        >
+                          <span
+                            className={`text-xs sm:text-sm md:text-base font-black truncate leading-tight ${
+                              ownerIdx !== -1
+                                ? 'text-white drop-shadow-[0_1px_0_#035388]'
+                                : 'text-[#2d1203] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)]'
+                            }`}
+                          >
+                            {ownerName}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Bottom Action Buttons: Random | Okay */}
               <div className="flex items-center justify-center gap-4 pt-1">

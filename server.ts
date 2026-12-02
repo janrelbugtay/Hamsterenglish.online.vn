@@ -35,7 +35,11 @@ const upload = multer({ storage: multer.memoryStorage() });
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
+
+  app.get("/api/health", (_req, res) => {
+    res.json({ ok: true, status: "running" });
+  });
 
   app.use(express.json({ limit: "25mb" }));
 
@@ -8530,9 +8534,17 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
 
   // Vite middleware for development (non-blocking port bind so port 3000 opens immediately)
   if (process.env.NODE_ENV !== "production") {
+    const disableHmr = process.env.DISABLE_HMR === "true";
     const vitePromise = createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: !disableHmr,
+        watch: disableHmr ? null : undefined,
+      },
       appType: "spa",
+    });
+    vitePromise.catch((err) => {
+      console.error("Vite middleware initialization error:", err);
     });
     app.use(async (req, res, next) => {
       try {
@@ -8555,5 +8567,8 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error("Failed to start server:", err);
+  process.exit(1);
+});
 

@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 export type SumoCharacterType =
   | 'rikishi'
@@ -912,16 +911,8 @@ export function normalizeSumo3DBlueprint(
     base.outfitPattern?.type === 'sumo_mawashi' ||
     ['human_rikishi', 'panda', 'shiba', 'tiger', 'bear', 'hamster'].includes(base.species);
 
-  // Team color coordination: in Sumo matches, Blue Team wears Royal Blue (#1d4ed8) & Red Team wears Crimson (#dc2626) on their headband/mawashi
-  const teamOutfitHex =
-    team === 'left'
-      ? '#1d4ed8'
-      : team === 'right'
-        ? '#dc2626'
-        : pal.primaryOutfit || pal.outfitPrimary || '#1d4ed8';
-
   const resolvedPrimaryOutfit =
-    isSumoStyle && team ? teamOutfitHex : pal.primaryOutfit || pal.outfitPrimary || '#1d4ed8';
+    pal.primaryOutfit || pal.outfitPrimary || (team === 'right' ? '#dc2626' : '#1d4ed8');
 
   base.palette = {
     skin: pal.skin || '#f6b692',
@@ -937,15 +928,8 @@ export function normalizeSumo3DBlueprint(
     outlineColor: pal.outlineColor || '#1b1626',
   };
 
-  if (isSumoStyle && team) {
-    base.headbandColor = teamOutfitHex;
-    if (Array.isArray(base.customParts)) {
-      base.customParts.forEach((cp) => {
-        if (cp.geometryType === 'headband_wrap' || cp.geometryType === 'ribbon_tail') {
-          cp.colorHex = teamOutfitHex;
-        }
-      });
-    }
+  if (!base.headbandColor) {
+    base.headbandColor = resolvedPrimaryOutfit;
   }
 
   const pr: any = base.proportions || {};
@@ -1608,6 +1592,27 @@ function createCustomPartGeometry(type: string): THREE.BufferGeometry {
   }
 }
 
+let sharedCelGradientMap: THREE.DataTexture | null = null;
+function getCelGradientMap(): THREE.DataTexture {
+  if (!sharedCelGradientMap) {
+    // Smooth 64-step studio cel ramp matching FORM3D Character Library shading
+    const steps = 64;
+    const ramp = new Uint8Array(steps);
+    for (let i = 0; i < steps; i++) {
+      const t = i / (steps - 1);
+      const smooth = Math.pow(t, 0.72);
+      ramp[i] = Math.round(138 + smooth * 117);
+    }
+    const tex = new THREE.DataTexture(ramp, steps, 1, THREE.RedFormat);
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    sharedCelGradientMap = tex;
+  }
+  return sharedCelGradientMap;
+}
+
 function createStudioMaterial(
   colorHex: string,
   matType = 'toon_matte',
@@ -1619,30 +1624,21 @@ function createStudioMaterial(
       color: colorHex,
       emissive: colorHex,
       emissiveIntensity: 0.68,
-      roughness: 0.22,
-      metalness: 0.1,
+      roughness: 0.25,
+      metalness: 0.08,
     });
   }
   if (matType === 'metallic_accent') {
-    return new THREE.MeshPhysicalMaterial({
+    return new THREE.MeshToonMaterial({
       color: finalColor,
       map: mapTex,
-      roughness: 0.22,
-      metalness: 0.82,
-      clearcoat: 0.38,
-      clearcoatRoughness: 0.18,
+      gradientMap: getCelGradientMap(),
     });
   }
-  return new THREE.MeshPhysicalMaterial({
+  return new THREE.MeshToonMaterial({
     color: finalColor,
     map: mapTex,
-    roughness: matType === 'toon_glossy' ? 0.3 : 0.46,
-    metalness: matType === 'toon_glossy' ? 0.06 : 0.02,
-    clearcoat: matType === 'toon_glossy' ? 0.32 : 0.08,
-    clearcoatRoughness: 0.36,
-    sheen: matType === 'toon_glossy' ? 0.15 : 0.3,
-    sheenRoughness: 0.65,
-    sheenColor: new THREE.Color(matType === 'toon_glossy' ? '#785a40' : '#ffc4ab'),
+    gradientMap: getCelGradientMap(),
   });
 }
 
@@ -3062,9 +3058,10 @@ let sharedOffscreenCamera: THREE.PerspectiveCamera | null = null;
 
 export function renderSumo3DSnapshotDataUrl(
   character: SumoCharacterType = 'rikishi',
-  team: 'left' | 'right' = 'left'
+  team: 'left' | 'right' = 'left',
+  viewMode: 'library' | 'side' = 'library'
 ): string {
-  const key = `${character}__${team}`;
+  const key = `cel_lib_v4_${viewMode}_${character}__${team}`;
   if (snapshotCache.has(key)) {
     return snapshotCache.get(key)!;
   }
@@ -3076,37 +3073,69 @@ export function renderSumo3DSnapshotDataUrl(
         alpha: true,
         preserveDrawingBuffer: true,
       });
-      sharedOffscreenRenderer.setSize(256, 256);
+      sharedOffscreenRenderer.setSize(512, 512);
       sharedOffscreenRenderer.setPixelRatio(1);
       sharedOffscreenRenderer.outputColorSpace = THREE.SRGBColorSpace;
       sharedOffscreenRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-      sharedOffscreenRenderer.toneMappingExposure = 1.08;
+      sharedOffscreenRenderer.toneMappingExposure = 1.06;
 
       sharedOffscreenScene = new THREE.Scene();
-      const pmrem = new THREE.PMREMGenerator(sharedOffscreenRenderer);
-      sharedOffscreenScene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      pmrem.dispose();
 
-      sharedOffscreenCamera = new THREE.PerspectiveCamera(34, 1, 0.1, 40);
-      sharedOffscreenCamera.position.set(0, 1.34, 6.15);
-      sharedOffscreenCamera.lookAt(0, 1.28, 0);
+      sharedOffscreenCamera = new THREE.PerspectiveCamera(32, 1, 0.1, 40);
+      sharedOffscreenCamera.position.set(0, 1.32, 4.35);
+      sharedOffscreenCamera.lookAt(0, 1.04, 0);
 
-      const hemi = new THREE.HemisphereLight('#fff4ec', '#3b2d38', 1.25);
+      const hemi = new THREE.HemisphereLight('#fff4ec', '#3b2d38', 1.18);
       sharedOffscreenScene.add(hemi);
-      const keyLight = new THREE.DirectionalLight('#fff8f0', 1.7);
-      keyLight.position.set(2.4, 4.2, 4.8);
+      const keyLight = new THREE.DirectionalLight('#fff8f0', 1.58);
+      keyLight.position.set(2.4, 4.4, 4.8);
       sharedOffscreenScene.add(keyLight);
-      const fillLight = new THREE.DirectionalLight('#ffe4d6', 0.7);
-      fillLight.position.set(-2.6, 2.2, 3.6);
+      const fillLight = new THREE.DirectionalLight('#ffe4d6', 0.65);
+      fillLight.position.set(-2.8, 2.2, 3.6);
       sharedOffscreenScene.add(fillLight);
+      const rimLight = new THREE.DirectionalLight('#e2e8f0', 0.55);
+      rimLight.position.set(0, 3.2, -3.8);
+      sharedOffscreenScene.add(rimLight);
+
+      // Soft studio floor shadow disc matching FORM3D Character Library cards
+      const sCanvas = document.createElement('canvas');
+      sCanvas.width = 128;
+      sCanvas.height = 128;
+      const sctx = sCanvas.getContext('2d')!;
+      const sg = sctx.createRadialGradient(64, 64, 8, 64, 64, 60);
+      sg.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
+      sg.addColorStop(0.65, 'rgba(0, 0, 0, 0.22)');
+      sg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      sctx.fillStyle = sg;
+      sctx.fillRect(0, 0, 128, 128);
+      const shadowTex = new THREE.CanvasTexture(sCanvas);
+      const floorShadow = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.75, 1.05),
+        new THREE.MeshBasicMaterial({
+          map: shadowTex,
+          transparent: true,
+          depthWrite: false,
+          opacity: 0.9,
+        })
+      );
+      floorShadow.rotation.x = -Math.PI / 2;
+      floorShadow.position.y = 0.01;
+      sharedOffscreenScene.add(floorShadow);
     }
 
     const bp = resolveSumo3DBlueprint(character, team);
     const built = buildSumo3DCharacterMesh(bp, 2, false);
-    // Heroic 3/4 front-facing stance toward opponent
-    built.root.rotation.y = team === 'left' ? 0.24 : -0.24;
-    if (built.bones.head) {
-      built.bones.head.rotation.y = team === 'left' ? -0.08 : 0.08;
+    if (viewMode === 'side') {
+      built.root.rotation.y = team === 'left' ? Math.PI / 2 : -Math.PI / 2;
+      if (built.bones.head) {
+        built.bones.head.rotation.y = 0;
+      }
+    } else {
+      // Exact 3/4 Character Library presentation angle (showing face, outfit, and 3D depth)
+      built.root.rotation.y = -0.34;
+      if (built.bones.head) {
+        built.bones.head.rotation.y = 0.06;
+      }
     }
 
     sharedOffscreenScene!.add(built.root);
@@ -3177,8 +3206,9 @@ function updateSumo3DBonePose(
   const activeRecoil = state.isOpponentPushing || nowMs < state.recoilLatchUntil;
   const preset = state.previewAnim || 'auto';
 
-  // Heroic 3/4 front-facing orientation: both eyes, nose, headband gold medallion, and mawashi apron stay clearly visible while angled toward opponent
-  let targetRootYaw = dirSign * 0.24;
+  // Pure 90-degree side-profile orientation so players face each other seeing only the side part on screen
+  const sideProfileYaw = dirSign * (Math.PI / 2);
+  let targetRootYaw = sideProfileYaw;
   let targetRootX = 0;
   let targetRootY = 0;
   let targetRootPitch = 0;
@@ -3194,38 +3224,38 @@ function updateSumo3DBonePose(
   let chestRx = 0.05;
   let chestRy = 0;
   let chestRz = 0;
-  let chestScale = 1 + Math.sin(t * 2.8) * 0.022;
+  const chestScale = 1 + Math.sin(t * 2.8) * 0.02;
 
-  // Head gazes toward viewer + opponent for strong eye contact
-  let headRx = -0.03;
-  let headRy = -dirSign * 0.08;
+  // Head looks straight ahead at opponent in clean side profile
+  let headRx = -0.02;
+  let headRy = 0;
   let headRz = 0;
 
-  // Default Symmetric Relaxed Martial Arts Guard Arms
-  let lArmRx = -0.34;
-  let lArmRy = 0.14;
-  let lArmRz = -0.48;
-  let lForeRx = -0.92;
-  let lForeRy = -0.16;
-  let lForeRz = 0.24;
+  // Default Side-Profile Martial Arts Guard Arms (hands held in front of body, matching Screenshot 2)
+  let lArmRx = -0.35;
+  let lArmRy = 0.05;
+  let lArmRz = -0.18;
+  let lForeRx = -1.05;
+  let lForeRy = 0;
+  let lForeRz = 0.08;
 
-  let rArmRx = -0.34;
-  let rArmRy = -0.14;
-  let rArmRz = 0.48;
-  let rForeRx = -0.92;
-  let rForeRy = 0.16;
-  let rForeRz = -0.24;
+  let rArmRx = -0.35;
+  let rArmRy = -0.05;
+  let rArmRz = 0.18;
+  let rForeRx = -1.05;
+  let rForeRy = 0;
+  let rForeRz = -0.08;
 
-  // Default Balanced Athletic Stance Legs
-  let lLegRx = -0.2;
-  let lLegRz = -0.26;
-  let lShinRx = 0.22;
-  let lShinRz = 0.23;
+  // Default Side-Profile Balanced Sumo Stance Legs
+  let lLegRx = -0.16;
+  let lLegRz = -0.14;
+  let lShinRx = 0.18;
+  let lShinRz = 0.12;
 
-  let rLegRx = -0.2;
-  let rLegRz = 0.26;
-  let rShinRx = 0.22;
-  let rShinRz = -0.23;
+  let rLegRx = -0.16;
+  let rLegRz = 0.14;
+  let rShinRx = 0.18;
+  let rShinRz = -0.12;
 
   // Periodic 3D Eyelid Blinking (single & double blinks)
   const blinkCycle = (t * 0.95) % 3.2;
@@ -3237,195 +3267,184 @@ function updateSumo3DBonePose(
 
   // Evaluate priority state or explicit animation preset
   if (state.hasLost) {
-    // Ring-Out Tumble: tipped back off-balance with comical flailing arms & legs
-    targetRootX = -dirSign * 0.14;
+    // Ring-Out Tumble: launched backward off-balance outside the circular arena
+    targetRootX = -dirSign * 0.38;
     targetRootY = 0.04;
-    targetRootRoll = -dirSign * 0.36;
-    targetRootPitch = -0.22;
-    hipDy = -0.08;
-    chestRx = -0.24;
-    headRx = -0.18;
-    headRz = Math.sin(elapsed * 14) * 0.16;
-    lArmRx = -2.0 + Math.sin(elapsed * 16) * 0.32;
-    lArmRz = -0.78;
-    rArmRx = -2.0 + Math.cos(elapsed * 16) * 0.32;
-    rArmRz = 0.78;
-    lForeRx = -0.3;
-    rForeRx = -0.3;
-    lLegRx = -0.68 + Math.sin(elapsed * 14) * 0.22;
-    rLegRx = -0.52 + Math.cos(elapsed * 14) * 0.22;
-    eyelidScaleY = 0.92;
-  } else if (state.isWinner || preset === 'victory') {
-    // Grand Yokozuna Victory Jump & Double Arm Cheer
-    const hop = Math.abs(Math.sin(elapsed * 6.2));
-    hipDy = hop * 0.18 - 0.04;
-    targetRootYaw = dirSign * 0.14 + Math.sin(elapsed * 3.1) * 0.14;
-    chestRx = -0.08;
-    chestRz = Math.sin(elapsed * 6.2) * 0.07;
-    headRx = -0.1;
-    headRy = -dirSign * 0.06;
-    headRz = Math.sin(elapsed * 6.2) * 0.1;
-    lArmRx = -2.35 + Math.sin(elapsed * 12.4) * 0.2;
+    targetRootRoll = -dirSign * 0.46;
+    hipDy = -0.1;
+    hipDz = -0.18;
+    hipRx = -0.32;
+    chestRx = -0.28;
+    headRx = -0.22;
+    lArmRx = -1.95 + Math.sin(elapsed * 18) * 0.42;
     lArmRz = -0.45;
-    lForeRx = -0.28;
-    rArmRx = -2.35 + Math.sin(elapsed * 12.4) * 0.2;
+    rArmRx = -1.95 + Math.cos(elapsed * 18) * 0.42;
     rArmRz = 0.45;
-    rForeRx = -0.28;
-    lLegRx = -0.24 - (1 - hop) * 0.2;
-    rLegRx = -0.24 - (1 - hop) * 0.2;
-    lShinRx = 0.28 + (1 - hop) * 0.22;
-    rShinRx = 0.28 + (1 - hop) * 0.22;
+    lForeRx = -0.25;
+    rForeRx = -0.25;
+    lLegRx = -0.68 + Math.sin(elapsed * 16) * 0.28;
+    rLegRx = -0.52 + Math.cos(elapsed * 16) * 0.28;
+    eyelidScaleY = 0.94;
+  } else if (state.isWinner || preset === 'victory') {
+    // Grand Yokozuna Victory Celebration: turn FORWARD toward the screen & cheer!
+    const hop = Math.abs(Math.sin(elapsed * 6.4));
+    hipDy = hop * 0.22 - 0.03;
+    targetRootYaw = Math.sin(elapsed * 3.8) * 0.14;
+    targetRootRoll = Math.sin(elapsed * 6.4) * 0.06;
+    chestRx = -0.08;
+    chestRz = Math.sin(elapsed * 6.4) * 0.08;
+    headRx = -0.08;
+    headRy = Math.sin(elapsed * 3.8) * 0.08;
+    lArmRx = -2.45 + Math.sin(elapsed * 11.5) * 0.24;
+    lArmRz = -0.44;
+    lForeRx = -0.22;
+    rArmRx = -2.45 + Math.sin(elapsed * 11.5) * 0.24;
+    rArmRz = 0.44;
+    rForeRx = -0.22;
+    lLegRx = -0.2 - (1 - hop) * 0.18;
+    rLegRx = -0.2 - (1 - hop) * 0.18;
+    lShinRx = 0.22 + (1 - hop) * 0.2;
+    rShinRx = 0.22 + (1 - hop) * 0.2;
   } else if (state.isFrozen) {
     // Frozen in Ice Crystal: rapid shivering in guarded pose
-    targetRootX = Math.sin(elapsed * 48) * 0.02;
+    targetRootX = Math.sin(elapsed * 48) * 0.025;
     hipDy = -0.07;
     lArmRx = -0.75;
     rArmRx = -0.75;
-    lForeRx = -1.45;
-    rForeRx = -1.45;
+    lForeRx = -1.35;
+    rForeRx = -1.35;
   } else if (state.isStunned) {
     // Dizzy Stunned Wobble with Orbiting 3D Stars
-    hipDx = Math.sin(elapsed * 5.5) * 0.06;
+    hipDz = Math.sin(elapsed * 5.5) * 0.05;
     hipDy = -0.08;
-    hipRz = Math.sin(elapsed * 5.5) * 0.1;
     chestRx = 0.12 + Math.cos(elapsed * 5.5) * 0.08;
-    chestRz = Math.sin(elapsed * 5.5) * 0.12;
     headRx = 0.14 + Math.sin(elapsed * 7) * 0.1;
-    headRy = Math.cos(elapsed * 6) * 0.2;
-    headRz = Math.sin(elapsed * 5.5) * 0.18;
-    lArmRx = -0.25 + Math.sin(elapsed * 6) * 0.16;
-    lArmRz = -0.38;
-    lForeRx = -0.48;
-    rArmRx = -0.25 + Math.cos(elapsed * 6) * 0.16;
-    rArmRz = 0.38;
-    rForeRx = -0.48;
+    headRy = 0;
+    lArmRx = -0.3 + Math.sin(elapsed * 6) * 0.16;
+    lArmRz = -0.22;
+    lForeRx = -0.58;
+    rArmRx = -0.3 + Math.cos(elapsed * 6) * 0.16;
+    rArmRz = 0.22;
+    rForeRx = -0.58;
     eyelidScaleY = 0.72;
   } else if (activePush || preset === 'push' || preset === 'fight') {
-    // EXPLOSIVE FORWARD PUSH & ALTERNATING TSUPPARI PUNCH/PALM THRUST COMBO!
-    const strikeSpeed = 15.5;
+    // EXPLOSIVE FORWARD LUNGE & TWO-HAND TSUPPARI PALM PUSH INTO THE OTHER PLAYER!
+    const strikeSpeed = 16.0;
     const strikePhase = elapsed * strikeSpeed;
     const leftThrust = Math.max(0, Math.sin(strikePhase));
     const rightThrust = Math.max(0, Math.sin(strikePhase + Math.PI));
 
-    targetRootYaw = dirSign * 0.32;
-    targetRootX = dirSign * (0.08 + Math.sin(elapsed * 11) * 0.03);
-    hipDy = -0.11 + Math.abs(Math.sin(strikePhase)) * 0.035;
-    hipDz = 0.08;
-    hipRx = 0.12;
-    hipRy = (rightThrust - leftThrust) * 0.16;
+    targetRootYaw = sideProfileYaw;
+    // Strong forward lunge directly into the opponent along world X
+    targetRootX = dirSign * (0.42 + Math.sin(elapsed * 14) * 0.06);
+    hipDy = -0.1 + Math.abs(Math.sin(strikePhase)) * 0.03;
+    hipDz = 0.18;
+    hipRx = 0.22;
+    hipRy = (rightThrust - leftThrust) * 0.08;
 
-    chestRx = 0.14;
-    chestRy = (rightThrust - leftThrust) * 0.24;
-    headRx = -0.1;
-    headRy = -dirSign * 0.12 - chestRy * 0.35;
+    chestRx = 0.24;
+    chestRy = (rightThrust - leftThrust) * 0.12;
+    headRx = -0.14;
+    headRy = 0;
 
-    // Alternating 3D Left & Right Punch / Tsuppari Palm Thrusts
-    lArmRx = -0.68 - leftThrust * 0.88;
-    lArmRy = 0.15 * (1 - leftThrust);
-    lArmRz = -0.58 + leftThrust * 0.32;
-    lForeRx = -1.25 + leftThrust * 1.08;
-    lForeRz = 0.32 * (1 - leftThrust);
+    // Powerful forward palm thrusts extending straight toward the opponent in side profile
+    lArmRx = -1.32 - leftThrust * 0.42;
+    lArmRy = 0;
+    lArmRz = -0.15;
+    lForeRx = -0.35 + leftThrust * 0.28;
+    lForeRz = 0;
 
-    rArmRx = -0.68 - rightThrust * 0.88;
-    rArmRy = -0.15 * (1 - rightThrust);
-    rArmRz = 0.58 - rightThrust * 0.32;
-    rForeRx = -1.25 + rightThrust * 1.08;
-    rForeRz = -0.32 * (1 - rightThrust);
+    rArmRx = -1.32 - rightThrust * 0.42;
+    rArmRy = 0;
+    rArmRz = 0.15;
+    rForeRx = -0.35 + rightThrust * 0.28;
+    rForeRz = 0;
 
-    // Powerful driving legs
-    lLegRx = -0.48 - leftThrust * 0.12;
-    lShinRx = 0.52 + leftThrust * 0.1;
-    rLegRx = -0.38 + rightThrust * 0.16;
-    rShinRx = 0.38;
+    // Driving sumo lunge stride (front leg driving forward, back leg pushing off)
+    lLegRx = -0.56 - leftThrust * 0.1;
+    lShinRx = 0.58 + leftThrust * 0.08;
+    rLegRx = 0.22 + rightThrust * 0.12;
+    rShinRx = 0.24;
   } else if (activeRecoil) {
-    // Defensive Sumo Brace & Sliding Recoil when pushed by opponent
-    const shudder = Math.sin(elapsed * 28) * 0.025;
-    targetRootYaw = dirSign * 0.28;
-    targetRootX = -dirSign * 0.08 + shudder;
-    hipDy = -0.12;
-    hipDz = -0.06;
-    hipRx = 0.1;
-    chestRx = 0.14 + shudder;
-    headRx = -0.08;
-    headRy = -dirSign * 0.12;
+    // Being Pushed Backward by Opponent: braces and slides backward under impact
+    const shudder = Math.sin(elapsed * 28) * 0.03;
+    targetRootYaw = sideProfileYaw;
+    targetRootX = -dirSign * 0.26 + shudder;
+    hipDy = -0.1;
+    hipDz = -0.14;
+    hipRx = -0.12;
+    chestRx = -0.16 + shudder;
+    headRx = 0.1;
+    headRy = 0;
 
-    // Cross-guard blocking arms
-    lArmRx = -0.88;
-    lArmRz = -0.4;
-    lForeRx = -1.42;
-    rArmRx = -0.88;
-    rArmRz = 0.4;
-    rForeRx = -1.42;
+    // Raised defensive arms absorbing the opponent's push
+    lArmRx = -1.05;
+    lArmRz = -0.2;
+    lForeRx = -0.95;
+    rArmRx = -1.05;
+    rArmRz = 0.2;
+    rForeRx = -0.95;
 
-    lLegRx = -0.48;
+    lLegRx = -0.45;
     lShinRx = 0.52;
-    rLegRx = -0.48;
-    rShinRx = 0.52;
+    rLegRx = -0.28;
+    rShinRx = 0.36;
   } else if (preset === 'blink') {
-    // Dedicated Expressive Double Eye-Blink + Curious Head Tilt
+    // Dedicated Expressive Double Eye-Blink
     const bc = (elapsed * 1.4) % 2.2;
     if ((bc > 0.3 && bc < 0.52) || (bc > 1.1 && bc < 1.3) || (bc > 1.38 && bc < 1.58)) {
       eyelidScaleY = 1.02;
     }
-    headRz = Math.sin(elapsed * 2.4) * 0.1;
-    headRy = -dirSign * 0.08 + Math.cos(elapsed * 1.8) * 0.08;
+    headRx = Math.sin(elapsed * 2.4) * 0.06;
+    headRy = 0;
     hipDy = Math.sin(elapsed * 2.8) * 0.025;
   } else if (preset === 'bounce') {
-    // Dedicated Subtle Body Bouncing
+    // Dedicated Subtle Body Bouncing in Side Profile
     const b = Math.sin(elapsed * 5.2);
     hipDy = -0.05 + b * 0.06;
     chestRx = 0.06 - b * 0.05;
     headRx = -0.03 + b * 0.04;
-    lArmRx = -0.58 + b * 0.11;
-    rArmRx = -0.44 + b * 0.11;
-    lLegRx = -0.38 + b * 0.11;
-    rLegRx = -0.38 + b * 0.11;
-    lShinRx = 0.42 - b * 0.11;
-    rShinRx = 0.42 - b * 0.11;
+    headRy = 0;
+    lArmRx = -0.42 + b * 0.11;
+    rArmRx = -0.42 + b * 0.11;
+    lLegRx = -0.32 + b * 0.11;
+    rLegRx = -0.32 + b * 0.11;
+    lShinRx = 0.36 - b * 0.11;
+    rShinRx = 0.36 - b * 0.11;
   } else {
-    // ACTIVE ARENA FIGHTING STANCE: Blends (1) Idle Breathing + (2) 3D Eye Blinking + (3) Subtle Body Bouncing + (4) Sumo Fighting Stance Weight Shift + (5/6) Periodic Feint Jab!
+    // ACTIVE SIDE-PROFILE FIGHTING STANCE: Idle breathing + rhythmic knee bounce + guard weave facing opponent
     const bounceWave = Math.sin(t * 4.4);
     const swayWave = Math.sin(t * 2.2);
     const guardWeave = Math.cos(t * 4.4);
 
-    // Periodic quick feint jab every ~3.6 seconds so fighters feel alive and ready to clash
-    const feintCycle = t % 3.6;
-    const feintPulse =
-      feintCycle > 2.95 && feintCycle < 3.35
-        ? Math.sin(((feintCycle - 2.95) / 0.4) * Math.PI)
-        : 0;
+    hipDx = 0;
+    hipDy = -0.045 + bounceWave * 0.028;
+    hipDz = swayWave * 0.025;
+    hipRx = 0.05;
+    hipRy = 0;
+    hipRz = 0;
 
-    hipDx = swayWave * 0.035;
-    hipDy = -0.065 + bounceWave * 0.034 - feintPulse * 0.025;
-    hipDz = feintPulse * 0.045;
-    hipRx = 0.05 + feintPulse * 0.05;
-    hipRy = swayWave * 0.05 + dirSign * feintPulse * 0.08;
-    hipRz = -swayWave * 0.035;
+    chestRx = 0.06 - bounceWave * 0.02;
+    chestRy = 0;
+    chestRz = 0;
 
-    chestRx = 0.06 - bounceWave * 0.025 + feintPulse * 0.06;
-    chestRy = -swayWave * 0.04 + dirSign * feintPulse * 0.12;
-    chestRz = swayWave * 0.03;
+    headRx = -0.03 + bounceWave * 0.02;
+    headRy = 0;
+    headRz = 0;
 
-    headRx = -0.04 + bounceWave * 0.025;
-    headRy = -dirSign * 0.08 - swayWave * 0.04;
-    headRz = swayWave * 0.035;
+    // Ready guard hands held forward in side profile
+    lArmRx = -0.38 + guardWeave * 0.06;
+    lArmRz = -0.18;
+    lForeRx = -1.06 + guardWeave * 0.06;
 
-    // Weaving guard fists + periodic lead-hand tsuppari feint jab
-    lArmRx = -0.54 + guardWeave * 0.06 - (isLeft ? feintPulse * 0.65 : 0);
-    lArmRz = -0.56 + bounceWave * 0.04 + (isLeft ? feintPulse * 0.22 : 0);
-    lForeRx = -1.14 + guardWeave * 0.06 + (isLeft ? feintPulse * 0.82 : 0);
+    rArmRx = -0.34 - guardWeave * 0.06;
+    rArmRz = 0.18;
+    rForeRx = -1.02 - guardWeave * 0.06;
 
-    rArmRx = -0.44 - guardWeave * 0.06 - (!isLeft ? feintPulse * 0.65 : 0);
-    rArmRz = 0.52 - bounceWave * 0.04 - (!isLeft ? feintPulse * 0.22 : 0);
-    rForeRx = -1.06 - guardWeave * 0.06 + (!isLeft ? feintPulse * 0.82 : 0);
-
-    // Balanced athletic sumo stance leg flex & subtle weight shift between left and right foot
-    const leftWeight = Math.max(0, -swayWave);
-    const rightWeight = Math.max(0, swayWave);
-    lLegRx = -0.29 - leftWeight * 0.06 + bounceWave * 0.04;
-    lShinRx = 0.32 + leftWeight * 0.06 - bounceWave * 0.04;
-    rLegRx = -0.29 - rightWeight * 0.06 + bounceWave * 0.04;
-    rShinRx = 0.32 + rightWeight * 0.06 - bounceWave * 0.04;
+    lLegRx = -0.22 + bounceWave * 0.035;
+    lShinRx = 0.25 - bounceWave * 0.035;
+    rLegRx = -0.18 + bounceWave * 0.035;
+    rShinRx = 0.21 - bounceWave * 0.035;
   }
 
   // Smooth exponential damping across all 15 bones
@@ -3544,7 +3563,8 @@ export interface Sumo3DCharacterProps {
   hasLost?: boolean;
   isWinner?: boolean;
   compact?: boolean;
-  size?: 'icon' | 'card' | 'compact' | 'normal';
+  size?: 'icon' | 'card' | 'library' | 'compact' | 'normal';
+  viewMode?: 'library' | 'side';
   previewAnim?: SumoAnimPreset;
   className?: string;
 }
@@ -3560,11 +3580,13 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
   isWinner = false,
   compact = false,
   size,
+  viewMode,
   previewAnim = 'auto',
   className = '',
 }) => {
   const resolvedSize = size || (compact ? 'compact' : 'normal');
   const wantsLiveWebGL = resolvedSize === 'normal' || resolvedSize === 'compact';
+  const resolvedViewMode = viewMode || 'library';
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [useStaticSnapshot, setUseStaticSnapshot] = useState<boolean>(!wantsLiveWebGL);
@@ -3601,13 +3623,13 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     s.previewAnim = previewAnim;
   }, [isPushing, isOpponentPushing, isStunned, isFrozen, hasLost, isWinner, previewAnim]);
 
-  // Generate 3D snapshot for icon/card sizes or fallback
+  // Generate 3D snapshot for icon/card/library sizes or fallback
   useEffect(() => {
     if (!wantsLiveWebGL || useStaticSnapshot) {
-      const url = renderSumo3DSnapshotDataUrl(character, team);
+      const url = renderSumo3DSnapshotDataUrl(character, team, resolvedViewMode);
       setSnapshotUrl(url);
     }
-  }, [character, team, wantsLiveWebGL, useStaticSnapshot]);
+  }, [character, team, resolvedViewMode, wantsLiveWebGL, useStaticSnapshot]);
 
   // Mount Live 15-Bone Three.js WebGL Stage for Arena & VS Preview Fighters
   useEffect(() => {
@@ -3643,24 +3665,21 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     renderer.setSize(w, h);
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMapping = THREE.NoToneMapping;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    pmrem.dispose();
+    // Balanced Cel-Shaded Studio Lighting (preserves vibrant warm skin, royal blue, crimson & gold)
+    const ambientLight = new THREE.AmbientLight('#ffffff', 0.92);
+    scene.add(ambientLight);
 
-    // 3-Point Warm/Cool Studio Lighting
-    const hemiLight = new THREE.HemisphereLight('#fff6ed', '#3f2e26', 1.25);
+    const hemiLight = new THREE.HemisphereLight('#fff8f2', '#6b5344', 0.55);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight('#fff8f0', 1.72);
+    const keyLight = new THREE.DirectionalLight('#fffaf5', 1.15);
     keyLight.position.set(2.4, 4.4, 4.8);
     keyLight.castShadow = !isSoftwareGl;
     if (!isSoftwareGl) {
@@ -3674,13 +3693,9 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     }
     scene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight('#ffe4d6', 0.72);
+    const fillLight = new THREE.DirectionalLight('#ffe4d6', 0.45);
     fillLight.position.set(-2.6, 2.2, 3.6);
     scene.add(fillLight);
-
-    const rimLight = new THREE.DirectionalLight('#fef08a', 0.6);
-    rimLight.position.set(0, 3.2, -3.6);
-    scene.add(rimLight);
 
     // Grounded Contact Shadow on Dohyo Clay Floor
     const shadowCanvas = document.createElement('canvas');
@@ -3710,6 +3725,8 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     const bp = resolveSumo3DBlueprint(character, team);
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const built = buildSumo3DCharacterMesh(bp, maxAniso, isSoftwareGl);
+    // Start immediately in 90-degree side-profile facing opponent
+    built.root.rotation.y = team === 'left' ? Math.PI / 2 : -Math.PI / 2;
     scene.add(built.root);
 
     const resizeObserver = new ResizeObserver(() => {
@@ -3790,20 +3807,21 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
       });
       built.textures.forEach((t) => t.dispose());
       shadowTex.dispose();
-      envTex.dispose();
       renderer.dispose();
     };
   }, [character, team, wantsLiveWebGL]);
 
-  // Size classes matching SumoStadiumEnvironment layout slots
+  // Size classes matching SumoStadiumEnvironment & Character Library layout slots
   const sizeClasses =
     resolvedSize === 'icon'
       ? 'w-[34px] h-[34px] sm:w-[42px] sm:h-[42px]'
-      : resolvedSize === 'card'
-        ? 'w-[74px] h-[74px] sm:w-[88px] sm:h-[88px] md:w-[100px] md:h-[100px]'
-        : resolvedSize === 'compact'
-          ? 'w-[116px] h-[116px] sm:w-[140px] sm:h-[140px] md:w-[162px] md:h-[162px]'
-          : 'w-[170px] h-[170px] sm:w-[220px] sm:h-[220px] md:w-[275px] md:h-[275px] lg:w-[315px] lg:h-[315px] xl:w-[345px] xl:h-[345px]';
+      : resolvedSize === 'library'
+        ? 'w-full h-full'
+        : resolvedSize === 'card'
+          ? 'w-[120px] h-[120px] sm:w-[136px] sm:h-[136px] md:w-[148px] md:h-[148px]'
+          : resolvedSize === 'compact'
+            ? 'w-[116px] h-[116px] sm:w-[140px] sm:h-[140px] md:w-[162px] md:h-[162px]'
+            : 'w-[170px] h-[170px] sm:w-[220px] sm:h-[220px] md:w-[275px] md:h-[275px] lg:w-[315px] lg:h-[315px] xl:w-[345px] xl:h-[345px]';
 
   const isLeft = team === 'left';
 
@@ -3815,13 +3833,17 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
       {wantsLiveWebGL && !useStaticSnapshot ? (
         <div ref={mountRef} className="w-full h-full relative overflow-visible" />
       ) : (
-        /* Cached 3D Three.js Render Snapshot for Icons & Roster Cards */
-        <div className="w-full h-full flex items-center justify-center anim-sumo-idle">
+        /* Cached 3D Three.js Render Snapshot for Character Library Cards & Icons */
+        <div
+          className={`w-full h-full flex items-center justify-center ${
+            resolvedSize === 'library' ? '' : 'anim-sumo-idle'
+          }`}
+        >
           {snapshotUrl ? (
             <img
               src={snapshotUrl}
               alt={`${character} 3D`}
-              className="w-full h-full object-contain drop-shadow-[0_6px_10px_rgba(0,0,0,0.35)] pointer-events-none select-none"
+              className="w-full h-full object-contain pointer-events-none select-none transition-transform duration-200 group-hover:scale-105"
             />
           ) : (
             <div

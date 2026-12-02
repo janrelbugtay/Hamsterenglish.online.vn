@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ViewState } from "../types";
 import { FullscreenButton } from "../components/FullscreenButton";
-import { ArrowLeft, Edit3, Trash2, Heart, Plus, Sparkles, BookOpen, Search, Save, X, Play, Folder, Image as ImageIcon, Info, ClipboardList, Copy, Trophy, Shuffle, Volume2, VolumeX, Users, Camera, Type, Check } from "lucide-react";
+import { ArrowLeft, Edit3, Trash2, Heart, Plus, Sparkles, BookOpen, Search, Save, X, Play, Folder, Image as ImageIcon, Info, ClipboardList, Copy, Trophy, Shuffle, Volume2, VolumeX, Users, Camera, Type, Check, Clock } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import { GameModeModal } from "../components/GameModeModal";
 import { SetupCurriculumHeader, SmartOptionInput, SmartQuestionInput, convertQuestionsContentMode } from "../components/SetupSmartControls";
@@ -438,6 +438,9 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const [leftTeam, setLeftTeam] = useState<any>({ score: 0, wins: 0, qIndex: 0, q: null, stunned: false, pushing: false, mistakes: 0, frozen: false, streak: 0, shield: false });
   const [rightTeam, setRightTeam] = useState<any>({ score: 0, wins: 0, qIndex: 0, q: null, stunned: false, pushing: false, mistakes: 0, frozen: false, streak: 0, shield: false });
   const [battlePos, setBattlePos] = useState(50);
+  const [pushStep, setPushStep] = useState(0); // Net pushes from center: +4 = Blue wins, -4 = Red wins
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
   const [winner, setWinner] = useState<string | null>(null);
   const [activeKey, setActiveKey] = useState<{ team: 'left' | 'right'; index: number } | null>(null);
   const [isRumbling, setIsRumbling] = useState(false);
@@ -458,10 +461,57 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   }, [soundMuted]);
 
   const matchOverRef = useRef(false);
-  const stateRef = useRef({ screen, leftTeam, rightTeam, battlePos });
+  const stateRef = useRef({ screen, leftTeam, rightTeam, battlePos, pushStep });
   useEffect(() => {
-    stateRef.current = { screen, leftTeam, rightTeam, battlePos };
-  }, [screen, leftTeam, rightTeam, battlePos]);
+    stateRef.current = { screen, leftTeam, rightTeam, battlePos, pushStep };
+  }, [screen, leftTeam, rightTeam, battlePos, pushStep]);
+
+  // Live In-Game Timer: counts down when timerMinutes > 0, otherwise tracks live elapsed match time
+  useEffect(() => {
+    if (screen !== 'playing' || winner) return;
+    const interval = setInterval(() => {
+      if (timerMinutes > 0) {
+        setRemainingSeconds((prev) => {
+          const current = prev === null ? timerMinutes * 60 : prev;
+          if (current <= 1) {
+            if (!matchOverRef.current) {
+              matchOverRef.current = true;
+              const st = stateRef.current;
+              let timeWinner: string = 'Draw';
+              if (st.pushStep > 0) {
+                timeWinner = 'Blue Team';
+                setLeftTeam((p: any) => ({ ...p, wins: p.wins + 1, pushing: false }));
+              } else if (st.pushStep < 0) {
+                timeWinner = 'Red Team';
+                setRightTeam((p: any) => ({ ...p, wins: p.wins + 1, pushing: false }));
+              } else if (st.leftTeam.score > st.rightTeam.score) {
+                timeWinner = 'Blue Team';
+                setLeftTeam((p: any) => ({ ...p, wins: p.wins + 1, pushing: false }));
+              } else if (st.rightTeam.score > st.leftTeam.score) {
+                timeWinner = 'Red Team';
+                setRightTeam((p: any) => ({ ...p, wins: p.wins + 1, pushing: false }));
+              }
+              setWinner(timeWinner);
+              playSFX('win');
+              setTimeout(() => setScreen('end'), 2800);
+            }
+            return 0;
+          }
+          return current - 1;
+        });
+      } else {
+        setElapsedSeconds((prev) => prev + 1);
+      }
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [screen, winner, timerMinutes]);
+
+  const formatTimer = (totalSecs: number) => {
+    const clamped = Math.max(0, totalSecs);
+    const mins = Math.floor(clamped / 60);
+    const secs = clamped % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
 
   const startGame = (continueMatch = false, chosenMode?: 'single' | 'split') => {
     const activeMode = chosenMode || questionMode;
@@ -479,14 +529,17 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     setLeftTeam((prev: any) => {
        const nextIndex = continueMatch ? prev.qIndex : 0;
        const qSource = activeMode === 'split' ? shuffledLeft : questionsDB;
-       return { ...prev, score: 0, qIndex: nextIndex, q: generateQuestionFromList(qSource, nextIndex), stunned: false, pushing: false, streak: 0, shield: false };
+       return { ...prev, score: 0, qIndex: nextIndex, q: generateQuestionFromList(qSource, nextIndex), stunned: false, pushing: false, mistakes: 0, frozen: false, streak: 0, shield: false };
     });
     setRightTeam((prev: any) => {
        const nextIndex = continueMatch ? prev.qIndex : 0;
        const qSource = activeMode === 'split' ? shuffledRight : questionsDB;
-       return { ...prev, score: 0, qIndex: nextIndex, q: generateQuestionFromList(qSource, nextIndex), stunned: false, pushing: false, streak: 0, shield: false };
+       return { ...prev, score: 0, qIndex: nextIndex, q: generateQuestionFromList(qSource, nextIndex), stunned: false, pushing: false, mistakes: 0, frozen: false, streak: 0, shield: false };
     });
+    setPushStep(0);
     setBattlePos(50);
+    setElapsedSeconds(0);
+    setRemainingSeconds(timerMinutes > 0 ? timerMinutes * 60 : null);
     setWinner(null);
     setPowerCallout(null);
     matchOverRef.current = false;
@@ -498,83 +551,65 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
   const handleAnswer = useCallback((teamStr: string, selectedIndex: number) => {
     const state = stateRef.current;
-    if (state.screen !== 'playing') return;
+    if (state.screen !== 'playing' || matchOverRef.current) return;
 
     const isLeft = teamStr === 'left';
     const teamState = isLeft ? state.leftTeam : state.rightTeam;
-    const oppState = isLeft ? state.rightTeam : state.leftTeam;
     const setTeamState = isLeft ? setLeftTeam : setRightTeam;
-    const setOppState = isLeft ? setRightTeam : setLeftTeam;
     const teamLabel = isLeft ? 'BLUE' : 'RED';
 
     if (teamState.stunned || teamState.pushing || teamState.frozen) return;
 
     if (selectedIndex === teamState.q.correctIndex) {
       const nextStreak = (teamState.streak || 0) + 1;
-      const unlocksShield = nextStreak === 3;
-      const nextShield = Boolean(teamState.shield || unlocksShield);
 
       setTeamState((prev: any) => ({
         ...prev,
         pushing: true,
         score: prev.score + 1,
         mistakes: 0,
-        streak: nextStreak,
-        shield: prev.shield || unlocksShield
+        streak: nextStreak
       }));
       setIsRumbling(true);
-      setTimeout(() => setIsRumbling(false), nextStreak >= 3 ? 380 : 240);
+      setTimeout(() => setIsRumbling(false), 260);
 
-      // Compute combo push power: 1x = 14, 2x = 19 (1.35x Tsuppari), 3x+ = 25 (Heavy Yokozuna Push)
-      const rawShift = nextStreak >= 3 ? 25 : nextStreak === 2 ? 19 : 14;
-      let shiftAmount = rawShift;
-
-      // Check if opponent's Iron Mawashi Shield absorbs the push
-      if (oppState.shield) {
-        shiftAmount = 5;
-        setOppState((prev: any) => ({ ...prev, shield: false }));
-        playSFX('shield');
-        triggerPowerCallout(`🛡️ ${isLeft ? 'RED' : 'BLUE'} IRON MAWASHI SHIELD BLOCKED THE PUSH!`);
-      } else if (nextStreak >= 4) {
-        playSFX('heavy');
-        triggerPowerCallout(`⚡ ${teamLabel} ${nextStreak}x YOKOZUNA SHOCKWAVE FURY!`);
-        // Brief shockwave stun on opponent
-        setOppState((prev: any) => ({ ...prev, stunned: true }));
-        setTimeout(() => setOppState((prev: any) => ({ ...prev, stunned: false })), 650);
-      } else if (nextStreak === 3) {
-        playSFX('heavy');
-        triggerPowerCallout(`🛡️ ${teamLabel} 3x STREAK! 2X HEAVY PUSH + SHIELD UNLOCKED!`);
-      } else if (nextStreak === 2) {
-        playSFX('combo');
-        triggerPowerCallout(`🔥 ${teamLabel} 2x COMBO! TSUPPARI HEAVY PUSH!`);
-      } else {
-        playSFX('push');
-      }
-
-      if (matchOverRef.current) return;
-
-      const nextPos = isLeft ? state.battlePos + shiftAmount : state.battlePos - shiftAmount;
+      // Exact 4-Push Sumo Ring-Out Mechanics: each correct answer pushes 1 step; 4 net pushes wins!
+      const nextStep = isLeft ? state.pushStep + 1 : state.pushStep - 1;
+      const nextPos = 50 + nextStep * 9; // ±1 -> 59/41, ±2 -> 68/32, ±3 -> 77/23, ±4 -> Ring-Out!
       let matchOver = false;
 
-      // When pushed to the end of the arena (past the outer straw boundary), that character LOSES!
-      if (nextPos >= 84) {
+      if (nextStep >= 4) {
          matchOverRef.current = true;
          matchOver = true;
+         setPushStep(4);
          setBattlePos(86);
          setWinner('Blue Team');
-         setLeftTeam(prev => ({ ...prev, wins: prev.wins + 1, shield: nextShield }));
+         setLeftTeam((prev: any) => ({ ...prev, wins: prev.wins + 1, pushing: false }));
+         setRightTeam((prev: any) => ({ ...prev, pushing: false }));
          playSFX('win');
-         setTimeout(() => setScreen('end'), 2000);
-      } else if (nextPos <= 16) {
+         setTimeout(() => setScreen('end'), 3200);
+      } else if (nextStep <= -4) {
          matchOverRef.current = true;
          matchOver = true;
+         setPushStep(-4);
          setBattlePos(14);
          setWinner('Red Team');
-         setRightTeam(prev => ({ ...prev, wins: prev.wins + 1, shield: nextShield }));
+         setRightTeam((prev: any) => ({ ...prev, wins: prev.wins + 1, pushing: false }));
+         setLeftTeam((prev: any) => ({ ...prev, pushing: false }));
          playSFX('win');
-         setTimeout(() => setScreen('end'), 2000);
+         setTimeout(() => setScreen('end'), 3200);
       } else {
+         setPushStep(nextStep);
          setBattlePos(nextPos);
+         if (Math.abs(nextStep) === 3) {
+           playSFX('heavy');
+           triggerPowerCallout(`🔥 ${teamLabel} 1 MORE PUSH FOR RING-OUT!`);
+         } else if (nextStreak >= 2) {
+           playSFX('combo');
+           triggerPowerCallout(`⚡ ${teamLabel} PUSH ${Math.abs(nextStep)}/4!`);
+         } else {
+           playSFX('push');
+         }
       }
 
       if (!matchOver) {
@@ -611,6 +646,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         }
       }
     } else {
+      // Wrong answer stuns/freezes the player who missed — only a correct answer from a player pushes the other player!
       setTeamState((prev: any) => {
          const nextMistakes = prev.mistakes + 1;
          if (nextMistakes >= 2) {
@@ -623,29 +659,6 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
          setTimeout(() => setTeamState((p: any) => ({ ...p, stunned: false })), 1000);
          return { ...prev, stunned: true, mistakes: nextMistakes, streak: 0 };
       });
-
-      if (!matchOverRef.current) {
-        setBattlePos(prev => {
-          const penalty = isLeft ? -6 : 6;
-          const adjusted = prev + penalty;
-          if (adjusted >= 84) {
-             matchOverRef.current = true;
-             setWinner('Blue Team');
-             setLeftTeam(p => ({ ...p, wins: p.wins + 1 }));
-             playSFX('win');
-             setTimeout(() => setScreen('end'), 2000);
-             return 86;
-          } else if (adjusted <= 16) {
-             matchOverRef.current = true;
-             setWinner('Red Team');
-             setRightTeam(p => ({ ...p, wins: p.wins + 1 }));
-             playSFX('win');
-             setTimeout(() => setScreen('end'), 2000);
-             return 14;
-          }
-          return adjusted;
-        });
-      }
     }
   }, [triggerPowerCallout]);
 
@@ -1003,6 +1016,30 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             });
           }}
           teamAvatars={teamAvatars}
+          teamsSubtitle="Click any fighter or team name to choose from Blue Sumo Wrestler, Panda Sumo Fighter, Kitsune & Starlight Knight!"
+          customCharacterOptions={SUMO_CHARACTER_OPTIONS.map((opt, i) => {
+            const swatchMap: Record<string, string[]> = {
+              rikishi: ['#f6b692', '#1c1815', '#1d4ed8', '#eab308'],
+              panda: ['#ffffff', '#2e241f', '#dc2626', '#eab308'],
+              kitsune: ['#fde4d8', '#e2e8f0', '#3730a3', '#f59e0b'],
+              knight: ['#fbd1b7', '#facc15', '#1d4ed8', '#94a3b8'],
+            };
+            return {
+              id: i + 1,
+              name: opt.name,
+              subtitle: opt.title,
+              badge: 'BUILT-IN PRESET',
+              swatches: swatchMap[opt.id] || ['#f6b692', '#1d4ed8', '#eab308'],
+              renderAvatar: (teamIdx: number) => (
+                <SumoCharacter
+                  team={teamIdx === 0 ? 'left' : 'right'}
+                  character={opt.id}
+                  size="library"
+                  viewMode="library"
+                />
+              ),
+            };
+          })}
           onChangeTeamAvatar={(teamIndex, avatarId) => {
             setTeamAvatars((prev) => {
               const next = [...prev];
@@ -1017,9 +1054,9 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             }
           }}
           onRandomizeTeamAvatars={() => {
-            const shuffled = [...CUTE_HAMSTER_ICONS].sort(() => Math.random() - 0.5);
-            const a0 = shuffled[0]?.id ?? 1;
-            const a1 = shuffled[1]?.id ?? 2;
+            const pool = [1, 2, 3, 4].sort(() => Math.random() - 0.5);
+            const a0 = pool[0] ?? 1;
+            const a1 = pool[1] ?? 2;
             setTeamAvatars([a0, a1]);
             const char0 =
               SUMO_CHARACTER_OPTIONS[(a0 - 1) % SUMO_CHARACTER_OPTIONS.length]?.id;
@@ -1149,7 +1186,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   }
 
   if (screen === 'end') {
-    const winnerLabel = winner === 'Blue Team' ? blueDisplayName : redDisplayName;
+    const winnerLabel =
+      winner === 'Draw'
+        ? 'Draw Match!'
+        : winner === 'Blue Team'
+        ? blueDisplayName
+        : redDisplayName;
     return (
       <div id="game-container" className="w-full min-h-full flex-1 bg-slate-100 dark:bg-black/95 flex items-center justify-center font-sans p-2 sm:p-4 overflow-y-auto relative">
         <div className="absolute top-4 left-4 z-[60] flex items-center gap-2">
@@ -1182,10 +1224,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         </div>
 
         <div className="bg-white p-10 md:p-16 rounded-[2.5rem] text-center shadow-2xl border-8 border-yellow-400">
-          <h2 className={`text-5xl md:text-7xl font-black mb-4 uppercase italic ${winner === 'Blue Team' ? 'text-blue-600' : 'text-red-600'}`}>
+          <h2 className={`text-5xl md:text-7xl font-black mb-4 uppercase italic ${winner === 'Draw' ? 'text-amber-500' : winner === 'Blue Team' ? 'text-blue-600' : 'text-red-600'}`}>
             {winnerLabel}
           </h2>
-          <p className="text-2xl font-black text-slate-800 mb-10 uppercase tracking-widest">Wins the Match!</p>
+          <p className="text-2xl font-black text-slate-800 mb-10 uppercase tracking-widest">
+            {winner === 'Draw' ? 'Time Up — Even Battle!' : 'Wins the Match!'}
+          </p>
           <div className="flex flex-col md:flex-row gap-4 justify-center">
             <button onClick={() => startGame(true)} className="bg-yellow-400 hover:bg-yellow-300 text-slate-900 text-2xl font-black px-8 py-5 rounded-full shadow-[0_6px_0_#ca8a04] active:translate-y-1 active:shadow-[0_0px_0_#ca8a04] transition-all">
               Continue
@@ -1241,8 +1285,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               <ArrowLeft size={22} className="stroke-[2.5]" />
             </button>
 
-            {/* TOP MIDDLE: Blue Team and Red Team Banners with Real Character SVG Avatars */}
-            <div className="flex items-center gap-2 sm:gap-4 md:gap-6">
+            {/* TOP MIDDLE: Blue Team Banner, Live In-Game Timer, and Red Team Banner */}
+            <div className="flex items-center gap-2 sm:gap-3 md:gap-4">
               {/* Blue Team Banner */}
               <div className="bg-[#0055fe] rounded-2xl md:rounded-3xl px-2.5 sm:px-4 md:px-5 py-1 sm:py-1.5 flex items-center gap-1.5 sm:gap-2.5 shadow-lg shadow-blue-500/25 border-b-4 border-[#0038b3]">
                 <button
@@ -1263,20 +1307,30 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                     🔥 {leftTeam.streak}x
                   </div>
                 )}
-                {leftTeam.shield && (
-                  <div className="bg-cyan-400 text-slate-950 font-black text-[11px] sm:text-xs px-2 py-0.5 rounded-full shadow-sm border border-white">
-                    🛡️ SHIELD
-                  </div>
-                )}
               </div>
+
+              {/* LIVE IN-GAME TIMER PILL */}
+              {(() => {
+                const isCountdown = timerMinutes > 0 && remainingSeconds !== null;
+                const displaySecs = isCountdown ? remainingSeconds! : elapsedSeconds;
+                const isUrgent = isCountdown && displaySecs <= 15;
+                return (
+                  <div
+                    className={`rounded-2xl md:rounded-3xl px-3 sm:px-4 py-1.5 sm:py-2 flex items-center gap-1.5 shadow-lg border-2 font-black tabular-nums text-xs sm:text-sm md:text-base tracking-wider ${
+                      isUrgent
+                        ? 'bg-red-600 text-white border-white animate-pulse shadow-red-500/40'
+                        : 'bg-white/95 text-slate-900 border-amber-400 shadow-amber-900/15'
+                    }`}
+                    title={isCountdown ? 'Match Countdown Timer' : 'Elapsed Match Time'}
+                  >
+                    <Clock size={16} className={isUrgent ? 'text-white' : 'text-amber-600'} />
+                    <span>{formatTimer(displaySecs)}</span>
+                  </div>
+                );
+              })()}
 
               {/* Red Team Banner */}
               <div className="bg-[#cc0000] rounded-2xl md:rounded-3xl px-2.5 sm:px-4 md:px-5 py-1 sm:py-1.5 flex items-center gap-1.5 sm:gap-2.5 shadow-lg shadow-red-500/25 border-b-4 border-[#990000]">
-                {rightTeam.shield && (
-                  <div className="bg-cyan-400 text-slate-950 font-black text-[11px] sm:text-xs px-2 py-0.5 rounded-full shadow-sm border border-white">
-                    🛡️ SHIELD
-                  </div>
-                )}
                 {(rightTeam.streak || 0) >= 2 && (
                   <div className="bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-[11px] sm:text-xs px-2 py-0.5 rounded-full shadow-sm border border-white animate-pulse">
                     🔥 {rightTeam.streak}x
@@ -1391,7 +1445,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
           </div>
 
           {/* STATIONARY CLOSE-UP CIRCULAR SUMO DOHYO ARENA & HEROIC FIGHTERS */}
-          <div className="flex-1 w-full max-w-[1440px] mx-auto flex flex-col items-center justify-center relative min-h-[250px] sm:min-h-[320px] md:min-h-[370px] pb-1 overflow-visible">
+          <div className="flex-1 w-full max-w-[1440px] mx-auto flex items-end justify-center pb-1 sm:pb-2 relative min-h-0 overflow-visible">
             <CircularSumoArena
               battlePos={battlePos}
               winner={winner}
@@ -1404,50 +1458,52 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               rightFrozen={rightTeam.frozen}
               leftCharacter={leftCharacter}
               rightCharacter={rightCharacter}
+              leftName={blueDisplayName}
+              rightName={redDisplayName}
               leftStreak={leftTeam.streak || 0}
               rightStreak={rightTeam.streak || 0}
-              leftShield={Boolean(leftTeam.shield)}
-              rightShield={Boolean(rightTeam.shield)}
+              leftShield={false}
+              rightShield={false}
               powerCallout={powerCallout}
             />
-
-            {/* Grammar Question Centered Directly UNDER the Arena in Single Question Mode */}
-            {questionMode === 'single' && (
-              <div className="w-full max-w-5xl mx-auto pt-1 pb-1.5 px-4 text-center z-20 shrink-0 pointer-events-none">
-                <div className="bg-white/95 backdrop-blur-md rounded-2xl sm:rounded-3xl py-3 sm:py-4 px-6 sm:px-10 shadow-xl border-2 border-amber-900/15 flex flex-col items-center gap-2">
-                  {(() => {
-                    const parsedQ = parseOptionContent(currentQText);
-                    const qImg = currentQImage || parsedQ.imageUrl;
-                    const qText = currentQImage ? currentQText : (parsedQ.text || currentQText);
-                    return (
-                      <>
-                        {qImg && (
-                          <img
-                            src={qImg}
-                            alt="Question"
-                            className="max-h-16 sm:max-h-24 md:max-h-28 object-contain rounded-xl border border-slate-200 bg-slate-50 p-1 shadow-sm"
-                          />
-                        )}
-                        {qText && (
-                          <div className={`${getQuestionFontSize(qText, false)} font-black text-[#0f172a] leading-snug tracking-tight drop-shadow-xs break-words`}>
-                            {renderQuestionText(qText)}
-                          </div>
-                        )}
-                      </>
-                    );
-                  })()}
-                </div>
-              </div>
-            )}
           </div>
 
+          {/* DEDICATED NON-OVERLAPPING QUESTION ROW (ABOVE ANSWER CONTAINERS) */}
+          {questionMode === 'single' && (
+            <div className="w-full max-w-5xl mx-auto my-1 sm:my-1.5 px-3 sm:px-4 text-center z-30 shrink-0 pointer-events-none">
+              <div className="bg-white/95 backdrop-blur-md rounded-2xl sm:rounded-3xl py-2 sm:py-2.5 md:py-3 px-5 sm:px-8 shadow-xl border-2 border-amber-900/15 flex flex-col items-center justify-center gap-1.5">
+                {(() => {
+                  const parsedQ = parseOptionContent(currentQText);
+                  const qImg = currentQImage || parsedQ.imageUrl;
+                  const qText = currentQImage ? currentQText : (parsedQ.text || currentQText);
+                  return (
+                    <>
+                      {qImg && (
+                        <img
+                          src={qImg}
+                          alt="Question"
+                          className="max-h-14 sm:max-h-20 md:max-h-24 object-contain rounded-xl border border-slate-200 bg-slate-50 p-1 shadow-sm"
+                        />
+                      )}
+                      {qText && (
+                        <div className={`${getQuestionFontSize(qText, false)} font-black text-[#0f172a] leading-snug tracking-tight drop-shadow-xs break-words`}>
+                          {renderQuestionText(qText)}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
+
           {/* BOTTOM ANSWER AREA (TWO HORIZONTAL CONTAINERS SIDE BY SIDE) */}
-          <div className="w-full flex flex-col md:flex-row gap-2 sm:gap-3 md:gap-5 shrink-0 z-20">
+          <div className="w-full flex flex-col md:flex-row gap-2 sm:gap-3 md:gap-4 shrink-0 z-30">
             {/* BLUE ANSWER CONTAINER */}
-            <div className="flex-1 bg-[#0055fe] rounded-2xl sm:rounded-3xl md:rounded-[2.5rem] p-2 sm:p-4 md:p-5 shadow-2xl border-b-4 md:border-b-8 border-[#0038b3] flex flex-col justify-between">
+            <div className="flex-1 bg-[#0055fe] rounded-2xl sm:rounded-3xl md:rounded-[2rem] p-2 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#0038b3] flex flex-col justify-between">
               {/* Split Mode: Blue Question displayed directly on Blue side */}
               {questionMode === 'split' && (
-                <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2.5 sm:p-4 mb-1.5 sm:mb-3.5 shadow-lg border-2 border-blue-400/40 text-center flex flex-col items-center justify-center min-h-[56px] sm:min-h-[88px] gap-1.5">
+                <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-blue-400/40 text-center flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] gap-1">
                   {(() => {
                     const parsedQ = parseOptionContent(leftTeam.q?.text || "");
                     const qImg = leftTeam.q?.image || parsedQ.imageUrl;
@@ -1458,7 +1514,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                           <img
                             src={qImg}
                             alt="Question"
-                            className="max-h-14 sm:max-h-20 md:max-h-24 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
+                            className="max-h-12 sm:max-h-16 md:max-h-20 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
                           />
                         )}
                         {qText && (
@@ -1472,61 +1528,70 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 </div>
               )}
 
-              <div className={`grid gap-1.5 sm:gap-3 md:gap-4 ${
+              <div className={`grid gap-1.5 sm:gap-2.5 md:gap-3.5 ${
                 (leftTeam.q?.options?.length || 4) === 2 
                   ? 'grid-cols-2' 
                   : (leftTeam.q?.options?.length || 4) === 3 
                     ? 'grid-cols-3' 
                     : 'grid-cols-4'
               }`}>
-                {leftTeam.q?.options.map((opt: string, idx: number) => {
-                  const isKeyActive = activeKey?.team === 'left' && activeKey?.index === idx;
-                  return (
-                    <button
-                      key={idx}
-                      onClick={() => {
-                        setActiveKey({ team: 'left', index: idx });
-                        setTimeout(() => setActiveKey(null), 160);
-                        handleAnswer('left', idx);
-                      }}
-                      disabled={leftTeam.stunned || leftTeam.frozen}
-                      className={`bg-white hover:bg-blue-50 active:translate-y-2 rounded-xl sm:rounded-2xl md:rounded-3xl p-1.5 sm:p-2.5 md:p-3 flex flex-col items-center justify-center min-h-[56px] sm:min-h-[80px] md:min-h-[108px] lg:min-h-[124px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_7px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer ${
-                        isKeyActive ? 'translate-y-2 shadow-[0_2px_0_#94a3b8] bg-blue-100 ring-4 ring-white' : ''
-                      } ${leftTeam.stunned || leftTeam.frozen ? 'opacity-40 cursor-not-allowed' : ''}`}
-                    >
-                      <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
-                        {(() => {
-                          const parsedOpt = parseOptionContent(typeof opt === 'string' ? opt : '');
-                          const cleanText = (parsedOpt.text || '').replace(/^[A-Da-d][.)]\s+/, '');
-                          return (
-                            <>
-                              {parsedOpt.imageUrl && (
-                                <img
-                                  src={parsedOpt.imageUrl}
-                                  alt={cleanText || `Option ${idx + 1}`}
-                                  className="max-h-12 sm:max-h-16 w-auto object-contain rounded-lg"
-                                />
-                              )}
-                              {cleanText && (
-                                <span className={`${getOptionFontSize(cleanText, leftTeam.q?.options?.length || 4)} font-black text-[#0f172a] text-center leading-tight break-words whitespace-normal line-clamp-2`}>
-                                  {cleanText}
-                                </span>
-                              )}
-                            </>
-                          );
-                        })()}
-                      </div>
-                    </button>
-                  );
-                })}
+                {(() => {
+                  const blueKeys = getBlueKeyHints(leftTeam.q?.options?.length || 4);
+                  return leftTeam.q?.options.map((opt: string, idx: number) => {
+                    const isKeyActive = activeKey?.team === 'left' && activeKey?.index === idx;
+                    const keyLabel = blueKeys[idx] || '';
+                    return (
+                      <button
+                        key={idx}
+                        onClick={() => {
+                          setActiveKey({ team: 'left', index: idx });
+                          setTimeout(() => setActiveKey(null), 160);
+                          handleAnswer('left', idx);
+                        }}
+                        disabled={leftTeam.stunned || leftTeam.frozen || Boolean(winner)}
+                        className={`relative bg-white hover:bg-blue-50 active:translate-y-1.5 rounded-xl sm:rounded-2xl md:rounded-3xl pt-6 sm:pt-7 pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[54px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer ${
+                          isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-blue-100 ring-4 ring-white' : ''
+                        } ${leftTeam.stunned || leftTeam.frozen || winner ? 'opacity-40 cursor-not-allowed' : ''}`}
+                      >
+                        {keyLabel && (
+                          <span className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#0055fe] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#0038b3] shadow-sm flex items-center justify-center leading-none">
+                            {keyLabel}
+                          </span>
+                        )}
+                        <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
+                          {(() => {
+                            const parsedOpt = parseOptionContent(typeof opt === 'string' ? opt : '');
+                            const cleanText = (parsedOpt.text || '').replace(/^[A-Da-d][.)]\s+/, '');
+                            return (
+                              <>
+                                {parsedOpt.imageUrl && (
+                                  <img
+                                    src={parsedOpt.imageUrl}
+                                    alt={cleanText || `Option ${idx + 1}`}
+                                    className="max-h-10 sm:max-h-14 w-auto object-contain rounded-lg"
+                                  />
+                                )}
+                                {cleanText && (
+                                  <span className={`${getOptionFontSize(cleanText, leftTeam.q?.options?.length || 4)} font-black text-[#0f172a] text-center leading-tight break-words whitespace-normal line-clamp-2`}>
+                                    {cleanText}
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
+                        </div>
+                      </button>
+                    );
+                  });
+                })()}
               </div>
             </div>
 
             {/* RED ANSWER CONTAINER */}
-            <div className="flex-1 bg-[#cc0000] rounded-2xl sm:rounded-3xl md:rounded-[2.5rem] p-2 sm:p-4 md:p-5 shadow-2xl border-b-4 md:border-b-8 border-[#990000] flex flex-col justify-between">
+            <div className="flex-1 bg-[#cc0000] rounded-2xl sm:rounded-3xl md:rounded-[2rem] p-2 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#990000] flex flex-col justify-between">
               {/* Split Mode: Red Question displayed directly on Red side */}
               {questionMode === 'split' && (
-                <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2.5 sm:p-4 mb-1.5 sm:mb-3.5 shadow-lg border-2 border-red-400/40 text-center flex flex-col items-center justify-center min-h-[56px] sm:min-h-[88px] gap-1.5">
+                <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-red-400/40 text-center flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] gap-1">
                   {(() => {
                     const parsedQ = parseOptionContent(rightTeam.q?.text || "");
                     const qImg = rightTeam.q?.image || parsedQ.imageUrl;
@@ -1537,7 +1602,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                           <img
                             src={qImg}
                             alt="Question"
-                            className="max-h-14 sm:max-h-20 md:max-h-24 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
+                            className="max-h-12 sm:max-h-16 md:max-h-20 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
                           />
                         )}
                         {qText && (
@@ -1551,53 +1616,62 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 </div>
               )}
 
-              <div className={`grid gap-1.5 sm:gap-3 md:gap-4 ${
+              <div className={`grid gap-1.5 sm:gap-2.5 md:gap-3.5 ${
                 (rightTeam.q?.options?.length || 4) === 2 
                   ? 'grid-cols-2' 
                   : (rightTeam.q?.options?.length || 4) === 3 
                     ? 'grid-cols-3' 
                     : 'grid-cols-4'
               }`}>
-                {rightTeam.q?.options.map((opt: string, idx: number) => {
-                  const isKeyActive = activeKey?.team === 'right' && activeKey?.index === idx;
-                  return (
-                    <button
-                      key={idx}
-                      onClick={() => {
-                        setActiveKey({ team: 'right', index: idx });
-                        setTimeout(() => setActiveKey(null), 160);
-                        handleAnswer('right', idx);
-                      }}
-                      disabled={rightTeam.stunned || rightTeam.frozen}
-                      className={`bg-white hover:bg-red-50 active:translate-y-2 rounded-xl sm:rounded-2xl md:rounded-3xl p-1.5 sm:p-2.5 md:p-3 flex flex-col items-center justify-center min-h-[56px] sm:min-h-[80px] md:min-h-[108px] lg:min-h-[124px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_7px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer ${
-                        isKeyActive ? 'translate-y-2 shadow-[0_2px_0_#94a3b8] bg-red-100 ring-4 ring-white' : ''
-                      } ${rightTeam.stunned || rightTeam.frozen ? 'opacity-40 cursor-not-allowed' : ''}`}
-                    >
-                      <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
-                        {(() => {
-                          const parsedOpt = parseOptionContent(typeof opt === 'string' ? opt : '');
-                          const cleanText = (parsedOpt.text || '').replace(/^[A-Da-d][.)]\s+/, '');
-                          return (
-                            <>
-                              {parsedOpt.imageUrl && (
-                                <img
-                                  src={parsedOpt.imageUrl}
-                                  alt={cleanText || `Option ${idx + 1}`}
-                                  className="max-h-12 sm:max-h-16 w-auto object-contain rounded-lg"
-                                />
-                              )}
-                              {cleanText && (
-                                <span className={`${getOptionFontSize(cleanText, rightTeam.q?.options?.length || 4)} font-black text-[#0f172a] text-center leading-tight break-words whitespace-normal line-clamp-2`}>
-                                  {cleanText}
-                                </span>
-                              )}
-                            </>
-                          );
-                        })()}
-                      </div>
-                    </button>
-                  );
-                })}
+                {(() => {
+                  const redKeys = getRedKeyHints(rightTeam.q?.options?.length || 4);
+                  return rightTeam.q?.options.map((opt: string, idx: number) => {
+                    const isKeyActive = activeKey?.team === 'right' && activeKey?.index === idx;
+                    const keyLabel = redKeys[idx] || '';
+                    return (
+                      <button
+                        key={idx}
+                        onClick={() => {
+                          setActiveKey({ team: 'right', index: idx });
+                          setTimeout(() => setActiveKey(null), 160);
+                          handleAnswer('right', idx);
+                        }}
+                        disabled={rightTeam.stunned || rightTeam.frozen || Boolean(winner)}
+                        className={`relative bg-white hover:bg-red-50 active:translate-y-1.5 rounded-xl sm:rounded-2xl md:rounded-3xl pt-6 sm:pt-7 pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[54px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer ${
+                          isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-red-100 ring-4 ring-white' : ''
+                        } ${rightTeam.stunned || rightTeam.frozen || winner ? 'opacity-40 cursor-not-allowed' : ''}`}
+                      >
+                        {keyLabel && (
+                          <span className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#cc0000] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#990000] shadow-sm flex items-center justify-center leading-none">
+                            {keyLabel}
+                          </span>
+                        )}
+                        <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
+                          {(() => {
+                            const parsedOpt = parseOptionContent(typeof opt === 'string' ? opt : '');
+                            const cleanText = (parsedOpt.text || '').replace(/^[A-Da-d][.)]\s+/, '');
+                            return (
+                              <>
+                                {parsedOpt.imageUrl && (
+                                  <img
+                                    src={parsedOpt.imageUrl}
+                                    alt={cleanText || `Option ${idx + 1}`}
+                                    className="max-h-10 sm:max-h-14 w-auto object-contain rounded-lg"
+                                  />
+                                )}
+                                {cleanText && (
+                                  <span className={`${getOptionFontSize(cleanText, rightTeam.q?.options?.length || 4)} font-black text-[#0f172a] text-center leading-tight break-words whitespace-normal line-clamp-2`}>
+                                    {cleanText}
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
+                        </div>
+                      </button>
+                    );
+                  });
+                })()}
               </div>
             </div>
           </div>

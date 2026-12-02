@@ -2,16 +2,27 @@ import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ViewState } from "../types";
 import { FullscreenButton } from "../components/FullscreenButton";
-import { UnifiedGameSetup } from "../components/UnifiedGameSetup";
+import { UnifiedARCameraPreviewCard } from "../components/UnifiedGameSetup";
 import { MediaPickerModal } from "../components/MediaPickerModal";
 import { BulkPasteVideoModal } from "../components/BulkPasteVideoModal";
 import { SetupCurriculumHeader, SmartOptionInput, SmartQuestionInput, convertQuestionsContentMode } from "../components/SetupSmartControls";
 import { parseOptionContent, formatOptionContent, AnswerContentMode, getInstantCartoonPng } from "../utils/mediaAndPresets";
-import { ArrowLeft, Edit3, Trash2, Heart, Plus, Sparkles, BookOpen, Search, Save, X, Play, Folder, Image as ImageIcon, ClipboardList, Info, Settings, Copy, Flag, Volume2, VolumeX, Shuffle, Check, Trophy, Timer, RotateCcw, Users, User } from "lucide-react";
+import { ArrowLeft, ArrowRight, Edit3, Trash2, Heart, Plus, Sparkles, BookOpen, Search, Save, X, Play, Folder, Image as ImageIcon, ClipboardList, Info, Settings, Copy, Flag, Volume2, VolumeX, Shuffle, Check, Trophy, Timer, RotateCcw, Users, User, HelpCircle, Clock, RefreshCw, Gamepad2 } from "lucide-react";
 import { collection, query, where, getDocs, deleteDoc, doc, addDoc, updateDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
 import { useAuth } from "../contexts/AuthContext";
 import { GameModeModal } from "../components/GameModeModal";
+import {
+  GameBackground,
+  GameLogo,
+  MainGamePanel,
+  BaamboozleBlueButton,
+  BaamboozleSlider,
+  CuteHamsterAvatar,
+  CUTE_HAMSTER_ICONS,
+  playLobbySfx,
+} from "../components/MysteryBox3DLobby";
+import bubblePop3dBanner from "../assets/images/bubble_pop_3d_banner_1796147076803.jpg";
 import { drawCharacterHand, HandCharacterType, toPx, distPx } from "../utils/superheroHands";
 import { drawAnimatedNose, NoseStyle } from "../utils/animatedNose";
 import { persistUserGameToCloudAndCache } from "../utils/platformCache";
@@ -289,11 +300,42 @@ export function BubblePop({ onViewChange, initialGame }: { onViewChange: (view: 
 
   const [cameraError, setCameraError] = useState("");
   const [isCameraActive, setIsCameraActive] = useState(false);
-  const [p1Name, setP1Name] = useState("Team 1");
-  const [p2Name, setP2Name] = useState("Team 2");
+  const [p1Name, setP1Name] = useState("Player 1");
+  const [p2Name, setP2Name] = useState("Player 2");
+  const [bubbleLobbyStep, setBubbleLobbyStep] = useState<'sliders' | 'arena' | 'picker'>('sliders');
+  const [teamAvatars, setTeamAvatars] = useState<number[]>([19, 4]);
+  const [editingTeamIdx, setEditingTeamIdx] = useState<number>(0);
+  const [selectedQuestionLimit, setSelectedQuestionLimit] = useState<number>(60);
+  const [gloveStyle, setGloveStyle] = useState<'slap' | 'boxing' | 'swatter' | 'cyber'>('slap');
+  const [answerMode, setAnswerMode] = useState<'single' | 'multiple'>('single');
+  const [multiAnswerCount, setMultiAnswerCount] = useState<number>(1);
+  const [multiItems, setMultiItems] = useState<{
+    bomb: boolean;
+    x2: boolean;
+    x3: boolean;
+    plus5: boolean;
+    plus10: boolean;
+  }>({
+    bomb: true,
+    x2: true,
+    x3: false,
+    plus5: true,
+    plus10: false,
+  });
+  const toggleMultiItem = (key: 'bomb' | 'x2' | 'x3' | 'plus5' | 'plus10') => {
+    playLobbySfx('select');
+    setMultiItems((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  useEffect(() => {
+    if (activeQuiz?.questions?.length) {
+      setSelectedQuestionLimit(activeQuiz.questions.length);
+    }
+  }, [activeQuiz?.id, activeQuiz?.questions?.length]);
+
   const [speed, setSpeed] = useState(1);
-  const [gameDurationMinutes, setGameDurationMinutes] = useState(3);
-  const [timeLeftSeconds, setTimeLeftSeconds] = useState(180);
+  const [gameDurationMinutes, setGameDurationMinutes] = useState(2);
+  const [timeLeftSeconds, setTimeLeftSeconds] = useState(120);
   const [teamStats, setTeamStats] = useState<Array<{ correctPops: number; wrongPops: number; streak: number; maxCombo: number }>>([
     { correctPops: 0, wrongPops: 0, streak: 0, maxCombo: 0 },
     { correctPops: 0, wrongPops: 0, streak: 0, maxCombo: 0 }
@@ -603,7 +645,11 @@ export function BubblePop({ onViewChange, initialGame }: { onViewChange: (view: 
         wrongPops: 0,
         playerStats: initialPlayerStats,
         questionStartTime: 0,
-        questions: activeQuiz ? [...activeQuiz.questions].sort(() => 0.5 - Math.random()) : [],
+        questions: activeQuiz
+          ? [...activeQuiz.questions]
+              .sort(() => 0.5 - Math.random())
+              .slice(0, Math.max(1, selectedQuestionLimit))
+          : [],
         speed: speed,
         size: bubbleSize,
         twist: twistEnabled,
@@ -2474,7 +2520,7 @@ export function BubblePop({ onViewChange, initialGame }: { onViewChange: (view: 
         </div>
       )}
 
-      {screen === 'game' && showInGameSettings && (
+      {(screen === 'game' || screen === 'setup') && showInGameSettings && (
           <div className="absolute right-4 top-20 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-2 border-blue-500 rounded-3xl p-6 shadow-2xl w-80 sm:w-96 pointer-events-auto z-[80]">
               <div className="flex justify-between items-center mb-5">
                   <h3 className="text-xl font-black text-slate-800 dark:text-white flex items-center gap-2">
@@ -2672,244 +2718,703 @@ export function BubblePop({ onViewChange, initialGame }: { onViewChange: (view: 
         />
       )}
 
-      {/* Screen: Unified Minimalist 3D Setup */}
-      {screen === 'setup' && activeQuiz && (
-        <UnifiedGameSetup
-          title="BUBBLE POP 3D"
-          containerId="game-container"
-          questionCount={activeQuiz.questions.length}
-          onBack={() => handleStepBack()}
-          onOpenGameSwitcher={() => setShowModeModal(true)}
-          onOpenQuizEditor={() => navigateScreen('editor')}
-          playerModeOptions={[
-            { id: 1, label: '1 PLAYER', icon: '🫧' },
-            { id: 2, label: '2 PLAYERS', icon: '🔵⚡🔴' }
-          ]}
-          selectedPlayerMode={numPlayers}
-          onSelectPlayerMode={(val: number) => setNumPlayers(val)}
-          playerNames={
-            numPlayers === 2
-              ? [
-                  { id: 'p1', badge: 'P1', value: p1Name, placeholder: 'PLAYER 1', onChange: setP1Name, colorScheme: 'blue' },
-                  { id: 'p2', badge: 'P2', value: p2Name, placeholder: 'PLAYER 2', onChange: setP2Name, colorScheme: 'red' }
-                ]
-              : [
-                  { id: 'p1', badge: 'P1', value: p1Name, placeholder: 'PLAYER 1', onChange: setP1Name, colorScheme: 'blue' }
-                ]
+      {/* Screen: Mystery Box 3D / Mosquito Slap 3D Style Two-Popup Setup Flow for Bubble Pop 3D */}
+      {screen === 'setup' && activeQuiz && (() => {
+        const maxQCount = Math.max(1, activeQuiz.questions.length);
+        const effectiveQCount = Math.min(maxQCount, Math.max(1, selectedQuestionLimit));
+        const perTeamQ = Math.max(1, Math.floor(effectiveQCount / Math.max(1, numPlayers)));
+        const bubbleTimeSteps = [
+          { label: '1m', minutes: 1 },
+          { label: '2m', minutes: 2 },
+          { label: '3m', minutes: 3 },
+          { label: '5m', minutes: 5 },
+          { label: '10m', minutes: 10 },
+        ];
+        const currentTimeStepIdx = Math.max(
+          0,
+          bubbleTimeSteps.findIndex((s) => s.minutes === gameDurationMinutes) !== -1
+            ? bubbleTimeSteps.findIndex((s) => s.minutes === gameDurationMinutes)
+            : 1
+        );
+        const isFullScreenPicker = bubbleLobbyStep === 'picker';
+        const teamNamesList = [p1Name || 'Player 1', p2Name || 'Player 2'];
+
+        const handleSetTeamName = (idx: number, val: string) => {
+          if (idx === 0) setP1Name(val);
+          else setP2Name(val);
+        };
+
+        const handleAssignAvatar = (teamIdx: number, avatarId: number) => {
+          playLobbySfx('select');
+          setTeamAvatars((prev) => {
+            const next = [...prev];
+            const existingOwner = next.findIndex((id, i) => i < numPlayers && id === avatarId);
+            if (existingOwner !== -1 && existingOwner !== teamIdx) {
+              next[existingOwner] = next[teamIdx];
+            }
+            next[teamIdx] = avatarId;
+            return next;
+          });
+        };
+
+        const handleRandomizeAllAvatars = () => {
+          playLobbySfx('select');
+          const pool = Array.from({ length: 20 }, (_, i) => i + 1);
+          for (let i = pool.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [pool[i], pool[j]] = [pool[j], pool[i]];
           }
-          timerTitle="Timer (Minutes)"
-          timerValue={gameDurationMinutes * 60}
-          timerLabelDisplay={`${gameDurationMinutes} ${gameDurationMinutes === 1 ? 'Minute' : 'Minutes'}`}
-          timerOptions={[
-            { label: '1 Minute', sec: 60 },
-            { label: '2 Minutes', sec: 120 },
-            { label: '3 Minutes', sec: 180 },
-            { label: '5 Minutes', sec: 300 },
-            { label: '10 Minutes', sec: 600 }
-          ]}
-          onTimerChange={(sec) => handleSetTimerMinutes(Math.max(1, Math.round(sec / 60)))}
-          startLabel={`START ${numPlayers === 2 ? '2P BATTLE' : 'ARENA'}`}
-          onStart={() => startGameMode(numPlayers)}
-          onStudy={() => navigateScreen('study')}
-        >
-          {/* 1. AR TRACKER MODE, LIVE CAMERA RETRIEVAL & CHARACTER */}
-          <div className="p-4 rounded-3xl bg-sky-50/95 border-2 border-sky-200 border-b-4 border-b-sky-300 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-sm sm:text-base font-black uppercase tracking-wider text-sky-950">
-                  🎯 AR TRACKER &amp; CAMERA
-                </span>
+          setTeamAvatars([pool[0], pool[1]]);
+        };
+
+        const handleRandomizeSingleTeam = (teamIdx: number) => {
+          playLobbySfx('select');
+          const usedByOthers = new Set(
+            teamAvatars.slice(0, numPlayers).filter((_, idx) => idx !== teamIdx)
+          );
+          const available = Array.from({ length: 20 }, (_, i) => i + 1).filter(
+            (id) => !usedByOthers.has(id) && id !== teamAvatars[teamIdx]
+          );
+          if (available.length > 0) {
+            const pick = available[Math.floor(Math.random() * available.length)];
+            handleAssignAvatar(teamIdx, pick);
+          }
+        };
+
+        const activeNumberOfAnswers = answerMode === 'single' ? 1 : multiAnswerCount;
+
+        return (
+          <div className="absolute inset-0 z-40 overflow-y-auto">
+            <GameBackground>
+              {/* Top Teacher Utility Controls (Matching Mosquito Slap 3D) */}
+              <div
+                className={`relative z-30 mx-auto pt-3 flex items-center justify-between gap-2 ${
+                  isFullScreenPicker
+                    ? 'w-[98vw] max-w-[1720px]'
+                    : 'w-[95%] sm:w-[92%] max-w-[1080px]'
+                }`}
+              >
                 <button
                   type="button"
-                  onClick={() => setupCamera()}
-                  className={`px-3 py-1 rounded-xl text-xs font-black border transition cursor-pointer flex items-center gap-1.5 shadow-xs ${
-                    isCameraActive
-                      ? 'bg-emerald-100 hover:bg-emerald-200 border-emerald-300 text-emerald-900'
-                      : 'bg-blue-600 hover:bg-blue-500 border-blue-700 text-white animate-pulse'
-                  }`}
-                  title="Retrieve or reconnect your webcam for AR tracking"
+                  onClick={() => handleStepBack()}
+                  className="relative px-4 sm:px-5 py-2 rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:from-white hover:to-[#e0f2fe] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1,0_6px_12px_rgba(3,105,161,0.28)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5"
                 >
-                  <span className={`w-2 h-2 rounded-full ${isCameraActive ? 'bg-emerald-500' : 'bg-amber-300'}`} />
-                  <span>{isCameraActive ? '📷 Camera Active (Refresh)' : '📷 Retrieve Camera'}</span>
+                  <ArrowLeft className="w-4 h-4 stroke-[3]" />
+                  <span>Back</span>
                 </button>
-              </div>
 
-              <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-sky-200">
-                {([
-                  { id: 'finger' as const, label: '☝️ FINGER' },
-                  { id: 'hand' as const, label: '🖐️ HAND' },
-                  { id: 'nose' as const, label: '👃 NOSE' }
-                ]).map(tr => (
+                <div className="flex items-center gap-2.5 flex-wrap justify-end">
                   <button
-                    key={tr.id}
                     type="button"
-                    onClick={() => {
-                      setTrackerMode(tr.id);
-                      detectedHandsRef.current = [];
-                      detectedFacesRef.current = [];
-                    }}
-                    className={`px-3 py-1 rounded-lg text-xs font-black transition cursor-pointer ${
-                      trackerMode === tr.id ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-700 hover:bg-sky-50'
-                    }`}
+                    onClick={() => setShowInGameSettings((prev) => !prev)}
+                    className="relative px-4 sm:px-5 py-2 rounded-full bg-gradient-to-b from-[#fff380] via-[#ffd426] to-[#f59e0b] hover:brightness-105 text-[#451a03] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#b45309]/50 shadow-[0_4px_0_#78350f,0_6px_12px_rgba(120,53,15,0.28)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5"
                   >
-                    {tr.label}
+                    <Settings className="w-4 h-4 stroke-[2.6]" />
+                    <span>Settings</span>
                   </button>
-                ))}
-              </div>
-            </div>
 
-            {/* Live Camera & Interactive AR Tracker Preview Box */}
-            <TrackerLivePreview
-              videoRef={videoRef}
-              isCameraActive={isCameraActive}
-              trackerMode={trackerMode}
-              handCharacter={handCharacter}
-              noseStyle={noseStyle}
-              detectedHandsRef={detectedHandsRef}
-              detectedFacesRef={detectedFacesRef}
-              onPopSound={() => playSound('pop')}
-              onRetryCamera={() => setupCamera()}
-            />
+                  <button
+                    type="button"
+                    onClick={() => setShowModeModal(true)}
+                    className="relative px-4 sm:px-5 py-2 rounded-full bg-gradient-to-b from-[#38bdf8] via-[#0284c7] to-[#0369a1] hover:brightness-105 text-white font-black text-xs sm:text-sm border-[2.5px] border-[#bae6fd] shadow-[0_4px_0_#075985,0_6px_12px_rgba(3,105,161,0.32)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5"
+                  >
+                    <Gamepad2 className="w-4 h-4" />
+                    <span>Games</span>
+                  </button>
 
-            {trackerMode === 'hand' && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                {HAND_TRACKER_OPTIONS.map((c) => {
-                  const isSel = handCharacter === c.id;
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => setHandCharacter(c.id)}
-                      className={`p-2.5 rounded-2xl border-2 border-b-4 transition-all cursor-pointer flex items-center justify-center gap-2 ${
-                        isSel
-                          ? 'bg-gradient-to-b from-blue-500 to-blue-700 border-blue-300 border-b-blue-950 text-white -translate-y-0.5 shadow-md'
-                          : 'bg-white hover:bg-sky-50 border-sky-200 border-b-sky-300 text-slate-900'
-                      }`}
-                    >
-                      <span className="text-lg">{c.icon}</span>
-                      <span className="text-xs font-black uppercase truncate">{c.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+                  <button
+                    type="button"
+                    onClick={() => navigateScreen('editor')}
+                    className="relative px-4 sm:px-5 py-2 rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:from-white hover:to-[#e0f2fe] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1,0_6px_12px_rgba(3,105,161,0.28)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 stroke-[2.8]" />
+                    <span>Edit Questions ({activeQuiz.questions.length})</span>
+                  </button>
 
-            {trackerMode === 'nose' && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
-                {NOSE_TRACKER_OPTIONS.map((n) => {
-                  const isSel = noseStyle === n.id;
-                  return (
-                    <button
-                      key={n.id}
-                      type="button"
-                      onClick={() => setNoseStyle(n.id)}
-                      className={`p-2.5 rounded-2xl border-2 border-b-4 transition-all cursor-pointer flex items-center justify-center gap-2 ${
-                        isSel
-                          ? 'bg-gradient-to-b from-pink-500 to-rose-600 border-pink-300 border-b-rose-900 text-white -translate-y-0.5 shadow-md'
-                          : 'bg-white hover:bg-sky-50 border-sky-200 border-b-sky-300 text-slate-900'
-                      }`}
-                    >
-                      <span className="text-lg">{n.icon}</span>
-                      <span className="text-xs font-black uppercase truncate">{n.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* 2. SPEED, BUBBLE SIZE & ARENA THEME ROW */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            <div className="p-4 rounded-3xl bg-purple-50/90 border-2 border-purple-200 border-b-4 border-b-purple-300 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm sm:text-base font-black uppercase tracking-wider text-purple-950">
-                  ⚡ SPEED &amp; SIZE
-                </span>
-                <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-purple-200">
-                  {[
-                    { label: 'SMALL', val: 0.5 },
-                    { label: 'NORMAL', val: 1 },
-                    { label: 'BIG', val: 2 }
-                  ].map(bs => (
-                    <button
-                      key={bs.label}
-                      type="button"
-                      onClick={() => handleSetBubbleSize(bs.val)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition cursor-pointer ${
-                        bubbleSize === bs.val ? 'bg-purple-600 text-white' : 'text-slate-700 hover:bg-purple-50'
-                      }`}
-                    >
-                      {bs.label}
-                    </button>
-                  ))}
+                  <FullscreenButton
+                    targetId="game-container"
+                    className="px-3.5 py-2 rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1]"
+                  />
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { label: 'SLOW', val: 0.25 },
-                  { label: 'NORMAL', val: 1 },
-                  { label: 'FAST', val: 2.5 }
-                ].map(sp => (
-                  <button
-                    key={sp.label}
-                    type="button"
-                    onClick={() => handleSetSpeed(sp.val)}
-                    className={`py-2.5 rounded-2xl font-black text-xs sm:text-sm border-2 border-b-[5px] transition cursor-pointer ${
-                      speed === sp.val
-                        ? 'bg-gradient-to-b from-purple-500 to-indigo-600 border-purple-300 border-b-indigo-950 text-white shadow-sm -translate-y-0.5'
-                        : 'bg-white hover:bg-purple-50 border-purple-200 border-b-purple-300 text-slate-900'
-                    }`}
-                  >
-                    {sp.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+              {/* Main Centered Tropical Adventure Stage */}
+              <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center pb-4 sm:pb-6 pt-1">
+                {/* 3D BUBBLE POP HEADER BANNER (Hamster Popping Bubble + Wooden Sign) */}
+                {!isFullScreenPicker && (
+                  <GameLogo
+                    src={bubblePop3dBanner}
+                    alt="Bubble Pop 3D - Hamster Popping Bubbles"
+                  />
+                )}
 
-            <div className="p-4 rounded-3xl bg-amber-50/90 border-2 border-amber-200 border-b-4 border-b-amber-300 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm sm:text-base font-black uppercase tracking-wider text-amber-950">
-                  🌈 THEME
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleSetVoiceEnabled(!voiceEnabled)}
-                  className={`px-2.5 py-1 rounded-xl text-[11px] font-black transition cursor-pointer ${
-                    voiceEnabled ? 'bg-amber-500 text-white' : 'bg-white text-slate-600 border border-amber-200'
-                  }`}
-                >
-                  {voiceEnabled ? '🔊 VOICE ON' : '🔇 VOICE OFF'}
-                </button>
-              </div>
+                <MainGamePanel fullScreen={isFullScreenPicker}>
+                  {/* ================================================================
+                   * FIRST POPUP (STEP 1): TEAMS, QUESTIONS (+ EDIT), GAME TIME & NEXT
+                   * ================================================================ */}
+                  {bubbleLobbyStep === 'sliders' && (
+                    <div className="w-full max-w-3xl mx-auto flex flex-col gap-3 sm:gap-4 py-2 sm:py-3">
+                      {/* ROW 1: TEAMS SLIDER (1 OR 2 PLAYERS/TEAMS) */}
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6">
+                        <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
+                          <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
+                            <Users className="w-6 h-6 stroke-[2.6]" />
+                          </div>
+                          <span className="text-2xl sm:text-[28px] font-black text-[#0c2d57] tracking-tight uppercase drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                            TEAMS
+                          </span>
+                        </div>
 
-              <div className="grid grid-cols-5 gap-1.5">
-                {[
-                  { id: 'theme-sky', name: 'SKY', icon: '☁️' },
-                  { id: 'theme-ocean', name: 'OCEAN', icon: '🌊' },
-                  { id: 'theme-space', name: 'SPACE', icon: '🚀' },
-                  { id: 'theme-jungle', name: 'JUNGLE', icon: '🌴' },
-                  { id: 'theme-sunset', name: 'SUNSET', icon: '🌅' }
-                ].map(t => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setSelectedTheme(t.id)}
-                    className={`py-2 px-1 rounded-2xl font-black text-[11px] border-2 border-b-[5px] transition cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
-                      selectedTheme === t.id
-                        ? 'bg-gradient-to-b from-amber-400 to-amber-500 border-amber-200 border-b-amber-700 text-slate-950 -translate-y-0.5'
-                        : 'bg-white hover:bg-amber-50 border-amber-200 border-b-amber-300 text-slate-800'
-                    }`}
-                  >
-                    <span className="text-base">{t.icon}</span>
-                    <span>{t.name}</span>
-                  </button>
-                ))}
+                        <div className="flex-1 flex items-center gap-3">
+                          <BaamboozleSlider
+                            min={1}
+                            max={2}
+                            value={numPlayers}
+                            displayValue={numPlayers}
+                            onChange={(val) => setNumPlayers(val)}
+                          />
+                          <div className="hidden sm:block w-[112px] shrink-0" />
+                        </div>
+                      </div>
+
+                      {/* ROW 2: QUESTIONS SLIDER + EDIT BUTTON */}
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6">
+                        <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
+                          <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
+                            <HelpCircle className="w-6 h-6 stroke-[2.6]" />
+                          </div>
+                          <div className="flex flex-col">
+                            <span className="text-2xl sm:text-[28px] font-black text-[#0c2d57] tracking-tight uppercase leading-none drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                              QUESTIONS
+                            </span>
+                            {numPlayers > 1 && (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#0284c7]/15 text-[#0369a1] border border-[#0284c7]/30 font-extrabold text-xs sm:text-[13px] tracking-wide mt-1.5 w-fit">
+                                {perTeamQ} each
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex-1 flex items-center gap-3">
+                          <BaamboozleSlider
+                            min={1}
+                            max={maxQCount}
+                            value={effectiveQCount}
+                            displayValue={effectiveQCount}
+                            onChange={(val) => setSelectedQuestionLimit(val)}
+                          />
+
+                          <BaamboozleBlueButton
+                            onClick={() => navigateScreen('editor')}
+                            className="!px-4 !py-2.5 !rounded-xl shrink-0 w-[112px]"
+                            title="Edit Questions"
+                          >
+                            <Edit3 className="w-4 h-4 text-white drop-shadow-[0_1.5px_0_#035388] stroke-[2.8]" />
+                            <span className="text-base sm:text-lg font-black text-white drop-shadow-[0_1.5px_0_#035388]">
+                              Edit
+                            </span>
+                          </BaamboozleBlueButton>
+                        </div>
+                      </div>
+
+                      {/* ROW 3: GAME TIME SLIDER */}
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6">
+                        <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
+                          <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
+                            <Clock className="w-6 h-6 stroke-[2.6]" />
+                          </div>
+                          <span className="text-2xl sm:text-[28px] font-black text-[#0c2d57] tracking-tight uppercase whitespace-nowrap drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                            GAME TIME
+                          </span>
+                        </div>
+
+                        <div className="flex-1 flex items-center gap-3">
+                          <BaamboozleSlider
+                            min={0}
+                            max={bubbleTimeSteps.length - 1}
+                            value={currentTimeStepIdx}
+                            displayValue={bubbleTimeSteps[currentTimeStepIdx]?.label || '2m'}
+                            onChange={(stepIdx) => {
+                              const chosen = bubbleTimeSteps[stepIdx];
+                              if (chosen) {
+                                handleSetTimerMinutes(chosen.minutes);
+                              }
+                            }}
+                          />
+                          <div className="hidden sm:block w-[112px] shrink-0" />
+                        </div>
+                      </div>
+
+                      {/* BOTTOM NEXT BUTTON */}
+                      <div className="flex items-center justify-center pt-3">
+                        <BaamboozleBlueButton
+                          onClick={() => setBubbleLobbyStep('arena')}
+                          className="min-w-[210px] sm:min-w-[240px]"
+                        >
+                          <ArrowRight className="w-6 h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[3.2]" />
+                          <span className="text-2xl sm:text-3xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                            Next
+                          </span>
+                        </BaamboozleBlueButton>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* ================================================================
+                   * SECOND POPUP (STEP 2): BIG TEAMS + AR CAMERA + 3D GLOVES + NUMBER OF ANSWERS
+                   * ================================================================ */}
+                  {bubbleLobbyStep === 'arena' && (
+                    <div className="w-full flex flex-col gap-5 py-1">
+                      {/* 1. TEAMS (LARGE 3D HAMSTER AVATARS + CHUNKY GOLDEN NAMEPLATES) */}
+                      <div className="flex flex-col items-center gap-3">
+                        <h2 className="text-3xl sm:text-5xl font-black text-[#0c2d57] tracking-tight uppercase drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                          TEAMS
+                        </h2>
+
+                        <div className="w-full flex flex-wrap items-center justify-center gap-8 sm:gap-12 py-1">
+                          {Array.from({ length: numPlayers }).map((_, idx) => {
+                            const avatarId = ((Math.max(1, teamAvatars[idx] || idx + 1) - 1) % 20) + 1;
+                            const teamName =
+                              teamNamesList[idx] || (numPlayers === 1 ? 'Player 1' : `Player ${idx + 1}`);
+                            return (
+                              <div
+                                key={idx}
+                                onClick={() => {
+                                  setEditingTeamIdx(idx);
+                                  setBubbleLobbyStep('picker');
+                                }}
+                                className="group flex flex-col items-center gap-3.5 cursor-pointer select-none transition-transform duration-150 hover:-translate-y-1.5"
+                                title={`Click to choose hamster character & name for ${teamName}`}
+                              >
+                                <CuteHamsterAvatar
+                                  avatarId={avatarId}
+                                  className="w-28 h-28 sm:w-36 sm:h-36 md:w-40 md:h-40 group-hover:scale-105 transition-transform"
+                                />
+
+                                <button
+                                  type="button"
+                                  className="relative min-w-[155px] sm:min-w-[185px] px-6 py-2.5 rounded-2xl bg-gradient-to-b from-[#fff380] via-[#ffd426] to-[#f59e0b] border-[3px] border-[#451a03] shadow-[0_5px_0_#451a03,0_10px_16px_rgba(69,26,3,0.22)] group-hover:brightness-105 active:translate-y-0.5 flex items-center justify-center cursor-pointer"
+                                >
+                                  <div className="pointer-events-none absolute inset-x-3 top-1 h-2 rounded-full bg-gradient-to-b from-white/75 to-transparent" />
+                                  <span className="text-xl sm:text-2xl font-black text-[#2d1203] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)] truncate max-w-[170px]">
+                                    {teamName}
+                                  </span>
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* 2. CAMERA & 3D GLOVES (CLEAN SIDE-BY-SIDE CARDS) */}
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+                        {/* LEFT: AR CAMERA */}
+                        <div className="lg:col-span-6 flex flex-col">
+                          <div className="h-full rounded-[28px] p-1.5 bg-gradient-to-b from-white to-[#e0f2fe] border-[3.5px] border-white ring-3 ring-[#38bdf8]/75 shadow-[0_8px_20px_rgba(2,132,199,0.16),0_5px_0_#0284c7] flex flex-col justify-between">
+                            <UnifiedARCameraPreviewCard
+                              config={{
+                                label: 'AR CAMERA',
+                                badgeText: '👏 2-HANDS CLAP',
+                              }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* RIGHT: 3D GLOVES */}
+                        <div
+                          className="lg:col-span-6 rounded-[28px] p-4 sm:p-5 border-[3.5px] border-white ring-3 ring-[#38bdf8]/75 shadow-[0_8px_20px_rgba(2,132,199,0.16),0_5px_0_#0284c7] flex flex-col justify-between gap-3.5"
+                          style={{
+                            background: 'linear-gradient(180deg, #ffffff 0%, #f0f9ff 55%, #e0f2fe 100%)',
+                          }}
+                        >
+                          {/* Gloves Header + Size Selector */}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-base sm:text-lg font-black uppercase tracking-wide text-[#0c2d57]">
+                              🧤 3D GLOVES
+                            </span>
+
+                            <div className="flex items-center gap-1 bg-white p-1 rounded-xl border-2 border-[#bae6fd] shadow-2xs">
+                              {[
+                                { label: 'COMPACT', val: 0.5 },
+                                { label: 'NORMAL', val: 1 },
+                                { label: 'LARGE', val: 2 },
+                              ].map((sz) => (
+                                <button
+                                  key={sz.label}
+                                  type="button"
+                                  onClick={() => {
+                                    playLobbySfx('select');
+                                    handleSetBubbleSize(sz.val);
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition cursor-pointer ${
+                                    bubbleSize === sz.val
+                                      ? 'bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white shadow-xs'
+                                      : 'text-[#0c2d57] hover:bg-sky-50'
+                                  }`}
+                                >
+                                  {sz.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* 4 Chunky 3D Glove Style Cards */}
+                          <div className="grid grid-cols-2 gap-2.5 my-auto">
+                            {[
+                              { id: 'slap' as const, icon: '🧤', title: '5-FINGER', hand: 'spiderman' as HandCharacterType, mode: 'hand' as const },
+                              { id: 'boxing' as const, icon: '🥊', title: 'BOXING', hand: 'hulk' as HandCharacterType, mode: 'hand' as const },
+                              { id: 'swatter' as const, icon: '🏸', title: 'SWATTER', hand: 'thanos' as HandCharacterType, mode: 'finger' as const },
+                              { id: 'cyber' as const, icon: '🖐️', title: 'CYBER', hand: 'cyberpunk' as HandCharacterType, mode: 'hand' as const },
+                            ].map((opt) => {
+                              const active = gloveStyle === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => {
+                                    playLobbySfx('select');
+                                    setGloveStyle(opt.id);
+                                    setTrackerMode(opt.mode);
+                                    setHandCharacter(opt.hand);
+                                    detectedHandsRef.current = [];
+                                    detectedFacesRef.current = [];
+                                  }}
+                                  className={`p-3 rounded-2xl transition-all cursor-pointer flex items-center justify-center gap-2.5 border-[3px] ${
+                                    active
+                                      ? 'bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] border-[#0c2d57] shadow-[0_4px_0_#0c2d57] text-white -translate-y-0.5'
+                                      : 'bg-white hover:bg-sky-50 border-[#bae6fd] shadow-[0_3px_0_#7dd3fc] text-[#0c2d57]'
+                                  }`}
+                                >
+                                  <span className="text-xl">{opt.icon}</span>
+                                  <span className="text-xs sm:text-sm font-black tracking-wide">{opt.title}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {/* Sensitivity Bar (Easy / Normal / Pro) */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#bae6fd]">
+                            <span className="text-xs sm:text-sm font-black uppercase tracking-wide text-[#0c2d57]">
+                              SENSITIVITY
+                            </span>
+                            <div className="flex items-center gap-1 bg-white p-1 rounded-xl border-2 border-[#bae6fd]">
+                              {(
+                                [
+                                  { id: 'easy' as const, label: 'EASY', val: 0.25 },
+                                  { id: 'balanced' as const, label: 'NORMAL', val: 1 },
+                                  { id: 'precise' as const, label: 'PRO', val: 2.5 },
+                                ]
+                              ).map((sn) => (
+                                <button
+                                  key={sn.id}
+                                  type="button"
+                                  onClick={() => {
+                                    playLobbySfx('select');
+                                    handleSetSpeed(sn.val);
+                                  }}
+                                  className={`px-3 py-1 rounded-lg text-[11px] font-black transition cursor-pointer ${
+                                    speed === sn.val
+                                      ? 'bg-gradient-to-b from-[#fbbf24] to-[#d97706] text-[#451a03] shadow-xs'
+                                      : 'text-[#0c2d57] hover:bg-sky-50'
+                                  }`}
+                                >
+                                  {sn.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* 3. NUMBER OF ANSWERS (CLEAN GLOSSY PANEL) */}
+                      <div
+                        className="rounded-[28px] p-4 sm:p-5 border-[3.5px] border-white ring-3 ring-[#38bdf8]/75 shadow-[0_8px_20px_rgba(2,132,199,0.16),0_5px_0_#0284c7] flex flex-col gap-3"
+                        style={{
+                          background: 'linear-gradient(180deg, #ffffff 0%, #f0f9ff 55%, #e0f2fe 100%)',
+                        }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-base sm:text-lg font-black uppercase tracking-wide text-[#0c2d57]">
+                            🎯 NUMBER OF ANSWERS
+                          </span>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playLobbySfx('select');
+                                setAnswerMode('single');
+                              }}
+                              className={`px-3.5 py-1.5 rounded-xl font-black text-xs sm:text-sm border-[2.5px] transition-all cursor-pointer ${
+                                answerMode === 'single'
+                                  ? 'bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] border-[#0c2d57] shadow-[0_3px_0_#0c2d57] text-white -translate-y-0.5'
+                                  : 'bg-white hover:bg-sky-50 border-[#bae6fd] text-[#0c2d57]'
+                              }`}
+                            >
+                              SINGLE ANSWER
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playLobbySfx('select');
+                                setAnswerMode('multiple');
+                                if (multiAnswerCount < 2) setMultiAnswerCount(3);
+                              }}
+                              className={`px-3.5 py-1.5 rounded-xl font-black text-xs sm:text-sm border-[2.5px] transition-all cursor-pointer ${
+                                answerMode === 'multiple'
+                                  ? 'bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] border-[#0c2d57] shadow-[0_3px_0_#0c2d57] text-white -translate-y-0.5'
+                                  : 'bg-white hover:bg-sky-50 border-[#bae6fd] text-[#0c2d57]'
+                              }`}
+                            >
+                              MULTIPLE ANSWER
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Number of Answers (1 to 10) Buttons */}
+                        <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
+                          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => {
+                            const isSelected = activeNumberOfAnswers === num;
+                            return (
+                              <button
+                                key={num}
+                                type="button"
+                                onClick={() => {
+                                  playLobbySfx('select');
+                                  if (num === 1) {
+                                    setAnswerMode('single');
+                                    setMultiAnswerCount(1);
+                                  } else {
+                                    setAnswerMode('multiple');
+                                    setMultiAnswerCount(num);
+                                  }
+                                }}
+                                className={`py-2 rounded-xl font-black text-sm sm:text-base border-[2.5px] transition-all cursor-pointer tabular-nums ${
+                                  isSelected
+                                    ? 'bg-gradient-to-b from-[#ffd166] via-[#ff8c42] to-[#e04819] border-[#451a03] text-white shadow-[0_3px_0_#451a03] -translate-y-0.5'
+                                    : 'bg-white hover:bg-sky-50 border-[#bae6fd] text-[#0c2d57]'
+                                }`}
+                              >
+                                {num}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Power-Ups & Bombs Row when Multiple Answers is active */}
+                        {answerMode === 'multiple' && (
+                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
+                            {(
+                              [
+                                { key: 'bomb' as const, icon: '💣', title: 'BOMBS' },
+                                { key: 'x2' as const, icon: '⚡', title: 'x2 PTS' },
+                                { key: 'x3' as const, icon: '🔥', title: 'x3 PTS' },
+                                { key: 'plus5' as const, icon: '🪙', title: '+5 PTS' },
+                                { key: 'plus10' as const, icon: '💎', title: '+10 PTS' },
+                              ]
+                            ).map((item) => {
+                              const isOn = multiItems[item.key];
+                              return (
+                                <button
+                                  key={item.key}
+                                  type="button"
+                                  onClick={() => toggleMultiItem(item.key)}
+                                  className={`px-3 py-2 rounded-xl border-2 transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                                    isOn
+                                      ? 'bg-gradient-to-b from-[#4fd1ff] to-[#0284c7] border-[#0c2d57] text-white shadow-[0_3px_0_#0c2d57]'
+                                      : 'bg-white border-slate-200 text-slate-400'
+                                  }`}
+                                >
+                                  <span className="text-base">{item.icon}</span>
+                                  <span className="font-black text-xs">{item.title}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* 4. BOTTOM ACTION BUTTONS (BACK | RANDOM | STUDY | START) MATCHING MOSQUITO SLAP 3D */}
+                      <div className="w-full flex flex-wrap items-center justify-center gap-3 sm:gap-4 pt-1">
+                        <BaamboozleBlueButton
+                          onClick={() => setBubbleLobbyStep('sliders')}
+                          className="min-w-[135px] sm:min-w-[160px]"
+                        >
+                          <ArrowLeft className="w-5 h-5 sm:w-6 sm:h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[3.2]" />
+                          <span className="text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                            Back
+                          </span>
+                        </BaamboozleBlueButton>
+
+                        <BaamboozleBlueButton
+                          onClick={handleRandomizeAllAvatars}
+                          className="min-w-[135px] sm:min-w-[160px]"
+                          title="Randomize Team Hamsters"
+                        >
+                          <RefreshCw className="w-5 h-5 sm:w-6 sm:h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[3]" />
+                          <span className="text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                            Random
+                          </span>
+                        </BaamboozleBlueButton>
+
+                        <BaamboozleBlueButton
+                          onClick={() => {
+                            setStudyIndex(0);
+                            setStudySelectedOption(null);
+                            navigateScreen('study');
+                          }}
+                          className="min-w-[135px] sm:min-w-[160px]"
+                          title="Study Questions Before Playing"
+                        >
+                          <BookOpen className="w-5 h-5 sm:w-6 sm:h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[2.8]" />
+                          <span className="text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                            Study
+                          </span>
+                        </BaamboozleBlueButton>
+
+                        <BaamboozleBlueButton
+                          onClick={() => startGameMode(numPlayers)}
+                          className="min-w-[165px] sm:min-w-[205px]"
+                        >
+                          <Play className="w-5 h-5 sm:w-6 sm:h-6 text-white fill-white drop-shadow-[0_2px_0_#035388]" />
+                          <span className="text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                            Start
+                          </span>
+                        </BaamboozleBlueButton>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* ================================================================
+                   * STEP 3: FULL-SCREEN 20 UNIQUE 3D HAMSTER PICKER (10 x 2 LARGE GRID)
+                   * ================================================================ */}
+                  {bubbleLobbyStep === 'picker' && (
+                    <div className="w-full flex-1 flex flex-col items-center justify-between gap-4 sm:gap-6 py-1">
+                      <div className="w-full flex items-center justify-center gap-4 sm:gap-8">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingTeamIdx((prev) => (prev - 1 + numPlayers) % numPlayers)
+                          }
+                          disabled={numPlayers <= 1}
+                          className="w-14 h-11 sm:w-16 sm:h-12 rounded-xl bg-gradient-to-b from-white to-slate-200 disabled:opacity-40 border-[2.5px] border-[#0c2d57] shadow-[0_4px_0_#0c2d57] flex items-center justify-center text-[#0c2d57] cursor-pointer active:translate-y-0.5"
+                          title="Previous Team"
+                        >
+                          <ArrowLeft className="w-6 h-6 stroke-[3]" />
+                        </button>
+
+                        <div className="px-6 py-2 rounded-2xl bg-gradient-to-b from-[#1d4ed8] to-[#1e3a8a] border-[3px] border-[#0c2d57] shadow-[0_4px_0_#0c2d57] flex items-center gap-2.5">
+                          <input
+                            type="text"
+                            value={
+                              teamNamesList[editingTeamIdx] ??
+                              (numPlayers === 1 ? 'Player 1' : `Player ${editingTeamIdx + 1}`)
+                            }
+                            onChange={(e) => handleSetTeamName(editingTeamIdx, e.target.value)}
+                            aria-label="Edit Team Name"
+                            className="w-40 sm:w-56 bg-transparent text-center text-white font-black text-2xl sm:text-4xl focus:outline-none drop-shadow-[0_2px_0_#091e42]"
+                          />
+                          <Edit3 className="w-5 h-5 text-sky-200 shrink-0" />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setEditingTeamIdx((prev) => (prev + 1) % numPlayers)}
+                          disabled={numPlayers <= 1}
+                          className="w-14 h-11 sm:w-16 sm:h-12 rounded-xl bg-gradient-to-b from-white to-slate-200 disabled:opacity-40 border-[2.5px] border-[#0c2d57] shadow-[0_4px_0_#0c2d57] flex items-center justify-center text-[#0c2d57] cursor-pointer active:translate-y-0.5"
+                          title="Next Team"
+                        >
+                          <ArrowRight className="w-6 h-6 stroke-[3]" />
+                        </button>
+                      </div>
+
+                      <div className="w-full flex-1 grid grid-cols-4 sm:grid-cols-5 lg:grid-cols-10 gap-3 sm:gap-4 md:gap-5 items-center justify-items-center py-2 px-1 sm:px-3">
+                        {CUTE_HAMSTER_ICONS.map((icon) => {
+                          const ownerIdx = teamAvatars
+                            .slice(0, numPlayers)
+                            .findIndex((id) => ((Math.max(1, id) - 1) % 20) + 1 === icon.id);
+                          const isCurrentTeamIcon = ownerIdx === editingTeamIdx;
+                          const isOtherTeamIcon = ownerIdx !== -1 && ownerIdx !== editingTeamIdx;
+                          const ownerName =
+                            ownerIdx !== -1
+                              ? teamNamesList[ownerIdx] || `Player ${ownerIdx + 1}`
+                              : `${icon.id}`;
+
+                          return (
+                            <button
+                              key={icon.id}
+                              type="button"
+                              onClick={() => handleAssignAvatar(editingTeamIdx, icon.id)}
+                              className="group w-full max-w-[148px] flex flex-col items-center gap-2 cursor-pointer select-none transition-transform duration-150 hover:-translate-y-1.5"
+                              title={`${icon.name} — ${icon.personality}`}
+                            >
+                              <div
+                                className={`rounded-full p-1 transition-all ${
+                                  isCurrentTeamIcon
+                                    ? 'ring-4 ring-[#f97316] scale-105 shadow-[0_0_22px_rgba(249,115,22,0.9)]'
+                                    : isOtherTeamIcon
+                                    ? 'opacity-50'
+                                    : 'group-hover:scale-105'
+                                }`}
+                              >
+                                <CuteHamsterAvatar
+                                  avatarId={icon.id}
+                                  className="w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28 xl:w-[126px] xl:h-[126px]"
+                                />
+                              </div>
+
+                              <div
+                                className={`w-full max-w-[128px] py-1 px-2 rounded-xl border-[2.5px] flex items-center justify-center ${
+                                  ownerIdx !== -1
+                                    ? 'bg-gradient-to-b from-[#38bdf8] via-[#0ea5e9] to-[#0284c7] border-[#0c2d57] shadow-[0_3px_0_#0c2d57]'
+                                    : 'bg-gradient-to-b from-[#fff380] via-[#ffd426] to-[#f59e0b] border-[#78350f] shadow-[0_3px_0_#78350f]'
+                                }`}
+                              >
+                                <span
+                                  className={`text-xs sm:text-sm md:text-base font-black truncate leading-tight ${
+                                    ownerIdx !== -1
+                                      ? 'text-white drop-shadow-[0_1px_0_#035388]'
+                                      : 'text-[#2d1203] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)]'
+                                  }`}
+                                >
+                                  {ownerName}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center justify-center gap-4 pt-1">
+                        <BaamboozleBlueButton
+                          onClick={() => handleRandomizeSingleTeam(editingTeamIdx)}
+                          className="min-w-[175px] sm:min-w-[210px]"
+                        >
+                          <RefreshCw className="w-5 h-5 sm:w-6 sm:h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[3]" />
+                          <span className="text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                            Random
+                          </span>
+                        </BaamboozleBlueButton>
+
+                        <BaamboozleBlueButton
+                          onClick={() => setBubbleLobbyStep('arena')}
+                          className="min-w-[175px] sm:min-w-[210px]"
+                        >
+                          <Check className="w-6 h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[3.5]" />
+                          <span className="text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                            Okay
+                          </span>
+                        </BaamboozleBlueButton>
+                      </div>
+                    </div>
+                  )}
+                </MainGamePanel>
               </div>
-            </div>
+            </GameBackground>
           </div>
-        </UnifiedGameSetup>
-      )}
+        );
+      })()}
 
       {/* Screen: Loading */}
       {screen === 'loading' && (

@@ -90,7 +90,16 @@ const ESCAPE_QUOTES = [
     "BOING!! BYE-BYE!! 🪷"
 ];
 
-const RIM_COLORS = ['#EF233C', '#FFD166', '#00BBF9', '#06D6A0'];
+const BOAT_RETURN_QUOTES = [
+    "BACK TO THE BOAT!! 🚣",
+    "TOO SCARY OUT THERE!! 😅",
+    "MOVE OVER, I'M BACK!! 💨",
+    "YOUR TURN OUT THERE!! 😜",
+    "SAFE WITH CAPTAIN!! 🥥",
+    "NOPE!! BACK ON BOARD!! 🏃"
+];
+
+const RIM_COLORS = ['#E63946', '#F4C44E', '#219EBC', '#2A9D8F'];
 
 class CoconutSoundEngine {
     ctx: AudioContext | null = null;
@@ -492,7 +501,8 @@ interface EscapeJump {
     hamster: HamsterStudent;
     startX: number;
     startY: number;
-    targetPadIndex: number; // Always jumps to another water lily pad (never back to the boat!)
+    targetPadIndex: number | null; // null when leaping back into the coconut boat!
+    returnToBoat?: boolean;
     targetX: number;
     targetY: number;
     t: number;
@@ -1576,6 +1586,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
         biteTargetId: '',
         biteEliminatedNames: [] as string[],
         nextLilyFlightTime: 1.15,
+        nextBoatSwapTime: 2.9,
+        recentReturnedIds: new Set<string>(),
         didClimaxLilyFlight: false,
         particles: [] as Particle[],
         quoteTimer: 0,
@@ -1856,6 +1868,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
         g.flyingHamsters = [];
         g.lilyFlights = [];
         g.nextLilyFlightTime = 1.1;
+        g.nextBoatSwapTime = 2.7;
+        g.recentReturnedIds.clear();
         g.didClimaxLilyFlight = false;
         g.screenShake = 0;
         g.lotusPads.forEach(pad => {
@@ -2408,7 +2422,9 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             time: number,
             isClimaxFlight = false,
             allowTarget = false,
-            preferTarget = false
+            preferTarget = false,
+            excludeId?: string,
+            preferredPadIndex?: number
         ) => {
             const g = gameRef.current;
             const targetSet = new Set(g.targetsToEliminate);
@@ -2422,7 +2438,12 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             ]);
 
             let candidates = g.students.filter(
-                s => !s.eliminated && s.onLilyPadIndex === null && !inFlightIds.has(s.id) && (allowTarget || !targetSet.has(s.name))
+                s =>
+                    !s.eliminated &&
+                    s.onLilyPadIndex === null &&
+                    !inFlightIds.has(s.id) &&
+                    s.id !== excludeId &&
+                    (allowTarget || !targetSet.has(s.name))
             );
             if (candidates.length === 0) return false;
 
@@ -2430,6 +2451,12 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 const targetCandidates = candidates.filter(s => targetSet.has(s.name));
                 if (targetCandidates.length > 0) {
                     candidates = targetCandidates;
+                }
+            } else {
+                // Prefer fresh characters who haven't just hopped back into the boat so new players jump out!
+                const freshCandidates = candidates.filter(s => !g.recentReturnedIds.has(s.id));
+                if (freshCandidates.length > 0) {
+                    candidates = freshCandidates;
                 }
             }
 
@@ -2443,7 +2470,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ? g.students.filter(s => !s.eliminated && targetSet.has(s.name) && s.onLilyPadIndex === null && !inFlightIds.has(s.id)).length
                 : 0;
             if (isExtended) {
-                if (preferTarget) {
+                if (preferTarget || preferredPadIndex !== undefined) {
                     if (freePadIndices.length < 1) return false;
                 } else {
                     const reserveForTargetsAndEscapes = Math.max(2, remainingTargetsOnBoat + 1);
@@ -2461,18 +2488,22 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const ly = (g.state === 'CHAOS_SPIN' ? chosen.curY : chosen.seatY) * usableRadius;
             const startProj = projectBoatPoint(lx, ly, -boatRadius * 0.06, cx, cy);
 
-            // Pick a water lily pad naturally on the outward side of where this hamster is spinning
+            // Pick preferred vacated pad if available, otherwise pick a water lily naturally outward from the hamster
             let bestPadIdx = freePadIndices[0];
-            let bestScore = Infinity;
-            freePadIndices.forEach(padIdx => {
-                const pos = getLotusPadScreenPos(g.lotusPads[padIdx], padIdx, w, h, time, layout);
-                const dist = Math.hypot(pos.x - startProj.x, pos.y - startProj.y);
-                const jitter = Math.random() * 85;
-                if (dist + jitter < bestScore) {
-                    bestScore = dist + jitter;
-                    bestPadIdx = padIdx;
-                }
-            });
+            if (preferredPadIndex !== undefined && freePadIndices.includes(preferredPadIndex)) {
+                bestPadIdx = preferredPadIndex;
+            } else {
+                let bestScore = Infinity;
+                freePadIndices.forEach(padIdx => {
+                    const pos = getLotusPadScreenPos(g.lotusPads[padIdx], padIdx, w, h, time, layout);
+                    const dist = Math.hypot(pos.x - startProj.x, pos.y - startProj.y);
+                    const jitter = Math.random() * 85;
+                    if (dist + jitter < bestScore) {
+                        bestScore = dist + jitter;
+                        bestPadIdx = padIdx;
+                    }
+                });
+            }
 
             const padPos = getLotusPadScreenPos(g.lotusPads[bestPadIdx], bestPadIdx, w, h, time, layout);
 
@@ -2484,12 +2515,12 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 targetX: padPos.x,
                 targetY: padPos.y,
                 t: 0,
-                duration: isClimaxFlight ? 1.12 : (isExtended ? 0.80 : 1.02),
+                duration: isClimaxFlight ? 1.12 : (isExtended ? 0.80 : 0.96),
                 isClimaxFlight,
                 trail: [{ x: startProj.x, y: startProj.y }]
             });
 
-            const flyLabel = `😱 WHOA!! ${chosen.name.toUpperCase()} FLEW OUT TOWARD A WATER LILY! 🪷`;
+            const flyLabel = `😱 WHOA!! ${chosen.name.toUpperCase()} JUMPED OUT TO A WATER LILY! 🪷`;
             g.activeBanner = flyLabel;
             g.bannerExpiry = performance.now() + 1700;
             soundRef.current.playFakeoutWhistle();
@@ -2498,6 +2529,131 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             onStateChangeRef.current?.({
                 phase: g.state,
                 msg: flyLabel,
+                eliminatedThisRound: [],
+                activeCount: g.students.filter(s => !s.eliminated).length,
+                chaseSecondsLeft: remSec,
+                cameraMode: g.cameraMode
+            });
+            return true;
+        };
+
+        // Exciting mid-round swap: a character on a water lily jumps BACK INTO THE BOAT while a fresh character jumps OUT!
+        const triggerBoatReturnAndSwap = (
+            w: number,
+            h: number,
+            time: number,
+            specificHamster?: HamsterStudent,
+            specificPadIdx?: number
+        ): boolean => {
+            const g = gameRef.current;
+            const layout = getBoatLayoutMetrics(w, h);
+            const targetSet = new Set(g.targetsToEliminate);
+            const isExtended = g.roundDuration > 10;
+            const timeLeft = g.roundDuration - g.phaseTimer;
+            const inFlightIds = new Set([
+                ...g.lilyFlights.map(f => f.hamster.id),
+                ...g.escapeJumps.map(e => e.hamster.id)
+            ]);
+
+            // Ensure there is a different character sitting inside the boat ready to jump out!
+            const boatCandidates = g.students.filter(
+                s =>
+                    !s.eliminated &&
+                    s.onLilyPadIndex === null &&
+                    !inFlightIds.has(s.id) &&
+                    (!specificHamster || s.id !== specificHamster.id) &&
+                    (isExtended || !targetSet.has(s.name))
+            );
+            if (boatCandidates.length === 0) return false;
+
+            let returningHam = specificHamster || null;
+            let fromPadIndex = specificPadIdx !== undefined ? specificPadIdx : -1;
+
+            if (!returningHam) {
+                const lilyCandidates = g.students.filter(s => {
+                    if (s.eliminated || s.onLilyPadIndex === null || inFlightIds.has(s.id)) return false;
+                    // Don't pull away a hamster actively being lunged at by the crocodile
+                    if (g.crocodile.phase === 'LILY_LUNGE' && g.crocodile.huntTargetPadIndex === s.onLilyPadIndex) return false;
+                    // In the last 3.6s of >10s mode, keep final targets out on lilies for the crocodile bite
+                    if (isExtended && timeLeft < 3.6 && targetSet.has(s.name)) return false;
+                    return true;
+                });
+                if (lilyCandidates.length === 0) return false;
+                // Prefer hamsters who have been out on a lily the longest
+                lilyCandidates.sort((a, b) => a.lilyLandTime - b.lilyLandTime);
+                const pickPool = lilyCandidates.slice(0, Math.min(3, lilyCandidates.length));
+                returningHam = pickPool[Math.floor(Math.random() * pickPool.length)];
+                fromPadIndex = returningHam.onLilyPadIndex as number;
+            }
+
+            if (fromPadIndex < 0 || !g.lotusPads[fromPadIndex]) return false;
+            const fromPad = g.lotusPads[fromPadIndex];
+            const fromPos = getLotusPadScreenPos(fromPad, fromPadIndex, w, h, time, layout);
+
+            // Vacate lily pad with a crisp bounce & splash ripple
+            fromPad.occupantId = null;
+            fromPad.bounce = 1.12;
+            fromPad.bounceVel = -8.2;
+            fromPad.ripple = 1.0;
+            returningHam.onLilyPadIndex = null;
+            g.recentReturnedIds.add(returningHam.id);
+
+            // Clear crocodile target if it was stalking the pad that just emptied
+            if (g.crocodile.huntTargetPadIndex === fromPadIndex && g.crocodile.phase === 'LILY_STALK') {
+                g.crocodile.huntTargetPadIndex = null;
+                g.crocodile.phase = 'LILY_ROAM';
+                g.crocodile.huntTimer = 0;
+            }
+
+            const seatProj = projectBoatPoint(
+                returningHam.seatX * layout.usableRadius,
+                returningHam.seatY * layout.usableRadius,
+                -layout.bowlDepth * 0.12,
+                layout.cx,
+                layout.cy
+            );
+            const returnQuote = BOAT_RETURN_QUOTES[Math.floor(Math.random() * BOAT_RETURN_QUOTES.length)];
+
+            g.escapeJumps.push({
+                hamster: returningHam,
+                startX: fromPos.x,
+                startY: fromPos.y - 10,
+                targetPadIndex: null,
+                returnToBoat: true,
+                targetX: seatProj.x,
+                targetY: seatProj.y,
+                t: 0,
+                duration: 0.88,
+                escapeQuote: returnQuote,
+                trail: [{ x: fromPos.x, y: fromPos.y - 10 }]
+            });
+
+            spawnSaveSparkles(fromPos.x, fromPos.y - 8, true);
+            soundRef.current.playBoingSave();
+
+            // Immediately fling a NEW character out of the boat onto a water lily so they cross paths in mid-air!
+            const anyTargetOnBoat = isExtended && boatCandidates.some(s => targetSet.has(s.name));
+            const preferTargetOut = isExtended && anyTargetOnBoat && timeLeft < 5.2;
+            const launchedReplacement = startLilySafeFlight(
+                w,
+                h,
+                time,
+                false,
+                isExtended,
+                preferTargetOut,
+                returningHam.id,
+                fromPadIndex
+            );
+
+            const swapMsg = launchedReplacement
+                ? `🔄 ${returningHam.name.toUpperCase()} JUMPED BACK IN! A NEW PLAYER FLEW OUT!! 🪷`
+                : `🚣 ${returningHam.name.toUpperCase()} HOPPED BACK INTO THE BOAT!! "${returnQuote}"`;
+            g.activeBanner = swapMsg;
+            g.bannerExpiry = performance.now() + 2100;
+            const remSec = Math.max(0, Math.ceil(g.roundDuration - g.phaseTimer));
+            onStateChangeRef.current?.({
+                phase: g.state,
+                msg: swapMsg,
                 eliminatedThisRound: [],
                 activeCount: g.students.filter(s => !s.eliminated).length,
                 chaseSecondsLeft: remSec,
@@ -2515,6 +2671,19 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             layout: BoatLayoutMetrics
         ) => {
             const g = gameRef.current;
+            const targetSet = new Set(g.targetsToEliminate);
+            const isExtended = g.roundDuration > 10;
+            const timeLeft = g.roundDuration - g.phaseTimer;
+
+            // ~45% of crocodile escapes dive straight BACK INTO THE BOAT and pop a fresh character out onto a lily!
+            const canEscapeBackToBoat =
+                !(isExtended && timeLeft < 3.4 && targetSet.has(hamster.name)) &&
+                Math.random() < 0.48;
+            if (canEscapeBackToBoat && triggerBoatReturnAndSwap(w, h, time, hamster, fromPadIndex)) {
+                g.crocodile.escapeCount += 1;
+                return;
+            }
+
             const fromPad = g.lotusPads[fromPadIndex];
             const fromPos = fromPad
                 ? getLotusPadScreenPos(fromPad, fromPadIndex, w, h, time, layout)
@@ -2530,14 +2699,13 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
 
             const targetedPadIndices = new Set([
                 ...g.lilyFlights.map(f => f.padIndex),
-                ...g.escapeJumps.map(e => e.targetPadIndex)
+                ...g.escapeJumps.filter(e => e.targetPadIndex !== null).map(e => e.targetPadIndex as number)
             ]);
             const freePadIndices = g.lotusPads
                 .map((pad, idx) => ({ pad, idx }))
                 .filter(({ pad, idx }) => idx !== fromPadIndex && pad.occupantId === null && !targetedPadIndices.has(idx))
                 .map(({ idx }) => idx);
 
-            // Players on water lilies NEVER return to the boat — they ALWAYS leap onto another water lily pad!
             let targetPadIndex: number;
             if (freePadIndices.length > 0) {
                 // Sort free lily pads by distance from the crocodile/current pad and pick among the top 2 farthest
@@ -2632,36 +2800,63 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 const ej = g.escapeJumps[i];
                 ej.t += dt / ej.duration;
 
-                const pad = g.lotusPads[ej.targetPadIndex];
-                if (pad) {
-                    const dest = getLotusPadScreenPos(pad, ej.targetPadIndex, w, h, time, layout);
-                    ej.targetX = dest.x;
-                    ej.targetY = dest.y - 6;
+                if (ej.returnToBoat || ej.targetPadIndex === null) {
+                    // Track the hamster's rotating seat inside the spinning basket boat!
+                    const seatProj = projectBoatPoint(
+                        ej.hamster.seatX * layout.usableRadius,
+                        ej.hamster.seatY * layout.usableRadius,
+                        -layout.bowlDepth * 0.12,
+                        layout.cx,
+                        layout.cy
+                    );
+                    ej.targetX = seatProj.x;
+                    ej.targetY = seatProj.y;
+                } else {
+                    const pad = g.lotusPads[ej.targetPadIndex];
+                    if (pad) {
+                        const dest = getLotusPadScreenPos(pad, ej.targetPadIndex, w, h, time, layout);
+                        ej.targetX = dest.x;
+                        ej.targetY = dest.y - 6;
+                    }
                 }
 
                 if (ej.t >= 1.0) {
-                    let landIdx = ej.targetPadIndex;
-                    if (!g.lotusPads[landIdx] || g.lotusPads[landIdx].occupantId !== null) {
-                        const fallbackIdx = g.lotusPads.findIndex(p => p.occupantId === null);
-                        if (fallbackIdx !== -1) landIdx = fallbackIdx;
-                    }
-                    const landPad = g.lotusPads[landIdx];
-                    if (landPad) {
-                        landPad.occupantId = ej.hamster.id;
-                        landPad.bounce = 1.0;
-                        landPad.bounceVel = -7.5;
-                        landPad.ripple = 1.0;
-                        ej.hamster.onLilyPadIndex = landIdx;
-                        ej.hamster.lilyLandTime = time;
-                    }
-                    ej.hamster.expression = 'relieved_smug';
-                    ej.hamster.relievedUntil = time + 2.6;
-                    ej.hamster.speechBubble = ej.escapeQuote;
-                    ej.hamster.speechExpiry = time + 2.4;
-                    ej.hamster.wobbleAngle = 0;
+                    if (ej.returnToBoat || ej.targetPadIndex === null) {
+                        ej.hamster.onLilyPadIndex = null;
+                        ej.hamster.curX = ej.hamster.seatX;
+                        ej.hamster.curY = ej.hamster.seatY;
+                        ej.hamster.expression = 'relieved_smug';
+                        ej.hamster.relievedUntil = time + 2.5;
+                        ej.hamster.speechBubble = ej.escapeQuote;
+                        ej.hamster.speechExpiry = time + 2.3;
+                        ej.hamster.wobbleAngle = 0;
 
-                    spawnSaveSparkles(ej.targetX, ej.targetY, true);
-                    soundRef.current.playLilyBounce();
+                        spawnSaveSparkles(ej.targetX, ej.targetY, false);
+                        soundRef.current.playPop(680);
+                    } else {
+                        let landIdx = ej.targetPadIndex;
+                        if (!g.lotusPads[landIdx] || g.lotusPads[landIdx].occupantId !== null) {
+                            const fallbackIdx = g.lotusPads.findIndex(p => p.occupantId === null);
+                            if (fallbackIdx !== -1) landIdx = fallbackIdx;
+                        }
+                        const landPad = g.lotusPads[landIdx];
+                        if (landPad) {
+                            landPad.occupantId = ej.hamster.id;
+                            landPad.bounce = 1.0;
+                            landPad.bounceVel = -7.5;
+                            landPad.ripple = 1.0;
+                            ej.hamster.onLilyPadIndex = landIdx;
+                            ej.hamster.lilyLandTime = time;
+                        }
+                        ej.hamster.expression = 'relieved_smug';
+                        ej.hamster.relievedUntil = time + 2.6;
+                        ej.hamster.speechBubble = ej.escapeQuote;
+                        ej.hamster.speechExpiry = time + 2.4;
+                        ej.hamster.wobbleAngle = 0;
+
+                        spawnSaveSparkles(ej.targetX, ej.targetY, true);
+                        soundRef.current.playLilyBounce();
+                    }
                     g.escapeJumps.splice(i, 1);
                 }
             }
@@ -2672,18 +2867,24 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const active = g.students.filter(s => !s.eliminated);
             if (active.length === 0) return;
 
-            // Land any mid-air escape jumps cleanly on their destination water lily (never snap back to the boat!)
+            // Settle any mid-air escape jumps cleanly (either back into the boat or onto their destination water lily)
             g.escapeJumps.forEach(ej => {
-                let landIdx = ej.targetPadIndex;
-                if (!g.lotusPads[landIdx] || g.lotusPads[landIdx].occupantId !== null) {
-                    const fallbackIdx = g.lotusPads.findIndex(p => p.occupantId === null);
-                    if (fallbackIdx !== -1) landIdx = fallbackIdx;
-                }
-                const landPad = g.lotusPads[landIdx];
-                if (landPad) {
-                    landPad.occupantId = ej.hamster.id;
-                    ej.hamster.onLilyPadIndex = landIdx;
-                    ej.hamster.lilyLandTime = time;
+                if (ej.returnToBoat || ej.targetPadIndex === null) {
+                    ej.hamster.onLilyPadIndex = null;
+                    ej.hamster.curX = ej.hamster.seatX;
+                    ej.hamster.curY = ej.hamster.seatY;
+                } else {
+                    let landIdx = ej.targetPadIndex;
+                    if (!g.lotusPads[landIdx] || g.lotusPads[landIdx].occupantId !== null) {
+                        const fallbackIdx = g.lotusPads.findIndex(p => p.occupantId === null);
+                        if (fallbackIdx !== -1) landIdx = fallbackIdx;
+                    }
+                    const landPad = g.lotusPads[landIdx];
+                    if (landPad) {
+                        landPad.occupantId = ej.hamster.id;
+                        ej.hamster.onLilyPadIndex = landIdx;
+                        ej.hamster.lilyLandTime = time;
+                    }
                 }
                 ej.hamster.expression = 'happy';
                 ej.hamster.wobbleAngle = 0;
@@ -2794,18 +2995,24 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const active = g.students.filter(s => !s.eliminated);
             if (active.length === 0) return;
 
-            // Settle any active mid-air escape jumps cleanly on their water lily pads
+            // Settle any active mid-air escape jumps cleanly (back into boat or onto their destination water lily)
             g.escapeJumps.forEach(ej => {
-                let landIdx = ej.targetPadIndex;
-                if (!g.lotusPads[landIdx] || g.lotusPads[landIdx].occupantId !== null) {
-                    const fallbackIdx = g.lotusPads.findIndex(p => p.occupantId === null);
-                    if (fallbackIdx !== -1) landIdx = fallbackIdx;
-                }
-                const landPad = g.lotusPads[landIdx];
-                if (landPad) {
-                    landPad.occupantId = ej.hamster.id;
-                    ej.hamster.onLilyPadIndex = landIdx;
-                    ej.hamster.lilyLandTime = time;
+                if (ej.returnToBoat || ej.targetPadIndex === null) {
+                    ej.hamster.onLilyPadIndex = null;
+                    ej.hamster.curX = ej.hamster.seatX;
+                    ej.hamster.curY = ej.hamster.seatY;
+                } else {
+                    let landIdx = ej.targetPadIndex;
+                    if (!g.lotusPads[landIdx] || g.lotusPads[landIdx].occupantId !== null) {
+                        const fallbackIdx = g.lotusPads.findIndex(p => p.occupantId === null);
+                        if (fallbackIdx !== -1) landIdx = fallbackIdx;
+                    }
+                    const landPad = g.lotusPads[landIdx];
+                    if (landPad) {
+                        landPad.occupantId = ej.hamster.id;
+                        ej.hamster.onLilyPadIndex = landIdx;
+                        ej.hamster.lilyLandTime = time;
+                    }
                 }
                 ej.hamster.expression = 'happy';
                 ej.hamster.wobbleAngle = 0;
@@ -3928,6 +4135,22 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     }
                 }
 
+                // Mid-spin tag-out! Periodically let a character on a water lily jump BACK into the boat while a fresh one jumps OUT!
+                if (
+                    occupiedCount >= 1 &&
+                    g.escapeJumps.length === 0 &&
+                    g.lilyFlights.length === 0 &&
+                    g.phaseTimer >= g.nextBoatSwapTime &&
+                    g.phaseTimer < totalDur - 1.85
+                ) {
+                    if (triggerBoatReturnAndSwap(w, h, time)) {
+                        g.nextBoatSwapTime = g.phaseTimer + (isExtendedHunt ? 2.6 : 2.2);
+                        g.nextLilyFlightTime = Math.max(g.nextLilyFlightTime, g.phaseTimer + 1.15);
+                    } else {
+                        g.nextBoatSwapTime = g.phaseTimer + 1.4;
+                    }
+                }
+
                 g.quoteTimer -= dt;
                 if (g.quoteTimer <= 0 && g.lilyFlights.length === 0) {
                     const quote = CHAOS_QUOTES[Math.floor(Math.random() * CHAOS_QUOTES.length)];
@@ -4027,6 +4250,23 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                         g.nextLilyFlightTime = g.phaseTimer + (anyTargetStillOnBoat ? 0.9 : 2.3);
                     } else {
                         g.nextLilyFlightTime = g.phaseTimer + 1.8;
+                    }
+                }
+
+                // Keep LILY_HUNT extra dynamic: characters periodically hop BACK to the boat & fresh players jump OUT!
+                if (
+                    occupiedCount >= 2 &&
+                    g.crocodile.phase !== 'LILY_LUNGE' &&
+                    g.escapeJumps.length === 0 &&
+                    g.lilyFlights.length === 0 &&
+                    g.phaseTimer >= g.nextBoatSwapTime &&
+                    g.phaseTimer < totalDur - 2.6
+                ) {
+                    if (triggerBoatReturnAndSwap(w, h, time)) {
+                        g.nextBoatSwapTime = g.phaseTimer + 3.0 + Math.random() * 0.9;
+                        g.nextLilyFlightTime = Math.max(g.nextLilyFlightTime, g.phaseTimer + 1.4);
+                    } else {
+                        g.nextBoatSwapTime = g.phaseTimer + 1.6;
                     }
                 }
 
@@ -4246,209 +4486,332 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             }
         };
 
-        // Lush curved coconut palm tree & nipa fronds for Hoi An Bay Mau forest
+        // Lush curved coconut palm tree & layered feathered fronds for Hoi An Bay Mau forest
         const drawCoconutPalmTree = (
             baseX: number,
             baseY: number,
             scale: number,
             lean: number,
             sway: number,
-            isBackLayer: boolean
+            isBackLayer: boolean,
+            seed = 0
         ) => {
             ctx.save();
             ctx.translate(baseX, baseY);
             ctx.scale(scale, scale);
 
-            const topX = lean * 28 + sway;
-            const topY = -92;
+            const heightVar = 88 + Math.sin(seed * 3.7) * 18;
+            const topX = lean * 30 + sway;
+            const topY = -heightVar;
 
-            // Curved segmented coconut trunk
-            ctx.strokeStyle = isBackLayer ? '#4A3525' : '#6C4A32';
-            ctx.lineWidth = 11;
-            ctx.lineCap = 'round';
+            // Tapered curved coconut trunk polygon for organic silhouette
+            const segs = 7;
+            const leftPts: { x: number; y: number }[] = [];
+            const rightPts: { x: number; y: number }[] = [];
+            for (let s = 0; s <= segs; s++) {
+                const t = s / segs;
+                const inv = 1 - t;
+                const cx = 2 * inv * t * (topX * 0.34) + t * t * topX;
+                const cy = inv * inv * 10 + 2 * inv * t * (topY * 0.48) + t * t * topY;
+                const halfW = (1 - t * 0.52) * 7.2;
+                leftPts.push({ x: cx - halfW, y: cy });
+                rightPts.push({ x: cx + halfW, y: cy });
+            }
+
+            const trunkGrad = ctx.createLinearGradient(-12, 0, topX + 12, topY);
+            if (isBackLayer) {
+                trunkGrad.addColorStop(0, '#3D2E24');
+                trunkGrad.addColorStop(1, '#584434');
+            } else {
+                trunkGrad.addColorStop(0, '#4E3422');
+                trunkGrad.addColorStop(0.55, '#7A5438');
+                trunkGrad.addColorStop(1, '#9E7350');
+            }
+            ctx.fillStyle = trunkGrad;
             ctx.beginPath();
-            ctx.moveTo(0, 8);
-            ctx.quadraticCurveTo(topX * 0.35, topY * 0.5, topX, topY);
-            ctx.stroke();
+            ctx.moveTo(leftPts[0].x, leftPts[0].y);
+            for (let s = 1; s <= segs; s++) ctx.lineTo(leftPts[s].x, leftPts[s].y);
+            for (let s = segs; s >= 0; s--) ctx.lineTo(rightPts[s].x, rightPts[s].y);
+            ctx.closePath();
+            ctx.fill();
 
-            // Trunk ring ridges
+            // Sunlit right edge highlight & subtle bark ring ridges on foreground palms
             if (!isBackLayer) {
-                ctx.strokeStyle = '#3E2718';
-                ctx.lineWidth = 2;
-                for (let r = 1; r <= 5; r++) {
-                    const t = r / 6;
-                    const rx = (1 - t) * (1 - t) * 0 + 2 * (1 - t) * t * (topX * 0.35) + t * t * topX;
-                    const ry = (1 - t) * (1 - t) * 8 + 2 * (1 - t) * t * (topY * 0.5) + t * t * topY;
+                ctx.strokeStyle = 'rgba(254, 240, 178, 0.38)';
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                ctx.moveTo(rightPts[0].x - 1, rightPts[0].y);
+                for (let s = 1; s <= segs; s++) ctx.lineTo(rightPts[s].x - 1, rightPts[s].y);
+                ctx.stroke();
+
+                ctx.strokeStyle = 'rgba(48, 28, 16, 0.52)';
+                ctx.lineWidth = 1.5;
+                for (let s = 1; s < segs; s++) {
                     ctx.beginPath();
-                    ctx.moveTo(rx - 4, ry);
-                    ctx.lineTo(rx + 4, ry);
+                    ctx.moveTo(leftPts[s].x + 1, leftPts[s].y + 1);
+                    ctx.lineTo(rightPts[s].x - 1, rightPts[s].y - 1);
                     ctx.stroke();
                 }
             }
 
-            // Graceful arching palm fronds radiating from crown
+            // Graceful arching palm fronds radiating from crown (varied angles & sunlit tips)
             ctx.translate(topX, topY);
-            const frondAngles = [-2.35, -1.75, -1.1, -0.45, 0.25, 0.85];
-            frondAngles.forEach((ang, idx) => {
+            const frondAngles = [-2.55, -2.05, -1.52, -0.95, -0.35, 0.18, 0.72];
+            frondAngles.forEach((baseAng, idx) => {
+                const ang = baseAng + Math.sin(seed * 2.1 + idx * 1.4) * 0.14;
+                const frondLen = 52 + ((idx + Math.round(seed)) % 3) * 11;
+                const archLift = -14 - (idx % 2) * 8;
+                const droop = 22 + (idx % 2) * 8;
+                const endX = Math.cos(ang) * frondLen;
+                const endY = Math.sin(ang) * frondLen + droop;
+                const midX = Math.cos(ang) * frondLen * 0.52;
+                const midY = Math.sin(ang) * frondLen * 0.52 + archLift;
+
                 ctx.save();
-                const dir = ang < -0.9 ? -1 : 1;
-                const frondLen = 58 + (idx % 2) * 14;
-                const droop = dir * 24;
-
-                ctx.strokeStyle = isBackLayer ? '#1B4332' : '#2D6A4F';
-                ctx.lineWidth = 2.8;
-                ctx.beginPath();
-                ctx.moveTo(0, 0);
-                ctx.quadraticCurveTo(Math.cos(ang) * frondLen * 0.6, Math.sin(ang) * frondLen * 0.6 - 10, Math.cos(ang) * frondLen, Math.sin(ang) * frondLen + Math.abs(droop));
-                ctx.stroke();
-
-                // Lush curved leaf silhouette with individual leaflet serrations
-                const leafGrad = ctx.createLinearGradient(0, 0, Math.cos(ang) * frondLen, Math.sin(ang) * frondLen);
+                const leafGrad = ctx.createLinearGradient(0, 0, endX, endY);
                 if (isBackLayer) {
-                    leafGrad.addColorStop(0, '#1B4332');
-                    leafGrad.addColorStop(1, '#2D6A4F');
+                    leafGrad.addColorStop(0, '#1B493B');
+                    leafGrad.addColorStop(0.6, '#2A6B56');
+                    leafGrad.addColorStop(1, '#3D886C');
                 } else {
-                    leafGrad.addColorStop(0, '#2D6A4F');
-                    leafGrad.addColorStop(0.6, '#52B788');
-                    leafGrad.addColorStop(1, '#95D5B2');
+                    leafGrad.addColorStop(0, '#1F5A44');
+                    leafGrad.addColorStop(0.52, '#3D9970');
+                    leafGrad.addColorStop(0.86, '#74C69D');
+                    leafGrad.addColorStop(1, '#C5E99B');
                 }
                 ctx.fillStyle = leafGrad;
                 ctx.beginPath();
                 ctx.moveTo(0, 0);
-                ctx.quadraticCurveTo(
-                    Math.cos(ang) * frondLen * 0.55,
-                    Math.sin(ang) * frondLen * 0.55 - 22,
-                    Math.cos(ang) * frondLen,
-                    Math.sin(ang) * frondLen + Math.abs(droop)
-                );
-                ctx.quadraticCurveTo(
-                    Math.cos(ang) * frondLen * 0.48,
-                    Math.sin(ang) * frondLen * 0.48 + 10,
-                    0,
-                    0
-                );
+                ctx.quadraticCurveTo(midX, midY - 11, endX, endY);
+                // Feathered leaflet scallops along underside of frond
+                for (let f = 4; f >= 1; f--) {
+                    const ft = f / 5;
+                    const inv = 1 - ft;
+                    const fx = 2 * inv * ft * midX + ft * ft * endX;
+                    const fy = 2 * inv * ft * midY + ft * ft * endY;
+                    const dropLen = (1 - Math.abs(ft - 0.52) * 1.35) * 15;
+                    ctx.lineTo(fx + Math.cos(ang + 0.55) * 4, fy + dropLen);
+                    ctx.lineTo(fx - Math.cos(ang) * 4, fy + 2);
+                }
+                ctx.closePath();
                 ctx.fill();
+
+                // Sunlit central frond spine
+                ctx.strokeStyle = isBackLayer ? 'rgba(116, 198, 157, 0.25)' : 'rgba(233, 249, 188, 0.55)';
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.quadraticCurveTo(midX, midY - 3, endX * 0.94, endY * 0.94);
+                ctx.stroke();
                 ctx.restore();
             });
 
-            // Cluster of golden/green coconuts under the crown
+            // Cluster of glossy golden-amber & young-green coconuts under the crown
             if (!isBackLayer) {
-                const cocoOffsets = [[-5, 5], [5, 4], [0, 9]];
-                cocoOffsets.forEach(([cx, cy]) => {
-                    ctx.fillStyle = '#D97706';
-                    ctx.strokeStyle = '#3A1F0D';
-                    ctx.lineWidth = 1.6;
+                const cocoOffsets: [number, number, string][] = [
+                    [-5.5, 5.5, '#C87D20'],
+                    [5.5, 4.5, '#D9932B'],
+                    [0, 9.5, '#529A48']
+                ];
+                cocoOffsets.forEach(([cx, cy, cCol]) => {
+                    ctx.fillStyle = cCol;
+                    ctx.strokeStyle = '#3B2312';
+                    ctx.lineWidth = 1.3;
                     ctx.beginPath();
-                    ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);
+                    ctx.arc(cx, cy, 5.2, 0, Math.PI * 2);
                     ctx.fill();
                     ctx.stroke();
+
+                    ctx.fillStyle = 'rgba(255, 250, 224, 0.45)';
+                    ctx.beginPath();
+                    ctx.arc(cx - 1.6, cy - 1.6, 1.8, 0, Math.PI * 2);
+                    ctx.fill();
                 });
             }
 
             ctx.restore();
         };
 
-        // Wooden riverside pier & glowing Hoi An silk lanterns
+        // Wooden riverside pier & glowing ribbed Hoi An silk lanterns
         const drawHoiAnRiversidePiersAndLanterns = (w: number, horizonY: number, time: number) => {
             const g = gameRef.current;
 
-            // Left & Right wooden riverside piers
+            // Left & Right weathered wooden riverside piers
             [0, 1].forEach(side => {
                 const isLeft = side === 0;
-                const pierW = Math.min(220, w * 0.19);
+                const pierW = Math.min(230, w * 0.195);
                 const px = isLeft ? 0 : w - pierW;
                 const py = horizonY + 4;
 
                 ctx.save();
-                // Wooden pier posts in water
-                const postPositions = isLeft ? [pierW * 0.25, pierW * 0.62, pierW * 0.92] : [px + pierW * 0.08, px + pierW * 0.38, px + pierW * 0.75];
-                postPositions.forEach(postX => {
-                    // Water reflection under post
-                    ctx.fillStyle = 'rgba(43, 24, 10, 0.28)';
-                    ctx.fillRect(postX - 5, py + 12, 10, 20);
+                const postPositions = isLeft
+                    ? [pierW * 0.22, pierW * 0.58, pierW * 0.90]
+                    : [px + pierW * 0.10, px + pierW * 0.42, px + pierW * 0.78];
 
-                    // Bamboo/timber post
-                    ctx.fillStyle = '#5C3A21';
-                    ctx.strokeStyle = '#2B180A';
-                    ctx.lineWidth = 2;
+                // Diagonal timber cross-braces between pier posts
+                ctx.strokeStyle = '#4B2E19';
+                ctx.lineWidth = 3.2;
+                ctx.beginPath();
+                ctx.moveTo(postPositions[0], py + 4);
+                ctx.lineTo(postPositions[1], py + 15);
+                ctx.moveTo(postPositions[1], py + 4);
+                ctx.lineTo(postPositions[2], py + 15);
+                ctx.stroke();
+
+                postPositions.forEach(postX => {
+                    // Shimmering vertical water reflection under post
+                    const reflGrad = ctx.createLinearGradient(postX, py + 10, postX, py + 44);
+                    reflGrad.addColorStop(0, 'rgba(32, 18, 9, 0.36)');
+                    reflGrad.addColorStop(1, 'rgba(32, 18, 9, 0)');
+                    ctx.fillStyle = reflGrad;
+                    ctx.fillRect(postX - 5.5, py + 10, 11, 34);
+
+                    // Subtle ripple ring at waterline
+                    ctx.strokeStyle = 'rgba(224, 247, 250, 0.26)';
+                    ctx.lineWidth = 1.2;
                     ctx.beginPath();
-                    ctx.roundRect(postX - 6, py - 42, 12, 58, 4);
+                    ctx.ellipse(postX, py + 15, 11, 2.8, 0, 0, Math.PI * 2);
+                    ctx.stroke();
+
+                    // Weathered teak timber post with sunlit highlight
+                    const postGrad = ctx.createLinearGradient(postX - 6, 0, postX + 6, 0);
+                    postGrad.addColorStop(0, '#462A16');
+                    postGrad.addColorStop(0.6, '#704426');
+                    postGrad.addColorStop(1, '#8E5B37');
+                    ctx.fillStyle = postGrad;
+                    ctx.strokeStyle = '#2B180A';
+                    ctx.lineWidth = 1.7;
+                    ctx.beginPath();
+                    ctx.roundRect(postX - 6, py - 44, 12, 60, 3.5);
                     ctx.fill();
                     ctx.stroke();
 
-                    // Gold cap on post
-                    ctx.fillStyle = '#F4A261';
-                    ctx.fillRect(postX - 7, py - 44, 14, 5);
+                    // Rope lashing band & warm brass post cap
+                    ctx.fillStyle = '#D9AE73';
+                    ctx.fillRect(postX - 6.5, py - 35, 13, 3);
+                    ctx.fillStyle = '#F2C166';
+                    ctx.beginPath();
+                    ctx.roundRect(postX - 7.5, py - 47, 15, 5, 2);
+                    ctx.fill();
                 });
 
-                // Wooden boardwalk deck plank
-                ctx.fillStyle = '#7F4F24';
-                ctx.strokeStyle = '#3A1F0D';
-                ctx.lineWidth = 2.4;
+                // Wooden boardwalk deck plank with beveled sunlight top edge
+                const deckGrad = ctx.createLinearGradient(0, py - 7, 0, py + 9);
+                deckGrad.addColorStop(0, '#A36B3B');
+                deckGrad.addColorStop(0.45, '#7F4F24');
+                deckGrad.addColorStop(1, '#4E2E14');
+                ctx.fillStyle = deckGrad;
+                ctx.strokeStyle = '#2E190B';
+                ctx.lineWidth = 2;
                 ctx.beginPath();
-                ctx.roundRect(isLeft ? -8 : px, py - 6, pierW + 8, 14, 5);
+                ctx.roundRect(isLeft ? -8 : px, py - 6, pierW + 8, 14, 4);
                 ctx.fill();
                 ctx.stroke();
 
-                // Hanging lantern cord between posts
-                ctx.strokeStyle = '#2B180A';
-                ctx.lineWidth = 1.8;
+                // Sunlit top bevel highlight & plank seam lines
+                ctx.strokeStyle = 'rgba(255, 236, 194, 0.34)';
+                ctx.lineWidth = 1.4;
                 ctx.beginPath();
-                ctx.moveTo(postPositions[0], py - 38);
-                ctx.quadraticCurveTo(postPositions[1], py - 22, postPositions[2], py - 38);
+                ctx.moveTo(isLeft ? 0 : px + 3, py - 4.2);
+                ctx.lineTo(isLeft ? pierW - 3 : w, py - 4.2);
+                ctx.stroke();
+
+                ctx.strokeStyle = 'rgba(43, 24, 10, 0.38)';
+                ctx.lineWidth = 1.2;
+                for (let sx = (isLeft ? 18 : px + 18); sx < (isLeft ? pierW - 10 : w - 10); sx += 26) {
+                    ctx.beginPath();
+                    ctx.moveTo(sx, py - 5);
+                    ctx.lineTo(sx, py + 7);
+                    ctx.stroke();
+                }
+
+                // Graceful draped lantern cord between posts
+                ctx.strokeStyle = '#2B180A';
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                ctx.moveTo(postPositions[0], py - 39);
+                ctx.quadraticCurveTo((postPositions[0] + postPositions[1]) * 0.5, py - 24, postPositions[1], py - 38);
+                ctx.quadraticCurveTo((postPositions[1] + postPositions[2]) * 0.5, py - 24, postPositions[2], py - 39);
                 ctx.stroke();
                 ctx.restore();
             });
 
-            // Glowing Hoi An silk lanterns with soft water reflections
+            // Glowing ribbed Hoi An silk lanterns with shimmering water reflections
             g.lanterns.forEach((lan, idx) => {
-                const lx = lan.xRatio * w + Math.sin(time * 1.8 + lan.phase) * 3;
+                const swayX = Math.sin(time * 1.8 + lan.phase) * 2.8;
+                const lx = lan.xRatio * w + swayX;
                 const ly = horizonY + lan.yOffset;
+                const glowPulse = 0.88 + Math.sin(time * 3.1 + idx * 1.3) * 0.12;
 
                 ctx.save();
-                // Warm reflection on the lagoon water below
-                const reflGrad = ctx.createRadialGradient(lx, horizonY + 26, 2, lx, horizonY + 26, 28);
-                reflGrad.addColorStop(0, lan.color + '66');
+                // Shimmering rippled water reflection beneath each lantern
+                const reflGrad = ctx.createRadialGradient(lx, horizonY + 28, 2, lx, horizonY + 32, 34);
+                reflGrad.addColorStop(0, lan.color + '77');
+                reflGrad.addColorStop(0.55, lan.color + '2A');
                 reflGrad.addColorStop(1, 'rgba(255, 209, 102, 0)');
                 ctx.fillStyle = reflGrad;
                 ctx.beginPath();
-                ctx.ellipse(lx, horizonY + 26, 26, 10, 0, 0, Math.PI * 2);
+                ctx.ellipse(lx, horizonY + 30, 30, 12, 0, 0, Math.PI * 2);
                 ctx.fill();
 
-                // Outer lantern halo
-                const glowGrad = ctx.createRadialGradient(lx, ly, 3, lx, ly, 24);
-                glowGrad.addColorStop(0, '#FFF8E7');
-                glowGrad.addColorStop(0.45, lan.color + '88');
+                for (let r = 0; r < 3; r++) {
+                    const rw = (15 - r * 3.5) + Math.sin(time * 4 + idx + r) * 2;
+                    ctx.fillStyle = lan.color + (r === 0 ? '66' : '44');
+                    ctx.beginPath();
+                    ctx.ellipse(lx + Math.sin(time * 3 + r) * 2, horizonY + 22 + r * 6, rw, 1.7, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // Warm outer candlelight halo
+                const glowGrad = ctx.createRadialGradient(lx, ly, 2, lx, ly, 28 * glowPulse);
+                glowGrad.addColorStop(0, 'rgba(255, 250, 232, 0.95)');
+                glowGrad.addColorStop(0.42, lan.color + '88');
                 glowGrad.addColorStop(1, 'rgba(255, 209, 102, 0)');
                 ctx.fillStyle = glowGrad;
                 ctx.beginPath();
-                ctx.arc(lx, ly, 24, 0, Math.PI * 2);
+                ctx.arc(lx, ly, 28 * glowPulse, 0, Math.PI * 2);
                 ctx.fill();
 
-                // Silk diamond/oval lantern body
-                ctx.fillStyle = lan.color;
-                ctx.strokeStyle = '#3A1F0D';
-                ctx.lineWidth = 1.8;
+                // Hanging thread up to cord
+                ctx.strokeStyle = 'rgba(43, 24, 10, 0.65)';
+                ctx.lineWidth = 1.1;
                 ctx.beginPath();
-                ctx.ellipse(lx, ly, 10, 8, 0, 0, Math.PI * 2);
+                ctx.moveTo(lx, ly - 17);
+                ctx.lineTo(lx, ly - 9);
+                ctx.stroke();
+
+                // Silk oval lantern body with warm inner gradient & delicate bamboo ribs
+                const bodyGrad = ctx.createRadialGradient(lx, ly - 1, 1.5, lx, ly, 11);
+                bodyGrad.addColorStop(0, '#FFFBEB');
+                bodyGrad.addColorStop(0.45, lan.color);
+                bodyGrad.addColorStop(1, lan.color);
+                ctx.fillStyle = bodyGrad;
+                ctx.strokeStyle = '#3B2312';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.ellipse(lx, ly, 10.5, 8.8, 0, 0, Math.PI * 2);
                 ctx.fill();
                 ctx.stroke();
 
-                // Inner warm core
-                ctx.fillStyle = 'rgba(255, 248, 220, 0.75)';
+                ctx.strokeStyle = 'rgba(59, 35, 18, 0.32)';
+                ctx.lineWidth = 0.9;
                 ctx.beginPath();
-                ctx.ellipse(lx, ly, 5, 5.5, 0, 0, Math.PI * 2);
+                ctx.ellipse(lx, ly, 4.8, 8.6, 0, 0, Math.PI * 2);
+                ctx.stroke();
+
+                // Gold filigree caps & swaying crimson silk tassel
+                ctx.fillStyle = '#F6C453';
+                ctx.beginPath();
+                ctx.roundRect(lx - 4.5, ly - 10.5, 9, 2.8, 1);
+                ctx.roundRect(lx - 4.5, ly + 7.5, 9, 2.8, 1);
                 ctx.fill();
 
-                // Gold top/bottom caps & red silk tassel
-                ctx.fillStyle = '#FFD166';
-                ctx.fillRect(lx - 4, ly - 9.5, 8, 2.5);
-                ctx.fillRect(lx - 4, ly + 7, 8, 2.5);
-                ctx.strokeStyle = '#EF233C';
+                ctx.strokeStyle = '#E63946';
                 ctx.lineWidth = 2;
+                ctx.lineCap = 'round';
                 ctx.beginPath();
-                ctx.moveTo(lx, ly + 9.5);
-                ctx.lineTo(lx + Math.sin(time * 3 + idx) * 2, ly + 16);
+                ctx.moveTo(lx, ly + 10.5);
+                ctx.quadraticCurveTo(lx + Math.sin(time * 3 + idx) * 1.5, ly + 14, lx + Math.sin(time * 3 + idx) * 2.5, ly + 18);
                 ctx.stroke();
                 ctx.restore();
             });
@@ -4458,148 +4821,320 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const g = gameRef.current;
             const horizonY = Math.max(130, h * 0.25);
 
-            // Warm tropical sky gradient
+            // Golden-afternoon Hoi An sky gradient
             const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-            skyGrad.addColorStop(0, '#38BDF8');
-            skyGrad.addColorStop(0.52, '#A5F3FC');
-            skyGrad.addColorStop(0.85, '#FEF08A');
-            skyGrad.addColorStop(1, '#FDE68A');
+            skyGrad.addColorStop(0, '#238ED1');
+            skyGrad.addColorStop(0.36, '#5CC3E8');
+            skyGrad.addColorStop(0.68, '#B6EDF7');
+            skyGrad.addColorStop(0.89, '#FCE9A8');
+            skyGrad.addColorStop(1, '#F9D17A');
             ctx.fillStyle = skyGrad;
             ctx.fillRect(0, 0, w, horizonY);
 
-            // Glowing tropical sun & soft rays
+            // Glowing tropical sun with subtle volumetric golden sunbeams
             const sunX = w * 0.80;
-            const sunY = horizonY * 0.40;
+            const sunY = horizonY * 0.42;
             ctx.save();
             ctx.translate(sunX, sunY);
-            const sunGlow = ctx.createRadialGradient(0, 0, 12, 0, 0, 130);
-            sunGlow.addColorStop(0, 'rgba(255, 251, 235, 0.98)');
-            sunGlow.addColorStop(0.38, 'rgba(253, 224, 71, 0.48)');
-            sunGlow.addColorStop(1, 'rgba(253, 224, 71, 0)');
+
+            // Soft diagonal atmospheric rays
+            for (let r = 0; r < 5; r++) {
+                const rayAngle = 1.9 + r * 0.28 + Math.sin(time * 0.25 + r) * 0.03;
+                ctx.save();
+                ctx.rotate(rayAngle);
+                const rayGrad = ctx.createLinearGradient(0, 0, 260, 0);
+                rayGrad.addColorStop(0, 'rgba(255, 248, 205, 0.16)');
+                rayGrad.addColorStop(1, 'rgba(255, 248, 205, 0)');
+                ctx.fillStyle = rayGrad;
+                ctx.beginPath();
+                ctx.moveTo(0, -10);
+                ctx.lineTo(260, -34);
+                ctx.lineTo(260, 34);
+                ctx.lineTo(0, 10);
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+            }
+
+            const sunGlow = ctx.createRadialGradient(0, 0, 14, 0, 0, 165);
+            sunGlow.addColorStop(0, 'rgba(255, 252, 236, 0.98)');
+            sunGlow.addColorStop(0.28, 'rgba(254, 233, 146, 0.52)');
+            sunGlow.addColorStop(0.62, 'rgba(252, 211, 105, 0.16)');
+            sunGlow.addColorStop(1, 'rgba(252, 211, 105, 0)');
             ctx.fillStyle = sunGlow;
             ctx.beginPath();
-            ctx.arc(0, 0, 130, 0, Math.PI * 2);
+            ctx.arc(0, 0, 165, 0, Math.PI * 2);
             ctx.fill();
 
-            ctx.fillStyle = '#FFFBEB';
+            ctx.fillStyle = '#FFFDF2';
             ctx.beginPath();
-            ctx.arc(0, 0, 30, 0, Math.PI * 2);
+            ctx.arc(0, 0, 28, 0, Math.PI * 2);
             ctx.fill();
             ctx.restore();
 
-            // Fluffy drifting clouds
-            for (let c = 0; c < 4; c++) {
-                const cx = ((c * w * 0.28 + time * 10) % (w + 200)) - 100;
-                const cy = 34 + (c % 2) * 24;
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-                ctx.beginPath();
-                ctx.arc(cx, cy, 22, 0, Math.PI * 2);
-                ctx.arc(cx + 22, cy - 8, 30, 0, Math.PI * 2);
-                ctx.arc(cx + 46, cy - 2, 24, 0, Math.PI * 2);
-                ctx.arc(cx + 64, cy + 4, 18, 0, Math.PI * 2);
-                ctx.fill();
-            }
+            // Painterly drifting tropical clouds with sunlit cream tops & warm underbellies
+            const cloudConfigs = [
+                { offset: 0.08, y: 0.26, scale: 1.05, speed: 7 },
+                { offset: 0.36, y: 0.18, scale: 0.82, speed: 5.5 },
+                { offset: 0.62, y: 0.30, scale: 1.15, speed: 8.5 },
+                { offset: 0.89, y: 0.20, scale: 0.74, speed: 6.2 }
+            ];
+            cloudConfigs.forEach(cc => {
+                const cx = ((cc.offset * w + time * cc.speed) % (w + 260)) - 130;
+                const cy = horizonY * cc.y;
+                ctx.save();
+                ctx.translate(cx, cy);
+                ctx.scale(cc.scale, cc.scale);
 
-            // Layered misty distant karst hills
-            ctx.fillStyle = 'rgba(45, 106, 79, 0.25)';
+                const cloudGrad = ctx.createLinearGradient(0, -24, 0, 14);
+                cloudGrad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+                cloudGrad.addColorStop(0.68, 'rgba(255, 250, 238, 0.84)');
+                cloudGrad.addColorStop(1, 'rgba(253, 226, 178, 0.52)');
+                ctx.fillStyle = cloudGrad;
+                ctx.beginPath();
+                ctx.moveTo(-42, 10);
+                ctx.quadraticCurveTo(-48, -4, -30, -8);
+                ctx.quadraticCurveTo(-22, -26, 0, -22);
+                ctx.quadraticCurveTo(20, -32, 36, -12);
+                ctx.quadraticCurveTo(54, -10, 56, 6);
+                ctx.quadraticCurveTo(52, 12, 36, 12);
+                ctx.lineTo(-34, 12);
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+            });
+
+            // Distant gliding seabirds near the sunlit horizon
+            ctx.save();
+            ctx.strokeStyle = 'rgba(38, 70, 83, 0.45)';
+            ctx.lineWidth = 1.6;
+            ctx.lineCap = 'round';
+            for (let b = 0; b < 3; b++) {
+                const bx = ((w * (0.28 + b * 0.21) + time * (16 + b * 4)) % (w + 80)) - 40;
+                const by = horizonY * (0.28 + (b % 2) * 0.14) + Math.sin(time * 2.2 + b) * 4;
+                const flap = Math.sin(time * 6.5 + b * 2.1) * 4.2;
+                ctx.beginPath();
+                ctx.moveTo(bx - 7, by + flap);
+                ctx.quadraticCurveTo(bx - 3, by - 3.5, bx, by);
+                ctx.quadraticCurveTo(bx + 3, by - 3.5, bx + 7, by + flap);
+                ctx.stroke();
+            }
+            ctx.restore();
+
+            // Two-layer misty limestone karst mountains (Marble Mountains / Hoi An backdrop)
+            const farHillGrad = ctx.createLinearGradient(0, horizonY - 82, 0, horizonY);
+            farHillGrad.addColorStop(0, 'rgba(65, 134, 136, 0.34)');
+            farHillGrad.addColorStop(1, 'rgba(218, 232, 185, 0.18)');
+            ctx.fillStyle = farHillGrad;
             ctx.beginPath();
             ctx.moveTo(0, horizonY);
-            for (let mx = 0; mx <= w + 120; mx += 140) {
-                const mh = 42 + Math.sin(mx * 0.012) * 26;
-                ctx.quadraticCurveTo(mx - 70, horizonY - mh, mx, horizonY);
+            for (let mx = 0; mx <= w + 180; mx += 180) {
+                const mh = 54 + Math.sin(mx * 0.009 + 1.2) * 26;
+                ctx.quadraticCurveTo(mx - 90, horizonY - mh, mx, horizonY);
             }
             ctx.closePath();
             ctx.fill();
 
-            // Lush Hoi An Coconut Palm Grove along the riverbank
-            const palmSpacing = 92;
-            const palmCount = Math.ceil(w / palmSpacing) + 2;
-            for (let i = 0; i < palmCount; i++) {
-                const px = i * palmSpacing - 30;
-                const sway = Math.sin(time * 1.3 + i * 0.8) * 4;
-                const lean = ((i % 3) - 1) * 0.45;
-                drawCoconutPalmTree(px, horizonY + 6, 0.78, lean, sway, true);
+            const nearHillGrad = ctx.createLinearGradient(0, horizonY - 48, 0, horizonY);
+            nearHillGrad.addColorStop(0, 'rgba(42, 114, 92, 0.36)');
+            nearHillGrad.addColorStop(1, 'rgba(42, 114, 92, 0.08)');
+            ctx.fillStyle = nearHillGrad;
+            ctx.beginPath();
+            ctx.moveTo(0, horizonY);
+            for (let mx = -40; mx <= w + 140; mx += 130) {
+                const mh = 32 + Math.cos(mx * 0.015) * 18;
+                ctx.quadraticCurveTo(mx - 65, horizonY - mh, mx, horizonY);
             }
-            for (let i = 0; i < palmCount; i++) {
-                const px = i * palmSpacing + 16;
-                const sway = Math.cos(time * 1.6 + i * 1.1) * 5;
-                const lean = ((i % 2 === 0 ? 1 : -1)) * 0.55;
-                drawCoconutPalmTree(px, horizonY + 10, 0.92, lean, sway, false);
+            ctx.closePath();
+            ctx.fill();
+
+            // Organic Bay Mau Hoi An Coconut Palm Grove (varied spacing, heights, leans & natural clusters)
+            const backSpacing = 88;
+            const backCount = Math.ceil(w / backSpacing) + 2;
+            for (let i = 0; i < backCount; i++) {
+                const jitter = Math.sin(i * 4.3) * 24;
+                const px = i * backSpacing - 24 + jitter;
+                const scale = 0.68 + ((Math.sin(i * 2.7) + 1) * 0.5) * 0.22;
+                const sway = Math.sin(time * 1.15 + i * 0.9) * 3.5;
+                const lean = Math.sin(i * 1.9 + 0.4) * 0.62;
+                drawCoconutPalmTree(px, horizonY + 5, scale, lean, sway, true, i + 11);
             }
 
-            // Lush mossy riverbank edge
-            const bankGrad = ctx.createLinearGradient(0, horizonY - 2, 0, horizonY + 12);
-            bankGrad.addColorStop(0, '#40916C');
-            bankGrad.addColorStop(0.5, '#5C3A21');
-            bankGrad.addColorStop(1, '#1B4332');
+            // Dense low nipa water-palm bushes tucked along the lush mangrove shoreline
+            ctx.save();
+            const bushSpacing = 54;
+            for (let bx = -10; bx <= w + 40; bx += bushSpacing) {
+                const seed = bx * 0.07;
+                const bW = 28 + Math.sin(seed * 3.1) * 9;
+                const bH = 18 + Math.cos(seed * 2.3) * 6;
+                const bushGrad = ctx.createLinearGradient(bx, horizonY - bH, bx, horizonY + 4);
+                bushGrad.addColorStop(0, '#52B788');
+                bushGrad.addColorStop(0.55, '#2D6A4F');
+                bushGrad.addColorStop(1, '#1B4332');
+                ctx.fillStyle = bushGrad;
+                ctx.beginPath();
+                ctx.ellipse(bx, horizonY + 1, bW, bH, 0, Math.PI, 0);
+                ctx.fill();
+            }
+            ctx.restore();
+
+            const frontSpacing = 112;
+            const frontCount = Math.ceil(w / frontSpacing) + 2;
+            for (let i = 0; i < frontCount; i++) {
+                const jitter = Math.cos(i * 3.1 + 0.7) * 28;
+                const px = i * frontSpacing + 22 + jitter;
+                const scale = 0.80 + ((Math.cos(i * 2.2) + 1) * 0.5) * 0.24;
+                const sway = Math.cos(time * 1.45 + i * 1.1) * 4.5;
+                const lean = Math.cos(i * 2.4) * 0.65;
+                drawCoconutPalmTree(px, horizonY + 9, scale, lean, sway, false, i + 37);
+            }
+
+            // Rich mossy riverbank edge with sunlit grassy highlight
+            const bankGrad = ctx.createLinearGradient(0, horizonY - 2, 0, horizonY + 11);
+            bankGrad.addColorStop(0, '#62B87F');
+            bankGrad.addColorStop(0.28, '#2D6A4F');
+            bankGrad.addColorStop(0.65, '#4A311E');
+            bankGrad.addColorStop(1, '#133429');
             ctx.fillStyle = bankGrad;
-            ctx.fillRect(0, horizonY, w, 10);
+            ctx.fillRect(0, horizonY - 1, w, 11);
 
-            // Crystal emerald-to-turquoise lagoon water gradient
+            // Crystal emerald-to-cerulean tropical lagoon water gradient
             const waterGrad = ctx.createLinearGradient(0, horizonY + 8, 0, h);
-            waterGrad.addColorStop(0, '#1B4332');
-            waterGrad.addColorStop(0.10, '#2D6A4F');
-            waterGrad.addColorStop(0.28, '#14B8A6');
-            waterGrad.addColorStop(0.62, '#06B6D4');
-            waterGrad.addColorStop(1, '#0284C7');
+            waterGrad.addColorStop(0, '#133C31');
+            waterGrad.addColorStop(0.09, '#1B5E52');
+            waterGrad.addColorStop(0.24, '#119895');
+            waterGrad.addColorStop(0.54, '#12B3C8');
+            waterGrad.addColorStop(0.84, '#0D94BE');
+            waterGrad.addColorStop(1, '#086EA4');
             ctx.fillStyle = waterGrad;
             ctx.fillRect(0, horizonY + 8, w, h - horizonY);
 
-            // Soft golden sunlight shimmer path on water
-            const shimmerGrad = ctx.createRadialGradient(sunX, horizonY + 40, 10, sunX, horizonY + 180, w * 0.35);
-            shimmerGrad.addColorStop(0, 'rgba(254, 240, 138, 0.28)');
-            shimmerGrad.addColorStop(0.5, 'rgba(165, 243, 252, 0.14)');
-            shimmerGrad.addColorStop(1, 'rgba(6, 182, 212, 0)');
+            // Soft shoreline canopy reflection band on upper water
+            const shoreReflGrad = ctx.createLinearGradient(0, horizonY + 8, 0, horizonY + 68);
+            shoreReflGrad.addColorStop(0, 'rgba(19, 60, 49, 0.55)');
+            shoreReflGrad.addColorStop(0.55, 'rgba(29, 98, 82, 0.22)');
+            shoreReflGrad.addColorStop(1, 'rgba(17, 152, 149, 0)');
+            ctx.fillStyle = shoreReflGrad;
+            ctx.fillRect(0, horizonY + 8, w, 64);
+
+            // Warm golden sunlight reflection trail dancing across the lagoon from the sun
+            const shimmerGrad = ctx.createRadialGradient(sunX, horizonY + 34, 12, sunX, horizonY + 210, w * 0.36);
+            shimmerGrad.addColorStop(0, 'rgba(255, 245, 178, 0.34)');
+            shimmerGrad.addColorStop(0.42, 'rgba(186, 246, 252, 0.16)');
+            shimmerGrad.addColorStop(1, 'rgba(18, 179, 200, 0)');
             ctx.fillStyle = shimmerGrad;
             ctx.fillRect(0, horizonY + 8, w, h - horizonY);
 
-            // Swimming Koi Fish with soft ripple wakes
+            // Subtle dappled sunlit water caustics & gentle specular sparkles
+            ctx.save();
+            for (let c = 0; c < 14; c++) {
+                const depthP = Math.pow((c + 0.5) / 14, 1.35);
+                const cy = horizonY + 26 + depthP * (h - horizonY - 46);
+                const drift = Math.sin(time * (0.7 + depthP * 0.6) + c * 2.1) * 34;
+                const cx = ((c * 193.7) % w) + drift;
+                const rx = 38 + depthP * 64;
+                const ry = 5 + depthP * 11;
+                ctx.fillStyle = `rgba(186, 246, 255, ${0.045 + depthP * 0.045})`;
+                ctx.beginPath();
+                ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Crisp twinkling sunlit diamond glints on the lagoon surface
+            for (let s = 0; s < 16; s++) {
+                const twinkle = Math.max(0, Math.sin(time * 2.6 + s * 1.9));
+                if (twinkle < 0.35) continue;
+                const gx = ((s * 0.068 + 0.04) * w + Math.sin(time * 0.4 + s) * 18) % w;
+                const gy = horizonY + 24 + (((s * 37) % 100) / 100) * (h - horizonY - 54);
+                const sz = (1.6 + twinkle * 2.8) * (0.7 + ((gy - horizonY) / h) * 0.6);
+                ctx.fillStyle = `rgba(255, 253, 232, ${(twinkle - 0.35) * 0.72})`;
+                ctx.beginPath();
+                ctx.moveTo(gx, gy - sz);
+                ctx.lineTo(gx + sz * 0.36, gy - sz * 0.25);
+                ctx.lineTo(gx + sz * 1.35, gy);
+                ctx.lineTo(gx + sz * 0.36, gy + sz * 0.25);
+                ctx.lineTo(gx, gy + sz);
+                ctx.lineTo(gx - sz * 0.36, gy + sz * 0.25);
+                ctx.lineTo(gx - sz * 1.35, gy);
+                ctx.lineTo(gx - sz * 0.36, gy - sz * 0.25);
+                ctx.closePath();
+                ctx.fill();
+            }
+            ctx.restore();
+
+            // Calico Koi Fish gliding beneath the clear lagoon surface with fins & soft shadows
             ctx.save();
             g.koiShadows.forEach((koi, idx) => {
                 const a = koi.angle + time * koi.speed;
                 const kx = w * 0.5 + Math.cos(a) * (w * koi.dist);
                 const ky = h * 0.6 + Math.sin(a) * (h * 0.22);
                 const heading = a + (koi.speed > 0 ? Math.PI / 2 : -Math.PI / 2);
+                const tailWiggle = Math.sin(time * 7.5 + idx * 1.4) * 4.2;
+
                 ctx.save();
                 ctx.translate(kx, ky);
                 ctx.rotate(heading);
 
-                ctx.fillStyle = koi.color;
+                // Soft submerged shadow
+                ctx.fillStyle = 'rgba(6, 42, 54, 0.20)';
                 ctx.beginPath();
-                ctx.ellipse(0, 0, koi.size, koi.size * 0.42, 0, 0, Math.PI * 2);
+                ctx.ellipse(2, 5, koi.size * 1.04, koi.size * 0.42, 0, 0, Math.PI * 2);
                 ctx.fill();
 
-                const tailWiggle = Math.sin(time * 8 + idx) * 4.5;
+                // Translucent pectoral fins
+                const isOrangeKoi = idx % 2 === 0;
+                ctx.fillStyle = isOrangeKoi ? 'rgba(255, 198, 130, 0.42)' : 'rgba(255, 250, 240, 0.44)';
                 ctx.beginPath();
-                ctx.moveTo(-koi.size * 0.82, 0);
-                ctx.lineTo(-koi.size * 1.48, -6.5 + tailWiggle);
-                ctx.lineTo(-koi.size * 1.48, 6.5 + tailWiggle);
+                ctx.ellipse(koi.size * 0.14, -koi.size * 0.46, koi.size * 0.34, koi.size * 0.18, -0.5, 0, Math.PI * 2);
+                ctx.ellipse(koi.size * 0.14, koi.size * 0.46, koi.size * 0.34, koi.size * 0.18, 0.5, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Graceful Koi body
+                ctx.fillStyle = isOrangeKoi ? 'rgba(249, 132, 74, 0.52)' : 'rgba(255, 244, 224, 0.50)';
+                ctx.beginPath();
+                ctx.ellipse(0, 0, koi.size, koi.size * 0.40, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Calico dorsal spot accent
+                ctx.fillStyle = isOrangeKoi ? 'rgba(255, 248, 232, 0.52)' : 'rgba(239, 71, 67, 0.48)';
+                ctx.beginPath();
+                ctx.ellipse(koi.size * 0.16, -koi.size * 0.04, koi.size * 0.42, koi.size * 0.22, 0.15, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Flowing forked Koi tail
+                ctx.fillStyle = isOrangeKoi ? 'rgba(255, 180, 110, 0.48)' : 'rgba(255, 244, 224, 0.46)';
+                ctx.beginPath();
+                ctx.moveTo(-koi.size * 0.78, 0);
+                ctx.quadraticCurveTo(-koi.size * 1.15, -4 + tailWiggle * 0.5, -koi.size * 1.52, -6.5 + tailWiggle);
+                ctx.lineTo(-koi.size * 1.24, tailWiggle * 0.35);
+                ctx.lineTo(-koi.size * 1.52, 6.5 + tailWiggle);
+                ctx.quadraticCurveTo(-koi.size * 1.15, 4 + tailWiggle * 0.5, -koi.size * 0.78, 0);
                 ctx.closePath();
                 ctx.fill();
                 ctx.restore();
             });
             ctx.restore();
 
-            // Organic shimmering water wave ribbons (smooth curved waves instead of flat dashes)
+            // Delicate sunlit water ripple ribbons
             ctx.save();
-            for (let i = 1; i <= 12; i++) {
-                const p = Math.pow(i / 12, 1.55);
-                const wy = horizonY + 16 + p * (h - horizonY - 24);
-                const waveSpan = 75 + p * 130;
-                const alpha = 0.08 + p * 0.16;
-                ctx.strokeStyle = `rgba(224, 242, 254, ${alpha})`;
-                ctx.lineWidth = 1.4 + p * 2.2;
+            for (let i = 1; i <= 10; i++) {
+                const p = Math.pow(i / 10, 1.5);
+                const wy = horizonY + 18 + p * (h - horizonY - 26);
+                const waveSpan = 68 + p * 115;
+                const alpha = 0.06 + p * 0.11;
+                ctx.strokeStyle = `rgba(224, 248, 255, ${alpha})`;
+                ctx.lineWidth = 1.2 + p * 1.7;
                 ctx.lineCap = 'round';
                 ctx.beginPath();
-                for (let x = -40; x < w + 60; x += waveSpan * 1.75) {
-                    const drift = Math.sin(time * (1.1 + p * 0.8) + i * 1.9) * 26 * (i % 2 === 0 ? 1 : -1);
+                for (let x = -40; x < w + 60; x += waveSpan * 2.05) {
+                    const drift = Math.sin(time * (0.95 + p * 0.7) + i * 2.1) * 28 * (i % 2 === 0 ? 1 : -1);
                     const wx = x + drift;
                     ctx.moveTo(wx, wy);
                     ctx.bezierCurveTo(
                         wx + waveSpan * 0.33,
-                        wy - 5 * p,
+                        wy - 4.2 * p,
                         wx + waveSpan * 0.66,
-                        wy + 5 * p,
+                        wy + 4.2 * p,
                         wx + waveSpan,
                         wy
                     );
@@ -4611,7 +5146,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             // Wooden piers & glowing Hoi An lanterns along the riverbanks
             drawHoiAnRiversidePiersAndLanterns(w, horizonY, time);
 
-            // Detailed 3D Lotus Pads & Blooming Lotus Flowers (interactive safe landing zones!)
+            // Lush Botanical 3D Lotus Pads & Multi-Layered Blooming Lotus Flowers (interactive safe landing zones!)
             const padLayout = getBoatLayoutMetrics(w, h);
             g.lotusPads.forEach((pad, idx) => {
                 const pos = getLotusPadScreenPos(pad, idx, w, h, time, padLayout);
@@ -4625,22 +5160,22 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 // Expanding splash ripple when a student lands safely
                 if (pad.ripple > 0) {
                     const expand = 1 - pad.ripple;
-                    ctx.strokeStyle = `rgba(116, 198, 157, ${pad.ripple * 0.85})`;
-                    ctx.lineWidth = 3.2 * pad.ripple;
+                    ctx.strokeStyle = `rgba(134, 239, 172, ${pad.ripple * 0.85})`;
+                    ctx.lineWidth = 3.0 * pad.ripple;
                     ctx.beginPath();
                     ctx.ellipse(0, 3, pr * (1.2 + expand * 1.45), pr * (0.68 + expand * 0.82), 0, 0, Math.PI * 2);
                     ctx.stroke();
 
-                    ctx.strokeStyle = `rgba(255, 255, 255, ${pad.ripple * 0.9})`;
-                    ctx.lineWidth = 2;
+                    ctx.strokeStyle = `rgba(255, 255, 255, ${pad.ripple * 0.88})`;
+                    ctx.lineWidth = 1.8;
                     ctx.beginPath();
                     ctx.ellipse(0, 3, pr * (1.05 + expand * 0.95), pr * (0.60 + expand * 0.54), 0, 0, Math.PI * 2);
                     ctx.stroke();
                 }
 
-                // Gentle water ripple ring around lotus pad (golden-emerald glow when occupied!)
-                ctx.strokeStyle = isOccupied ? 'rgba(6, 214, 160, 0.78)' : 'rgba(224, 242, 254, 0.38)';
-                ctx.lineWidth = isOccupied ? 2.6 : 1.5;
+                // Gentle ambient ripple ring around lotus pad (emerald-gold shimmer when occupied!)
+                ctx.strokeStyle = isOccupied ? 'rgba(52, 211, 153, 0.82)' : 'rgba(224, 248, 255, 0.34)';
+                ctx.lineWidth = isOccupied ? 2.5 : 1.3;
                 ctx.beginPath();
                 ctx.ellipse(0, 2, pr * 1.24, pr * 0.69, 0, 0, Math.PI * 2);
                 ctx.stroke();
@@ -4648,22 +5183,23 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ctx.scale(1, 0.58);
                 ctx.rotate(pad.rot + Math.sin(time * 0.8 + idx) * 0.08);
 
-                // Drop shadow on water
-                ctx.fillStyle = 'rgba(7, 42, 56, 0.28)';
+                // Soft submerged shadow beneath lily pad
+                ctx.fillStyle = 'rgba(5, 36, 48, 0.30)';
                 ctx.beginPath();
-                ctx.arc(2, 6, pr, 0.25, Math.PI * 2 - 0.25);
-                ctx.lineTo(2, 6);
+                ctx.arc(3, 7, pr * 1.02, 0.25, Math.PI * 2 - 0.25);
+                ctx.lineTo(3, 7);
                 ctx.closePath();
                 ctx.fill();
 
-                // Shaded green lily pad with veins
-                const padGrad = ctx.createRadialGradient(-pr * 0.2, -pr * 0.2, 2, 0, 0, pr);
-                padGrad.addColorStop(0, isOccupied ? '#95D5B2' : '#74C69D');
-                padGrad.addColorStop(0.72, '#40916C');
-                padGrad.addColorStop(1, '#1B4332');
+                // Rich sunlit botanical lily pad gradient
+                const padGrad = ctx.createRadialGradient(-pr * 0.22, -pr * 0.22, 2, 0, 0, pr);
+                padGrad.addColorStop(0, isOccupied ? '#B7E4C7' : '#80D4A2');
+                padGrad.addColorStop(0.62, '#3D9970');
+                padGrad.addColorStop(0.92, '#23644B');
+                padGrad.addColorStop(1, '#174433');
                 ctx.fillStyle = padGrad;
-                ctx.strokeStyle = isOccupied ? '#D8F3DC' : '#1B4332';
-                ctx.lineWidth = isOccupied ? 2.8 : 2.4;
+                ctx.strokeStyle = isOccupied ? '#D8F3DC' : 'rgba(18, 56, 42, 0.85)';
+                ctx.lineWidth = isOccupied ? 2.6 : 1.9;
                 ctx.beginPath();
                 ctx.arc(0, 0, pr, 0.25, Math.PI * 2 - 0.25);
                 ctx.lineTo(0, 0);
@@ -4671,16 +5207,22 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ctx.fill();
                 ctx.stroke();
 
-                // Leaf radial veins for botanical richness
-                ctx.strokeStyle = 'rgba(216, 243, 220, 0.32)';
-                ctx.lineWidth = 1.2;
-                for (let v = 0; v < 6; v++) {
-                    const va = 0.6 + (v / 6) * (Math.PI * 2 - 1.1);
+                // Delicate radial leaf veins + glistening morning dewdrop
+                ctx.strokeStyle = 'rgba(216, 243, 220, 0.36)';
+                ctx.lineWidth = 1.1;
+                for (let v = 0; v < 7; v++) {
+                    const va = 0.55 + (v / 7) * (Math.PI * 2 - 1.05);
                     ctx.beginPath();
                     ctx.moveTo(0, 0);
                     ctx.lineTo(Math.cos(va) * pr * 0.84, Math.sin(va) * pr * 0.84);
                     ctx.stroke();
                 }
+
+                // Tiny sunlit dewdrop on the lily pad
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+                ctx.beginPath();
+                ctx.ellipse(-pr * 0.46, pr * 0.22, pr * 0.08, pr * 0.06, -0.3, 0, Math.PI * 2);
+                ctx.fill();
 
                 if (pad.flower) {
                     const flowerOffset = isOccupied ? pr * 0.42 : 0;
@@ -4688,17 +5230,53 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     ctx.translate(flowerOffset, -flowerOffset * 0.3);
                     const fScale = isOccupied ? 0.72 : 1;
                     ctx.scale(fScale, fScale);
-                    ctx.fillStyle = pad.flower;
-                    ctx.strokeStyle = '#3A1F0D';
-                    ctx.lineWidth = 1.6;
+
+                    // Soft blossom shadow on leaf
+                    ctx.fillStyle = 'rgba(16, 48, 36, 0.24)';
+                    ctx.beginPath();
+                    ctx.arc(2, 4, pr * 0.46, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    // Outer ring of lush lotus petals with delicate rose-tint shading
+                    ctx.strokeStyle = 'rgba(92, 44, 58, 0.42)';
+                    ctx.lineWidth = 1.1;
                     for (let p = 0; p < 8; p++) {
                         const pa = (p / 8) * Math.PI * 2;
+                        ctx.save();
+                        ctx.rotate(pa);
+                        const petGrad = ctx.createLinearGradient(0, 0, pr * 0.56, 0);
+                        petGrad.addColorStop(0, '#FFFDF7');
+                        petGrad.addColorStop(0.55, pad.flower);
+                        petGrad.addColorStop(1, pad.flower);
+                        ctx.fillStyle = petGrad;
                         ctx.beginPath();
-                        ctx.ellipse(Math.cos(pa) * pr * 0.30, Math.sin(pa) * pr * 0.30, pr * 0.26, pr * 0.14, pa, 0, Math.PI * 2);
+                        ctx.ellipse(pr * 0.31, 0, pr * 0.26, pr * 0.13, 0, 0, Math.PI * 2);
                         ctx.fill();
                         ctx.stroke();
+                        ctx.restore();
                     }
-                    ctx.fillStyle = '#FFD166';
+
+                    // Inner crown of smaller sunlit cream-tipped petals
+                    for (let p = 0; p < 6; p++) {
+                        const pa = (p / 6) * Math.PI * 2 + 0.3;
+                        ctx.save();
+                        ctx.rotate(pa);
+                        ctx.fillStyle = '#FFF7EB';
+                        ctx.strokeStyle = 'rgba(130, 68, 84, 0.32)';
+                        ctx.lineWidth = 0.9;
+                        ctx.beginPath();
+                        ctx.ellipse(pr * 0.18, 0, pr * 0.16, pr * 0.09, 0, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+
+                    // Warm golden glowing lotus stamen center
+                    const stamenGrad = ctx.createRadialGradient(-1, -1, 1, 0, 0, pr * 0.16);
+                    stamenGrad.addColorStop(0, '#FFF3B0');
+                    stamenGrad.addColorStop(0.65, '#F5B700');
+                    stamenGrad.addColorStop(1, '#D97706');
+                    ctx.fillStyle = stamenGrad;
                     ctx.beginPath();
                     ctx.arc(0, 0, pr * 0.15, 0, Math.PI * 2);
                     ctx.fill();
@@ -4707,47 +5285,72 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ctx.restore();
             });
 
-            // Distant background basket boats
+            // Distant background basket boats with striped Hoi An parasols & reflections
             g.bgBoats.forEach(b => {
                 const bx = w * b.xRatio + Math.sin(time * 0.5 + b.phase) * 18;
                 const by = horizonY + b.yOffset + Math.cos(time * 2 + b.phase) * 2.5;
                 ctx.save();
                 ctx.translate(bx, by);
-                ctx.scale(0.44, 0.44);
+                ctx.scale(0.46, 0.46);
 
-                ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-                ctx.lineWidth = 2.5;
+                // Soft water shadow & reflection
+                ctx.fillStyle = 'rgba(8, 42, 54, 0.28)';
                 ctx.beginPath();
-                ctx.ellipse(0, 18, 70, 15, 0, 0, Math.PI * 2);
+                ctx.ellipse(0, 26, 56, 13, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.strokeStyle = 'rgba(224, 248, 255, 0.42)';
+                ctx.lineWidth = 2.2;
+                ctx.beginPath();
+                ctx.ellipse(0, 18, 68, 14, 0, 0, Math.PI * 2);
                 ctx.stroke();
 
-                ctx.fillStyle = '#5C3A21';
+                // Woven curved basket boat hull
+                const hullGrad = ctx.createLinearGradient(-45, 0, 45, 36);
+                hullGrad.addColorStop(0, '#4A2C17');
+                hullGrad.addColorStop(0.55, '#6E4526');
+                hullGrad.addColorStop(1, '#3A2110');
+                ctx.fillStyle = hullGrad;
                 ctx.strokeStyle = '#2B180A';
-                ctx.lineWidth = 3.5;
+                ctx.lineWidth = 2.8;
                 ctx.beginPath();
-                ctx.arc(0, 0, 52, 0, Math.PI);
+                ctx.arc(0, 0, 50, 0, Math.PI);
                 ctx.fill();
                 ctx.stroke();
 
+                // Painted colorful boat rim
                 ctx.fillStyle = b.color;
                 ctx.beginPath();
-                ctx.ellipse(0, 0, 55, 16, 0, 0, Math.PI * 2);
+                ctx.ellipse(0, 0, 53, 14, 0, 0, Math.PI * 2);
                 ctx.fill();
                 ctx.stroke();
 
-                ctx.strokeStyle = '#3A1F0D';
-                ctx.lineWidth = 4;
+                // Bamboo parasol pole
+                ctx.strokeStyle = '#4A2C17';
+                ctx.lineWidth = 3.8;
                 ctx.beginPath();
-                ctx.moveTo(-10, 0);
-                ctx.lineTo(-15, -55);
+                ctx.moveTo(-8, 0);
+                ctx.lineTo(-14, -56);
                 ctx.stroke();
 
+                // Scalloped Hoi An parasol with cream center stripe
                 ctx.fillStyle = b.umbrella;
+                ctx.strokeStyle = '#3B2312';
+                ctx.lineWidth = 2.6;
                 ctx.beginPath();
-                ctx.arc(-15, -45, 38, Math.PI, 0);
+                ctx.arc(-14, -44, 38, Math.PI, 0);
                 ctx.closePath();
                 ctx.fill();
                 ctx.stroke();
+
+                ctx.fillStyle = 'rgba(255, 250, 236, 0.65)';
+                ctx.beginPath();
+                ctx.moveTo(-14, -82);
+                ctx.quadraticCurveTo(-24, -62, -26, -44);
+                ctx.lineTo(-2, -44);
+                ctx.quadraticCurveTo(-4, -62, -14, -82);
+                ctx.closePath();
+                ctx.fill();
                 ctx.restore();
             });
         };
@@ -4866,54 +5469,62 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
 
             ctx.translate(item.x, item.y);
 
-            // Crisp drop shadow for strong readability over both wood and lagoon water
-            ctx.fillStyle = isSpotlight ? 'rgba(239, 35, 60, 0.36)' : 'rgba(15, 23, 42, 0.34)';
+            // Soft layered elevation shadow over both woven bamboo and turquoise water
+            ctx.fillStyle = isSpotlight ? 'rgba(217, 56, 41, 0.34)' : 'rgba(12, 30, 38, 0.28)';
             ctx.beginPath();
-            ctx.roundRect(-boxW / 2, -boxH / 2 + 2.5, boxW, boxH, radius);
+            ctx.roundRect(-boxW / 2, -boxH / 2 + 2.8, boxW, boxH, radius);
             ctx.fill();
 
-            ctx.fillStyle = item.isCaptain
-                ? '#2B180A'
-                : isSpotlight
-                    ? '#FFFBEB'
-                    : 'rgba(255, 255, 255, 0.98)';
-            ctx.strokeStyle = item.isCaptain
-                ? '#FFD166'
-                : isSpotlight
-                    ? '#F59E0B'
-                    : '#1E1B18';
-            ctx.lineWidth = isSpotlight ? 2.8 : 2.3;
+            if (item.isCaptain) {
+                const capGrad = ctx.createLinearGradient(0, -boxH / 2, 0, boxH / 2);
+                capGrad.addColorStop(0, '#472814');
+                capGrad.addColorStop(1, '#261408');
+                ctx.fillStyle = capGrad;
+                ctx.strokeStyle = '#F6C453';
+                ctx.lineWidth = 2.1;
+            } else if (isSpotlight) {
+                ctx.fillStyle = '#FFFDF4';
+                ctx.strokeStyle = '#E67E22';
+                ctx.lineWidth = 2.5;
+            } else {
+                const tagGrad = ctx.createLinearGradient(0, -boxH / 2, 0, boxH / 2);
+                tagGrad.addColorStop(0, '#FFFFFF');
+                tagGrad.addColorStop(1, '#FAF4E8');
+                ctx.fillStyle = tagGrad;
+                ctx.strokeStyle = 'rgba(59, 35, 18, 0.72)';
+                ctx.lineWidth = 1.75;
+            }
 
             ctx.beginPath();
             ctx.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, radius);
             ctx.fill();
             ctx.stroke();
 
-            // Left color accent dot for student life vest color
+            // Left color accent pip matching student life vest
             if (hasDot && item.accentColor) {
-                const dotR = boxH < 20 ? 3 : 3.6;
+                const dotR = boxH < 20 ? 3 : 3.5;
                 ctx.fillStyle = item.accentColor;
                 ctx.beginPath();
                 ctx.arc(-boxW / 2 + paddingX * 0.78, 0, dotR, 0, Math.PI * 2);
                 ctx.fill();
             }
 
-            // Pointer triangle only when tag sits right above its hamster
+            // Crisp pointer caret when tag sits directly above its hamster
             if (distMoved <= 12) {
                 ctx.fillStyle = item.isCaptain
-                    ? '#2B180A'
+                    ? '#261408'
                     : isSpotlight
-                        ? '#FFFBEB'
-                        : 'rgba(255, 255, 255, 0.98)';
+                        ? '#FFFDF4'
+                        : '#FAF4E8';
                 ctx.beginPath();
-                ctx.moveTo(-3.5, boxH / 2);
-                ctx.lineTo(3.5, boxH / 2);
-                ctx.lineTo(0, boxH / 2 + 3.8);
+                ctx.moveTo(-3.8, boxH / 2 - 0.5);
+                ctx.lineTo(3.8, boxH / 2 - 0.5);
+                ctx.lineTo(0, boxH / 2 + 3.6);
                 ctx.closePath();
                 ctx.fill();
             }
 
-            ctx.fillStyle = item.isCaptain ? '#FFD166' : '#0F172A';
+            ctx.fillStyle = item.isCaptain ? '#FDE68A' : '#1E293B';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(label, hasDot ? 4 : 0, 0.5, boxW - paddingX * 1.4 - dotSpace);
@@ -5880,34 +6491,52 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 });
             }
 
-            // Smooth organic concentric foam wake rings around the boat
+            // Smooth organic concentric foam wake rings & dynamic spin swirls around the boat
             ctx.save();
-            const wakeRx = boatRadius * 1.13;
-            const wakeRy = boatRadius * sinCam * 1.01;
-            ctx.translate(boatX, boatY + bowlDepth * 0.34);
+            const wakeRx = boatRadius * 1.12;
+            const wakeRy = boatRadius * sinCam * 1.00;
+            ctx.translate(boatX, boatY + bowlDepth * 0.36);
 
-            // Deep water shadow under boat hull
-            ctx.fillStyle = 'rgba(7, 42, 56, 0.36)';
+            // Soft submerged deep lagoon shadow beneath the basket hull
+            const hullShadowGrad = ctx.createRadialGradient(0, 10, wakeRx * 0.45, 0, 10, wakeRx * 1.02);
+            hullShadowGrad.addColorStop(0, 'rgba(6, 38, 52, 0.48)');
+            hullShadowGrad.addColorStop(0.76, 'rgba(6, 38, 52, 0.26)');
+            hullShadowGrad.addColorStop(1, 'rgba(6, 38, 52, 0)');
+            ctx.fillStyle = hullShadowGrad;
             ctx.beginPath();
-            ctx.ellipse(0, 8, wakeRx * 0.94, wakeRy * 0.90, 0, 0, Math.PI * 2);
+            ctx.ellipse(0, 10, wakeRx * 1.02, wakeRy * 0.98, 0, 0, Math.PI * 2);
             ctx.fill();
 
             // Smooth pulsing water ripple rings (adds an extra grand ripple on large boats)
-            const wakeRingScales = layout.boatScale >= 1.35 ? [1.0, 1.11, 1.22] : [1.0, 1.14];
+            const wakeRingScales = layout.boatScale >= 1.35 ? [1.0, 1.11, 1.22] : [1.0, 1.13];
             wakeRingScales.forEach((ringScale, rIdx) => {
-                const pulse = Math.sin(time * 3.2 - rIdx * 1.3) * 0.028;
+                const pulse = Math.sin(time * 3.0 - rIdx * 1.35) * 0.024;
                 const rx = wakeRx * (ringScale + pulse);
                 const ry = wakeRy * (ringScale + pulse);
                 ctx.strokeStyle = rIdx === 0
-                    ? 'rgba(224, 242, 254, 0.62)'
+                    ? 'rgba(235, 252, 255, 0.62)'
                     : rIdx === 1
-                        ? 'rgba(165, 243, 252, 0.36)'
-                        : 'rgba(165, 243, 252, 0.18)';
-                ctx.lineWidth = rIdx === 0 ? (3.5 + Math.min(4, g.boatSpeed * 0.8)) : rIdx === 1 ? 2.0 : 1.4;
+                        ? 'rgba(186, 246, 255, 0.34)'
+                        : 'rgba(186, 246, 255, 0.16)';
+                ctx.lineWidth = rIdx === 0 ? (3.2 + Math.min(3.5, g.boatSpeed * 0.7)) : rIdx === 1 ? 1.8 : 1.2;
                 ctx.beginPath();
                 ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
                 ctx.stroke();
             });
+
+            // Dynamic foam whirl arcs when the boat is actively spinning
+            if (g.boatSpeed > 0.35) {
+                const swirlAlpha = Math.min(0.68, g.boatSpeed * 0.16);
+                ctx.strokeStyle = `rgba(255, 255, 255, ${swirlAlpha})`;
+                ctx.lineWidth = 3.2;
+                ctx.lineCap = 'round';
+                for (let sw = 0; sw < 4; sw++) {
+                    const sa = g.boatAngle * 0.75 + (sw * Math.PI) / 2;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, wakeRx * 1.04, wakeRy * 1.02, 0, sa, sa + 0.65);
+                    ctx.stroke();
+                }
+            }
             ctx.restore();
 
             // Dynamically place painted hull letters so they stay centered regardless of hullSegments count
@@ -5925,40 +6554,105 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 [chaosStart + 4]: 'S'
             };
 
-            // Exterior hull wall segments drawn BEFORE interior bowl so the basket interior is never occluded
-            const drawHullWallSegment = (seg: typeof rimPoints[number]) => {
-                const { pRim0, pRim1, pMid0, pMid1, pBot0, pBot1, i } = seg;
-                if (pMid0.y <= pRim0.y - 2 && pMid1.y <= pRim1.y - 2) return;
+            // Smooth curved exterior woven coconut-basket hull (eliminates jagged bottom sawtooth corners!)
+            const drawSmoothExteriorHull = () => {
+                // Collect front-facing hull arc sorted cleanly from left rim to right rim
+                const visibleSegs = rimPoints
+                    .filter(seg => seg.pMid0.y > seg.pRim0.y - 2 || seg.pMid1.y > seg.pRim1.y - 2)
+                    .sort((a, b) => a.avgDepth - b.avgDepth);
+                if (visibleSegs.length === 0) return;
 
                 ctx.save();
-                const stripeColors = ['#4A2C11', '#5C3A21', '#D90429', '#F4A261', '#1D3557', '#2A9D8F'];
-                const panelColor = (i % 3 === 0) ? stripeColors[Math.floor(i / 3) % stripeColors.length] : ((i % 2 === 0) ? '#5C3A21' : '#4A2C11');
+                // Smooth unified curved under-hull bowl base (warm tarred-bamboo shading)
+                const outerRx = boatRadius * 1.005;
+                const outerRy = boatRadius * sinCam;
+                const hullDrop = bowlDepth * Math.cos(g.cameraPitch) * 0.86;
 
-                ctx.fillStyle = panelColor;
-                ctx.strokeStyle = '#3A2210';
-                ctx.lineWidth = 1.8;
+                const baseHullGrad = ctx.createLinearGradient(boatX - outerRx, boatY, boatX + outerRx, boatY + outerRy + hullDrop);
+                baseHullGrad.addColorStop(0, '#3C2312');
+                baseHullGrad.addColorStop(0.38, '#5E391F');
+                baseHullGrad.addColorStop(0.75, '#764928');
+                baseHullGrad.addColorStop(1, '#3D2312');
 
                 ctx.beginPath();
-                ctx.moveTo(pRim0.x, pRim0.y);
-                ctx.lineTo(pRim1.x, pRim1.y);
-                ctx.lineTo(pMid1.x, pMid1.y);
-                ctx.lineTo(pBot1.x, pBot1.y);
-                ctx.lineTo(pBot0.x, pBot0.y);
-                ctx.lineTo(pMid0.x, pMid0.y);
+                ctx.ellipse(boatX, boatY, outerRx, outerRy, 0, 0, Math.PI);
+                ctx.bezierCurveTo(
+                    boatX - outerRx * 0.92,
+                    boatY + outerRy + hullDrop * 0.88,
+                    boatX + outerRx * 0.92,
+                    boatY + outerRy + hullDrop * 0.88,
+                    boatX + outerRx,
+                    boatY
+                );
                 ctx.closePath();
+                ctx.fillStyle = baseHullGrad;
                 ctx.fill();
-                ctx.stroke();
 
-                const letter = hullLetters[i];
-                if (letter && pMid0.y > pRim0.y + 8) {
-                    const lx = (pRim0.x + pRim1.x + pMid0.x + pMid1.x) * 0.25;
-                    const ly = (pRim0.y + pRim1.y + pMid0.y + pMid1.y) * 0.25;
-                    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-                    ctx.font = `900 ${Math.max(10, Math.round(12 * Math.max(0.85, cameraScale)))}px 'Fredoka', sans-serif`;
-                    ctx.textAlign = 'center';
-                    ctx.textBaseline = 'middle';
-                    ctx.fillText(letter, lx, ly);
-                }
+                // Clip woven exterior staves & painted Hoi An hull accent panels cleanly inside the smooth bowl curve
+                ctx.save();
+                ctx.clip();
+
+                // Exterior painted hull panels following the smooth mid-belly curve (no jagged bottom points)
+                visibleSegs.forEach(seg => {
+                    const { pRim0, pRim1, pMid0, pMid1, i } = seg;
+                    const accentPalette = ['#5E391F', '#4E2E18', '#B8323B', '#C98A3C', '#245873', '#237A6E'];
+                    const panelColor = (i % 3 === 0)
+                        ? accentPalette[Math.floor(i / 3) % accentPalette.length]
+                        : ((i % 2 === 0) ? '#5A361D' : '#4B2C16');
+
+                    ctx.fillStyle = panelColor;
+                    ctx.beginPath();
+                    ctx.moveTo(pRim0.x, pRim0.y);
+                    ctx.lineTo(pRim1.x, pRim1.y);
+                    ctx.lineTo(pMid1.x, pMid1.y + hullDrop * 0.55);
+                    ctx.lineTo(pMid0.x, pMid0.y + hullDrop * 0.55);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    // Vertical woven rattan stave rib line
+                    ctx.strokeStyle = 'rgba(34, 18, 8, 0.42)';
+                    ctx.lineWidth = 1.6;
+                    ctx.beginPath();
+                    ctx.moveTo(pRim0.x, pRim0.y);
+                    ctx.lineTo(pMid0.x, pMid0.y + hullDrop * 0.55);
+                    ctx.stroke();
+
+                    // Crisp hand-painted hull letters
+                    const letter = hullLetters[i];
+                    if (letter && pMid0.y > pRim0.y + 6) {
+                        const lx = (pRim0.x + pRim1.x + pMid0.x + pMid1.x) * 0.25;
+                        const ly = (pRim0.y + pRim1.y + pMid0.y + pMid1.y) * 0.25 + 2;
+                        ctx.fillStyle = 'rgba(255, 248, 224, 0.90)';
+                        ctx.font = `900 ${Math.max(10, Math.round(11.5 * Math.max(0.85, cameraScale)))}px 'Fredoka', sans-serif`;
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText(letter, lx, ly);
+                    }
+                });
+
+                // Horizontal woven rattan hoop band + warm lower hull darkening
+                const lowerShadeGrad = ctx.createLinearGradient(0, boatY + outerRy * 0.65, 0, boatY + outerRy + hullDrop);
+                lowerShadeGrad.addColorStop(0, 'rgba(25, 13, 6, 0)');
+                lowerShadeGrad.addColorStop(0.65, 'rgba(25, 13, 6, 0.34)');
+                lowerShadeGrad.addColorStop(1, 'rgba(15, 8, 4, 0.55)');
+                ctx.fillStyle = lowerShadeGrad;
+                ctx.fillRect(boatX - outerRx - 10, boatY, outerRx * 2 + 20, outerRy + hullDrop + 20);
+                ctx.restore();
+
+                // Clean crisp dark-wood bottom contour outline
+                ctx.strokeStyle = '#2B180A';
+                ctx.lineWidth = 2.6;
+                ctx.beginPath();
+                ctx.moveTo(boatX - outerRx, boatY);
+                ctx.bezierCurveTo(
+                    boatX - outerRx * 0.92,
+                    boatY + outerRy + hullDrop * 0.88,
+                    boatX + outerRx * 0.92,
+                    boatY + outerRy + hullDrop * 0.88,
+                    boatX + outerRx,
+                    boatY
+                );
+                ctx.stroke();
                 ctx.restore();
             };
 
@@ -5968,14 +6662,16 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 const color = RIM_COLORS[i % RIM_COLORS.length];
 
                 ctx.save();
-                ctx.strokeStyle = '#3A2210';
-                ctx.lineWidth = rimThickness + 4.8;
+                // Dark warm espresso bamboo rim outline
+                ctx.strokeStyle = '#361F0E';
+                ctx.lineWidth = rimThickness + 4.4;
                 ctx.lineCap = 'round';
                 ctx.beginPath();
                 ctx.moveTo(pRim0.x, pRim0.y);
                 ctx.lineTo(pRim1.x, pRim1.y);
                 ctx.stroke();
 
+                // Main lacquered Hoi An painted bamboo cylinder
                 ctx.strokeStyle = color;
                 ctx.lineWidth = rimThickness;
                 ctx.beginPath();
@@ -5983,25 +6679,40 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ctx.lineTo(pRim1.x, pRim1.y);
                 ctx.stroke();
 
-                // Gloss highlight along painted bamboo rim
-                ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-                ctx.lineWidth = 2.8;
+                // Sunlit glossy top bevel along bamboo pole
+                ctx.strokeStyle = 'rgba(255, 253, 240, 0.42)';
+                ctx.lineWidth = 3.0;
                 ctx.beginPath();
-                ctx.moveTo(pRim0.x, pRim0.y - 2);
-                ctx.lineTo(pRim1.x, pRim1.y - 2);
+                ctx.moveTo(pRim0.x, pRim0.y - 2.3);
+                ctx.lineTo(pRim1.x, pRim1.y - 2.3);
                 ctx.stroke();
 
-                // Rattan lashing band at segment joint
-                ctx.fillStyle = '#3A2210';
+                // Authentic woven rattan lashing collar at segment joint (replaces plain black dot!)
+                const segAngle = Math.atan2(pRim1.y - pRim0.y, pRim1.x - pRim0.x);
+                ctx.save();
+                ctx.translate(pRim0.x, pRim0.y);
+                ctx.rotate(segAngle);
+                ctx.fillStyle = '#D9A760';
+                ctx.strokeStyle = '#361F0E';
+                ctx.lineWidth = 1.6;
                 ctx.beginPath();
-                ctx.arc(pRim0.x, pRim0.y, rimThickness * 0.46, 0, Math.PI * 2);
+                ctx.roundRect(-3.6, -rimThickness * 0.56, 7.2, rimThickness * 1.12, 2.5);
                 ctx.fill();
+                ctx.stroke();
+
+                // Fine woven twine groove on lashing collar
+                ctx.strokeStyle = 'rgba(72, 42, 18, 0.55)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(0, -rimThickness * 0.46);
+                ctx.lineTo(0, rimThickness * 0.46);
+                ctx.stroke();
+                ctx.restore();
                 ctx.restore();
             };
 
-            // Draw exterior hull walls underneath the top rim plane
-            const sortedHullSegments = [...rimPoints].sort((a, b) => a.avgDepth - b.avgDepth);
-            sortedHullSegments.forEach(seg => drawHullWallSegment(seg));
+            // Draw smooth exterior basket hull underneath the top rim plane
+            drawSmoothExteriorHull();
 
             // Interior concave woven bamboo basket bowl
             ctx.save();
@@ -6013,20 +6724,28 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             ctx.closePath();
 
             const centerFloor = projectBoatPoint(0, 0, -bowlDepth * 0.45, boatX, boatY);
-            const intGrad = ctx.createRadialGradient(centerFloor.x, centerFloor.y, boatRadius * 0.08, boatX, boatY, boatRadius * 1.05);
-            intGrad.addColorStop(0, '#C6925E');
-            intGrad.addColorStop(0.45, '#E9CEB0');
-            intGrad.addColorStop(0.82, '#D8B088');
-            intGrad.addColorStop(1, '#7D5233');
+            const intGrad = ctx.createRadialGradient(
+                centerFloor.x + boatRadius * 0.12,
+                centerFloor.y - boatRadius * 0.06,
+                boatRadius * 0.06,
+                boatX,
+                boatY,
+                boatRadius * 1.04
+            );
+            intGrad.addColorStop(0, '#D49E66');
+            intGrad.addColorStop(0.38, '#F2DEC2');
+            intGrad.addColorStop(0.74, '#DFB98E');
+            intGrad.addColorStop(0.93, '#B17D4C');
+            intGrad.addColorStop(1, '#6B4223');
             ctx.fillStyle = intGrad;
             ctx.fill();
             ctx.clip();
 
-            // Woven bamboo concentric rings (scales up with boat size)
-            weaveRings.forEach(rRatio => {
+            // Subtle woven bamboo concentric rings with dual-tone highlight + shadow for true basket depth
+            weaveRings.forEach((rRatio, rIdx) => {
                 const zLevel = -bowlDepth * 0.35 * (1 - rRatio * rRatio * 0.75);
-                ctx.strokeStyle = 'rgba(92, 58, 33, 0.40)';
-                ctx.lineWidth = 2.8;
+                ctx.strokeStyle = rIdx % 2 === 0 ? 'rgba(92, 54, 26, 0.34)' : 'rgba(122, 74, 38, 0.24)';
+                ctx.lineWidth = 2.6;
                 ctx.beginPath();
                 for (let i = 0; i <= SEGMENTS; i++) {
                     const a = (i / SEGMENTS) * Math.PI * 2;
@@ -6035,32 +6754,52 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     else ctx.lineTo(pt.x, pt.y);
                 }
                 ctx.stroke();
+
+                ctx.strokeStyle = 'rgba(255, 245, 224, 0.28)';
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                for (let i = 0; i <= SEGMENTS; i++) {
+                    const a = (i / SEGMENTS) * Math.PI * 2;
+                    const pt = projectBoatPoint(Math.cos(a) * boatRadius * rRatio, Math.sin(a) * boatRadius * rRatio, zLevel + 2, boatX, boatY);
+                    if (i === 0) ctx.moveTo(pt.x, pt.y);
+                    else ctx.lineTo(pt.x, pt.y);
+                }
+                ctx.stroke();
             });
 
-            // Radial bamboo ribs (scales from 16 up to 24 ribs on larger boats)
+            // Radial hand-woven bamboo ribs (scales from 16 up to 24 ribs on larger boats)
             for (let i = 0; i < radialRibs; i++) {
                 const a = (i / radialRibs) * Math.PI * 2;
                 const pTop = projectBoatPoint(Math.cos(a) * boatRadius * 0.96, Math.sin(a) * boatRadius * 0.96, -2, boatX, boatY);
                 const pMid = projectBoatPoint(Math.cos(a) * boatRadius * 0.62, Math.sin(a) * boatRadius * 0.62, -bowlDepth * 0.25, boatX, boatY);
-                const pBot = projectBoatPoint(Math.cos(a) * boatRadius * 0.16, Math.sin(a) * boatRadius * 0.16, -bowlDepth * 0.42, boatX, boatY);
+                const pBot = projectBoatPoint(Math.cos(a) * boatRadius * 0.14, Math.sin(a) * boatRadius * 0.14, -bowlDepth * 0.42, boatX, boatY);
 
-                ctx.strokeStyle = '#6C4325';
-                ctx.lineWidth = radialRibs > 20 ? 4.6 : 5.4;
+                ctx.strokeStyle = 'rgba(98, 59, 30, 0.72)';
+                ctx.lineWidth = radialRibs > 20 ? 4.2 : 5.0;
                 ctx.lineCap = 'round';
                 ctx.beginPath();
                 ctx.moveTo(pTop.x, pTop.y);
                 ctx.quadraticCurveTo(pMid.x, pMid.y, pBot.x, pBot.y);
                 ctx.stroke();
 
-                ctx.strokeStyle = '#F3D5B5';
-                ctx.lineWidth = radialRibs > 20 ? 2.1 : 2.5;
+                ctx.strokeStyle = 'rgba(248, 226, 196, 0.78)';
+                ctx.lineWidth = radialRibs > 20 ? 1.8 : 2.2;
                 ctx.beginPath();
                 ctx.moveTo(pTop.x, pTop.y);
                 ctx.quadraticCurveTo(pMid.x, pMid.y, pBot.x, pBot.y);
                 ctx.stroke();
             }
 
-            // Wooden seating benches inside the basket boat (2 to 4 benches depending on boat size)
+            // Woven central bamboo floor medallion
+            ctx.fillStyle = 'rgba(138, 86, 44, 0.34)';
+            ctx.strokeStyle = 'rgba(92, 54, 26, 0.42)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.ellipse(centerFloor.x, centerFloor.y, boatRadius * 0.15, boatRadius * 0.15 * sinCam, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            // Hand-crafted teak wooden seating benches with drop shadows, bevel thickness & peg nails
             const benchHalfWidthRatio = benchOffsets.length >= 4 ? 0.085 : benchOffsets.length === 3 ? 0.105 : 0.13;
             benchOffsets.forEach(yOffsetRatio => {
                 const benchZ = -bowlDepth * 0.14;
@@ -6073,9 +6812,37 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     projectBoatPoint(halfLen, cyOff + halfWid, benchZ, boatX, boatY),
                     projectBoatPoint(-halfLen, cyOff + halfWid, benchZ, boatX, boatY)
                 ];
-                ctx.fillStyle = '#E6CCB2';
-                ctx.strokeStyle = '#5C3A21';
-                ctx.lineWidth = 2.4;
+
+                // Soft shadow cast by wooden plank onto woven bamboo bowl below
+                ctx.fillStyle = 'rgba(66, 36, 16, 0.24)';
+                ctx.beginPath();
+                ctx.moveTo(corners[0].x, corners[0].y + 8);
+                ctx.lineTo(corners[1].x, corners[1].y + 8);
+                ctx.lineTo(corners[2].x, corners[2].y + 10);
+                ctx.lineTo(corners[3].x, corners[3].y + 10);
+                ctx.closePath();
+                ctx.fill();
+
+                // Front plank thickness lip (3D wooden edge)
+                const frontEdgeA = corners[3].y >= corners[0].y ? corners[3] : corners[0];
+                const frontEdgeB = corners[2].y >= corners[1].y ? corners[2] : corners[1];
+                ctx.fillStyle = '#8B5A2B';
+                ctx.beginPath();
+                ctx.moveTo(frontEdgeA.x, frontEdgeA.y);
+                ctx.lineTo(frontEdgeB.x, frontEdgeB.y);
+                ctx.lineTo(frontEdgeB.x, frontEdgeB.y + 5.5);
+                ctx.lineTo(frontEdgeA.x, frontEdgeA.y + 5.5);
+                ctx.closePath();
+                ctx.fill();
+
+                // Warm sunlit wooden bench top plank
+                const plankGrad = ctx.createLinearGradient(corners[0].x, corners[0].y, corners[2].x, corners[2].y);
+                plankGrad.addColorStop(0, '#F5DFC2');
+                plankGrad.addColorStop(0.5, '#E4BE92');
+                plankGrad.addColorStop(1, '#CFA06E');
+                ctx.fillStyle = plankGrad;
+                ctx.strokeStyle = '#5C371C';
+                ctx.lineWidth = 2.0;
                 ctx.beginPath();
                 ctx.moveTo(corners[0].x, corners[0].y);
                 ctx.lineTo(corners[1].x, corners[1].y);
@@ -6084,7 +6851,38 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ctx.closePath();
                 ctx.fill();
                 ctx.stroke();
+
+                // Subtle center plank grain seam
+                const midL = { x: (corners[0].x + corners[3].x) * 0.5, y: (corners[0].y + corners[3].y) * 0.5 };
+                const midR = { x: (corners[1].x + corners[2].x) * 0.5, y: (corners[1].y + corners[2].y) * 0.5 };
+                ctx.strokeStyle = 'rgba(110, 68, 34, 0.28)';
+                ctx.lineWidth = 1.2;
+                ctx.beginPath();
+                ctx.moveTo(midL.x, midL.y);
+                ctx.lineTo(midR.x, midR.y);
+                ctx.stroke();
+
+                // Wooden peg nails near plank ends
+                ctx.fillStyle = '#6D4120';
+                [0.12, 0.88].forEach(t => {
+                    const nx = midL.x + (midR.x - midL.x) * t;
+                    const ny = midL.y + (midR.y - midL.y) * t;
+                    ctx.beginPath();
+                    ctx.arc(nx, ny, 2.2, 0, Math.PI * 2);
+                    ctx.fill();
+                });
             });
+
+            // Soft recessed inner-rim ambient occlusion ring so the basket interior feels deeply hollowed
+            ctx.strokeStyle = 'rgba(54, 30, 12, 0.34)';
+            ctx.lineWidth = 14;
+            ctx.beginPath();
+            rimPoints.forEach((seg, idx) => {
+                if (idx === 0) ctx.moveTo(seg.pRim0.x, seg.pRim0.y);
+                else ctx.lineTo(seg.pRim0.x, seg.pRim0.y);
+            });
+            ctx.closePath();
+            ctx.stroke();
             ctx.restore();
 
             // Back rim segments
@@ -6377,11 +7175,11 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 });
             });
 
-            // Hilarious last-second escape jumps over the crocodile's snapping jaws!
+            // Hilarious last-second escape jumps & return-to-boat leaps!
             g.escapeJumps.forEach(ej => {
                 const t = Math.min(1, ej.t);
                 const curX = ej.startX + (ej.targetX - ej.startX) * t;
-                const arcH = Math.sin(t * Math.PI) * 210 * arcScale;
+                const arcH = Math.sin(t * Math.PI) * (ej.returnToBoat ? 195 : 210) * arcScale;
                 const curY = ej.startY + (ej.targetY - ej.startY) * t - arcH;
                 const zoomScale = 1 + Math.sin(t * Math.PI) * 0.72;
 
@@ -6389,7 +7187,9 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 if (ej.trail.length > 18) ej.trail.shift();
                 if (ej.trail.length > 2) {
                     ctx.save();
-                    ctx.strokeStyle = 'rgba(255, 209, 102, 0.92)';
+                    ctx.strokeStyle = ej.returnToBoat
+                        ? 'rgba(56, 189, 248, 0.92)'
+                        : 'rgba(255, 209, 102, 0.92)';
                     ctx.lineWidth = 4.5;
                     ctx.setLineDash([7, 5]);
                     ctx.beginPath();
@@ -6401,7 +7201,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     ctx.restore();
                 }
 
-                ej.hamster.wobbleAngle = -t * Math.PI * 4;
+                ej.hamster.wobbleAngle = (ej.returnToBoat ? 1 : -1) * t * Math.PI * 4;
                 ej.hamster.expression = t < 0.45 ? 'terrified' : 'relieved_smug';
                 const flyR = Math.max(25, hamRadius * zoomScale);
                 drawHamsterCharacter(ctx, curX, curY, flyR, ej.hamster, time, false, g.captainPaddlePhase, false);
@@ -6416,7 +7216,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     displayText: ej.hamster.name,
                     isCaptain: false,
                     priority: 'spotlight',
-                    accentColor: '#FFD166',
+                    accentColor: ej.returnToBoat ? '#38BDF8' : '#FFD166',
                     fontSize: 15.5,
                     boxH: 28,
                     paddingX: 12,

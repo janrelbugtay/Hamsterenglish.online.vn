@@ -19,14 +19,30 @@ export interface SumoCharacterOption {
 }
 
 export const SUMO_CHARACTER_OPTIONS: SumoCharacterOption[] = [
-  { id: 'rikishi', name: 'Blue Sumo Wrestler', title: 'Yokozuna Grand Champion', badge: '🥋' },
-  { id: 'panda', name: 'Panda Sumo Fighter', title: 'Bamboo Heavyweight', badge: '🐼' },
-  { id: 'kitsune', name: 'Kitsune Spirit Mage', title: 'Nine-Tail Fox Mystic', badge: '🦊' },
-  { id: 'knight', name: 'Starlight Knight', title: 'Golden Armor Paladin', badge: '⚔️' },
-  { id: 'shiba', name: 'Hachi Shiba', title: 'Golden Sumo Shiba', badge: '🐕' },
-  { id: 'tiger', name: 'Tora Tiger', title: 'Striped Powerhouse', badge: '🐯' },
-  { id: 'bear', name: 'Kuma Bear', title: 'Mountain Grizzly', badge: '🐻' },
-  { id: 'hamster', name: 'Mochi Hamster', title: 'Chubby Cheek Rikishi', badge: '🐹' },
+  {
+    id: 'rikishi',
+    name: 'Blue Sumo Wrestler',
+    title: 'Warm skin, royal blue headband & mawashi',
+    badge: '🥋',
+  },
+  {
+    id: 'panda',
+    name: 'Panda Sumo Fighter',
+    title: 'White panda body, crimson headband & mawashi',
+    badge: '🐼',
+  },
+  {
+    id: 'kitsune',
+    name: 'Kitsune Spirit Mage',
+    title: 'Twin fox ears, silver hair, indigo kimono',
+    badge: '🦊',
+  },
+  {
+    id: 'knight',
+    name: 'Starlight Knight',
+    title: 'Spiky gold hair, armor, cape & blade',
+    badge: '⚔️',
+  },
 ];
 
 export const SUMO_CAMERA_OPTIONS: { id: SumoCameraMode; label: string; shortLabel: string }[] = [
@@ -47,7 +63,8 @@ export interface SumoCharacterProps {
   hasLost?: boolean;
   isWinner?: boolean;
   compact?: boolean;
-  size?: 'icon' | 'card' | 'compact' | 'normal';
+  size?: 'icon' | 'card' | 'library' | 'compact' | 'normal';
+  viewMode?: 'library' | 'side';
   previewAnim?: SumoAnimPreset;
   className?: string;
 }
@@ -121,9 +138,9 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
   const normOffset = (battlePos - 50) / 38;
   const circleArcY = Math.max(0, (1 - normOffset * normOffset) * 8);
 
-  // Fixed stationary Close-Up Cam framing — the arena never moves or pans!
+  // Fixed stationary Close-Up Cam framing — firmly seated on the park lawn above the question banner
   const closeUpArenaStyle: React.CSSProperties = {
-    transform: `perspective(1100px) scale(${mini ? 1.05 : compact ? 1.18 : 1.28}) translate(0%, 4%)`,
+    transform: `perspective(1100px) scale(${mini ? 1.02 : compact ? 1.08 : 1.14}) translate(0%, 2%)`,
   };
 
   const leftIsWinner = Boolean(winner && (winner === 'Blue Team' || winner === leftName));
@@ -133,12 +150,12 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
 
   return (
     <div
-      className={`w-[99%] sm:w-[96%] lg:w-[92%] max-w-[1440px] mx-auto relative flex items-center justify-center overflow-visible z-10 ${
+      className={`w-[99%] sm:w-[96%] lg:w-[92%] max-w-[1380px] mx-auto relative flex items-center justify-center overflow-visible z-10 ${
         mini
-          ? 'h-[125px] sm:h-[155px] md:h-[180px]'
+          ? 'h-[120px] sm:h-[145px] md:h-[170px]'
           : compact
-          ? 'h-[175px] sm:h-[210px] md:h-[240px]'
-          : 'h-[250px] sm:h-[310px] md:h-[365px] lg:h-[410px]'
+          ? 'h-[175px] sm:h-[205px] md:h-[235px]'
+          : 'h-[205px] sm:h-[245px] md:h-[285px] lg:h-[320px]'
       }`}
     >
       {/* STATIONARY CLOSE-UP CAMERA RIG CONTAINER FOR ARENA & FIGHTERS */}
@@ -160,6 +177,21 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
               <stop offset="100%" stopColor="#9c6b3b" />
             </radialGradient>
 
+            {/* Soft Blended Turf Ambient Occlusion Shadow (Grounds the Mound Directly Into the Lawn) */}
+            <radialGradient id="dohyo-turf-ao" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#0a361a" stopOpacity="0.65" />
+              <stop offset="68%" stopColor="#14532d" stopOpacity="0.45" />
+              <stop offset="88%" stopColor="#15803d" stopOpacity="0.22" />
+              <stop offset="100%" stopColor="#16a34a" stopOpacity="0" />
+            </radialGradient>
+
+            {/* Earthen Grass Berm Footing Gradient */}
+            <linearGradient id="dohyo-soil-skirt" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#5c3a1a" />
+              <stop offset="65%" stopColor="#3f2711" />
+              <stop offset="100%" stopColor="#14532d" />
+            </linearGradient>
+
             {/* Sloped Earthen Mound Foundation (3D Terraced Dohyo Base on the Ground) */}
             <linearGradient id="dohyo-earth-slope" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#b47b44" />
@@ -176,15 +208,14 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
             </linearGradient>
           </defs>
 
-          {/* 1. WIDE PARK TURF & GRAVEL FOUNDATION RING ON THE GRASS FLOOR */}
-          <ellipse cx="500" cy="248" rx="496" ry="122" fill="#14532d" opacity="0.48" />
-          <ellipse cx="500" cy="240" rx="486" ry="116" fill="#15803d" opacity="0.65" />
-          <ellipse cx="500" cy="233" rx="474" ry="110" fill="#d6d3d1" stroke="#a8a29e" strokeWidth="3.5" />
-          <ellipse cx="500" cy="228" rx="462" ry="104" fill="#e7e5e4" />
+          {/* 1. NATURAL GROUNDED TURF AO & PACKED SOIL FOOTING BLENDED DIRECTLY INTO THE GRASS */}
+          <ellipse cx="500" cy="248" rx="512" ry="132" fill="url(#dohyo-turf-ao)" />
+          <ellipse cx="500" cy="240" rx="486" ry="118" fill="#14532d" opacity="0.42" />
+          <ellipse cx="500" cy="234" rx="474" ry="110" fill="url(#dohyo-soil-skirt)" opacity="0.88" />
 
           {/* 2. SLOPED 3D EARTHEN CLAY MOUND (TRAPEZOIDAL DOHYO BASE ROOTED TO THE GROUND) */}
           <path
-            d="M 55,186 L 22,240 Q 500,358 978,240 L 945,186 Z"
+            d="M 54,186 L 24,242 Q 500,356 976,242 L 946,186 Z"
             fill="url(#dohyo-earth-slope)"
             stroke="#451a03"
             strokeWidth="3.5"
@@ -212,8 +243,9 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
             );
           })}
 
-          {/* Front Stone & Timber Steps Leading Up From the Park Grass onto the Dohyo */}
+          {/* Front Stone & Timber Steps Embedded Into the Park Grass Leading Up onto the Dohyo */}
           <g>
+            <ellipse cx="500" cy="316" rx="76" ry="10" fill="#14532d" opacity="0.45" />
             <rect x="432" y="298" width="136" height="17" rx="4" fill="#a8a29e" stroke="#57534e" strokeWidth="2" />
             <rect x="442" y="282" width="116" height="16" rx="4" fill="#d6d3d1" stroke="#57534e" strokeWidth="2" />
             <rect x="452" y="266" width="96" height="15" rx="4" fill="#e7e5e4" stroke="#57534e" strokeWidth="2" />
@@ -362,14 +394,14 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
         </svg>
 
         {/* Edge Ring-Out Danger Callouts */}
-        {battlePos <= 30 && !winner && (
+        {battlePos <= 26 && !winner && (
           <div className="absolute top-1 sm:top-3 left-4 sm:left-12 bg-red-600 text-white font-black text-xs sm:text-sm md:text-base px-4 py-1 rounded-full animate-bounce shadow-xl border-2 border-white z-30">
-            {leftName.toUpperCase()} RING-OUT DANGER!
+            {leftName.toUpperCase()} RING-OUT DANGER! 1 PUSH LEFT!
           </div>
         )}
-        {battlePos >= 70 && !winner && (
+        {battlePos >= 74 && !winner && (
           <div className="absolute top-1 sm:top-3 right-4 sm:right-12 bg-blue-600 text-white font-black text-xs sm:text-sm md:text-base px-4 py-1 rounded-full animate-bounce shadow-xl border-2 border-white z-30">
-            {rightName.toUpperCase()} RING-OUT DANGER!
+            {rightName.toUpperCase()} RING-OUT DANGER! 1 PUSH LEFT!
           </div>
         )}
 
@@ -380,49 +412,64 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
           </div>
         )}
 
-        {/* HEROIC GROUNDED SUMO WRESTLERS STANDING ON THE DOHYO CLAY FLOOR */}
+        {/* HEROIC GROUNDED SUMO WRESTLERS STANDING FACE-TO-FACE ON THE DOHYO CLAY FLOOR */}
         <div
           className="absolute top-[45%] flex items-center justify-center transition-all duration-500 ease-[cubic-bezier(0.22,1.35,0.36,1)] z-20 pointer-events-none"
           style={{
-            left: `${Math.max(14, Math.min(86, battlePos))}%`,
-            transform: `translate(-50%, calc(-56% - ${circleArcY}px))`
+            left: `${
+              leftIsWinner
+                ? 52
+                : rightIsWinner
+                ? 48
+                : Math.max(18, Math.min(82, battlePos))
+            }%`,
+            transform: `translate(-50%, calc(-56% - ${winner ? 4 : circleArcY}px))`
           }}
         >
-          <div className={`relative flex items-center ${mini ? '-space-x-2.5 sm:-space-x-3.5' : compact ? '-space-x-4 sm:-space-x-6' : '-space-x-6 sm:-space-x-10 md:-space-x-14'}`}>
-            {/* LEFT FIGHTER WRAPPER WITH COMBO STREAK & IRON SHIELD AURA */}
-            <div className="relative flex flex-col items-center">
+          <div
+            className={`relative flex items-center ${
+              mini
+                ? '-space-x-7 sm:-space-x-9'
+                : compact
+                ? '-space-x-12 sm:-space-x-16'
+                : '-space-x-20 sm:-space-x-28 md:-space-x-36 lg:-space-x-44'
+            }`}
+          >
+            {/* LEFT FIGHTER WRAPPER — STAYS CENTER RING ON WIN, KNOCKED OUT OF CIRCLE ON LOSS */}
+            <div
+              className={`relative flex flex-col items-center transition-all ${
+                rightIsWinner
+                  ? 'duration-700 ease-out -translate-x-[230px] sm:-translate-x-[310px] md:-translate-x-[385px] lg:-translate-x-[440px] translate-y-10 sm:translate-y-14 -rotate-[30deg] scale-90 opacity-95 z-10'
+                  : leftIsWinner
+                  ? 'duration-500 ease-out translate-x-[55px] sm:translate-x-[75px] md:translate-x-[95px] -translate-y-2 scale-110 z-40'
+                  : leftPushing
+                  ? 'duration-300 ease-out translate-x-4 sm:translate-x-7 z-30'
+                  : rightPushing
+                  ? 'duration-300 ease-out translate-x-1.5 sm:translate-x-3'
+                  : 'duration-300 ease-out'
+              }`}
+            >
               {!winner && (leftStreak >= 2 || leftShield) && (
                 <div className="absolute -top-6 sm:-top-8 z-30 flex items-center gap-1 whitespace-nowrap">
                   {leftStreak >= 2 && (
                     <span className="px-2 py-0.5 rounded-md bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-[9px] sm:text-[11px] shadow-md border border-white tabular-nums">
-                      {leftStreak >= 4
-                        ? `${leftStreak}x FURY`
-                        : leftStreak >= 3
-                        ? `${leftStreak}x 2X PUSH`
-                        : `${leftStreak}x COMBO`}
-                    </span>
-                  )}
-                  {leftShield && (
-                    <span className="px-1.5 py-0.5 rounded-md bg-cyan-500 text-white font-black text-[9px] sm:text-[10px] shadow-md border border-white">
-                      SHIELD
+                      {leftStreak}x STREAK
                     </span>
                   )}
                 </div>
               )}
-              {leftShield && !winner && (
-                <div className="absolute inset-1 rounded-full border-4 border-cyan-300/85 bg-cyan-400/15 shadow-[0_0_24px_rgba(34,211,238,0.65)] pointer-events-none z-20" />
-              )}
               <SumoCharacter
                 team="left"
                 character={leftCharacter}
-                isPushing={leftPushing}
-                isOpponentPushing={rightPushing}
-                isStunned={leftStunned}
-                isFrozen={leftFrozen}
+                isPushing={!winner && leftPushing}
+                isOpponentPushing={!winner && rightPushing}
+                isStunned={!winner && leftStunned}
+                isFrozen={!winner && leftFrozen}
                 hasLost={rightIsWinner}
                 isWinner={leftIsWinner}
                 compact={compact}
                 size={mini ? 'card' : undefined}
+                viewMode={mini ? 'side' : undefined}
               />
             </div>
 
@@ -439,58 +486,58 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
               </div>
             )}
 
-            {/* RIGHT FIGHTER WRAPPER WITH COMBO STREAK & IRON SHIELD AURA */}
-            <div className="relative flex flex-col items-center">
+            {/* RIGHT FIGHTER WRAPPER — STAYS CENTER RING ON WIN, KNOCKED OUT OF CIRCLE ON LOSS */}
+            <div
+              className={`relative flex flex-col items-center transition-all ${
+                leftIsWinner
+                  ? 'duration-700 ease-out translate-x-[230px] sm:translate-x-[310px] md:translate-x-[385px] lg:translate-x-[440px] translate-y-10 sm:translate-y-14 rotate-[30deg] scale-90 opacity-95 z-10'
+                  : rightIsWinner
+                  ? 'duration-500 ease-out -translate-x-[55px] sm:-translate-x-[75px] md:-translate-x-[95px] -translate-y-2 scale-110 z-40'
+                  : rightPushing
+                  ? 'duration-300 ease-out -translate-x-4 sm:-translate-x-7 z-30'
+                  : leftPushing
+                  ? 'duration-300 ease-out -translate-x-1.5 sm:-translate-x-3'
+                  : 'duration-300 ease-out'
+              }`}
+            >
               {!winner && (rightStreak >= 2 || rightShield) && (
                 <div className="absolute -top-6 sm:-top-8 z-30 flex items-center gap-1 whitespace-nowrap">
-                  {rightShield && (
-                    <span className="px-1.5 py-0.5 rounded-md bg-cyan-500 text-white font-black text-[9px] sm:text-[10px] shadow-md border border-white">
-                      SHIELD
-                    </span>
-                  )}
                   {rightStreak >= 2 && (
                     <span className="px-2 py-0.5 rounded-md bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-[9px] sm:text-[11px] shadow-md border border-white tabular-nums">
-                      {rightStreak >= 4
-                        ? `${rightStreak}x FURY`
-                        : rightStreak >= 3
-                        ? `${rightStreak}x 2X PUSH`
-                        : `${rightStreak}x COMBO`}
+                      {rightStreak}x STREAK
                     </span>
                   )}
                 </div>
               )}
-              {rightShield && !winner && (
-                <div className="absolute inset-1 rounded-full border-4 border-cyan-300/85 bg-cyan-400/15 shadow-[0_0_24px_rgba(34,211,238,0.65)] pointer-events-none z-20" />
-              )}
               <SumoCharacter
                 team="right"
                 character={rightCharacter}
-                isPushing={rightPushing}
-                isOpponentPushing={leftPushing}
-                isStunned={rightStunned}
-                isFrozen={rightFrozen}
+                isPushing={!winner && rightPushing}
+                isOpponentPushing={!winner && leftPushing}
+                isStunned={!winner && rightStunned}
+                isFrozen={!winner && rightFrozen}
                 hasLost={leftIsWinner}
                 isWinner={rightIsWinner}
                 compact={compact}
                 size={mini ? 'card' : undefined}
+                viewMode={mini ? 'side' : undefined}
               />
             </div>
           </div>
         </div>
       </div>
 
-      {/* Dramatic Ring-Out Victory Callout Banner */}
+      {/* Unobstructed Top Victory Banner — Leaves the Forward-Celebrating Winner & Knocked-Out Loser Fully Visible */}
       {winner && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/45 backdrop-blur-[2px] rounded-full z-50 animate-in fade-in duration-300 pointer-events-none">
-          <div className="bg-[#1f1a16]/95 border-2 border-amber-500 text-white px-5 py-2.5 rounded-2xl shadow-2xl flex flex-col items-center text-center">
-            <div className="text-amber-400 font-black tracking-widest text-[11px] uppercase mb-0.5">
-              OSHIDASHI · RING-OUT!
+        <div className="absolute -top-3 sm:-top-2 left-1/2 -translate-x-1/2 z-50 animate-in fade-in slide-in-from-top-2 duration-300 pointer-events-none">
+          <div className="bg-[#1f1a16]/95 border-2 border-amber-400 text-white px-5 sm:px-7 py-2 sm:py-2.5 rounded-2xl shadow-2xl flex flex-col items-center text-center whitespace-nowrap">
+            <div className="text-amber-400 font-black tracking-widest text-[10px] sm:text-[11px] uppercase">
+              {winner === 'Draw' ? 'TIME UP · DRAW!' : 'OSHIDASHI · RING-OUT!'}
             </div>
-            <div className="text-lg sm:text-2xl md:text-3xl font-black tracking-tight text-white drop-shadow">
-              {winner.toUpperCase()} WINS!
-            </div>
-            <div className="text-[11px] sm:text-xs text-amber-200/90 font-semibold mt-0.5">
-              {leftIsWinner ? rightName : leftName} was pushed out of the circular sumo ring!
+            <div className="text-base sm:text-xl md:text-2xl font-black tracking-tight text-white drop-shadow">
+              {winner === 'Draw'
+                ? 'MATCH TIED!'
+                : `${(leftIsWinner ? leftName : rightName).toUpperCase()} WINS!`}
             </div>
           </div>
         </div>
@@ -597,25 +644,35 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 flex-1 max-h-[540px] overflow-y-auto pr-1">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 flex-1 max-h-[560px] overflow-y-auto pr-1">
             {allOptions.map((opt) => {
               const selected = leftCharacter === opt.id;
               return (
                 <button
                   key={`modal-left-${opt.id}`}
                   onClick={() => onSelectLeft(opt.id)}
-                  className={`p-2 sm:p-2.5 rounded-2xl border-2 flex flex-col items-center justify-between text-center transition-all cursor-pointer ${
+                  className={`group rounded-2xl border-2 overflow-hidden flex flex-col text-left transition-all cursor-pointer bg-[#12141e] ${
                     selected
-                      ? 'bg-gradient-to-b from-blue-500 to-blue-700 text-white border-amber-300 shadow-[0_0_20px_rgba(59,130,246,0.6)] scale-[1.02]'
-                      : 'bg-slate-900/80 hover:bg-blue-900/50 text-slate-200 border-blue-500/30 hover:border-blue-400'
+                      ? 'border-cyan-400 ring-2 ring-cyan-400/60 shadow-[0_0_24px_rgba(6,182,212,0.35)] -translate-y-0.5'
+                      : 'border-white/15 hover:border-indigo-400/80 hover:-translate-y-0.5'
                   }`}
                 >
-                  <div className="py-0.5 flex items-center justify-center">
-                    <SumoCharacter team="left" character={opt.id} size="card" />
+                  <div
+                    className="relative w-full h-[155px] sm:h-[175px] flex items-center justify-center overflow-hidden border-b border-white/10"
+                    style={{
+                      background: 'radial-gradient(circle at 50% 42%, #232635 0%, #10121a 100%)',
+                    }}
+                  >
+                    <span className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded bg-[#0b0c10]/85 border border-white/15 text-[9px] font-bold uppercase tracking-wider text-slate-300">
+                      {opt.isCustomSaved ? 'Saved Character' : 'Built-In Preset'}
+                    </span>
+                    <div className="w-full h-full p-1">
+                      <SumoCharacter team="left" character={opt.id} size="library" viewMode="library" />
+                    </div>
                   </div>
-                  <div className="mt-1">
-                    <div className="font-black text-xs leading-tight line-clamp-1">{opt.name}</div>
-                    <div className={`text-[10px] font-semibold mt-0.5 line-clamp-1 ${selected ? 'text-blue-100' : 'text-slate-400'}`}>
+                  <div className="p-3 flex flex-col gap-1 bg-[#141724]">
+                    <div className="font-black text-sm text-white leading-tight line-clamp-1">{opt.name}</div>
+                    <div className="text-[11px] font-medium text-slate-400 line-clamp-2">
                       {opt.title}
                     </div>
                   </div>
@@ -674,25 +731,35 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 flex-1 max-h-[540px] overflow-y-auto pr-1">
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 flex-1 max-h-[560px] overflow-y-auto pr-1">
             {allOptions.map((opt) => {
               const selected = rightCharacter === opt.id;
               return (
                 <button
                   key={`modal-right-${opt.id}`}
                   onClick={() => onSelectRight(opt.id)}
-                  className={`p-2 sm:p-2.5 rounded-2xl border-2 flex flex-col items-center justify-between text-center transition-all cursor-pointer ${
+                  className={`group rounded-2xl border-2 overflow-hidden flex flex-col text-left transition-all cursor-pointer bg-[#12141e] ${
                     selected
-                      ? 'bg-gradient-to-b from-red-500 to-red-700 text-white border-amber-300 shadow-[0_0_20px_rgba(239,68,68,0.6)] scale-[1.02]'
-                      : 'bg-slate-900/80 hover:bg-red-900/50 text-slate-200 border-red-500/30 hover:border-red-400'
+                      ? 'border-cyan-400 ring-2 ring-cyan-400/60 shadow-[0_0_24px_rgba(6,182,212,0.35)] -translate-y-0.5'
+                      : 'border-white/15 hover:border-indigo-400/80 hover:-translate-y-0.5'
                   }`}
                 >
-                  <div className="py-0.5 flex items-center justify-center">
-                    <SumoCharacter team="right" character={opt.id} size="card" />
+                  <div
+                    className="relative w-full h-[155px] sm:h-[175px] flex items-center justify-center overflow-hidden border-b border-white/10"
+                    style={{
+                      background: 'radial-gradient(circle at 50% 42%, #232635 0%, #10121a 100%)',
+                    }}
+                  >
+                    <span className="absolute top-2 left-2 z-10 px-2 py-0.5 rounded bg-[#0b0c10]/85 border border-white/15 text-[9px] font-bold uppercase tracking-wider text-slate-300">
+                      {opt.isCustomSaved ? 'Saved Character' : 'Built-In Preset'}
+                    </span>
+                    <div className="w-full h-full p-1">
+                      <SumoCharacter team="right" character={opt.id} size="library" viewMode="library" />
+                    </div>
                   </div>
-                  <div className="mt-1">
-                    <div className="font-black text-xs leading-tight line-clamp-1">{opt.name}</div>
-                    <div className={`text-[10px] font-semibold mt-0.5 line-clamp-1 ${selected ? 'text-red-100' : 'text-slate-400'}`}>
+                  <div className="p-3 flex flex-col gap-1 bg-[#141724]">
+                    <div className="font-black text-sm text-white leading-tight line-clamp-1">{opt.name}</div>
+                    <div className="text-[11px] font-medium text-slate-400 line-clamp-2">
                       {opt.title}
                     </div>
                   </div>
@@ -832,10 +899,10 @@ export const SumoStadiumEnvironment: React.FC<SumoStadiumEnvironmentProps> = ({
           </defs>
 
           {/* 1. SUNNY SKY */}
-          <rect x="0" y="0" width="1200" height="265" fill="url(#park-sky-grad)" />
+          <rect x="0" y="0" width="1200" height="205" fill="url(#park-sky-grad)" />
 
           {/* Warm Glowing Sun */}
-          <g transform="translate(1015, 72)">
+          <g transform="translate(1015, 58)">
             <circle cx="0" cy="0" r="64" fill="#fef08a" opacity="0.28" />
             <circle cx="0" cy="0" r="44" fill="#fde047" opacity="0.48" />
             <circle cx="0" cy="0" r="30" fill="#facc15" />
@@ -843,13 +910,13 @@ export const SumoStadiumEnvironment: React.FC<SumoStadiumEnvironmentProps> = ({
 
           {/* Drifting Clouds */}
           <g className="anim-cloud-slow" opacity="0.94">
-            <g transform="translate(210, 68) scale(0.95)">
+            <g transform="translate(210, 52) scale(0.95)">
               <ellipse cx="0" cy="10" rx="48" ry="18" fill="#ffffff" />
               <circle cx="-18" cy="0" r="22" fill="#ffffff" />
               <circle cx="10" cy="-6" r="27" fill="#ffffff" />
               <circle cx="34" cy="4" r="18" fill="#ffffff" />
             </g>
-            <g transform="translate(590, 52) scale(0.82)">
+            <g transform="translate(590, 40) scale(0.82)">
               <ellipse cx="0" cy="10" rx="52" ry="18" fill="#ffffff" />
               <circle cx="-20" cy="-2" r="22" fill="#ffffff" />
               <circle cx="12" cy="-6" r="28" fill="#ffffff" />
@@ -857,27 +924,27 @@ export const SumoStadiumEnvironment: React.FC<SumoStadiumEnvironmentProps> = ({
             </g>
           </g>
 
-          {/* 2. ROLLING PARK HILLS (BALANCED HORIZON AT Y=195..235) */}
-          <path d="M -50,210 Q 280,145 620,192 T 1250,182 L 1250,275 L -50,275 Z" fill="url(#far-hill-grad)" opacity="0.9" />
-          <path d="M -50,228 Q 350,175 680,216 T 1250,210 L 1250,285 L -50,285 Z" fill="url(#mid-hill-grad)" />
+          {/* 2. ROLLING PARK HILLS (RAISED HORIZON AT Y=135..175 SO THE DOHYO SITS FIRMLY ON THE LAWN) */}
+          <path d="M -50,158 Q 280,104 620,145 T 1250,136 L 1250,220 L -50,220 Z" fill="url(#far-hill-grad)" opacity="0.9" />
+          <path d="M -50,174 Q 350,128 680,164 T 1250,158 L 1250,230 L -50,230 Z" fill="url(#mid-hill-grad)" />
 
           {/* Park Bushes Along the Horizon */}
           <g fill="#16a34a">
-            <circle cx="130" cy="212" r="26" />
-            <circle cx="170" cy="206" r="32" />
-            <circle cx="215" cy="213" r="24" />
-            <circle cx="390" cy="204" r="24" />
-            <circle cx="430" cy="199" r="30" />
-            <circle cx="775" cy="200" r="30" />
-            <circle cx="815" cy="205" r="24" />
-            <circle cx="990" cy="212" r="26" />
-            <circle cx="1030" cy="206" r="32" />
-            <circle cx="1075" cy="212" r="25" />
+            <circle cx="130" cy="160" r="26" />
+            <circle cx="170" cy="154" r="32" />
+            <circle cx="215" cy="161" r="24" />
+            <circle cx="390" cy="152" r="24" />
+            <circle cx="430" cy="147" r="30" />
+            <circle cx="775" cy="148" r="30" />
+            <circle cx="815" cy="153" r="24" />
+            <circle cx="990" cy="160" r="26" />
+            <circle cx="1030" cy="154" r="32" />
+            <circle cx="1075" cy="160" r="25" />
           </g>
 
           {/* Classic Park Lamp Posts Along the Fence */}
           {[310, 890].map((lx, idx) => (
-            <g key={`lamp-${idx}`} transform={`translate(${lx}, 152)`}>
+            <g key={`lamp-${idx}`} transform={`translate(${lx}, 100)`}>
               <rect x="-3" y="0" width="6" height="68" fill="#1e293b" />
               <rect x="-7" y="62" width="14" height="8" rx="2" fill="#334155" />
               <path d="M -10,0 L 10,0 L 7,-14 L -7,-14 Z" fill="#fef08a" stroke="#1e293b" strokeWidth="2" />
@@ -885,27 +952,27 @@ export const SumoStadiumEnvironment: React.FC<SumoStadiumEnvironmentProps> = ({
             </g>
           ))}
 
-          {/* Wooden Park Fence Along the Horizon (y=202..224) */}
+          {/* Wooden Park Fence Along the Horizon (y=150..172) */}
           <g stroke="#92400e" strokeWidth="1.2">
-            <rect x="40" y="202" width="1120" height="6" rx="3" fill="#d97706" />
-            <rect x="40" y="214" width="1120" height="6" rx="3" fill="#b45309" />
+            <rect x="40" y="150" width="1120" height="6" rx="3" fill="#d97706" />
+            <rect x="40" y="162" width="1120" height="6" rx="3" fill="#b45309" />
             {Array.from({ length: 29 }).map((_, i) => (
-              <rect key={`post-${i}`} x={50 + i * 39} y="194" width="8" height="32" rx="3" fill="#f59e0b" />
+              <rect key={`post-${i}`} x={50 + i * 39} y="142" width="8" height="32" rx="3" fill="#f59e0b" />
             ))}
           </g>
 
-          {/* 3. LUSH GREEN PARK LAWN (Y=222 TO 680 — FRAMING THE LARGE DOHYO RING) */}
-          <path d="M 0,222 Q 600,204 1200,222 L 1200,680 L 0,680 Z" fill="url(#park-lawn-grad)" />
+          {/* 3. LUSH GREEN PARK LAWN (Y=170 TO 680 — FULLY GROUNDING THE DOHYO RING) */}
+          <path d="M 0,170 Q 600,154 1200,170 L 1200,680 L 0,680 Z" fill="url(#park-lawn-grad)" />
 
           {/* Perspective Mowed Lawn Stripes */}
           <g opacity="0.16" fill="#86efac">
-            <polygon points="450,214 515,214 360,680 230,680" />
-            <polygon points="568,214 632,214 655,680 545,680" />
-            <polygon points="685,214 750,214 970,680 840,680" />
+            <polygon points="450,164 515,164 360,680 230,680" />
+            <polygon points="568,164 632,164 655,680 545,680" />
+            <polygon points="685,164 750,164 970,680 840,680" />
           </g>
 
-          {/* Park Benches Tucked Naturally Next to the Fence & Trees (Not Floating in the Lawn) */}
-          <g transform="translate(225, 224)">
+          {/* Park Benches Tucked Naturally Next to the Fence & Trees */}
+          <g transform="translate(225, 174)">
             <ellipse cx="0" cy="22" rx="34" ry="5" fill="rgba(0,0,0,0.18)" />
             <rect x="-28" y="0" width="56" height="6" rx="2" fill="#b45309" stroke="#78350f" strokeWidth="1.2" />
             <rect x="-30" y="8" width="60" height="5" rx="2" fill="#d97706" stroke="#78350f" strokeWidth="1.2" />
@@ -913,7 +980,7 @@ export const SumoStadiumEnvironment: React.FC<SumoStadiumEnvironmentProps> = ({
             <rect x="16" y="13" width="6" height="10" fill="#451a03" />
           </g>
 
-          <g transform="translate(975, 224)">
+          <g transform="translate(975, 174)">
             <ellipse cx="0" cy="22" rx="34" ry="5" fill="rgba(0,0,0,0.18)" />
             <rect x="-28" y="0" width="56" height="6" rx="2" fill="#b45309" stroke="#78350f" strokeWidth="1.2" />
             <rect x="-30" y="8" width="60" height="5" rx="2" fill="#d97706" stroke="#78350f" strokeWidth="1.2" />
@@ -922,7 +989,7 @@ export const SumoStadiumEnvironment: React.FC<SumoStadiumEnvironmentProps> = ({
           </g>
 
           {/* Festive Blue & Red Sumo Nobori Flags Flanking the Park Arena */}
-          <g transform="translate(155, 175)">
+          <g transform="translate(155, 126)">
             <ellipse cx="0" cy="88" rx="14" ry="4" fill="rgba(0,0,0,0.22)" />
             <rect x="-2.5" y="0" width="5" height="88" rx="2" fill="#78350f" />
             <rect x="2.5" y="4" width="26" height="56" rx="3" fill="#0055fe" stroke="#ffffff" strokeWidth="2" />
@@ -930,7 +997,7 @@ export const SumoStadiumEnvironment: React.FC<SumoStadiumEnvironmentProps> = ({
             <rect x="10" y="34" width="11" height="18" rx="2" fill="#ffffff" opacity="0.85" />
           </g>
 
-          <g transform="translate(1045, 175)">
+          <g transform="translate(1045, 126)">
             <ellipse cx="0" cy="88" rx="14" ry="4" fill="rgba(0,0,0,0.22)" />
             <rect x="-2.5" y="0" width="5" height="88" rx="2" fill="#78350f" />
             <rect x="-28.5" y="4" width="26" height="56" rx="3" fill="#dc2626" stroke="#ffffff" strokeWidth="2" />
@@ -939,7 +1006,7 @@ export const SumoStadiumEnvironment: React.FC<SumoStadiumEnvironmentProps> = ({
           </g>
 
           {/* Large Lush Sakura & Green Park Trees Framing Left & Right */}
-          <g className="anim-tree-sway" transform="translate(68, 258)">
+          <g className="anim-tree-sway" transform="translate(68, 210)">
             <ellipse cx="0" cy="14" rx="42" ry="10" fill="rgba(0,0,0,0.22)" />
             <path d="M -15,14 Q -10,-48 -18,-98 L 18,-98 Q 10,-48 16,14 Z" fill="#78350f" />
             <circle cx="-36" cy="-124" r="48" fill="url(#sakura-canopy)" />
@@ -947,7 +1014,7 @@ export const SumoStadiumEnvironment: React.FC<SumoStadiumEnvironmentProps> = ({
             <circle cx="0" cy="-152" r="56" fill="url(#sakura-canopy)" />
           </g>
 
-          <g className="anim-tree-sway" transform="translate(1132, 258)">
+          <g className="anim-tree-sway" transform="translate(1132, 210)">
             <ellipse cx="0" cy="14" rx="42" ry="10" fill="rgba(0,0,0,0.22)" />
             <path d="M -15,14 Q -10,-48 -18,-98 L 18,-98 Q 10,-48 16,14 Z" fill="#78350f" />
             <circle cx="-34" cy="-126" r="46" fill="url(#green-canopy)" />
@@ -958,7 +1025,7 @@ export const SumoStadiumEnvironment: React.FC<SumoStadiumEnvironmentProps> = ({
       </div>
 
       {/* FOREGROUND GAME CONTENT */}
-      <div className="relative z-30 flex flex-col justify-between h-full p-2 sm:p-3 md:p-4 overflow-y-auto">
+      <div className="relative z-30 flex flex-col justify-between h-full max-h-screen p-2 sm:p-3 overflow-hidden">
         {children}
       </div>
     </div>

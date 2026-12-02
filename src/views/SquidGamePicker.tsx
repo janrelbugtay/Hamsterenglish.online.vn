@@ -437,44 +437,117 @@ function buildGlassesMesh(glassesType: number): THREE.Group {
 
 
 
+// Shared registry of active YT.Player instances so click handlers can trigger playback synchronously
+const activeGameYtPlayers = new Map<string, any>();
+const ytApiReadyCallbacks: Array<() => void> = [];
+let ytApiScriptRequested = false;
+
+const ensureYouTubeIframeApiLoaded = (onReady: () => void) => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const win = window as any;
+    if (win.YT && win.YT.Player) {
+        onReady();
+        return;
+    }
+    ytApiReadyCallbacks.push(onReady);
+    if (!ytApiScriptRequested) {
+        ytApiScriptRequested = true;
+        const prevCallback = win.onYouTubeIframeAPIReady;
+        win.onYouTubeIframeAPIReady = () => {
+            if (typeof prevCallback === 'function') {
+                try { prevCallback(); } catch { /* ignore */ }
+            }
+            const queued = ytApiReadyCallbacks.splice(0, ytApiReadyCallbacks.length);
+            queued.forEach((cb) => {
+                try { cb(); } catch { /* ignore */ }
+            });
+        };
+        if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
+            const tag = document.createElement('script');
+            tag.src = 'https://www.youtube.com/iframe_api';
+            tag.async = true;
+            document.head.appendChild(tag);
+        }
+    }
+};
+
+const postYtCommand = (iframeId: string, func: string, args: any[] = []) => {
+    if (typeof document === 'undefined') return;
+    const iframe = document.getElementById(iframeId) as HTMLIFrameElement | null;
+    if (iframe?.contentWindow) {
+        try {
+            iframe.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: iframeId, channel: 'widget' }), '*');
+            iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+        } catch {
+            // ignore cross-origin warnings
+        }
+    }
+};
+
+let sharedMusicFallbackCtx: AudioContext | null = null;
+const getSharedMusicFallbackCtx = (): AudioContext | null => {
+    if (typeof window === 'undefined') return null;
+    try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx) return null;
+        if (!sharedMusicFallbackCtx || sharedMusicFallbackCtx.state === 'closed') {
+            sharedMusicFallbackCtx = new AudioCtx();
+        }
+        if (sharedMusicFallbackCtx.state === 'suspended') {
+            sharedMusicFallbackCtx.resume().catch(() => {});
+        }
+        return sharedMusicFallbackCtx;
+    } catch {
+        return null;
+    }
+};
+
+export const triggerGameYouTubePlay = (iframeId: string, isMuted: boolean, volume: number) => {
+    if (isMuted || volume <= 0) return;
+    // Unlock Web Audio context synchronously inside the user gesture so fallback music always works if YouTube is blocked
+    getSharedMusicFallbackCtx();
+    const clampedVol = Math.max(0, Math.min(100, Math.round(volume)));
+    try {
+        const player = activeGameYtPlayers.get(iframeId);
+        if (player) {
+            if (typeof player.unMute === 'function') player.unMute();
+            if (typeof player.setVolume === 'function') player.setVolume(clampedVol);
+            if (typeof player.playVideo === 'function') player.playVideo();
+        }
+    } catch {
+        // fallback to postMessage below
+    }
+    postYtCommand(iframeId, 'unMute');
+    postYtCommand(iframeId, 'setVolume', [clampedVol]);
+    postYtCommand(iframeId, 'playVideo');
+};
+
 // YouTube Audio Controller for Squid Game Red Light Green Light (vAzRFDI-0Zc)
 export const playSquidGameYouTubeAudio = (seekSeconds: number = 0, shouldSeek: boolean = true) => {
     try {
-        const iframe = document.getElementById('squid-yt-audio-player') as HTMLIFrameElement | null;
-        if (iframe && iframe.contentWindow) {
-            if (shouldSeek) {
-                iframe.contentWindow.postMessage(JSON.stringify({
-                    event: 'command',
-                    func: 'seekTo',
-                    args: [seekSeconds, true]
-                }), '*');
-            }
-            const isMuted = globalAudio ? globalAudio.muted || globalAudio.volume <= 0 : false;
-            const vol = globalAudio ? Math.round(globalAudio.volume * 100) : 80;
+        const isMuted = globalAudio ? globalAudio.muted || globalAudio.volume <= 0 : false;
+        const vol = globalAudio ? Math.round(globalAudio.volume * 100) : 80;
+        const player = activeGameYtPlayers.get('squid-yt-audio-player');
+        if (player) {
+            if (shouldSeek && typeof player.seekTo === 'function') player.seekTo(seekSeconds, true);
             if (isMuted) {
-                iframe.contentWindow.postMessage(JSON.stringify({
-                    event: 'command',
-                    func: 'mute',
-                    args: []
-                }), '*');
+                if (typeof player.mute === 'function') player.mute();
             } else {
-                iframe.contentWindow.postMessage(JSON.stringify({
-                    event: 'command',
-                    func: 'unMute',
-                    args: []
-                }), '*');
-                iframe.contentWindow.postMessage(JSON.stringify({
-                    event: 'command',
-                    func: 'setVolume',
-                    args: [vol]
-                }), '*');
+                if (typeof player.unMute === 'function') player.unMute();
+                if (typeof player.setVolume === 'function') player.setVolume(vol);
             }
-            iframe.contentWindow.postMessage(JSON.stringify({
-                event: 'command',
-                func: 'playVideo',
-                args: []
-            }), '*');
+            if (typeof player.playVideo === 'function') player.playVideo();
         }
+        if (shouldSeek) {
+            postYtCommand('squid-yt-audio-player', 'seekTo', [seekSeconds, true]);
+        }
+        if (isMuted) {
+            postYtCommand('squid-yt-audio-player', 'mute');
+        } else {
+            postYtCommand('squid-yt-audio-player', 'unMute');
+            postYtCommand('squid-yt-audio-player', 'setVolume', [vol]);
+        }
+        postYtCommand('squid-yt-audio-player', 'playVideo');
     } catch (e) {
         console.warn('YouTube audio play error:', e);
     }
@@ -482,14 +555,11 @@ export const playSquidGameYouTubeAudio = (seekSeconds: number = 0, shouldSeek: b
 
 export const pauseSquidGameYouTubeAudio = () => {
     try {
-        const iframe = document.getElementById('squid-yt-audio-player') as HTMLIFrameElement | null;
-        if (iframe && iframe.contentWindow) {
-            iframe.contentWindow.postMessage(JSON.stringify({
-                event: 'command',
-                func: 'pauseVideo',
-                args: []
-            }), '*');
+        const player = activeGameYtPlayers.get('squid-yt-audio-player');
+        if (player && typeof player.pauseVideo === 'function') {
+            player.pauseVideo();
         }
+        postYtCommand('squid-yt-audio-player', 'pauseVideo');
     } catch (e) {
         console.warn('YouTube audio pause error:', e);
     }
@@ -497,20 +567,14 @@ export const pauseSquidGameYouTubeAudio = () => {
 
 export const stopSquidGameYouTubeAudio = () => {
     try {
-        ['squid-yt-audio-player', 'coconut-yt-audio-player'].forEach((id) => {
-            const iframe = document.getElementById(id) as HTMLIFrameElement | null;
-            if (iframe && iframe.contentWindow) {
-                iframe.contentWindow.postMessage(JSON.stringify({
-                    event: 'command',
-                    func: 'pauseVideo',
-                    args: []
-                }), '*');
-                iframe.contentWindow.postMessage(JSON.stringify({
-                    event: 'command',
-                    func: 'seekTo',
-                    args: [0, true]
-                }), '*');
+        ['squid-yt-audio-player', 'coconut-yt-audio-player', 'yt-player', 'tag-yt-audio-player'].forEach((id) => {
+            const player = activeGameYtPlayers.get(id);
+            if (player) {
+                if (typeof player.pauseVideo === 'function') player.pauseVideo();
+                if (typeof player.seekTo === 'function') player.seekTo(0, true);
             }
+            postYtCommand(id, 'pauseVideo');
+            postYtCommand(id, 'seekTo', [0, true]);
         });
     } catch (e) {
         console.warn('YouTube audio stop error:', e);
@@ -551,8 +615,6 @@ class AudioEngine {
         }
         if (muted) {
             pauseSquidGameYouTubeAudio();
-        } else {
-            playSquidGameYouTubeAudio();
         }
     }
 
@@ -7883,323 +7945,326 @@ const StudentManager = ({ students, setStudents, onBack, onViewChange }: any) =>
     );
 };
 
-const TagMusicPlayer = ({ isPlaying, isMuted, volume = 80 }: { isPlaying: boolean; isMuted: boolean; volume?: number }) => {
+type FallbackTheme = 'coconut' | 'mingle' | 'tag' | 'redlight';
+
+const GameYouTubeMusicPlayer = ({
+    iframeId,
+    videoId,
+    title,
+    theme,
+    isPlaying,
+    isMuted,
+    volume = 80
+}: {
+    iframeId: string;
+    videoId: string;
+    title: string;
+    theme: FallbackTheme;
+    isPlaying: boolean;
+    isMuted: boolean;
+    volume?: number;
+}) => {
     const iframeRef = useRef<HTMLIFrameElement>(null);
-    const [mounted, setMounted] = useState(false);
+    const ytPlayerRef = useRef<any>(null);
+    const ytReadyRef = useRef(false);
+    const ytPlayingRef = useRef(false);
+    const ytFailedRef = useRef(false);
+    const fallbackTimerRef = useRef<number | null>(null);
+    const fallbackGraceTimerRef = useRef<number | null>(null);
+    const retryTimersRef = useRef<number[]>([]);
+    const fallbackStepRef = useRef(0);
 
-    const sendCommand = (func: string, args: any[] = []) => {
-        if (!iframeRef.current?.contentWindow) return;
-        try {
-            iframeRef.current.contentWindow.postMessage(
-                JSON.stringify({ event: 'command', func, args }),
-                '*'
-            );
-        } catch {
-            // Ignore cross-origin warnings
-        }
-    };
-
-    useEffect(() => {
-        if (isPlaying) {
-            setMounted(true);
-        }
-    }, [isPlaying]);
-
-    const handleIframeLoad = () => {
-        if (isPlaying && !isMuted && volume > 0) {
-            sendCommand('unMute');
-            sendCommand('setVolume', [volume]);
-            sendCommand('playVideo');
-        } else if (isPlaying && (isMuted || volume === 0)) {
-            sendCommand('mute');
-            sendCommand('playVideo');
-        } else {
-            sendCommand('pauseVideo');
-        }
-    };
-
-    useEffect(() => {
-        if (!iframeRef.current || !mounted) return;
-        if (isPlaying && !isMuted && volume > 0) {
-            sendCommand('unMute');
-            sendCommand('setVolume', [volume]);
-            sendCommand('playVideo');
-        } else if (isPlaying && (isMuted || volume === 0)) {
-            sendCommand('mute');
-            sendCommand('playVideo');
-        } else {
-            sendCommand('pauseVideo');
-        }
-    }, [isPlaying, isMuted, volume, mounted]);
-
-    if (!mounted) return null;
-
-    return (
-        <div
-            style={{
-                position: 'fixed',
-                top: -9999,
-                left: -9999,
-                width: '320px',
-                height: '240px',
-                pointerEvents: 'none',
-                opacity: 0.001,
-                zIndex: -999
-            }}
-            aria-hidden="true"
-        >
-            <iframe
-                ref={iframeRef}
-                width="320"
-                height="240"
-                src="https://www.youtube-nocookie.com/embed/ENWFOepUlFw?enablejsapi=1&autoplay=1&loop=1&playlist=ENWFOepUlFw&controls=0&disablekb=1&fs=0&playsinline=1"
-                title="Tag Soundtrack"
-                allow="autoplay; encrypted-media"
-                style={{ border: 0 }}
-                onLoad={handleIframeLoad}
-            />
-        </div>
-    );
-};
-
-const MingleMusicPlayer = ({ isPlaying, isMuted, volume = 80 }: { isPlaying: boolean; isMuted: boolean; volume?: number }) => {
-    const iframeRef = useRef<HTMLIFrameElement>(null);
-    const [mounted, setMounted] = useState(false);
-
-    const sendCommand = (func: string, args: any[] = []) => {
-        if (!iframeRef.current?.contentWindow) return;
-        try {
-            iframeRef.current.contentWindow.postMessage(
-                JSON.stringify({ event: 'command', func, args }),
-                '*'
-            );
-        } catch {
-            // Ignore cross-origin warnings
-        }
-    };
-
-    useEffect(() => {
-        if (isPlaying) {
-            setMounted(true);
-        }
-    }, [isPlaying]);
-
-    const handleIframeLoad = () => {
-        if (isPlaying && !isMuted && volume > 0) {
-            sendCommand('unMute');
-            sendCommand('setVolume', [volume]);
-            sendCommand('playVideo');
-        } else if (isPlaying && (isMuted || volume === 0)) {
-            sendCommand('mute');
-            sendCommand('playVideo');
-        } else {
-            sendCommand('pauseVideo');
-        }
-    };
-
-    useEffect(() => {
-        if (!iframeRef.current || !mounted) return;
-        if (isPlaying && !isMuted && volume > 0) {
-            sendCommand('unMute');
-            sendCommand('setVolume', [volume]);
-            sendCommand('playVideo');
-        } else if (isPlaying && (isMuted || volume === 0)) {
-            sendCommand('mute');
-            sendCommand('playVideo');
-        } else {
-            sendCommand('pauseVideo');
-        }
-    }, [isPlaying, isMuted, volume, mounted]);
-
-    if (!mounted) return null;
-
-    return (
-        <div
-            style={{
-                position: 'fixed',
-                top: -9999,
-                left: -9999,
-                width: '320px',
-                height: '240px',
-                pointerEvents: 'none',
-                opacity: 0.001,
-                zIndex: -999
-            }}
-            aria-hidden="true"
-        >
-            <iframe
-                id="yt-player"
-                ref={iframeRef}
-                width="320"
-                height="240"
-                src="https://www.youtube-nocookie.com/embed/SbAKYgfYET8?enablejsapi=1&autoplay=1&loop=1&playlist=SbAKYgfYET8&controls=0&disablekb=1&fs=0&playsinline=1"
-                title="Mingle Soundtrack"
-                allow="autoplay; encrypted-media"
-                style={{ border: 0 }}
-                onLoad={handleIframeLoad}
-            />
-        </div>
-    );
-};
-
-const RedLightMusicPlayer = ({ isPlaying, isMuted, volume = 80 }: { isPlaying: boolean; isMuted: boolean; volume?: number }) => {
-    const iframeRef = useRef<HTMLIFrameElement>(null);
-    const [mounted, setMounted] = useState(false);
-
-    const sendCommand = (func: string, args: any[] = []) => {
-        if (!iframeRef.current?.contentWindow) return;
-        try {
-            iframeRef.current.contentWindow.postMessage(
-                JSON.stringify({ event: 'command', func, args }),
-                '*'
-            );
-        } catch {
-            // Ignore cross-origin warnings
-        }
-    };
-
-    useEffect(() => {
-        if (isPlaying) {
-            setMounted(true);
-        }
-    }, [isPlaying]);
-
-    const handleIframeLoad = () => {
-        if (isPlaying && !isMuted && volume > 0) {
-            sendCommand('unMute');
-            sendCommand('setVolume', [volume]);
-            sendCommand('playVideo');
-        } else if (isPlaying && (isMuted || volume === 0)) {
-            sendCommand('mute');
-            sendCommand('playVideo');
-        } else {
-            sendCommand('pauseVideo');
-        }
-    };
-
-    useEffect(() => {
-        if (!iframeRef.current || !mounted) return;
-        if (isPlaying && !isMuted && volume > 0) {
-            sendCommand('unMute');
-            sendCommand('setVolume', [volume]);
-            sendCommand('playVideo');
-        } else if (isPlaying && (isMuted || volume === 0)) {
-            sendCommand('mute');
-            sendCommand('playVideo');
-        } else {
-            sendCommand('pauseVideo');
-        }
-    }, [isPlaying, isMuted, volume, mounted]);
-
-    if (!mounted) return null;
-
-    return (
-        <div
-            style={{
-                position: 'fixed',
-                top: -9999,
-                left: -9999,
-                width: '320px',
-                height: '240px',
-                pointerEvents: 'none',
-                opacity: 0.001,
-                zIndex: -999
-            }}
-            aria-hidden="true"
-        >
-            <iframe
-                id="squid-yt-audio-player"
-                ref={iframeRef}
-                width="320"
-                height="240"
-                src="https://www.youtube.com/embed/vAzRFDI-0Zc?enablejsapi=1&autoplay=1&loop=1&playlist=vAzRFDI-0Zc&controls=0&disablekb=1&fs=0&playsinline=1"
-                title="Squid Game Red Light Green Light Song"
-                allow="autoplay; encrypted-media"
-                style={{ border: 0 }}
-                onLoad={handleIframeLoad}
-            />
-        </div>
-    );
-};
-
-// Coconut Boat YouTube Music Player (plays while spinning, pauses when someone is chosen, and continues from paused position on next spin)
-const CoconutMusicPlayer = ({ isPlaying, isMuted, volume = 80 }: { isPlaying: boolean; isMuted: boolean; volume?: number }) => {
-    const iframeRef = useRef<HTMLIFrameElement>(null);
-    const [mounted, setMounted] = useState(false);
     const stateRef = useRef({ isPlaying, isMuted, volume });
     stateRef.current = { isPlaying, isMuted, volume };
 
-    const sendCommand = (func: string, args: any[] = []) => {
-        const win = iframeRef.current?.contentWindow;
-        if (!win) return;
-        try {
-            win.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
-        } catch {
-            // Ignore cross-origin warnings
+    const clearRetryTimers = () => {
+        retryTimersRef.current.forEach((t) => window.clearTimeout(t));
+        retryTimersRef.current = [];
+        if (fallbackGraceTimerRef.current !== null) {
+            window.clearTimeout(fallbackGraceTimerRef.current);
+            fallbackGraceTimerRef.current = null;
         }
+    };
+
+    const stopFallbackSynth = () => {
+        if (fallbackTimerRef.current !== null) {
+            window.clearInterval(fallbackTimerRef.current);
+            fallbackTimerRef.current = null;
+        }
+    };
+
+    const playFallbackStep = () => {
+        const { isPlaying: playing, isMuted: muted, volume: vol } = stateRef.current;
+        if (!playing || muted || vol <= 0 || ytPlayingRef.current) {
+            stopFallbackSynth();
+            return;
+        }
+        try {
+            const ctx = getSharedMusicFallbackCtx();
+            if (!ctx) return;
+            const now = ctx.currentTime;
+            const effVol = Math.max(0, Math.min(1, vol / 100));
+            const step = fallbackStepRef.current % 16;
+            fallbackStepRef.current += 1;
+
+            // Theme-matched melodies when YouTube is unavailable/blocked
+            const melodies: Record<FallbackTheme, { lead: (number | null)[]; bass: (number | null)[]; wave: OscillatorType; tempoMs: number }> = {
+                // Bright upbeat Hoi An tropical marimba & bass bounce
+                coconut: {
+                    lead: [523.25, 659.25, 783.99, 659.25, 880.0, 783.99, 659.25, 587.33, 523.25, 659.25, 783.99, 1046.5, 880.0, 783.99, 659.25, 783.99],
+                    bass: [196.0, null, 261.63, null, 220.0, null, 196.0, null, 174.61, null, 261.63, null, 196.0, null, 246.94, null],
+                    wave: 'triangle',
+                    tempoMs: 165
+                },
+                // Whimsical Mingle carousel waltz
+                mingle: {
+                    lead: [587.33, 659.25, 783.99, 659.25, 587.33, 523.25, 587.33, null, 659.25, 783.99, 880.0, 783.99, 659.25, 587.33, 523.25, null],
+                    bass: [196.0, 293.66, 293.66, 196.0, 261.63, 261.63, 196.0, null, 220.0, 329.63, 329.63, 196.0, 293.66, 293.66, 261.63, null],
+                    wave: 'sine',
+                    tempoMs: 190
+                },
+                // Energetic Tag chase groove
+                tag: {
+                    lead: [440.0, null, 523.25, 587.33, 659.25, null, 587.33, 523.25, 440.0, 523.25, 659.25, 783.99, 659.25, 587.33, 523.25, 493.88],
+                    bass: [110.0, null, 110.0, 130.81, 146.83, null, 146.83, 130.81, 110.0, null, 164.81, null, 146.83, null, 130.81, 123.47],
+                    wave: 'triangle',
+                    tempoMs: 145
+                },
+                // Playful rhythmic Red Light chant pulse
+                redlight: {
+                    lead: [523.25, 523.25, 659.25, 587.33, 523.25, null, 587.33, 659.25, 783.99, 659.25, 587.33, 523.25, 587.33, null, null, null],
+                    bass: [196.0, null, 261.63, null, 196.0, null, 246.94, null, 261.63, null, 220.0, null, 196.0, null, null, null],
+                    wave: 'sine',
+                    tempoMs: 210
+                }
+            };
+
+            const cfg = melodies[theme];
+            const leadFreq = cfg.lead[step];
+            const bassFreq = cfg.bass[step];
+
+            if (leadFreq) {
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = cfg.wave;
+                osc.frequency.setValueAtTime(leadFreq, now);
+                gain.gain.setValueAtTime(0.001, now);
+                gain.gain.linearRampToValueAtTime(Math.max(0.001, 0.11 * effVol), now + 0.012);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.16);
+            }
+
+            if (bassFreq) {
+                const bOsc = ctx.createOscillator();
+                const bGain = ctx.createGain();
+                bOsc.type = 'sine';
+                bOsc.frequency.setValueAtTime(bassFreq, now);
+                bGain.gain.setValueAtTime(0.001, now);
+                bGain.gain.linearRampToValueAtTime(Math.max(0.001, 0.10 * effVol), now + 0.01);
+                bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+                bOsc.connect(bGain);
+                bGain.connect(ctx.destination);
+                bOsc.start(now);
+                bOsc.stop(now + 0.19);
+            }
+        } catch {
+            // ignore Web Audio autoplay blocks
+        }
+    };
+
+    const startFallbackSynth = () => {
+        if (fallbackTimerRef.current !== null) return;
+        const { isPlaying: playing, isMuted: muted, volume: vol } = stateRef.current;
+        if (!playing || muted || vol <= 0 || ytPlayingRef.current) return;
+        const stepMs = theme === 'tag' ? 145 : theme === 'coconut' ? 165 : theme === 'mingle' ? 190 : 210;
+        playFallbackStep();
+        fallbackTimerRef.current = window.setInterval(playFallbackStep, stepMs);
     };
 
     const syncPlayback = () => {
         const { isPlaying: playing, isMuted: muted, volume: vol } = stateRef.current;
-        if (!iframeRef.current?.contentWindow) return;
-        if (playing) {
-            if (muted || vol <= 0) {
-                sendCommand('mute');
-            } else {
-                sendCommand('unMute');
-                sendCommand('setVolume', [vol]);
+        const shouldSound = playing && !muted && vol > 0;
+        const clampedVol = Math.max(0, Math.min(100, Math.round(vol)));
+        const player = ytPlayerRef.current;
+
+        if (!shouldSound) {
+            clearRetryTimers();
+            stopFallbackSynth();
+            ytPlayingRef.current = false;
+            try {
+                if (ytReadyRef.current && player) {
+                    if (muted || vol <= 0) {
+                        if (typeof player.mute === 'function') player.mute();
+                    }
+                    if (typeof player.pauseVideo === 'function') player.pauseVideo();
+                }
+            } catch {
+                // ignore
             }
-            sendCommand('playVideo');
-        } else {
-            sendCommand('pauseVideo');
+            postYtCommand(iframeId, 'pauseVideo');
+            return;
+        }
+
+        // Attempt YouTube playback via YT.Player API + postMessage
+        try {
+            if (ytReadyRef.current && player) {
+                if (typeof player.unMute === 'function') player.unMute();
+                if (typeof player.setVolume === 'function') player.setVolume(clampedVol);
+                if (typeof player.playVideo === 'function') player.playVideo();
+            }
+        } catch {
+            // ignore
+        }
+        postYtCommand(iframeId, 'unMute');
+        postYtCommand(iframeId, 'setVolume', [clampedVol]);
+        postYtCommand(iframeId, 'playVideo');
+
+        // If YouTube already failed (e.g., blocked by firewall or embed error), immediately play fallback
+        if (ytFailedRef.current) {
+            startFallbackSynth();
+            return;
+        }
+
+        // Schedule a grace check: if YouTube hasn't confirmed PLAYING (state === 1) within 1.8s, start seamless fallback
+        if (fallbackGraceTimerRef.current === null && !ytPlayingRef.current) {
+            fallbackGraceTimerRef.current = window.setTimeout(() => {
+                fallbackGraceTimerRef.current = null;
+                if (stateRef.current.isPlaying && !stateRef.current.isMuted && stateRef.current.volume > 0 && !ytPlayingRef.current) {
+                    startFallbackSynth();
+                }
+            }, 1800);
         }
     };
 
+    // Initialize official YT.Player API on the pre-mounted iframe
     useEffect(() => {
-        if (isPlaying) {
-            setMounted(true);
-        }
-    }, [isPlaying]);
+        let cancelled = false;
+        const initPlayer = () => {
+            if (cancelled || ytPlayerRef.current) return;
+            const win = window as any;
+            const el = document.getElementById(iframeId);
+            if (!win.YT || !win.YT.Player || !el) return;
+            try {
+                const player = new win.YT.Player(iframeId, {
+                    events: {
+                        onReady: (ev: any) => {
+                            if (cancelled) return;
+                            ytReadyRef.current = true;
+                            activeGameYtPlayers.set(iframeId, ev.target);
+                            syncPlayback();
+                        },
+                        onStateChange: (ev: any) => {
+                            if (cancelled) return;
+                            // 1 = PLAYING, 0 = ENDED, 2 = PAUSED
+                            if (ev.data === 1) {
+                                ytPlayingRef.current = true;
+                                ytFailedRef.current = false;
+                                if (fallbackGraceTimerRef.current !== null) {
+                                    window.clearTimeout(fallbackGraceTimerRef.current);
+                                    fallbackGraceTimerRef.current = null;
+                                }
+                                stopFallbackSynth();
+                                // Safety guard: if game paused or muted while buffering, pause immediately
+                                if (!stateRef.current.isPlaying || stateRef.current.isMuted || stateRef.current.volume <= 0) {
+                                    try { ev.target.pauseVideo(); } catch { /* ignore */ }
+                                    ytPlayingRef.current = false;
+                                }
+                            } else if (ev.data === 0) {
+                                ytPlayingRef.current = false;
+                                if (stateRef.current.isPlaying && !stateRef.current.isMuted && stateRef.current.volume > 0) {
+                                    try {
+                                        ev.target.seekTo(0, true);
+                                        ev.target.playVideo();
+                                    } catch { /* ignore */ }
+                                }
+                            } else if (ev.data === 2 || ev.data === -1) {
+                                ytPlayingRef.current = false;
+                            }
+                        },
+                        onError: () => {
+                            if (cancelled) return;
+                            ytFailedRef.current = true;
+                            ytPlayingRef.current = false;
+                            if (stateRef.current.isPlaying && !stateRef.current.isMuted && stateRef.current.volume > 0) {
+                                startFallbackSynth();
+                            }
+                        }
+                    }
+                });
+                ytPlayerRef.current = player;
+                activeGameYtPlayers.set(iframeId, player);
+            } catch {
+                ytFailedRef.current = true;
+            }
+        };
 
-    useEffect(() => {
-        if (!mounted) return;
+        ensureYouTubeIframeApiLoaded(initPlayer);
+
+        // Also listen to raw YouTube postMessage events in case YT.Player wrapper didn't attach
         const onMessage = (ev: MessageEvent) => {
-            if (!ev.origin.includes('youtube.com')) return;
+            if (!ev.origin.includes('youtube.com') && !ev.origin.includes('youtube-nocookie.com')) return;
             try {
                 const data = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+                if (data?.id && data.id !== iframeId) return;
                 if (data?.event === 'onReady' || data?.event === 'initialDelivery') {
                     syncPlayback();
+                } else if (data?.event === 'infoDelivery' && data?.info?.playerState === 1) {
+                    ytPlayingRef.current = true;
+                    ytFailedRef.current = false;
+                    stopFallbackSynth();
+                } else if (data?.event === 'onError') {
+                    ytFailedRef.current = true;
+                    ytPlayingRef.current = false;
+                    if (stateRef.current.isPlaying && !stateRef.current.isMuted && stateRef.current.volume > 0) {
+                        startFallbackSynth();
+                    }
                 }
             } catch {
-                // Ignore non-JSON messages
+                // ignore non-JSON messages
             }
         };
         window.addEventListener('message', onMessage);
-        return () => window.removeEventListener('message', onMessage);
-    }, [mounted]);
 
-    const handleIframeLoad = () => {
-        const win = iframeRef.current?.contentWindow;
-        if (win) {
+        return () => {
+            cancelled = true;
+            window.removeEventListener('message', onMessage);
+            clearRetryTimers();
+            stopFallbackSynth();
+            activeGameYtPlayers.delete(iframeId);
             try {
-                win.postMessage(JSON.stringify({ event: 'listening', id: 'coconut-yt-audio-player' }), '*');
+                if (ytPlayerRef.current && typeof ytPlayerRef.current.destroy === 'function') {
+                    ytPlayerRef.current.destroy();
+                }
             } catch {
-                // Ignore cross-origin warnings
+                // ignore
             }
-        }
-        syncPlayback();
-        window.setTimeout(syncPlayback, 350);
-        window.setTimeout(syncPlayback, 900);
-    };
+            ytPlayerRef.current = null;
+            ytReadyRef.current = false;
+            ytPlayingRef.current = false;
+        };
+    }, [iframeId, videoId]);
 
+    // React cleanly to play/pause/mute/volume prop changes
     useEffect(() => {
-        if (!mounted) return;
+        clearRetryTimers();
         syncPlayback();
-        const t = window.setTimeout(syncPlayback, 250);
-        return () => window.clearTimeout(t);
-    }, [isPlaying, isMuted, volume, mounted]);
-
-    if (!mounted) return null;
+        if (isPlaying && !isMuted && volume > 0) {
+            retryTimersRef.current.push(
+                window.setTimeout(() => {
+                    if (!ytPlayingRef.current) syncPlayback();
+                }, 350),
+                window.setTimeout(() => {
+                    if (!ytPlayingRef.current) syncPlayback();
+                }, 950)
+            );
+        }
+        return () => {
+            clearRetryTimers();
+        };
+    }, [isPlaying, isMuted, volume]);
 
     const originParam = typeof window !== 'undefined' && window.location.origin
         ? `&origin=${encodeURIComponent(window.location.origin)}`
@@ -8214,25 +8279,78 @@ const CoconutMusicPlayer = ({ isPlaying, isMuted, volume = 80 }: { isPlaying: bo
                 width: '240px',
                 height: '140px',
                 pointerEvents: 'none',
-                opacity: 0.001,
-                zIndex: -1
+                opacity: 0.002,
+                zIndex: 5
             }}
             aria-hidden="true"
         >
             <iframe
-                id="coconut-yt-audio-player"
+                id={iframeId}
                 ref={iframeRef}
                 width="240"
                 height="140"
-                src={`https://www.youtube.com/embed/W16EsK4JCKM?enablejsapi=1&autoplay=1&loop=1&playlist=W16EsK4JCKM&controls=0&disablekb=1&fs=0&playsinline=1${originParam}`}
-                title="Coconut Boat Spin Music"
-                allow="autoplay; encrypted-media"
+                src={`https://www.youtube.com/embed/${videoId}?enablejsapi=1&autoplay=0&loop=1&playlist=${videoId}&controls=0&disablekb=1&fs=0&modestbranding=1&playsinline=1&rel=0${originParam}`}
+                title={title}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                referrerPolicy="strict-origin-when-cross-origin"
                 style={{ border: 0 }}
-                onLoad={handleIframeLoad}
+                onLoad={() => {
+                    postYtCommand(iframeId, 'getVolume');
+                    syncPlayback();
+                }}
             />
         </div>
     );
 };
+
+const TagMusicPlayer = ({ isPlaying, isMuted, volume = 80 }: { isPlaying: boolean; isMuted: boolean; volume?: number }) => (
+    <GameYouTubeMusicPlayer
+        iframeId="tag-yt-audio-player"
+        videoId="ENWFOepUlFw"
+        title="Tag Soundtrack"
+        theme="tag"
+        isPlaying={isPlaying}
+        isMuted={isMuted}
+        volume={volume}
+    />
+);
+
+const MingleMusicPlayer = ({ isPlaying, isMuted, volume = 80 }: { isPlaying: boolean; isMuted: boolean; volume?: number }) => (
+    <GameYouTubeMusicPlayer
+        iframeId="yt-player"
+        videoId="SbAKYgfYET8"
+        title="Mingle Soundtrack"
+        theme="mingle"
+        isPlaying={isPlaying}
+        isMuted={isMuted}
+        volume={volume}
+    />
+);
+
+const RedLightMusicPlayer = ({ isPlaying, isMuted, volume = 80 }: { isPlaying: boolean; isMuted: boolean; volume?: number }) => (
+    <GameYouTubeMusicPlayer
+        iframeId="squid-yt-audio-player"
+        videoId="vAzRFDI-0Zc"
+        title="Squid Game Red Light Green Light Song"
+        theme="redlight"
+        isPlaying={isPlaying}
+        isMuted={isMuted}
+        volume={volume}
+    />
+);
+
+// Coconut Boat YouTube Music Player (plays while spinning, pauses when someone is chosen, and continues from paused position on next spin)
+const CoconutMusicPlayer = ({ isPlaying, isMuted, volume = 80 }: { isPlaying: boolean; isMuted: boolean; volume?: number }) => (
+    <GameYouTubeMusicPlayer
+        iframeId="coconut-yt-audio-player"
+        videoId="W16EsK4JCKM"
+        title="Coconut Boat Spin Music"
+        theme="coconut"
+        isPlaying={isPlaying}
+        isMuted={isMuted}
+        volume={volume}
+    />
+);
 
 interface SquidGamePickerProps {
     onViewChange?: (view: ViewState) => void;
@@ -8794,10 +8912,13 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
         <div className="absolute inset-0 pointer-events-none z-20 flex flex-col justify-between">
             <div className="flex justify-between items-start p-2.5 sm:p-6 gap-2">
                 <div className={`flex gap-2 sm:gap-4 flex-wrap sm:flex-nowrap ${activeGame === 'coconut' && gameState.phase === 'COCONUT_READY' ? 'pointer-events-none' : 'pointer-events-auto'}`}>
-                    <div className="bg-slate-900/90 backdrop-blur text-white px-3 sm:px-6 py-1.5 sm:py-3 rounded-xl sm:rounded-2xl border-2 border-slate-700 shadow-lg flex items-center gap-2 sm:gap-4">
+                    <div className={activeGame === 'coconut'
+                        ? "bg-[#102826]/82 backdrop-blur-md text-white px-3.5 sm:px-5 py-1.5 sm:py-2.5 rounded-2xl border border-[#EBC27A]/50 ring-1 ring-inset ring-amber-100/15 shadow-[0_8px_24px_rgba(6,34,40,0.34)] flex items-center gap-2 sm:gap-4"
+                        : "bg-slate-900/90 backdrop-blur text-white px-3 sm:px-6 py-1.5 sm:py-3 rounded-xl sm:rounded-2xl border-2 border-slate-700 shadow-lg flex items-center gap-2 sm:gap-4"
+                    }>
                         <div className="text-center">
-                            <div className="text-emerald-400 text-[10px] sm:text-xs font-bold tracking-widest mb-0.5 sm:mb-1 uppercase">Players Alive</div>
-                            <div className="text-2xl sm:text-4xl font-bold text-white leading-none" style={{fontFamily: "'Fredoka', sans-serif"}}>
+                            <div className={`${activeGame === 'coconut' ? 'text-emerald-300' : 'text-emerald-400'} text-[10px] sm:text-[11px] font-bold tracking-widest mb-0.5 uppercase`}>Players Alive</div>
+                            <div className="text-2xl sm:text-4xl font-bold text-[#FFFDF7] leading-none tabular-nums" style={{fontFamily: "'Fredoka', sans-serif"}}>
                                 {activeGame === 'coconut'
                                     ? (gameState.phase === 'WINNER' ? Math.max(0, (gameState.activeCount || students.length) - chosenOnes.length) : (gameState.activeCount || students.length))
                                     : gameState.phase === 'WINNER'
@@ -8819,10 +8940,13 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                             </div>
                         </div>
                     ) : (
-                        <div className="bg-slate-900/90 backdrop-blur text-white px-3 sm:px-6 py-1.5 sm:py-3 rounded-xl sm:rounded-2xl border-2 border-slate-700 shadow-lg flex items-center gap-2 sm:gap-4">
+                        <div className={activeGame === 'coconut'
+                            ? "bg-[#102826]/82 backdrop-blur-md text-white px-3.5 sm:px-5 py-1.5 sm:py-2.5 rounded-2xl border border-[#EBC27A]/50 ring-1 ring-inset ring-amber-100/15 shadow-[0_8px_24px_rgba(6,34,40,0.34)] flex items-center gap-2 sm:gap-4"
+                            : "bg-slate-900/90 backdrop-blur text-white px-3 sm:px-6 py-1.5 sm:py-3 rounded-xl sm:rounded-2xl border-2 border-slate-700 shadow-lg flex items-center gap-2 sm:gap-4"
+                        }>
                             <div className="text-center">
-                                <div className="text-rose-500 text-[10px] sm:text-xs font-bold tracking-widest mb-0.5 sm:mb-1 uppercase">Eliminated</div>
-                                <div className="text-2xl sm:text-4xl font-bold text-white leading-none" style={{fontFamily: "'Fredoka', sans-serif"}}>
+                                <div className={`${activeGame === 'coconut' ? 'text-rose-300' : 'text-rose-500'} text-[10px] sm:text-[11px] font-bold tracking-widest mb-0.5 uppercase`}>Eliminated</div>
+                                <div className="text-2xl sm:text-4xl font-bold text-[#FFFDF7] leading-none tabular-nums" style={{fontFamily: "'Fredoka', sans-serif"}}>
                                     {totalEliminated}
                                 </div>
                             </div>
@@ -8835,13 +8959,15 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                                 const next = coconutStageRef.current?.cycleCameraMode();
                                 if (next) setCoconutCameraMode(next);
                             }}
-                            className="pointer-events-auto bg-slate-900/90 hover:bg-slate-800 backdrop-blur text-white px-3 sm:px-4 py-1.5 sm:py-3 rounded-xl sm:rounded-2xl border-2 border-emerald-500/70 shadow-lg flex items-center gap-2 cursor-pointer transition"
+                            className="pointer-events-auto bg-[#102826]/82 hover:bg-[#173A36]/90 backdrop-blur-md text-[#FFFDF7] px-3.5 sm:px-4 py-1.5 sm:py-2.5 rounded-2xl border border-[#EBC27A]/60 hover:border-[#FFE08A] ring-1 ring-inset ring-amber-100/15 shadow-[0_8px_24px_rgba(6,34,40,0.34)] flex items-center gap-2.5 cursor-pointer transition-all duration-150 active:scale-95"
                             title="Switch Camera Perspective"
                         >
-                            <Camera className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-400" />
+                            <div className="w-8 h-8 rounded-xl bg-amber-300/15 border border-amber-200/30 flex items-center justify-center shrink-0">
+                                <Camera className="w-4 h-4 text-[#F8D070]" />
+                            </div>
                             <div className="text-left">
-                                <div className="text-emerald-400 text-[9px] sm:text-[10px] font-bold tracking-widest uppercase">Camera Angle</div>
-                                <div className="text-xs sm:text-sm font-bold text-white uppercase" style={{fontFamily: "'Fredoka', sans-serif"}}>
+                                <div className="text-[#F8D070] text-[9px] sm:text-[10px] font-bold tracking-widest uppercase">Camera Angle</div>
+                                <div className="text-xs sm:text-sm font-bold text-[#FFFDF7] uppercase tracking-wide" style={{fontFamily: "'Fredoka', sans-serif"}}>
                                     {coconutCameraMode === 'side' ? 'Side Tilt' : coconutCameraMode === 'dynamic' ? 'Dynamic Cam' : 'High Angle'}
                                 </div>
                             </div>
@@ -8892,13 +9018,22 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                     <div className="relative" ref={gameVolumeRef}>
                         <button
                             onClick={() => setShowVolumeSlider(prev => !prev)}
-                            className={`w-12 h-12 bg-slate-900/90 rounded-full transition border-2 flex items-center justify-center shadow-lg ${
-                                showVolumeSlider
-                                    ? 'border-emerald-400 bg-slate-800 text-emerald-400 ring-2 ring-emerald-500/30'
-                                    : muteUI || volume === 0
-                                    ? 'border-red-900/70 text-red-500 hover:bg-slate-800'
-                                    : 'border-slate-700 text-emerald-400 hover:text-white hover:bg-slate-700'
-                            }`}
+                            className={activeGame === 'coconut'
+                                ? `w-11 h-11 sm:w-12 sm:h-12 bg-[#102826]/82 backdrop-blur-md rounded-full transition-all duration-150 border ring-1 ring-inset ring-amber-100/15 flex items-center justify-center shadow-[0_8px_20px_rgba(6,34,40,0.32)] cursor-pointer ${
+                                    showVolumeSlider
+                                        ? 'border-[#FFE08A] bg-[#183C38]/95 text-[#FFE08A]'
+                                        : muteUI || volume === 0
+                                        ? 'border-rose-400/60 text-rose-400 hover:bg-[#173A36]/90'
+                                        : 'border-[#EBC27A]/55 text-[#86EFAC] hover:border-[#FFE08A] hover:bg-[#173A36]/90'
+                                }`
+                                : `w-12 h-12 bg-slate-900/90 rounded-full transition border-2 flex items-center justify-center shadow-lg ${
+                                    showVolumeSlider
+                                        ? 'border-emerald-400 bg-slate-800 text-emerald-400 ring-2 ring-emerald-500/30'
+                                        : muteUI || volume === 0
+                                        ? 'border-red-900/70 text-red-500 hover:bg-slate-800'
+                                        : 'border-slate-700 text-emerald-400 hover:text-white hover:bg-slate-700'
+                                }`
+                            }
                             title="Volume Control"
                         >
                             {muteUI || volume === 0 ? (
@@ -8911,7 +9046,10 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                         </button>
 
                         {showVolumeSlider && (
-                            <div className="absolute right-0 top-14 bg-slate-900/95 backdrop-blur-md border-2 border-slate-700 shadow-2xl rounded-2xl p-3.5 flex items-center gap-3 z-50 animate-in fade-in zoom-in-95 duration-150">
+                            <div className={activeGame === 'coconut'
+                                ? "absolute right-0 top-14 bg-[#102826]/95 backdrop-blur-md border border-[#EBC27A]/55 shadow-2xl rounded-2xl p-3.5 flex items-center gap-3 z-50 animate-in fade-in zoom-in-95 duration-150"
+                                : "absolute right-0 top-14 bg-slate-900/95 backdrop-blur-md border-2 border-slate-700 shadow-2xl rounded-2xl p-3.5 flex items-center gap-3 z-50 animate-in fade-in zoom-in-95 duration-150"
+                            }>
                                 <button
                                     onClick={toggleMute}
                                     className="text-slate-400 hover:text-white transition p-1 rounded-lg hover:bg-slate-800"
@@ -8932,15 +9070,22 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                                     onChange={(e) => handleVolumeChange(Number(e.target.value))}
                                     className="w-28 sm:w-36 h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-emerald-400"
                                 />
-                                <span className="text-xs font-bold text-slate-300 w-8 text-right font-mono select-none">
+                                <span className="text-xs font-bold text-slate-300 w-8 text-right font-mono select-none tabular-nums">
                                     {muteUI ? '0%' : `${volume}%`}
                                 </span>
                             </div>
                         )}
                     </div>
 
-                    <button onClick={resetGame} className="w-12 h-12 bg-slate-900/90 rounded-full text-white hover:bg-rose-600 hover:border-rose-700 transition border-2 border-slate-700 flex items-center justify-center shadow-lg" title="Reset Game">
-                        <Power />
+                    <button
+                        onClick={resetGame}
+                        className={activeGame === 'coconut'
+                            ? "w-11 h-11 sm:w-12 sm:h-12 bg-[#102826]/82 backdrop-blur-md rounded-full text-[#FFFDF7] hover:bg-rose-600 hover:border-rose-300 transition-all duration-150 border border-[#EBC27A]/55 ring-1 ring-inset ring-amber-100/15 flex items-center justify-center shadow-[0_8px_20px_rgba(6,34,40,0.32)] cursor-pointer"
+                            : "w-12 h-12 bg-slate-900/90 rounded-full text-white hover:bg-rose-600 hover:border-rose-700 transition border-2 border-slate-700 flex items-center justify-center shadow-lg"
+                        }
+                        title="Reset Game"
+                    >
+                        <Power className="w-5 h-5" />
                     </button>
                 </div>
             </div>
@@ -9039,7 +9184,10 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
             {activeGame === 'redlight' && gameState.phase === 'RED_LIGHT_READY' && (
                 <div className="absolute bottom-12 left-1/2 transform -translate-x-1/2 pointer-events-auto z-30 flex flex-col items-center">
                     <button
-                        onClick={() => threeManagerRef.current?.startRedLightGame()}
+                        onClick={() => {
+                            triggerGameYouTubePlay('squid-yt-audio-player', muteUI || volume === 0, volume);
+                            threeManagerRef.current?.startRedLightGame();
+                        }}
                         className="px-10 py-4 bg-gradient-to-r from-rose-600 via-rose-500 to-emerald-500 hover:from-rose-500 hover:to-emerald-400 text-white rounded-2xl font-black text-2xl tracking-wider shadow-[0_0_50px_rgba(244,63,94,0.7)] border-4 border-rose-300/80 flex items-center gap-3 active:scale-95 hover:scale-105 transition-all cursor-pointer animate-pulse"
                         style={{ fontFamily: "'Fredoka', sans-serif" }}
                     >
@@ -9053,7 +9201,10 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
             {activeGame === 'tag' && gameState.phase === 'TAG_READY' && (
                 <div className="absolute bottom-12 left-1/2 transform -translate-x-1/2 pointer-events-auto z-30 flex flex-col items-center">
                     <button
-                        onClick={() => threeManagerRef.current?.startTagChase()}
+                        onClick={() => {
+                            triggerGameYouTubePlay('tag-yt-audio-player', muteUI || volume === 0, volume);
+                            threeManagerRef.current?.startTagChase();
+                        }}
                         className="px-10 py-4 bg-gradient-to-r from-rose-600 via-rose-500 to-amber-500 hover:from-rose-500 hover:to-amber-400 text-white rounded-2xl font-black text-2xl tracking-wider shadow-[0_0_50px_rgba(244,63,94,0.7)] border-4 border-rose-300/80 flex items-center gap-3 active:scale-95 hover:scale-105 transition-all cursor-pointer animate-pulse"
                         style={{ fontFamily: "'Fredoka', sans-serif" }}
                     >
@@ -9067,7 +9218,10 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
             {activeGame === 'mingle' && gameState.phase === 'SPINNING' && (
                 <div className="absolute bottom-12 left-1/2 transform -translate-x-1/2 pointer-events-auto z-30 flex flex-col items-center">
                     <button
-                        onClick={() => threeManagerRef.current?.manualSpin()}
+                        onClick={() => {
+                            triggerGameYouTubePlay('yt-player', muteUI || volume === 0, volume);
+                            threeManagerRef.current?.manualSpin();
+                        }}
                         className="px-10 py-4 bg-gradient-to-r from-rose-600 via-emerald-600 to-teal-500 hover:from-rose-500 hover:to-emerald-400 text-white rounded-2xl font-black text-2xl tracking-wider shadow-[0_0_50px_rgba(244,63,94,0.7)] border-4 border-rose-300/80 flex items-center gap-3 active:scale-95 hover:scale-105 transition-all cursor-pointer animate-pulse"
                         style={{ fontFamily: "'Fredoka', sans-serif" }}
                     >
@@ -9079,17 +9233,20 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
 
             {/* Coconut Boat in-game manual spin button: clicking button or anywhere on screen starts spin */}
             {activeGame === 'coconut' && gameState.phase === 'COCONUT_READY' && (
-                <div className="absolute bottom-12 left-1/2 transform -translate-x-1/2 pointer-events-auto z-30 flex flex-col items-center">
+                <div className="absolute bottom-9 sm:bottom-11 left-1/2 transform -translate-x-1/2 pointer-events-auto z-30 flex flex-col items-center">
                     <button
                         onClick={(e) => {
                             e.stopPropagation();
+                            triggerGameYouTubePlay('coconut-yt-audio-player', muteUI || volume === 0, volume);
                             coconutStageRef.current?.beginSpin();
                         }}
-                        className="px-10 py-4 bg-gradient-to-r from-amber-500 via-emerald-500 to-cyan-500 hover:from-amber-400 hover:to-cyan-400 text-white rounded-2xl font-black text-2xl tracking-wider shadow-[0_0_50px_rgba(16,185,129,0.75)] border-4 border-amber-200/90 flex items-center gap-3 active:scale-95 hover:scale-105 transition-all cursor-pointer animate-pulse"
+                        className="group px-8 sm:px-10 py-3.5 sm:py-4 bg-gradient-to-b from-[#FFE07D] via-[#F7B731] to-[#E58E17] text-[#2B1607] rounded-2xl font-black text-xl sm:text-2xl tracking-wide border-2 border-[#FFF7D6] shadow-[0_6px_0_#9E540B,0_16px_34px_rgba(7,35,44,0.42)] hover:-translate-y-0.5 hover:brightness-105 active:translate-y-1 active:shadow-[0_2px_0_#9E540B,0_8px_18px_rgba(7,35,44,0.38)] flex items-center gap-3.5 transition-all duration-150 cursor-pointer"
                         style={{ fontFamily: "'Fredoka', sans-serif" }}
                     >
-                        <Play className="w-8 h-8 fill-white text-white" />
-                        CLICK ANYWHERE TO SPIN
+                        <span className="w-9 h-9 rounded-xl bg-[#2B1607]/15 flex items-center justify-center transition-transform duration-150 group-hover:scale-105">
+                            <Play className="w-5 h-5 fill-[#2B1607] text-[#2B1607] ml-0.5" />
+                        </span>
+                        <span>CLICK ANYWHERE TO SPIN</span>
                     </button>
                 </div>
             )}
@@ -9219,6 +9376,7 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                         canClickToSpin={view === 'game' && activeGame === 'coconut' && gameState.phase === 'COCONUT_READY' && !showVolumeSlider}
                         onStageClick={() => {
                             if (view === 'game' && activeGame === 'coconut' && gameState.phase === 'COCONUT_READY' && !showVolumeSlider) {
+                                triggerGameYouTubePlay('coconut-yt-audio-player', muteUI || volume === 0, volume);
                                 coconutStageRef.current?.beginSpin();
                             }
                         }}

@@ -278,7 +278,7 @@ interface Outcome {
   category: 'treasure' | 'jackpot' | 'multiplier' | 'trap' | 'bomb' | 'heist';
   color: string;
   badgeText: string;
-  requiresTarget?: 'swap' | 'steal';
+  requiresTarget?: 'swap' | 'steal' | 'attack' | 'gift';
   execute: (teams: Team[], receiverIdx: number, targetIdx?: number) => OutcomeResult;
 }
 
@@ -533,31 +533,22 @@ function MainScoreboard({
                     : 'border-[2.5px] border-[#8b5cf6]/70 bg-gradient-to-b from-[#35235c]/90 via-[#2a1b4e]/90 to-[#211440]/90 hover:border-[#a78bfa] text-white shadow-[0_8px_24px_rgba(15,8,35,0.65),inset_0_1px_10px_rgba(167,139,250,0.2)]'
                 }`}
               >
-                {/* Floating Live Point Delta Popups */}
-                {teamPopups.map((popup) => (
+                {/* Single Clean Floating Point Delta Popup */}
+                {teamPopups.length > 0 && (
                   <div
-                    key={popup.id}
-                    className={`absolute -top-9 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1 rounded-2xl font-black text-xs sm:text-sm whitespace-nowrap shadow-2xl pointer-events-none animate-live-pop border-2 ${
-                      popup.isPositive
+                    key={teamPopups[teamPopups.length - 1].id}
+                    className={`absolute -top-5 left-1/2 -translate-x-1/2 z-50 px-3.5 py-0.5 rounded-full font-black text-xs sm:text-sm whitespace-nowrap shadow-xl pointer-events-none animate-live-pop border-2 ${
+                      teamPopups[teamPopups.length - 1].isPositive
                         ? 'bg-emerald-500 text-slate-950 border-emerald-200 shadow-[0_0_20px_rgba(16,185,129,0.7)]'
                         : 'bg-rose-600 text-white border-rose-200 shadow-[0_0_20px_rgba(244,63,94,0.7)]'
                     }`}
                   >
-                    {popup.text.startsWith('+') ? `▲ ${popup.text}` : popup.text.startsWith('-') ? `▼ ${popup.text}` : popup.text}
+                    {teamPopups[teamPopups.length - 1].text}
                   </div>
-                ))}
+                )}
 
-                {/* Active Turn Indicator or Affected Badge */}
-                {isAffectedReveal ? (
-                  <div className={`absolute -top-3.5 left-1/2 -translate-x-1/2 text-slate-950 font-black text-[10px] uppercase px-2.5 sm:px-3 py-0.5 rounded-full shadow-lg tracking-wider flex items-center gap-1 whitespace-nowrap border ${
-                    isPositiveReveal
-                      ? 'bg-gradient-to-r from-emerald-400 to-teal-300 border-emerald-200'
-                      : 'bg-gradient-to-r from-rose-400 to-red-300 border-rose-200'
-                  }`}>
-                    <span className="w-1.5 h-1.5 rounded-full bg-slate-950 animate-ping" />
-                    {isPositiveReveal ? '▲ POINTS WON!' : '▼ PENALTY!'}
-                  </div>
-                ) : isCurrent ? (
+                {/* Active Turn Indicator (hidden when a score popup is actively displayed on this card) */}
+                {teamPopups.length === 0 && isCurrent ? (
                   <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-gradient-to-b from-[#fde047] via-[#fbbf24] to-[#f59e0b] text-[#1e1303] text-[10px] font-black uppercase px-2.5 sm:px-3.5 py-0.5 rounded-full shadow-[0_4px_14px_rgba(251,191,36,0.65)] tracking-wider flex items-center gap-1 whitespace-nowrap border border-[#fef08a]">
                     <span>⚡</span>
                     <span>ACTIVE TURN</span>
@@ -1902,45 +1893,54 @@ export function MysteryBox({
     return min + Math.floor(Math.random() * (steps + 1)) * step;
   };
 
-  // Pick a non-repeating outcome from the pool with balanced unpredictability + 3-choice Mystery Radar
+  // Pick a non-repeating outcome from the pool with balanced weights + 3-choice Mystery Radar
   const pickUnpredictableOutcome = (
     outcomes: Outcome[]
   ): {
     chosen: Outcome;
     radar: Array<{ icon: string; text: string; category: Outcome['category'] }>;
   } => {
-    const recentIds = recentOutcomeIdsRef.current;
-    const freshPool = outcomes.filter((o) => !recentIds.includes(o.id));
-    const candidatePool = freshPool.length >= 3 ? freshPool : outcomes;
+    const maxScore = Math.max(0, ...teams.map((t) => t.score));
+    const allScoresEqual = teams.length > 1 && teams.every((t) => t.score === teams[0].score);
 
-    // Group into 3 strategic buckets so outcomes are genuinely 50/50 unpredictable:
-    // 1) Rewards (treasure / jackpot): ~36%
-    // 2) Traps & Bombs (trap / bomb): ~34%
-    // 3) Twists, Heists, Swaps & Chaos Multipliers (heist / multiplier): ~30%
+    // Filter out situational duds (e.g., don't Reset 0 when scores are low, don't Swap when all scores are equal)
+    const contextualOutcomes = outcomes.filter((o) => {
+      if (o.id === 'reset_zero' && maxScore < 400) return false;
+      if (o.id === 'swap_team' && allScoresEqual) return false;
+      return true;
+    });
+    const baseOutcomes = contextualOutcomes.length >= 4 ? contextualOutcomes : outcomes;
+
+    const recentIds = recentOutcomeIdsRef.current;
+    const freshPool = baseOutcomes.filter((o) => !recentIds.includes(o.id));
+    const candidatePool = freshPool.length >= 3 ? freshPool : baseOutcomes;
+
+    // Group into 3 balanced strategic buckets:
+    // 1) Positive Points & X2 (treasure / jackpot / multiplier): ~38%
+    // 2) Interactive Team Actions (heist): ~34%
+    // 3) Penalties, 1/2, Gift & Reset (trap / bomb): ~28%
     const rewards = candidatePool.filter(
-      (o) => o.category === 'treasure' || o.category === 'jackpot'
+      (o) => o.category === 'treasure' || o.category === 'jackpot' || o.category === 'multiplier'
     );
+    const teamActions = candidatePool.filter((o) => o.category === 'heist');
     const dangers = candidatePool.filter(
       (o) => o.category === 'trap' || o.category === 'bomb'
-    );
-    const twists = candidatePool.filter(
-      (o) => o.category === 'heist' || o.category === 'multiplier'
     );
 
     const roll = Math.random();
     let targetBucket: Outcome[] = candidatePool;
-    if (roll < 0.36 && rewards.length > 0) {
+    if (roll < 0.38 && rewards.length > 0) {
       targetBucket = rewards;
-    } else if (roll < 0.70 && dangers.length > 0) {
+    } else if (roll < 0.72 && teamActions.length > 0) {
+      targetBucket = teamActions;
+    } else if (dangers.length > 0) {
       targetBucket = dangers;
-    } else if (twists.length > 0) {
-      targetBucket = twists;
     }
 
     const chosen = targetBucket[Math.floor(Math.random() * targetBucket.length)];
 
     // Remember recent outcome IDs so the same effect doesn't repeat back-to-back
-    const maxMemory = Math.min(9, Math.max(4, Math.floor(outcomes.length * 0.45)));
+    const maxMemory = Math.min(7, Math.max(3, Math.floor(baseOutcomes.length * 0.45)));
     recentOutcomeIdsRef.current = [
       chosen.id,
       ...recentIds.filter((id) => id !== chosen.id),
@@ -1949,21 +1949,21 @@ export function MysteryBox({
     // Build 3-item Mystery Scanner (1 true outcome + 2 contrasting decoys, shuffled)
     const pickDecoy = (pool: Outcome[], excludeIds: Set<string>): Outcome => {
       const valid = pool.filter((o) => !excludeIds.has(o.id));
-      const src = valid.length > 0 ? valid : outcomes.filter((o) => !excludeIds.has(o.id));
+      const src = valid.length > 0 ? valid : baseOutcomes.filter((o) => !excludeIds.has(o.id));
       return src[Math.floor(Math.random() * src.length)] || chosen;
     };
 
     const usedIds = new Set<string>([chosen.id]);
-    const otherBuckets = [rewards, dangers, twists].filter(
+    const otherBuckets = [rewards, teamActions, dangers].filter(
       (b) => !b.some((o) => o.id === chosen.id) && b.length > 0
     );
-    const decoy1 = pickDecoy(otherBuckets[0] || outcomes, usedIds);
+    const decoy1 = pickDecoy(otherBuckets[0] || baseOutcomes, usedIds);
     usedIds.add(decoy1.id);
-    const decoy2 = pickDecoy(otherBuckets[1] || outcomes, usedIds);
+    const decoy2 = pickDecoy(otherBuckets[1] || baseOutcomes, usedIds);
 
     const radarItems = [chosen, decoy1, decoy2].map((o) => ({
       icon: o.icon,
-      text: o.badgeText || o.text,
+      text: o.text,
       category: o.category,
     }));
     for (let i = radarItems.length - 1; i > 0; i--) {
@@ -1984,8 +1984,8 @@ export function MysteryBox({
     setSelectedBoxAnimation(num);
     setMysteryHint(MYSTERY_VIBE_HINTS[(num * 7 + openedBoxes.length) % MYSTERY_VIBE_HINTS.length]);
 
-    // Roll a surprise per-box Question Bounty (e.g. 50, 75, 90, 115, 140, 175, 200 PTS)
-    const bountyPool = [50, 65, 80, 95, 110, 125, 145, 165, 185, 210];
+    // Roll a clean round Question Bounty (100 PTS standard or 200 PTS high-stakes)
+    const bountyPool = [100, 100, 100, 200];
     const rolledBounty = bountyPool[Math.floor(Math.random() * bountyPool.length)];
     setActiveQuestionBounty(rolledBounty);
 
@@ -2071,8 +2071,7 @@ export function MysteryBox({
     if (isCorrect) {
       setTimeout(() => playSound('correct'), 65);
       const newStreak = (activeTeam?.streak || 0) + 1;
-      const streakBonus = newStreak >= 2 ? (newStreak - 1) * 35 : 0;
-      const basePoints = answerBonusPoints ? activeQuestionBounty + streakBonus : 0;
+      const basePoints = answerBonusPoints ? activeQuestionBounty : 0;
       setLastAnswerPointChange(basePoints);
 
       setTeams(prev => prev.map((t, i) => i === currentTeamIdx ? {
@@ -2082,11 +2081,8 @@ export function MysteryBox({
       } : t));
 
       if (basePoints > 0 && activeTeam) {
-        const label = newStreak >= 2
-          ? `+${basePoints} PTS (🔥${newStreak}x)`
-          : `+${basePoints} PTS`;
         setTimeout(() => playSound('coin_add'), 240);
-        triggerScoreDeltaPopup(activeTeam.id, label, true);
+        triggerScoreDeltaPopup(activeTeam.id, `+${basePoints}`, true);
       }
 
       // Auto-advance to Mystery Box Decision after 1.7s so students see the green reveal first
@@ -2101,8 +2097,7 @@ export function MysteryBox({
       }, 1750);
     } else {
       setTimeout(() => playSound('incorrect'), 65);
-      const scaledLoss = Math.max(45, Math.round((activeQuestionBounty * 0.65) / 5) * 5);
-      const penalty = wrongAnswerPenalty ? -scaledLoss : 0;
+      const penalty = wrongAnswerPenalty ? -100 : 0;
       setLastAnswerPointChange(penalty);
 
       setTeams(prev => prev.map((t, i) => i === currentTeamIdx ? {
@@ -2113,7 +2108,7 @@ export function MysteryBox({
 
       if (penalty < 0 && activeTeam) {
         setTimeout(() => playSound('point_deduct'), 260);
-        triggerScoreDeltaPopup(activeTeam.id, `${penalty} PTS`, false);
+        triggerScoreDeltaPopup(activeTeam.id, `${penalty}`, false);
       }
 
       // Auto-advance to next team after 2.4s so students clearly see the right answer highlighted in green
@@ -2124,7 +2119,7 @@ export function MysteryBox({
           ...prev,
           [activeBoxNum]: {
             icon: "✗",
-            label: penalty < 0 ? `${penalty} pts` : "Missed",
+            label: penalty < 0 ? `${penalty}` : "Missed",
             isPositive: false,
             teamName: activeTeam?.name
           }
@@ -2159,8 +2154,7 @@ export function MysteryBox({
     if (isCorrect) {
       setTimeout(() => playSound('correct'), 65);
       const newStreak = (activeTeam?.streak || 0) + 1;
-      const streakBonus = newStreak >= 2 ? (newStreak - 1) * 35 : 0;
-      const basePoints = answerBonusPoints ? activeQuestionBounty + streakBonus : 0;
+      const basePoints = answerBonusPoints ? activeQuestionBounty : 0;
       setLastAnswerPointChange(basePoints);
 
       setTeams(prev => prev.map((t, i) => i === currentTeamIdx ? {
@@ -2170,11 +2164,8 @@ export function MysteryBox({
       } : t));
 
       if (basePoints > 0 && activeTeam) {
-        const label = newStreak >= 2
-          ? `+${basePoints} PTS (🔥${newStreak}x)`
-          : `+${basePoints} PTS`;
         setTimeout(() => playSound('coin_add'), 240);
-        triggerScoreDeltaPopup(activeTeam.id, label, true);
+        triggerScoreDeltaPopup(activeTeam.id, `+${basePoints}`, true);
       }
 
       if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current);
@@ -2188,8 +2179,7 @@ export function MysteryBox({
       }, 1500);
     } else {
       setTimeout(() => playSound('incorrect'), 65);
-      const scaledLoss = Math.max(45, Math.round((activeQuestionBounty * 0.65) / 5) * 5);
-      const penalty = wrongAnswerPenalty ? -scaledLoss : 0;
+      const penalty = wrongAnswerPenalty ? -100 : 0;
       setLastAnswerPointChange(penalty);
 
       setTeams(prev => prev.map((t, i) => i === currentTeamIdx ? {
@@ -2200,7 +2190,7 @@ export function MysteryBox({
 
       if (penalty < 0 && activeTeam) {
         setTimeout(() => playSound('point_deduct'), 260);
-        triggerScoreDeltaPopup(activeTeam.id, `${penalty} PTS`, false);
+        triggerScoreDeltaPopup(activeTeam.id, `${penalty}`, false);
       }
 
       if (autoAdvanceTimerRef.current) clearTimeout(autoAdvanceTimerRef.current);
@@ -2210,7 +2200,7 @@ export function MysteryBox({
           ...prev,
           [activeBoxNum]: {
             icon: "✗",
-            label: penalty < 0 ? `${penalty} pts` : "Missed",
+            label: penalty < 0 ? `${penalty}` : "Missed",
             isPositive: false,
             teamName: activeTeam?.name
           }
@@ -2224,284 +2214,128 @@ export function MysteryBox({
     }
   };
 
-  // Unpredictable, Dynamic Mystery Box Outcomes Pool (with Randomized Rolls, Percentage Swings, Boomerangs & Chaos Twists)
+  // Simple, Balanced Mystery Box Power-Ups Pool (Clean Round 100s, Multipliers & Direct Team Actions)
   const getOutcomesList = (): Outcome[] => {
-    const makeDynamicOutcome = (
+    const makePointOutcome = (
       id: string,
-      titlePrefix: string,
-      subtitle: string,
+      amount: number,
       icon: string,
       category: Outcome['category'],
-      color: string,
-      minAbs: number,
-      maxAbs: number,
-      isNegative = false
+      color: string
     ): Outcome => {
-      const rolledAbs = rollDynamicPoints(minAbs, maxAbs, 5);
-      const deltaAmount = isNegative ? -rolledAbs : rolledAbs;
-      const sign = deltaAmount > 0 ? `+${deltaAmount}` : `${deltaAmount}`;
+      const label = amount > 0 ? `+${amount}` : `${amount}`;
       return {
         id,
-        text: `${sign} ${titlePrefix}`,
-        subtitle,
+        text: label,
+        subtitle: label,
         icon,
         category,
         color,
-        badgeText: `${sign} PTS`,
+        badgeText: label,
         execute: (t, idx) => {
           const updated = t.map((team, i) =>
-            i === idx ? { ...team, score: team.score + deltaAmount } : { ...team }
+            i === idx ? { ...team, score: team.score + amount } : { ...team }
           );
           return {
             teams: updated,
             deltas: {
               [t[idx].id]: {
-                amount: deltaAmount,
-                label: `${sign} PTS`,
-                isPositive: deltaAmount >= 0,
+                amount,
+                label,
+                isPositive: amount >= 0,
               },
             },
-            summaryText: `${t[idx].name} ${deltaAmount >= 0 ? 'uncovered' : 'suffered'} ${Math.abs(deltaAmount)} points!`,
+            summaryText: label,
           };
         },
       };
     };
 
-    const normal: Outcome[] = [
-      // Rewards (Dynamic values)
-      makeDynamicOutcome("treasure_pouch", "COIN POUCH!", "Lucky Bronze Treasure!", "🪙", "treasure", "from-teal-500 to-emerald-600", 85, 165, false),
-      makeDynamicOutcome("treasure_stash", "SILVER STASH!", "Sparkling Silver Bullion!", "💰", "treasure", "from-emerald-500 to-green-600", 175, 275, false),
-      makeDynamicOutcome("treasure_gems", "GEM VAULT!", "Radiant Ruby & Emerald Chest!", "💎", "treasure", "from-amber-400 to-orange-500", 285, 420, false),
-      makeDynamicOutcome("star_surge", "STAR SURGE!", "Cosmic Shooting Star Boost!", "⭐", "treasure", "from-cyan-500 to-blue-600", 130, 240, false),
-      {
-        id: "mystery_dice",
-        text: "🎲 MYSTERY DICE ROLL!",
-        subtitle: "Wild dice roll between -250 and +550 PTS!",
-        icon: "🎲",
-        category: "multiplier",
-        color: "from-violet-500 via-fuchsia-500 to-amber-500",
-        badgeText: "WILD DICE",
-        execute: (t, idx) => {
-          const isLucky = Math.random() >= 0.42;
-          const rolled = isLucky
-            ? rollDynamicPoints(160, 560, 10)
-            : -rollDynamicPoints(120, 280, 10);
-          const sign = rolled >= 0 ? `+${rolled}` : `${rolled}`;
-          const updated = t.map((team, i) =>
-            i === idx ? { ...team, score: team.score + rolled } : { ...team }
-          );
-          return {
-            teams: updated,
-            deltas: {
-              [t[idx].id]: {
-                amount: rolled,
-                label: `🎲 ${sign} PTS`,
-                isPositive: rolled >= 0,
-              },
-            },
-            summaryText: `The Mystery Dice rolled ${sign} points for ${t[idx].name}!`,
-          };
-        },
-      },
+    const baseOutcomes: Outcome[] = [
+      // Clean Round Point Rewards
+      makePointOutcome("plus_100", 100, "🪙", "treasure", "from-teal-500 to-emerald-600"),
+      makePointOutcome("plus_200", 200, "💰", "treasure", "from-emerald-500 to-green-600"),
+      makePointOutcome("plus_300", 300, "💎", "treasure", "from-cyan-500 to-blue-600"),
+      makePointOutcome("plus_500", 500, "👑", "jackpot", "from-amber-400 via-yellow-500 to-orange-500"),
+
+      // Clean Round Point Penalties
+      makePointOutcome("minus_100", -100, "💣", "trap", "from-rose-500 to-red-600"),
+      makePointOutcome("minus_200", -200, "💥", "trap", "from-red-600 to-rose-700"),
+      makePointOutcome("minus_300", -300, "💀", "bomb", "from-rose-700 via-red-700 to-slate-900"),
+
+      // X2 Score Multiplier
       {
         id: "double_score",
-        text: "⚡ POWER MULTIPLIER (1.5X–2X)!",
-        subtitle: "Multiplies positive score or flips negative into +260!",
+        text: "X2",
+        subtitle: "X2",
         icon: "⚡",
         category: "multiplier",
         color: "from-yellow-400 via-amber-500 to-orange-600",
-        badgeText: "MULTIPLIER",
+        badgeText: "X2",
         execute: (t, idx) => {
           const currentScore = t[idx].score;
-          const mult = Math.random() < 0.5 ? 1.0 : 0.65;
-          const gain =
-            currentScore > 120
-              ? Math.round((currentScore * mult) / 5) * 5
-              : rollDynamicPoints(210, 340, 10);
+          const gain = currentScore > 0 ? currentScore : 200;
           const updated = t.map((team, i) =>
             i === idx ? { ...team, score: team.score + gain } : { ...team }
           );
           return {
             teams: updated,
             deltas: {
-              [t[idx].id]: { amount: gain, label: `+${gain} SURGE!`, isPositive: true },
+              [t[idx].id]: { amount: gain, label: `+${gain}`, isPositive: true },
             },
-            summaryText: `${t[idx].name} hit a Power Multiplier for +${gain} points!`,
+            summaryText: "X2",
           };
         },
       },
-      // Traps & Taxes (Dynamic values so Keep vs Give is a real gamble!)
-      makeDynamicOutcome("trap_crate", "BOOBY TRAP!", "Rigged Spring-Loaded Crate!", "💣", "trap", "from-rose-500 to-red-600", 110, 215, true),
-      makeDynamicOutcome("trap_pitfall", "TRAPDOOR PIT!", "Hidden Cavern Pitfall!", "🕳️", "trap", "from-red-500 to-rose-700", 180, 310, true),
+
+      // 1/2 Score Divider
       {
-        id: "tax_collector",
-        text: "✂️ 40% TREASURE TAX!",
-        subtitle: "Drains 40% of positive points (or -165 PTS)!",
+        id: "half_score",
+        text: "1/2",
+        subtitle: "1/2",
         icon: "✂️",
         category: "trap",
         color: "from-rose-600 via-red-600 to-orange-700",
-        badgeText: "-40% TAX",
+        badgeText: "1/2",
         execute: (t, idx) => {
           const currentScore = t[idx].score;
-          const taxLoss =
-            currentScore > 250
-              ? Math.round((currentScore * 0.4) / 5) * 5
-              : rollDynamicPoints(145, 225, 5);
+          const loss =
+            currentScore >= 200
+              ? Math.max(100, Math.round(currentScore / 2 / 100) * 100)
+              : 100;
           const updated = t.map((team, i) =>
-            i === idx ? { ...team, score: team.score - taxLoss } : { ...team }
+            i === idx ? { ...team, score: team.score - loss } : { ...team }
           );
           return {
             teams: updated,
             deltas: {
-              [t[idx].id]: {
-                amount: -taxLoss,
-                label: `-${taxLoss} TAX!`,
-                isPositive: false,
-              },
+              [t[idx].id]: { amount: -loss, label: `-${loss}`, isPositive: false },
             },
-            summaryText: `The Tax Collector took ${taxLoss} points from ${t[idx].name}!`,
+            summaryText: "1/2",
           };
         },
       },
-      {
-        id: "trojan_horse",
-        text: "🐴 TROJAN HORSE GIFT!",
-        subtitle: "Drains receiver and rewards a rival team!",
-        icon: "🐴",
-        category: "trap",
-        color: "from-amber-700 via-rose-700 to-slate-900",
-        badgeText: "TROJAN TRAP",
-        execute: (t, idx) => {
-          const swing = rollDynamicPoints(160, 260, 10);
-          if (t.length <= 1) {
-            const updated = t.map((team) => ({ ...team, score: team.score - swing }));
-            return {
-              teams: updated,
-              deltas: { [t[0].id]: { amount: -swing, label: `-${swing} TROJAN!`, isPositive: false } },
-              summaryText: `Trojan Horse ambushed ${t[0].name} for -${swing} points!`,
-            };
-          }
-          // If the active team GAVE it away to someone else, the giver gets the reward!
-          // If the active team KEPT it, a random rival gets the reward!
-          const beneficiaryIdx =
-            idx !== currentTeamIdx
-              ? currentTeamIdx
-              : (idx + 1 + Math.floor(Math.random() * (t.length - 1))) % t.length;
-          const updated = t.map((team, i) => {
-            if (i === idx) return { ...team, score: team.score - swing };
-            if (i === beneficiaryIdx) return { ...team, score: team.score + swing };
-            return { ...team };
-          });
-          return {
-            teams: updated,
-            deltas: {
-              [t[idx].id]: { amount: -swing, label: `-${swing} AMBUSHED!`, isPositive: false },
-              [t[beneficiaryIdx].id]: { amount: swing, label: `+${swing} TROJAN LOOT!`, isPositive: true },
-            },
-            summaryText: `Trojan Horse drained ${swing} PTS from ${t[idx].name} and gifted +${swing} PTS to ${t[beneficiaryIdx].name}!`,
-          };
-        },
-      },
-      {
-        id: "steal_dynamic",
-        text: "🥷 SHADOW HEIST!",
-        subtitle: "Steal 25% (or 160–280 PTS) from another team!",
-        icon: "🥷",
-        category: "heist",
-        color: "from-indigo-500 to-violet-600",
-        badgeText: "SHADOW HEIST",
-        requiresTarget: "steal",
-        execute: (t, idx, target) => {
-          const victimIdx = target !== undefined ? target : (idx + 1) % t.length;
-          const baseSteal = rollDynamicPoints(160, 275, 5);
-          if (victimIdx === idx || !t[victimIdx]) {
-            const updated = t.map((team, i) =>
-              i === idx ? { ...team, score: team.score + baseSteal } : { ...team }
-            );
-            return {
-              teams: updated,
-              deltas: { [t[idx].id]: { amount: baseSteal, label: `+${baseSteal} PTS`, isPositive: true } },
-              summaryText: `${t[idx].name} claimed +${baseSteal} heist points!`,
-            };
-          }
-          const victimScore = t[victimIdx].score;
-          const stealAmount = Math.max(
-            baseSteal,
-            victimScore > 400 ? Math.round((victimScore * 0.25) / 5) * 5 : baseSteal
-          );
-          const updated = t.map((team, i) => {
-            if (i === idx) return { ...team, score: team.score + stealAmount };
-            if (i === victimIdx) return { ...team, score: team.score - stealAmount };
-            return { ...team };
-          });
-          return {
-            teams: updated,
-            deltas: {
-              [t[idx].id]: { amount: stealAmount, label: `+${stealAmount} STOLEN!`, isPositive: true },
-              [t[victimIdx].id]: { amount: -stealAmount, label: `-${stealAmount} ROBBED!`, isPositive: false },
-            },
-            summaryText: `${t[idx].name} stole ${stealAmount} points from ${t[victimIdx].name}!`,
-          };
-        },
-      },
-      {
-        id: "underdog_boost",
-        text: "🚀 UNDERDOG ROCKET!",
-        subtitle: "Massive comeback boost for trailing teams, small for leader!",
-        icon: "🚀",
-        category: "heist",
-        color: "from-cyan-500 via-blue-600 to-indigo-700",
-        badgeText: "UNDERDOG",
-        execute: (t, idx) => {
-          const maxScore = Math.max(...t.map((team) => team.score));
-          const minScore = Math.min(...t.map((team) => team.score));
-          const isLeader = t.length > 1 && t[idx].score === maxScore && maxScore > minScore;
-          const isLast = t.length > 1 && t[idx].score === minScore && maxScore > minScore;
-          const boost = isLast
-            ? rollDynamicPoints(380, 540, 10)
-            : isLeader
-            ? rollDynamicPoints(75, 120, 5)
-            : rollDynamicPoints(220, 330, 10);
-          const updated = t.map((team, i) =>
-            i === idx ? { ...team, score: team.score + boost } : { ...team }
-          );
-          return {
-            teams: updated,
-            deltas: {
-              [t[idx].id]: { amount: boost, label: `+${boost} ROCKET!`, isPositive: true },
-            },
-            summaryText: isLast
-              ? `Underdog Rocket! Last-place ${t[idx].name} blasted ahead by +${boost} points!`
-              : `${t[idx].name} rode the Underdog Rocket for +${boost} points!`,
-          };
-        },
-      },
-    ];
 
-    const medium: Outcome[] = [
-      ...normal,
-      makeDynamicOutcome("royal_jackpot", "ROYAL JACKPOT!", "Legendary Golden Crown Vault!", "👑", "jackpot", "from-amber-400 via-yellow-500 to-orange-600", 440, 680, false),
-      makeDynamicOutcome("tnt_dynamite", "TNT DYNAMITE!", "Explosive Powder Keg Detonation!", "💥", "bomb", "from-red-600 to-rose-800", 260, 420, true),
+      // SWAP Scores with Other Team
       {
         id: "swap_team",
-        text: "🔄 SWAP TOTAL SCORES!",
-        subtitle: "Switch your entire score with another team!",
+        text: "SWAP",
+        subtitle: "SWAP",
         icon: "🔄",
         category: "heist",
         color: "from-purple-500 via-fuchsia-500 to-indigo-600",
-        badgeText: "SCORE SWAP",
+        badgeText: "SWAP",
         requiresTarget: "swap",
         execute: (t, idx, target) => {
           const otherIdx = target !== undefined ? target : (idx + 1) % t.length;
           if (otherIdx === idx || !t[otherIdx]) {
-            const fallback = rollDynamicPoints(180, 280, 10);
             const updated = t.map((team, i) =>
-              i === idx ? { ...team, score: team.score + fallback } : { ...team }
+              i === idx ? { ...team, score: team.score + 200 } : { ...team }
             );
             return {
               teams: updated,
-              deltas: { [t[idx].id]: { amount: fallback, label: `+${fallback} PTS`, isPositive: true } },
-              summaryText: `${t[idx].name} gained +${fallback} bonus points!`,
+              deltas: { [t[idx].id]: { amount: 200, label: "+200", isPositive: true } },
+              summaryText: "SWAP",
             };
           }
           const scoreA = t[idx].score;
@@ -2518,364 +2352,160 @@ export function MysteryBox({
             deltas: {
               [t[idx].id]: {
                 amount: diffA,
-                label: `SWAPPED (${diffA >= 0 ? '+' : ''}${diffA})`,
+                label: `${diffA >= 0 ? '+' : ''}${diffA}`,
                 isPositive: diffA >= 0,
               },
               [t[otherIdx].id]: {
                 amount: diffB,
-                label: `SWAPPED (${diffB >= 0 ? '+' : ''}${diffB})`,
+                label: `${diffB >= 0 ? '+' : ''}${diffB}`,
                 isPositive: diffB >= 0,
               },
             },
-            summaryText: `${t[idx].name} (${scoreA}→${scoreB}) swapped total scores with ${t[otherIdx].name} (${scoreB}→${scoreA})!`,
+            summaryText: "SWAP",
           };
         },
       },
+
+      // TAKE 200 from Other Team
       {
-        id: "pirate_plunder_pct",
-        text: "🏴‍☠️ PIRATE PLUNDER (35%)!",
-        subtitle: "Plunder 35% of any rival team's fortune (min 220 PTS)!",
-        icon: "🏴‍☠️",
+        id: "take_200",
+        text: "TAKE 200",
+        subtitle: "TAKE 200",
+        icon: "🥷",
         category: "heist",
-        color: "from-blue-600 via-indigo-600 to-purple-700",
-        badgeText: "PLUNDER 35%",
+        color: "from-indigo-500 to-violet-600",
+        badgeText: "TAKE 200",
         requiresTarget: "steal",
         execute: (t, idx, target) => {
           const victimIdx = target !== undefined ? target : (idx + 1) % t.length;
-          const minPlunder = rollDynamicPoints(215, 315, 5);
           if (victimIdx === idx || !t[victimIdx]) {
             const updated = t.map((team, i) =>
-              i === idx ? { ...team, score: team.score + minPlunder } : { ...team }
+              i === idx ? { ...team, score: team.score + 200 } : { ...team }
             );
             return {
               teams: updated,
-              deltas: { [t[idx].id]: { amount: minPlunder, label: `+${minPlunder} PTS`, isPositive: true } },
-              summaryText: `${t[idx].name} plundered +${minPlunder} points!`,
+              deltas: { [t[idx].id]: { amount: 200, label: "+200", isPositive: true } },
+              summaryText: "TAKE 200",
             };
           }
-          const victimScore = t[victimIdx].score;
-          const plunder = Math.max(
-            minPlunder,
-            victimScore > 500 ? Math.round((victimScore * 0.35) / 5) * 5 : minPlunder
-          );
           const updated = t.map((team, i) => {
-            if (i === idx) return { ...team, score: team.score + plunder };
-            if (i === victimIdx) return { ...team, score: team.score - plunder };
+            if (i === idx) return { ...team, score: team.score + 200 };
+            if (i === victimIdx) return { ...team, score: team.score - 200 };
             return { ...team };
           });
           return {
             teams: updated,
             deltas: {
-              [t[idx].id]: { amount: plunder, label: `+${plunder} PLUNDERED!`, isPositive: true },
-              [t[victimIdx].id]: { amount: -plunder, label: `-${plunder} LOOTED!`, isPositive: false },
+              [t[idx].id]: { amount: 200, label: "+200", isPositive: true },
+              [t[victimIdx].id]: { amount: -200, label: "-200", isPositive: false },
             },
-            summaryText: `${t[idx].name} plundered ${plunder} points from ${t[victimIdx].name}!`,
+            summaryText: "TAKE 200",
           };
         },
       },
+
+      // -200 OTHER TEAM (Minus Other Team)
       {
-        id: "boomerang_twist",
-        text: "🪃 BOOMERANG CHEST!",
-        subtitle: "Backfires if KEPT (-240), rewards Giver (+360) if GIVEN AWAY!",
-        icon: "🪃",
+        id: "minus_other_200",
+        text: "-200 OTHER TEAM",
+        subtitle: "-200 OTHER TEAM",
+        icon: "🎯",
         category: "heist",
-        color: "from-orange-500 via-amber-500 to-pink-600",
-        badgeText: "BOOMERANG",
-        execute: (t, idx) => {
-          const wasKept = idx === currentTeamIdx || t.length <= 1;
-          if (wasKept) {
-            const loss = rollDynamicPoints(210, 290, 10);
+        color: "from-rose-500 via-pink-600 to-purple-700",
+        badgeText: "-200 OTHER",
+        requiresTarget: "attack",
+        execute: (t, idx, target) => {
+          const victimIdx = target !== undefined ? target : (idx + 1) % t.length;
+          if (victimIdx === idx || !t[victimIdx]) {
             const updated = t.map((team, i) =>
-              i === idx ? { ...team, score: team.score - loss } : { ...team }
+              i === idx ? { ...team, score: team.score - 200 } : { ...team }
             );
             return {
               teams: updated,
-              deltas: {
-                [t[idx].id]: { amount: -loss, label: `-${loss} BACKFIRE!`, isPositive: false },
-              },
-              summaryText: `Boomerang Chest backfired on ${t[idx].name} for keeping it (-${loss} PTS)!`,
-            };
-          } else {
-            const giverGain = rollDynamicPoints(310, 420, 10);
-            const receiverLoss = rollDynamicPoints(140, 210, 10);
-            const updated = t.map((team, i) => {
-              if (i === currentTeamIdx) return { ...team, score: team.score + giverGain };
-              if (i === idx) return { ...team, score: team.score - receiverLoss };
-              return { ...team };
-            });
-            return {
-              teams: updated,
-              deltas: {
-                [t[currentTeamIdx].id]: {
-                  amount: giverGain,
-                  label: `+${giverGain} BOOMERANG!`,
-                  isPositive: true,
-                },
-                [t[idx].id]: {
-                  amount: -receiverLoss,
-                  label: `-${receiverLoss} HIT!`,
-                  isPositive: false,
-                },
-              },
-              summaryText: `Boomerang! Giving the box away rewarded ${t[currentTeamIdx].name} +${giverGain} PTS and hit ${t[idx].name} for -${receiverLoss} PTS!`,
+              deltas: { [t[idx].id]: { amount: -200, label: "-200", isPositive: false } },
+              summaryText: "-200 OTHER TEAM",
             };
           }
-        },
-      },
-      {
-        id: "half_score_bomb",
-        text: "💣 50% GUILLOTINE BOMB!",
-        subtitle: "Slices a positive score in HALF (or -280 PTS)!",
-        icon: "💣",
-        category: "bomb",
-        color: "from-rose-700 via-red-700 to-slate-900",
-        badgeText: "-50% SCORE",
-        execute: (t, idx) => {
-          const cur = t[idx].score;
-          const cut =
-            cur > 360
-              ? Math.round((cur * 0.5) / 5) * 5
-              : rollDynamicPoints(230, 320, 10);
           const updated = t.map((team, i) =>
-            i === idx ? { ...team, score: team.score - cut } : { ...team }
+            i === victimIdx ? { ...team, score: team.score - 200 } : { ...team }
           );
           return {
             teams: updated,
             deltas: {
-              [t[idx].id]: { amount: -cut, label: `-${cut} (-50%!)`, isPositive: false },
+              [t[victimIdx].id]: { amount: -200, label: "-200", isPositive: false },
             },
-            summaryText: `The 50% Guillotine Bomb sliced ${cut} points off ${t[idx].name}!`,
+            summaryText: "-200 OTHER TEAM",
           };
         },
       },
+
+      // GIFT 200 to Other Team
       {
-        id: "chaos_shuffle",
-        text: "🔀 CHAOS SCORE SHUFFLE!",
-        subtitle: "Randomly scrambles all teams' current scores across the board!",
-        icon: "🔀",
-        category: "multiplier",
-        color: "from-fuchsia-600 via-purple-600 to-cyan-500",
-        badgeText: "SCRAMBLE ALL",
-        execute: (t, idx) => {
-          if (t.length <= 1) {
-            const bonus = rollDynamicPoints(200, 350, 10);
-            const updated = t.map((team) => ({ ...team, score: team.score + bonus }));
+        id: "gift_other_200",
+        text: "GIFT 200",
+        subtitle: "GIFT 200",
+        icon: "🎁",
+        category: "trap",
+        color: "from-amber-500 via-orange-500 to-pink-600",
+        badgeText: "GIFT 200",
+        requiresTarget: "gift",
+        execute: (t, idx, target) => {
+          const recipientIdx = target !== undefined ? target : (idx + 1) % t.length;
+          if (recipientIdx === idx || !t[recipientIdx]) {
+            const updated = t.map((team, i) =>
+              i === idx ? { ...team, score: team.score + 200 } : { ...team }
+            );
             return {
               teams: updated,
-              deltas: { [t[0].id]: { amount: bonus, label: `+${bonus} CHAOS!`, isPositive: true } },
-              summaryText: `Chaos Energy boosted ${t[0].name} by +${bonus} points!`,
+              deltas: { [t[idx].id]: { amount: 200, label: "+200", isPositive: true } },
+              summaryText: "GIFT 200",
             };
           }
-          const currentScores = t.map((team) => team.score);
-          const allSame = currentScores.every((s) => s === currentScores[0]);
-          if (allSame) {
-            const deltas: OutcomeResult['deltas'] = {};
-            const updated = t.map((team, i) => {
-              const swing = (i === idx ? 1 : Math.random() < 0.5 ? 1 : -1) * rollDynamicPoints(120, 260, 10);
-              deltas[team.id] = {
-                amount: swing,
-                label: `${swing >= 0 ? '+' : ''}${swing} CHAOS!`,
-                isPositive: swing >= 0,
-              };
-              return { ...team, score: team.score + swing };
-            });
-            return {
-              teams: updated,
-              deltas,
-              summaryText: `Chaos Storm scrambled everyone's points with wild surges!`,
-            };
-          }
-          // Derangement shuffle so scores genuinely move between teams
-          const pool = [...currentScores];
-          for (let attempt = 0; attempt < 12; attempt++) {
-            for (let i = pool.length - 1; i > 0; i--) {
-              const j = Math.floor(Math.random() * (i + 1));
-              [pool[i], pool[j]] = [pool[j], pool[i]];
-            }
-            if (pool.some((s, i) => s !== currentScores[i])) break;
-          }
-          const deltas: OutcomeResult['deltas'] = {};
-          const updated = t.map((team, i) => {
-            const diff = pool[i] - team.score;
-            deltas[team.id] = {
-              amount: diff,
-              label: `SHUFFLED (${diff >= 0 ? '+' : ''}${diff})`,
-              isPositive: diff >= 0,
-            };
-            return { ...team, score: pool[i] };
-          });
-          return {
-            teams: updated,
-            deltas,
-            summaryText: `CHAOS SHUFFLE! Every team's score on the scoreboard was randomly scrambled!`,
-          };
-        },
-      },
-      {
-        id: "robin_hood",
-        text: "🏹 ROBIN HOOD STRIKE!",
-        subtitle: "Drains 35% from 1st Place to trailing team (or backfires on Leader)!",
-        icon: "🏹",
-        category: "heist",
-        color: "from-emerald-600 via-green-600 to-teal-700",
-        badgeText: "ROBIN HOOD",
-        execute: (t, idx) => {
-          let leaderIdx = 0;
-          let lastIdx = 0;
-          t.forEach((team, i) => {
-            if (team.score > t[leaderIdx].score) leaderIdx = i;
-            if (team.score < t[lastIdx].score) lastIdx = i;
-          });
-          const drain = Math.max(
-            rollDynamicPoints(240, 340, 10),
-            t[leaderIdx].score > 600
-              ? Math.round((t[leaderIdx].score * 0.35) / 5) * 5
-              : 260
+          const updated = t.map((team, i) =>
+            i === recipientIdx ? { ...team, score: team.score + 200 } : { ...team }
           );
-          if (t.length === 1) {
-            const updated = t.map((team) => ({ ...team, score: team.score + drain }));
-            return {
-              teams: updated,
-              deltas: { [t[0].id]: { amount: drain, label: `+${drain} ROBIN HOOD!`, isPositive: true } },
-              summaryText: `${t[0].name} claimed +${drain} Robin Hood points!`,
-            };
-          }
-          // If the 1st-place leader opens Robin Hood, Robin Hood taxes the leader and gives to Last Place!
-          if (leaderIdx === idx && lastIdx !== idx) {
-            const updated = t.map((team, i) => {
-              if (i === idx) return { ...team, score: team.score - drain };
-              if (i === lastIdx) return { ...team, score: team.score + drain };
-              return { ...team };
-            });
-            return {
-              teams: updated,
-              deltas: {
-                [t[idx].id]: { amount: -drain, label: `-${drain} TAXED!`, isPositive: false },
-                [t[lastIdx].id]: { amount: drain, label: `+${drain} GIFTED!`, isPositive: true },
-              },
-              summaryText: `Robin Hood taxed 1st-place leader ${t[idx].name} (-${drain} PTS) and gave it to ${t[lastIdx].name}!`,
-            };
-          }
-          const updated = t.map((team, i) => {
-            if (i === idx) return { ...team, score: team.score + drain };
-            if (i === leaderIdx) return { ...team, score: team.score - drain };
-            return { ...team };
-          });
           return {
             teams: updated,
             deltas: {
-              [t[idx].id]: { amount: drain, label: `+${drain} ROBIN HOOD!`, isPositive: true },
-              [t[leaderIdx].id]: { amount: -drain, label: `-${drain} DRAINED!`, isPositive: false },
+              [t[recipientIdx].id]: { amount: 200, label: "+200", isPositive: true },
             },
-            summaryText: `${t[idx].name} drained ${drain} points from 1st-place leader ${t[leaderIdx].name}!`,
+            summaryText: "GIFT 200",
           };
         },
       },
     ];
 
-    const difficult: Outcome[] = [
-      ...medium,
-      makeDynamicOutcome("mega_jackpot", "MEGA DIAMOND JACKPOT!!", "Ultimate Royal Diamond Vault Unlocked!", "🎰", "jackpot", "from-yellow-400 via-amber-500 to-red-500", 750, 1150, false),
-      makeDynamicOutcome("cursed_skull", "CURSED SKULL BOMB!", "Ancient Pharaoh Curse Drains Your Vault!", "💀", "bomb", "from-slate-800 via-rose-900 to-black", 420, 680, true),
-      {
-        id: "great_equalizer",
-        text: "⚖️ THE GREAT EQUALIZER!",
-        subtitle: "Pools ALL teams' points and splits them equally (+125 bonus to you)!",
-        icon: "⚖️",
-        category: "multiplier",
-        color: "from-sky-500 via-indigo-600 to-purple-700",
-        badgeText: "EQUALIZER",
-        execute: (t, idx) => {
-          const totalPool = t.reduce((acc, team) => acc + team.score, 0);
-          const avg = Math.round(totalPool / Math.max(1, t.length) / 5) * 5;
-          const finderBonus = 125;
-          const deltas: OutcomeResult['deltas'] = {};
-          const updated = t.map((team, i) => {
-            const newScore = i === idx ? avg + finderBonus : avg;
-            const diff = newScore - team.score;
-            deltas[team.id] = {
-              amount: diff,
-              label: `EQUALIZED (${diff >= 0 ? '+' : ''}${diff})`,
-              isPositive: diff >= 0,
-            };
-            return { ...team, score: newScore };
-          });
-          return {
-            teams: updated,
-            deltas,
-            summaryText: `The Great Equalizer split all scores to ${avg} PTS (plus +${finderBonus} PTS finder's bonus for ${t[idx].name})!`,
-          };
-        },
-      },
-      {
-        id: "chain_explosion",
-        text: "🧨 CHAIN REACTION BOMB!",
-        subtitle: "Heavy blast on receiver AND splash damage on a random team!",
-        icon: "🧨",
-        category: "bomb",
-        color: "from-orange-600 via-red-700 to-slate-900",
-        badgeText: "CHAIN BOMB",
-        execute: (t, idx) => {
-          const mainLoss = rollDynamicPoints(310, 440, 10);
-          const splashLoss = rollDynamicPoints(130, 210, 10);
-          const otherIndices = t.map((_, i) => i).filter((i) => i !== idx);
-          const splashIdx =
-            otherIndices.length > 0
-              ? otherIndices[Math.floor(Math.random() * otherIndices.length)]
-              : -1;
-          const deltas: OutcomeResult['deltas'] = {};
-          const updated = t.map((team, i) => {
-            if (i === idx) {
-              deltas[team.id] = { amount: -mainLoss, label: `-${mainLoss} BLAST!`, isPositive: false };
-              return { ...team, score: team.score - mainLoss };
-            }
-            if (i === splashIdx) {
-              deltas[team.id] = { amount: -splashLoss, label: `-${splashLoss} SPLASH!`, isPositive: false };
-              return { ...team, score: team.score - splashLoss };
-            }
-            return { ...team };
-          });
-          return {
-            teams: updated,
-            deltas,
-            summaryText:
-              splashIdx >= 0
-                ? `Chain Reaction hit ${t[idx].name} for -${mainLoss} PTS and splashed ${t[splashIdx].name} for -${splashLoss} PTS!`
-                : `Chain Reaction hit ${t[idx].name} for -${mainLoss} PTS!`,
-          };
-        },
-      },
-      {
-        id: "black_hole",
-        text: "🌀 BLACK HOLE WIPEOUT!",
-        subtitle: "Swallows 70% of a positive score (or -450 PTS)!",
-        icon: "🌀",
-        category: "bomb",
-        color: "from-slate-900 via-purple-950 to-black",
-        badgeText: "-70% WIPEOUT",
-        execute: (t, idx) => {
-          const cur = t[idx].score;
-          const loss =
-            cur > 450
-              ? Math.round((cur * 0.7) / 5) * 5
-              : rollDynamicPoints(360, 490, 10);
-          const updated = t.map((team, i) =>
-            i === idx ? { ...team, score: team.score - loss } : { ...team }
-          );
-          return {
-            teams: updated,
-            deltas: {
-              [t[idx].id]: { amount: -loss, label: `-${loss} BLACK HOLE!`, isPositive: false },
+    const resetOutcome: Outcome = {
+      id: "reset_zero",
+      text: "RESET 0",
+      subtitle: "RESET 0",
+      icon: "🌀",
+      category: "bomb",
+      color: "from-slate-800 via-purple-950 to-black",
+      badgeText: "RESET 0",
+      execute: (t, idx) => {
+        const currentScore = t[idx].score;
+        const delta = currentScore !== 0 ? -currentScore : -100;
+        const newScore = currentScore !== 0 ? 0 : -100;
+        const updated = t.map((team, i) =>
+          i === idx ? { ...team, score: newScore } : { ...team }
+        );
+        return {
+          teams: updated,
+          deltas: {
+            [t[idx].id]: {
+              amount: delta,
+              label: newScore === 0 ? "RESET 0" : "-100",
+              isPositive: delta > 0,
             },
-            summaryText: `A Black Hole swallowed ${loss} points from ${t[idx].name}!`,
-          };
-        },
+          },
+          summaryText: "RESET 0",
+        };
       },
-    ];
+    };
 
-    if (difficulty === 'normal') return normal;
-    if (difficulty === 'medium') return medium;
-    return difficult;
+    if (difficulty === 'normal') return baseOutcomes;
+    return [...baseOutcomes, resetOutcome];
   };
 
   // Apply Outcome & Trigger Live Scoreboard Popups + Audio + Auto-Transition
@@ -2903,15 +2533,24 @@ export function MysteryBox({
       };
     });
 
+    const receiverDelta = afterScore - beforeScore;
+    const primaryIdx =
+      receiverDelta === 0 && chosenTargetIdx !== undefined && teams[chosenTargetIdx]
+        ? chosenTargetIdx
+        : receiverIdx;
+    const primaryBefore = teams[primaryIdx]?.score ?? 0;
+    const primaryAfter = result.teams[primaryIdx]?.score ?? primaryBefore;
+    const primaryDelta = primaryAfter - primaryBefore;
+
     setTeamScoreTransitions(transitions);
     setRevealScoreApplied(false);
     pendingTeamsRef.current = result.teams;
     setOutcomeSummary(result.summaryText);
     setOutcomeBeforeAfter({
-      teamName: teams[receiverIdx]?.name || "Team",
-      before: beforeScore,
-      after: afterScore,
-      delta: afterScore - beforeScore
+      teamName: teams[primaryIdx]?.name || "Team",
+      before: primaryBefore,
+      after: primaryAfter,
+      delta: primaryDelta
     });
 
     // Trigger floating live deltas for all affected teams
@@ -2920,7 +2559,7 @@ export function MysteryBox({
     });
 
     // Play appropriate dramatic winning or losing outcome sound effect
-    const mainDelta = afterScore - beforeScore;
+    const mainDelta = receiverDelta !== 0 ? receiverDelta : primaryDelta;
     const isWinOutcome =
       outcome.category !== 'bomb' &&
       outcome.category !== 'trap' &&
@@ -3553,8 +3192,8 @@ export function MysteryBox({
               <div className="fixed inset-0 pointer-events-none z-[110] bg-rose-600/20 animate-pulse border-8 border-rose-500/60"></div>
             )}
 
-            {/* Live Score Feed Toast Banner */}
-            {liveScoreFeed && (
+            {/* Live Score Feed Toast Banner (Only on Main Board when Modal is Closed) */}
+            {liveScoreFeed && activeBoxNum === null && (
               <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[115] pointer-events-none animate-pop-in">
                 <div className={`px-6 py-2 rounded-2xl font-black text-base sm:text-lg shadow-2xl border-2 flex items-center gap-2 ${
                   liveScoreFeed.isPositive
@@ -4708,19 +4347,13 @@ export function MysteryBox({
               {/* 4. UNBOXING REEL SPIN ANIMATION */}
               {modalStep === 'unboxing' && (
                 <div className="w-full max-w-xl my-auto animate-pop-in">
-                  <div className="bg-slate-900 border-4 border-amber-400 rounded-3xl sm:rounded-[2.5rem] p-8 sm:p-12 shadow-[0_0_80px_rgba(251,191,36,0.4)] text-center text-white">
-                    <p className="text-sm font-black uppercase tracking-widest text-amber-400 mb-4 animate-pulse">
-                      UNBOXING MYSTERY CRATE #{activeBoxNum}...
-                    </p>
-                    <div className={`my-4 mx-auto w-full rounded-3xl p-8 bg-gradient-to-br ${unboxPreviewItem.color} shadow-2xl flex flex-col items-center gap-3 border-4 border-white/80 transform scale-105 transition-all duration-75`}>
+                  <div className="bg-slate-900 border-4 border-amber-400 rounded-3xl sm:rounded-[2.5rem] p-8 sm:p-10 shadow-[0_0_80px_rgba(251,191,36,0.4)] text-center text-white">
+                    <div className={`my-2 mx-auto w-full rounded-3xl p-8 sm:p-10 bg-gradient-to-br ${unboxPreviewItem.color} shadow-2xl flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-6 border-4 border-white/80 transform scale-105 transition-all duration-75`}>
                       <span className="text-6xl sm:text-7xl animate-bounce">{unboxPreviewItem.icon}</span>
-                      <h3 className="text-2xl sm:text-4xl font-black text-white tracking-tight">
+                      <h3 className="text-4xl sm:text-6xl font-black text-white tracking-tight tabular-nums">
                         {unboxPreviewItem.text}
                       </h3>
                     </div>
-                    <p className="text-sm font-bold text-white/70 mt-4">
-                      Fate locked for <span className="text-amber-300 font-black">{teams[targetTeamIdx ?? currentTeamIdx]?.name}</span>!
-                    </p>
                   </div>
                 </div>
               )}
@@ -4799,21 +4432,15 @@ export function MysteryBox({
                 );
               })()}
 
-              {/* 6. REVEAL STAGE WITH LIVE SCOREBOARD AT TOP & MYSTERY BOX OUTCOME */}
+              {/* 6. REVEAL STAGE WITH LIVE SCOREBOARD AT TOP & MINIMAL MYSTERY BOX OUTCOME */}
               {modalStep === 'reveal' && currentOutcome && (
                 <div
                   onClick={handleCloseReveal}
-                  className="w-full max-w-5xl my-auto flex flex-col items-center gap-4 sm:gap-5 cursor-pointer select-none px-2 sm:px-4"
-                  title="Click anywhere to skip to next turn immediately"
+                  className="w-full max-w-4xl my-auto flex flex-col items-center gap-4 sm:gap-5 cursor-pointer select-none px-2 sm:px-4"
+                  title="Click anywhere to continue"
                 >
                   {/* MAIN SCOREBOARD AT TOP SHOWING LIVE SCORE UPDATING (100% CENTERED) */}
                   <div className="w-full animate-pop-in">
-                    <div className="flex items-center justify-center gap-2 mb-2 text-center">
-                      <Trophy className="w-5 h-5 text-amber-400" />
-                      <h4 className="text-xs sm:text-sm font-black uppercase tracking-widest text-amber-300">
-                        Live Scoreboard
-                      </h4>
-                    </div>
                     <MainScoreboard
                       teams={teams}
                       currentTeamIdx={targetTeamIdx !== null ? targetTeamIdx : currentTeamIdx}
@@ -4824,33 +4451,20 @@ export function MysteryBox({
                     />
                   </div>
 
-                  {/* REVEALED MYSTERY BOX OUTCOME CARD */}
-                  <div className="bg-slate-900 border-4 border-amber-400 rounded-3xl sm:rounded-[2.5rem] p-4 sm:p-6 lg:p-7 shadow-[0_25px_90px_rgba(0,0,0,0.85)] text-center text-white relative overflow-hidden w-full">
-                    {/* Top Outcome Header Banner */}
-                    <div className="flex items-center justify-between gap-2 mb-3 sm:mb-4">
-                      <span className="px-3.5 py-1 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-xs sm:text-sm font-black uppercase tracking-widest">
-                        ✨ MYSTERY BOX #{activeBoxNum} REVEALED
+                  {/* MINIMAL REVEALED MYSTERY BOX OUTCOME BANNER (ICON + BOLD ACTION ONLY) */}
+                  <div className="bg-slate-900 border-4 border-amber-400 rounded-3xl sm:rounded-[2.5rem] p-4 sm:p-6 shadow-[0_25px_90px_rgba(0,0,0,0.85)] text-center text-white relative overflow-hidden w-full">
+                    <div className={`w-full bg-gradient-to-r ${currentOutcome.color} rounded-2xl sm:rounded-3xl py-8 px-6 sm:py-10 sm:px-8 shadow-2xl flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-6 border-4 border-white/90 text-white animate-pop-in`}>
+                      <span className="text-6xl sm:text-8xl drop-shadow-md animate-bounce shrink-0">
+                        {currentOutcome.icon}
                       </span>
-                      <span className="text-xs font-bold text-slate-400 flex items-center gap-1.5">
-                        <Sparkles className="w-4 h-4 text-amber-400 animate-spin" />
-                        Live Scoreboard Updating...
-                      </span>
+                      <h3 className="text-4xl sm:text-6xl lg:text-7xl font-black tracking-tight leading-none tabular-nums break-words">
+                        {currentOutcome.text}
+                      </h3>
                     </div>
 
-                    {/* Outcome Banner */}
-                    <div className="flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-5 mb-4 sm:mb-5">
-                      <div className={`w-full flex-1 bg-gradient-to-r ${currentOutcome.color} rounded-3xl p-5 sm:p-7 shadow-2xl flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-5 border-4 border-white/90 text-white animate-pop-in`}>
-                        <span className="text-5xl sm:text-7xl drop-shadow-md animate-bounce shrink-0">{currentOutcome.icon}</span>
-                        <div className="text-center sm:text-left min-w-0">
-                          <h3 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-none mb-2 break-words">{currentOutcome.text}</h3>
-                          <p className="text-sm sm:text-lg lg:text-xl font-bold text-white/95">{outcomeSummary || currentOutcome.subtitle}</p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Live Auto-Advancing Status Bar */}
-                    <div className="max-w-md mx-auto flex flex-col items-center gap-2">
-                      <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden p-0.5 border border-white/10">
+                    {/* Clean Auto-Advancing Progress Bar */}
+                    <div className="max-w-md mx-auto mt-4">
+                      <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden p-0.5 border border-white/10">
                         <div
                           className={`h-full rounded-full bg-gradient-to-r from-amber-400 via-emerald-400 to-cyan-400 transition-all ease-linear ${
                             revealScoreApplied
@@ -4861,10 +4475,6 @@ export function MysteryBox({
                           }`}
                         />
                       </div>
-                      <p className="text-xs sm:text-sm font-bold text-slate-300 flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-                        Scores updated live on main board! Auto-switching to <span className="text-amber-300 font-black">{teams[(currentTeamIdx + 1) % teams.length]?.name}&apos;s Turn</span>...
-                      </p>
                     </div>
                   </div>
                 </div>
