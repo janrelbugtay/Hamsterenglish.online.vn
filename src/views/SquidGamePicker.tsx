@@ -5,7 +5,7 @@ import gsap from 'gsap';
 import {
     Users, Play, Check, MousePointerClick, Skull, UserRound, VolumeX,
     Volume2, Volume1, Power, Crown, RotateCcw, Square, Circle, Triangle, Gamepad2, ClipboardList,
-    Maximize, Minimize, Tag, Clock, GraduationCap, X, Sparkles, Plus, Trash2, Shuffle, CheckSquare, Menu, ArrowLeft, Eye, Crosshair, Camera, AlertCircle, Anchor
+    Maximize, Minimize, Tag, Clock, GraduationCap, X, Sparkles, Plus, Trash2, Shuffle, CheckSquare, Menu, ArrowLeft, Eye, Crosshair, Camera, AlertCircle, Anchor, CloudLightning, Sun
 } from 'lucide-react';
 import { ViewState } from '../types';
 import { getSavedClasses, DojoClass } from './ClassRecord';
@@ -8002,19 +8002,23 @@ const GameYouTubeMusicPlayer = ({
         try {
             const ctx = getSharedMusicFallbackCtx();
             if (!ctx) return;
+            if (ctx.state === 'suspended') {
+                ctx.resume().catch(() => {});
+            }
             const now = ctx.currentTime;
             const effVol = Math.max(0, Math.min(1, vol / 100));
             const step = fallbackStepRef.current % 16;
             fallbackStepRef.current += 1;
 
             // Theme-matched melodies when YouTube is unavailable/blocked
-            const melodies: Record<FallbackTheme, { lead: (number | null)[]; bass: (number | null)[]; wave: OscillatorType; tempoMs: number }> = {
-                // Bright upbeat Hoi An tropical marimba & bass bounce
+            const melodies: Record<FallbackTheme, { lead: (number | null)[]; harmony?: (number | null)[]; bass: (number | null)[]; wave: OscillatorType; tempoMs: number }> = {
+                // Bright upbeat Hoi An tropical marimba, steel-drum harmony & bouncy bass
                 coconut: {
                     lead: [523.25, 659.25, 783.99, 659.25, 880.0, 783.99, 659.25, 587.33, 523.25, 659.25, 783.99, 1046.5, 880.0, 783.99, 659.25, 783.99],
+                    harmony: [329.63, null, 523.25, null, 587.33, null, 440.0, null, 349.23, null, 523.25, null, 587.33, null, 493.88, null],
                     bass: [196.0, null, 261.63, null, 220.0, null, 196.0, null, 174.61, null, 261.63, null, 196.0, null, 246.94, null],
                     wave: 'triangle',
-                    tempoMs: 165
+                    tempoMs: 155
                 },
                 // Whimsical Mingle carousel waltz
                 mingle: {
@@ -8041,6 +8045,7 @@ const GameYouTubeMusicPlayer = ({
 
             const cfg = melodies[theme];
             const leadFreq = cfg.lead[step];
+            const harmFreq = cfg.harmony ? cfg.harmony[step] : null;
             const bassFreq = cfg.bass[step];
 
             if (leadFreq) {
@@ -8049,12 +8054,26 @@ const GameYouTubeMusicPlayer = ({
                 osc.type = cfg.wave;
                 osc.frequency.setValueAtTime(leadFreq, now);
                 gain.gain.setValueAtTime(0.001, now);
-                gain.gain.linearRampToValueAtTime(Math.max(0.001, 0.11 * effVol), now + 0.012);
-                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+                gain.gain.linearRampToValueAtTime(Math.max(0.001, 0.12 * effVol), now + 0.01);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
                 osc.connect(gain);
                 gain.connect(ctx.destination);
                 osc.start(now);
-                osc.stop(now + 0.16);
+                osc.stop(now + 0.15);
+            }
+
+            if (harmFreq) {
+                const hOsc = ctx.createOscillator();
+                const hGain = ctx.createGain();
+                hOsc.type = 'sine';
+                hOsc.frequency.setValueAtTime(harmFreq, now);
+                hGain.gain.setValueAtTime(0.001, now);
+                hGain.gain.linearRampToValueAtTime(Math.max(0.001, 0.065 * effVol), now + 0.012);
+                hGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+                hOsc.connect(hGain);
+                hGain.connect(ctx.destination);
+                hOsc.start(now);
+                hOsc.stop(now + 0.14);
             }
 
             if (bassFreq) {
@@ -8063,12 +8082,34 @@ const GameYouTubeMusicPlayer = ({
                 bOsc.type = 'sine';
                 bOsc.frequency.setValueAtTime(bassFreq, now);
                 bGain.gain.setValueAtTime(0.001, now);
-                bGain.gain.linearRampToValueAtTime(Math.max(0.001, 0.10 * effVol), now + 0.01);
-                bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+                bGain.gain.linearRampToValueAtTime(Math.max(0.001, 0.11 * effVol), now + 0.01);
+                bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
                 bOsc.connect(bGain);
                 bGain.connect(ctx.destination);
                 bOsc.start(now);
-                bOsc.stop(now + 0.19);
+                bOsc.stop(now + 0.18);
+            }
+
+            // Soft tropical maraca shaker pulse on off-beats for Coconut Boat
+            if (theme === 'coconut' && step % 2 === 1) {
+                const shLen = Math.floor(ctx.sampleRate * 0.032);
+                const shBuf = ctx.createBuffer(1, shLen, ctx.sampleRate);
+                const shData = shBuf.getChannelData(0);
+                for (let i = 0; i < shLen; i++) {
+                    shData[i] = (Math.random() * 2 - 1) * Math.exp(-i / (shLen * 0.35));
+                }
+                const shSrc = ctx.createBufferSource();
+                shSrc.buffer = shBuf;
+                const shFilter = ctx.createBiquadFilter();
+                shFilter.type = 'highpass';
+                shFilter.frequency.setValueAtTime(4200, now);
+                const shGain = ctx.createGain();
+                shGain.gain.setValueAtTime(Math.max(0.001, 0.032 * effVol), now);
+                shGain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+                shSrc.connect(shFilter);
+                shFilter.connect(shGain);
+                shGain.connect(ctx.destination);
+                shSrc.start(now);
             }
         } catch {
             // ignore Web Audio autoplay blocks
@@ -8079,7 +8120,7 @@ const GameYouTubeMusicPlayer = ({
         if (fallbackTimerRef.current !== null) return;
         const { isPlaying: playing, isMuted: muted, volume: vol } = stateRef.current;
         if (!playing || muted || vol <= 0 || ytPlayingRef.current) return;
-        const stepMs = theme === 'tag' ? 145 : theme === 'coconut' ? 165 : theme === 'mingle' ? 190 : 210;
+        const stepMs = theme === 'tag' ? 145 : theme === 'coconut' ? 155 : theme === 'mingle' ? 190 : 210;
         playFallbackStep();
         fallbackTimerRef.current = window.setInterval(playFallbackStep, stepMs);
     };
@@ -8122,20 +8163,20 @@ const GameYouTubeMusicPlayer = ({
         postYtCommand(iframeId, 'setVolume', [clampedVol]);
         postYtCommand(iframeId, 'playVideo');
 
-        // If YouTube already failed (e.g., blocked by firewall or embed error), immediately play fallback
+        // If YouTube already failed (e.g., embed restricted / Error 150 / 153 / offline), immediately play fallback music
         if (ytFailedRef.current) {
             startFallbackSynth();
             return;
         }
 
-        // Schedule a grace check: if YouTube hasn't confirmed PLAYING (state === 1) within 1.8s, start seamless fallback
+        // Schedule a quick grace check: if YouTube hasn't confirmed PLAYING (state === 1) within 850ms, start seamless fallback
         if (fallbackGraceTimerRef.current === null && !ytPlayingRef.current) {
             fallbackGraceTimerRef.current = window.setTimeout(() => {
                 fallbackGraceTimerRef.current = null;
                 if (stateRef.current.isPlaying && !stateRef.current.isMuted && stateRef.current.volume > 0 && !ytPlayingRef.current) {
                     startFallbackSynth();
                 }
-            }, 1800);
+            }, 850);
         }
     };
 
@@ -8211,9 +8252,19 @@ const GameYouTubeMusicPlayer = ({
                 if (data?.id && data.id !== iframeId) return;
                 if (data?.event === 'onReady' || data?.event === 'initialDelivery') {
                     syncPlayback();
+                } else if (data?.event === 'infoDelivery' && data?.info?.errorCode) {
+                    ytFailedRef.current = true;
+                    ytPlayingRef.current = false;
+                    if (stateRef.current.isPlaying && !stateRef.current.isMuted && stateRef.current.volume > 0) {
+                        startFallbackSynth();
+                    }
                 } else if (data?.event === 'infoDelivery' && data?.info?.playerState === 1) {
                     ytPlayingRef.current = true;
                     ytFailedRef.current = false;
+                    if (fallbackGraceTimerRef.current !== null) {
+                        window.clearTimeout(fallbackGraceTimerRef.current);
+                        fallbackGraceTimerRef.current = null;
+                    }
                     stopFallbackSynth();
                 } else if (data?.event === 'onError') {
                     ytFailedRef.current = true;
@@ -8266,7 +8317,10 @@ const GameYouTubeMusicPlayer = ({
         };
     }, [isPlaying, isMuted, volume]);
 
-    const originParam = typeof window !== 'undefined' && window.location.origin
+    const isTopWindow = typeof window !== 'undefined' && (() => {
+        try { return window.self === window.top; } catch { return false; }
+    })();
+    const originParam = isTopWindow && typeof window !== 'undefined' && window.location.origin
         ? `&origin=${encodeURIComponent(window.location.origin)}`
         : '';
 
@@ -8274,21 +8328,22 @@ const GameYouTubeMusicPlayer = ({
         <div
             style={{
                 position: 'fixed',
-                bottom: 0,
-                right: 0,
-                width: '240px',
-                height: '140px',
+                left: '-9999px',
+                top: '-9999px',
+                width: '200px',
+                height: '120px',
+                overflow: 'hidden',
                 pointerEvents: 'none',
-                opacity: 0.002,
-                zIndex: 5
+                opacity: 0,
+                zIndex: -1
             }}
             aria-hidden="true"
         >
             <iframe
                 id={iframeId}
                 ref={iframeRef}
-                width="240"
-                height="140"
+                width="200"
+                height="120"
                 src={`https://www.youtube.com/embed/${videoId}?enablejsapi=1&autoplay=0&loop=1&playlist=${videoId}&controls=0&disablekb=1&fs=0&modestbranding=1&playsinline=1&rel=0${originParam}`}
                 title={title}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -8370,6 +8425,8 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
     const [redLightDuration, setRedLightDuration] = useState<number>(30);
     const [coconutDuration, setCoconutDuration] = useState<number>(10);
     const [coconutCameraMode, setCoconutCameraMode] = useState<'side' | 'dynamic' | 'high'>('side');
+    const [coconutWeatherMode, setCoconutWeatherMode] = useState<'sunny' | 'stormy' | 'mix'>('sunny');
+    const [coconutEffectiveWeather, setCoconutEffectiveWeather] = useState<'sunny' | 'stormy'>('sunny');
     const coconutStageRef = useRef<CoconutBoatStageHandle | null>(null);
     const [contestantCount, setContestantCount] = useState<number>(() => Math.min(20, Math.max(5, getSavedRoster().length)));
     
@@ -8851,12 +8908,69 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                                 <span>20s</span>
                                 <span>30s</span>
                             </div>
-                            <div className={`mt-1 text-[11px] font-bold px-2.5 py-1.5 rounded-lg border text-center ${
-                                coconutDuration > 10
+                            <div className="grid grid-cols-3 gap-1.5 mt-1">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setCoconutWeatherMode('sunny');
+                                        setCoconutEffectiveWeather('sunny');
+                                        coconutStageRef.current?.setWeatherMode('sunny');
+                                    }}
+                                    className={`flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
+                                        coconutWeatherMode === 'sunny'
+                                            ? 'bg-amber-500/20 border-amber-400 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.25)]'
+                                            : 'bg-slate-800/70 border-slate-700 text-slate-400 hover:text-slate-200'
+                                    }`}
+                                >
+                                    <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                    Sunny
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setCoconutWeatherMode('stormy');
+                                        setCoconutEffectiveWeather('stormy');
+                                        coconutStageRef.current?.setWeatherMode('stormy');
+                                    }}
+                                    className={`flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
+                                        coconutWeatherMode === 'stormy'
+                                            ? 'bg-sky-500/25 border-sky-400 text-sky-200 shadow-[0_0_14px_rgba(56,189,248,0.35)]'
+                                            : 'bg-slate-800/70 border-slate-700 text-slate-400 hover:text-slate-200'
+                                    }`}
+                                >
+                                    <CloudLightning className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                                    Stormy
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setCoconutWeatherMode('mix');
+                                        coconutStageRef.current?.setWeatherMode('mix');
+                                    }}
+                                    className={`flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg border text-[11px] font-bold transition cursor-pointer ${
+                                        coconutWeatherMode === 'mix'
+                                            ? 'bg-fuchsia-500/25 border-fuchsia-400 text-fuchsia-200 shadow-[0_0_14px_rgba(217,70,239,0.35)]'
+                                            : 'bg-slate-800/70 border-slate-700 text-slate-400 hover:text-slate-200'
+                                    }`}
+                                >
+                                    <Shuffle className="w-3.5 h-3.5 text-fuchsia-300 shrink-0" />
+                                    Mix Mode
+                                </button>
+                            </div>
+                            <div className={`mt-0.5 text-[11px] font-bold px-2.5 py-1.5 rounded-lg border text-center ${
+                                coconutWeatherMode === 'mix'
+                                    ? 'bg-fuchsia-950/65 border-fuchsia-400/50 text-fuchsia-200'
+                                    : coconutWeatherMode === 'stormy'
+                                    ? 'bg-sky-950/70 border-sky-400/50 text-sky-200'
+                                    : coconutDuration > 10
                                     ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
                                     : 'bg-amber-950/50 border-amber-500/40 text-amber-200'
                             }`}>
-                                {coconutDuration > 10
+                                {coconutWeatherMode === 'mix'
+                                    ? '🎲 Mix Mode: Automatically switches between Sunny Lagoon & Stormy Lightning every spin!'
+                                    : coconutWeatherMode === 'stormy'
+                                    ? '⚡ Stormy Mode: Lightning blasts everyone overboard! Players swim back — last one in the water gets eaten!'
+                                    : coconutDuration > 10
                                     ? '🐊 Crocodile Hunt (>10s): Crocodile swims to hamsters & bites them!'
                                     : '🐊 Quick Chomp (≤10s): Hamster jumps into the crocodile’s mouth'}
                             </div>
@@ -8953,25 +9067,80 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                         </div>
                     )}
                     {activeGame === 'coconut' && (
-                        <button
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                const next = coconutStageRef.current?.cycleCameraMode();
-                                if (next) setCoconutCameraMode(next);
-                            }}
-                            className="pointer-events-auto bg-[#102826]/82 hover:bg-[#173A36]/90 backdrop-blur-md text-[#FFFDF7] px-3.5 sm:px-4 py-1.5 sm:py-2.5 rounded-2xl border border-[#EBC27A]/60 hover:border-[#FFE08A] ring-1 ring-inset ring-amber-100/15 shadow-[0_8px_24px_rgba(6,34,40,0.34)] flex items-center gap-2.5 cursor-pointer transition-all duration-150 active:scale-95"
-                            title="Switch Camera Perspective"
-                        >
-                            <div className="w-8 h-8 rounded-xl bg-amber-300/15 border border-amber-200/30 flex items-center justify-center shrink-0">
-                                <Camera className="w-4 h-4 text-[#F8D070]" />
-                            </div>
-                            <div className="text-left">
-                                <div className="text-[#F8D070] text-[9px] sm:text-[10px] font-bold tracking-widest uppercase">Camera Angle</div>
-                                <div className="text-xs sm:text-sm font-bold text-[#FFFDF7] uppercase tracking-wide" style={{fontFamily: "'Fredoka', sans-serif"}}>
-                                    {coconutCameraMode === 'side' ? 'Side Tilt' : coconutCameraMode === 'dynamic' ? 'Dynamic Cam' : 'High Angle'}
+                        <>
+                            <button
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    const next = coconutStageRef.current?.cycleCameraMode();
+                                    if (next) setCoconutCameraMode(next);
+                                }}
+                                className="pointer-events-auto bg-[#102826]/82 hover:bg-[#173A36]/90 backdrop-blur-md text-[#FFFDF7] px-3.5 sm:px-4 py-1.5 sm:py-2.5 rounded-2xl border border-[#EBC27A]/60 hover:border-[#FFE08A] ring-1 ring-inset ring-amber-100/15 shadow-[0_8px_24px_rgba(6,34,40,0.34)] flex items-center gap-2.5 cursor-pointer transition-all duration-150 active:scale-95"
+                                title="Switch Camera Perspective"
+                            >
+                                <div className="w-8 h-8 rounded-xl bg-amber-300/15 border border-amber-200/30 flex items-center justify-center shrink-0">
+                                    <Camera className="w-4 h-4 text-[#F8D070]" />
                                 </div>
-                            </div>
-                        </button>
+                                <div className="text-left">
+                                    <div className="text-[#F8D070] text-[9px] sm:text-[10px] font-bold tracking-widest uppercase">Camera Angle</div>
+                                    <div className="text-xs sm:text-sm font-bold text-[#FFFDF7] uppercase tracking-wide" style={{fontFamily: "'Fredoka', sans-serif"}}>
+                                        {coconutCameraMode === 'side' ? 'Side Tilt' : coconutCameraMode === 'dynamic' ? 'Dynamic Cam' : 'High Angle'}
+                                    </div>
+                                </div>
+                            </button>
+                            <button
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    const next = coconutStageRef.current?.cycleWeatherMode();
+                                    if (next) {
+                                        setCoconutWeatherMode(next);
+                                    } else {
+                                        setCoconutWeatherMode(prev => (prev === 'sunny' ? 'stormy' : prev === 'stormy' ? 'mix' : 'sunny'));
+                                    }
+                                }}
+                                className={`pointer-events-auto backdrop-blur-md text-[#FFFDF7] px-3.5 sm:px-4 py-1.5 sm:py-2.5 rounded-2xl border ring-1 ring-inset flex items-center gap-2.5 cursor-pointer transition-all duration-150 active:scale-95 ${
+                                    coconutWeatherMode === 'mix'
+                                        ? 'bg-[#2A1138]/90 hover:bg-[#3A174F]/95 border-fuchsia-300/80 hover:border-fuchsia-200 ring-fuchsia-200/25 shadow-[0_0_24px_rgba(217,70,239,0.45)]'
+                                        : coconutWeatherMode === 'stormy'
+                                        ? 'bg-[#0F1E36]/90 hover:bg-[#162B4D]/95 border-sky-300/80 hover:border-sky-200 ring-sky-200/25 shadow-[0_0_24px_rgba(56,189,248,0.45)]'
+                                        : 'bg-[#102826]/82 hover:bg-[#173A36]/90 border-[#EBC27A]/60 hover:border-[#FFE08A] ring-amber-100/15 shadow-[0_8px_24px_rgba(6,34,40,0.34)]'
+                                }`}
+                                title="Click to switch mode: Sunny → Stormy → Mix Mode (auto-changes every spin!)"
+                            >
+                                <div className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
+                                    coconutWeatherMode === 'mix'
+                                        ? 'bg-fuchsia-400/25 border-fuchsia-300/50 shadow-[0_0_12px_rgba(217,70,239,0.45)]'
+                                        : coconutWeatherMode === 'stormy'
+                                        ? 'bg-sky-400/25 border-sky-300/50 shadow-[0_0_12px_rgba(56,189,248,0.45)]'
+                                        : 'bg-amber-300/15 border-amber-200/30'
+                                }`}>
+                                    {coconutWeatherMode === 'mix' ? (
+                                        <Shuffle className="w-4 h-4 text-fuchsia-300" />
+                                    ) : coconutWeatherMode === 'stormy' ? (
+                                        <CloudLightning className="w-4 h-4 text-sky-300 animate-pulse" />
+                                    ) : (
+                                        <Sun className="w-4 h-4 text-[#F8D070]" />
+                                    )}
+                                </div>
+                                <div className="text-left">
+                                    <div className={`${
+                                        coconutWeatherMode === 'mix'
+                                            ? 'text-fuchsia-300'
+                                            : coconutWeatherMode === 'stormy'
+                                            ? 'text-sky-300'
+                                            : 'text-[#F8D070]'
+                                    } text-[9px] sm:text-[10px] font-bold tracking-widest uppercase`}>
+                                        Weather Mode
+                                    </div>
+                                    <div className="text-xs sm:text-sm font-bold text-[#FFFDF7] uppercase tracking-wide flex items-center gap-1" style={{fontFamily: "'Fredoka', sans-serif"}}>
+                                        {coconutWeatherMode === 'mix'
+                                            ? `🎲 Mix (${coconutEffectiveWeather === 'stormy' ? '⚡ Storm' : '☀️ Sunny'})`
+                                            : coconutWeatherMode === 'stormy'
+                                            ? '⚡ Stormy Mode'
+                                            : '☀️ Sunny Mode'}
+                                    </div>
+                                </div>
+                            </button>
+                        </>
                     )}
                     {activeGame === 'redlight' && (gameState.phase === 'GREEN_LIGHT' || gameState.phase === 'TURNING' || gameState.phase === 'RED_LIGHT') && (
                         <div className={`bg-slate-900/95 text-white px-3 sm:px-5 py-1.5 sm:py-3 rounded-xl sm:rounded-2xl border-2 flex items-center gap-2.5 transition-all duration-300 ${
@@ -9373,6 +9542,7 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                         students={students}
                         isMuted={muteUI || volume === 0}
                         volume={volume}
+                        weatherMode={coconutWeatherMode}
                         canClickToSpin={view === 'game' && activeGame === 'coconut' && gameState.phase === 'COCONUT_READY' && !showVolumeSlider}
                         onStageClick={() => {
                             if (view === 'game' && activeGame === 'coconut' && gameState.phase === 'COCONUT_READY' && !showVolumeSlider) {
@@ -9381,6 +9551,12 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                             }
                         }}
                         onStateChange={(st) => {
+                            if (st.weatherMode) {
+                                setCoconutWeatherMode(st.weatherMode);
+                            }
+                            if (st.effectiveWeather) {
+                                setCoconutEffectiveWeather(st.effectiveWeather);
+                            }
                             setGameState((prev: any) => ({
                                 ...prev,
                                 phase: st.phase,
@@ -9449,10 +9625,10 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                 />
             )}
 
-            {/* YouTube Audio Player for Coconut Boat (W16EsK4JCKM) — plays while spinning, pauses when chosen, resumes on next spin */}
-            {activeGame === 'coconut' && view === 'game' && (
+            {/* YouTube Audio Player for Coconut Boat (W16EsK4JCKM) — pre-mounted while in Coconut Boat so first spin plays instantaneously */}
+            {activeGame === 'coconut' && (
                 <CoconutMusicPlayer
-                    isPlaying={Boolean(gameState.isMusicPlaying) && view === 'game'}
+                    isPlaying={!muteUI && volume > 0 && Boolean(gameState.isMusicPlaying) && view === 'game'}
                     isMuted={muteUI || volume === 0}
                     volume={volume}
                 />

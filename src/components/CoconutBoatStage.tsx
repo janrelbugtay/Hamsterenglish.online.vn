@@ -1,11 +1,15 @@
 import React, { useEffect, useRef, useImperativeHandle, forwardRef } from 'react';
 
+export type CoconutWeatherMode = 'sunny' | 'stormy' | 'mix';
+
 export interface CoconutBoatStageHandle {
     prepareRound: (roster: string[], targetsToPick: string[], durationSec: number) => void;
     beginSpin: () => void;
     startRound: (roster: string[], targetsToPick: string[], durationSec: number) => void;
     resetToIdle: (roster: string[]) => void;
     cycleCameraMode: () => 'side' | 'dynamic' | 'high';
+    cycleWeatherMode: () => CoconutWeatherMode;
+    setWeatherMode: (mode: CoconutWeatherMode) => void;
     getHamsterAvatar: (name: string) => string;
 }
 
@@ -13,6 +17,7 @@ interface CoconutBoatStageProps {
     students: string[];
     isMuted: boolean;
     volume: number; // 0..100
+    weatherMode?: CoconutWeatherMode;
     canClickToSpin?: boolean;
     onStageClick?: () => void;
     onStateChange?: (state: {
@@ -22,30 +27,32 @@ interface CoconutBoatStageProps {
         activeCount: number;
         chaseSecondsLeft?: number;
         cameraMode?: 'side' | 'dynamic' | 'high';
+        weatherMode?: CoconutWeatherMode;
+        effectiveWeather?: 'sunny' | 'stormy';
         isMusicPlaying?: boolean;
     }) => void;
     onRoundComplete?: (eliminatedNames: string[]) => void;
 }
 
 const FUR_PALETTES = [
-    { body: '#FFE5B4', belly: '#FFFDF9', ear: '#F4A261', shadow: '#D99B52', name: 'Cream' },
-    { body: '#E8A86B', belly: '#FFF8EB', ear: '#B5651D', shadow: '#B87333', name: 'Golden' },
-    { body: '#D4A373', belly: '#FEFAE0', ear: '#9C6644', shadow: '#9C6B3B', name: 'Cinnamon' },
-    { body: '#FFFDF7', belly: '#FFFFFF', ear: '#FFB5A7', shadow: '#D8D2C5', name: 'Snowy' },
-    { body: '#C2C5BB', belly: '#F4F5F0', ear: '#6B705C', shadow: '#8C9284', name: 'Silver' },
-    { body: '#F6BD60', belly: '#FFF8E7', ear: '#E07A5F', shadow: '#C98A2C', name: 'Butterscotch' },
-    { body: '#F2A6B3', belly: '#FFF0F3', ear: '#B56576', shadow: '#C46D7E', name: 'Strawberry' },
-    { body: '#C8B6FF', belly: '#F8F7FF', ear: '#9D4EDD', shadow: '#9378E8', name: 'Lavender' },
-    { body: '#A8DADC', belly: '#F1FAEE', ear: '#457B9D', shadow: '#6BA8AC', name: 'Minty' }
+    { body: '#FFE8C8', belly: '#FFFDF8', ear: '#FFAEBC', shadow: '#E8B884', name: 'Peach Mochi' },
+    { body: '#F7C98B', belly: '#FFFBF0', ear: '#FFA6B8', shadow: '#D99B58', name: 'Honey Bear' },
+    { body: '#E6BC94', belly: '#FFFDF4', ear: '#F7A8B8', shadow: '#BE8A5E', name: 'Cinnamon Roll' },
+    { body: '#FFFDF9', belly: '#FFFFFF', ear: '#FFB3C6', shadow: '#E2D9CE', name: 'Snowy Mochi' },
+    { body: '#DFE3EA', belly: '#FAFBFD', ear: '#FFB5C5', shadow: '#B0B8C7', name: 'Cloud Bunny' },
+    { body: '#FFE184', belly: '#FFFDF2', ear: '#FFA8B8', shadow: '#E2B44F', name: 'Lemon Custard' },
+    { body: '#FFC4D6', belly: '#FFF5F8', ear: '#FF8FAB', shadow: '#E290AB', name: 'Sakura Berry' },
+    { body: '#DDD0FF', belly: '#FAF8FF', ear: '#F2A6D0', shadow: '#B29CE8', name: 'Cotton Lavender' },
+    { body: '#BEEFE4', belly: '#F5FFFC', ear: '#FFA8C0', shadow: '#8ACBBF', name: 'Matcha Mint' }
 ];
 
 const VEST_COLORS = [
-    { main: '#FF6B35', dark: '#C84B1C', stripe: '#FFE66D' },
-    { main: '#EF233C', dark: '#B81428', stripe: '#FFFFFF' },
-    { main: '#06D6A0', dark: '#049A72', stripe: '#FFF3B0' },
-    { main: '#00BBF9', dark: '#0086B8', stripe: '#FFE66D' },
-    { main: '#FFB703', dark: '#CC8E00', stripe: '#FFFFFF' },
-    { main: '#F72585', dark: '#B5175E', stripe: '#90E0EF' }
+    { main: '#FF8566', dark: '#E25E40', stripe: '#FFF2A6' },
+    { main: '#FF6B9A', dark: '#DE4777', stripe: '#FFF7FA' },
+    { main: '#4ADBC0', dark: '#29B29A', stripe: '#FFF8C9' },
+    { main: '#5BC8FF', dark: '#309EE0', stripe: '#FFF2A6' },
+    { main: '#FFD056', dark: '#E5A824', stripe: '#FFFFFF' },
+    { main: '#B78CFF', dark: '#8D5FE0', stripe: '#FFF2FA' }
 ];
 
 const ACCESSORIES = [
@@ -97,6 +104,23 @@ const BOAT_RETURN_QUOTES = [
     "YOUR TURN OUT THERE!! 😜",
     "SAFE WITH CAPTAIN!! 🥥",
     "NOPE!! BACK ON BOARD!! 🏃"
+];
+
+const STORM_PANIC_QUOTES = [
+    "⚡ LIGHTNING!! SWIM BACK!! 😱",
+    "💦 WE'RE ALL IN THE WATER!!",
+    "🚣 HURRY BACK TO THE BOAT!!",
+    "🐊 THE CROCODILE IS HERE!! SWIM!!",
+    "⛈️ MY FUR IS SOAKED!! 😭",
+    "💨 PADDLE FASTER!! BACK TO THE BOAT!!"
+];
+
+const STORM_STRANDED_QUOTES = [
+    "WAIT FOR ME!! 😭",
+    "I CAN'T REACH THE BOAT!! 😱",
+    "THE WAVES ARE TOO STRONG!! 🌊",
+    "SOMEONE THROW A ROPE!! 🆘",
+    "OH NO!! I'M THE LAST ONE OUT!! 🐊"
 ];
 
 const RIM_COLORS = ['#E63946', '#F4C44E', '#219EBC', '#2A9D8F'];
@@ -415,6 +439,167 @@ class CoconutSoundEngine {
         grump.stop(now + 0.52);
     }
 
+    playThunderRumble() {
+        if (!this.sfxEnabled) return;
+        this.init();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const bufferSize = Math.floor(this.ctx.sampleRate * 1.15);
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+            const env = Math.sin((i / bufferSize) * Math.PI) * Math.exp(-i / (bufferSize * 0.65));
+            data[i] = (Math.random() * 2 - 1) * env;
+        }
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(220, now);
+        filter.frequency.linearRampToValueAtTime(95, now + 1.1);
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.38 * this.volume, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 1.15);
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+        noise.start(now);
+    }
+
+    playThunderStrike() {
+        if (!this.sfxEnabled) return;
+        this.init();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+
+        // Sharp electric crackle burst
+        const crackSize = Math.floor(this.ctx.sampleRate * 0.24);
+        const crackBuf = this.ctx.createBuffer(1, crackSize, this.ctx.sampleRate);
+        const crackData = crackBuf.getChannelData(0);
+        for (let i = 0; i < crackSize; i++) {
+            crackData[i] = (Math.random() * 2 - 1) * Math.exp(-i / (crackSize * 0.25));
+        }
+        const crackSrc = this.ctx.createBufferSource();
+        crackSrc.buffer = crackBuf;
+        const crackFilter = this.ctx.createBiquadFilter();
+        crackFilter.type = 'highpass';
+        crackFilter.frequency.setValueAtTime(1100, now);
+        const crackGain = this.ctx.createGain();
+        crackGain.gain.setValueAtTime(0.55 * this.volume, now);
+        crackGain.gain.exponentialRampToValueAtTime(0.01, now + 0.24);
+        crackSrc.connect(crackFilter);
+        crackFilter.connect(crackGain);
+        crackGain.connect(this.ctx.destination);
+        crackSrc.start(now);
+
+        // Deep booming thunder удар
+        const boom = this.ctx.createOscillator();
+        const boomGain = this.ctx.createGain();
+        boom.type = 'sawtooth';
+        boom.frequency.setValueAtTime(140, now);
+        boom.frequency.exponentialRampToValueAtTime(36, now + 0.75);
+        const boomFilter = this.ctx.createBiquadFilter();
+        boomFilter.type = 'lowpass';
+        boomFilter.frequency.setValueAtTime(280, now);
+        boomGain.gain.setValueAtTime(0.58 * this.volume, now);
+        boomGain.gain.exponentialRampToValueAtTime(0.008, now + 0.8);
+        boom.connect(boomFilter);
+        boomFilter.connect(boomGain);
+        boomGain.connect(this.ctx.destination);
+        boom.start(now);
+        boom.stop(now + 0.82);
+
+        this.playThunderRumble();
+    }
+
+    playSwimStrokeSplash() {
+        if (!this.sfxEnabled) return;
+        this.init();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const len = Math.floor(this.ctx.sampleRate * 0.08);
+        const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+            data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.38));
+        }
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(950 + Math.random() * 350, now);
+        filter.Q.value = 1.6;
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.11 * this.volume, now);
+        gain.gain.exponentialRampToValueAtTime(0.005, now + 0.08);
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+        src.start(now);
+    }
+
+    playClimbAboardChime() {
+        if (!this.sfxEnabled) return;
+        this.init();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const notes = [587.33, 880.0];
+        notes.forEach((freq, idx) => {
+            if (!this.ctx) return;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, now + idx * 0.055);
+            gain.gain.setValueAtTime(0.14 * this.volume, now + idx * 0.055);
+            gain.gain.exponentialRampToValueAtTime(0.004, now + idx * 0.055 + 0.16);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + idx * 0.055);
+            osc.stop(now + idx * 0.055 + 0.17);
+        });
+    }
+
+    playModeSwitchChime() {
+        if (!this.sfxEnabled) return;
+        this.init();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+            if (!this.ctx) return;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + idx * 0.045);
+            gain.gain.setValueAtTime(0.13 * this.volume, now + idx * 0.045);
+            gain.gain.exponentialRampToValueAtTime(0.004, now + idx * 0.045 + 0.15);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + idx * 0.045);
+            osc.stop(now + idx * 0.045 + 0.16);
+        });
+    }
+
+    playElectricZap() {
+        if (!this.sfxEnabled) return;
+        this.init();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(1600, now);
+        osc.frequency.exponentialRampToValueAtTime(240, now + 0.12);
+        gain.gain.setValueAtTime(0.15 * this.volume, now);
+        gain.gain.exponentialRampToValueAtTime(0.005, now + 0.13);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.14);
+    }
+
     startTropicalMusic() {
         // Background music is handled by the Coconut Boat YouTube music player (W16EsK4JCKM)
         this.stopTropicalMusic();
@@ -438,6 +623,22 @@ interface HamsterStudent {
     onLilyPadIndex: number | null;
     lilyLandTime: number;
     chompedByCroc: boolean;
+    inStormWater: boolean;
+    stormSwimPhase: 'ejecting' | 'treading' | 'swimming_back' | 'climbing_in';
+    stormWaterX: number;
+    stormWaterY: number;
+    stormStartX: number;
+    stormStartY: number;
+    stormSwimStartX: number;
+    stormSwimStartY: number;
+    stormEjectT: number;
+    stormSwimBackStartTime: number;
+    stormSwimBackProgress: number;
+    stormClimbT: number;
+    stormReturnTime: number;
+    stormWaterAngle: number;
+    stormWaterRadiusRatio: number;
+    stormSwimTrail: { x: number; y: number }[];
     panicStyle: 'terrified' | 'hiding' | 'crying_funny';
     speechBubble: string;
     speechExpiry: number;
@@ -633,124 +834,122 @@ const hashString = (str: string): number => {
 };
 
 function drawCaptainHatAndPaddle(targetCtx: CanvasRenderingContext2D, r: number, captainPaddlePhase: number) {
+    const lineCol = '#5A3320';
     targetCtx.save();
     targetCtx.translate(0, -r * 0.72);
 
-    // Billowing Red & Gold Captain Neckerchief with knotted ribbon tails
+    // Cute Billowing Cherry-Red & Gold Sailor Bandana with soft ribbon tails
     const scarfWave = Math.sin(captainPaddlePhase * 0.9) * r * 0.08;
-    targetCtx.fillStyle = '#D90429';
-    targetCtx.strokeStyle = '#3A1F0D';
-    targetCtx.lineWidth = Math.max(1.8, r * 0.075);
-    // Flowing scarf tails on left side
-    targetCtx.beginPath();
-    targetCtx.moveTo(-r * 0.25, r * 1.06);
-    targetCtx.quadraticCurveTo(-r * 0.56, r * 1.24 + scarfWave, -r * 0.78, r * 1.38 + scarfWave);
-    targetCtx.lineTo(-r * 0.56, r * 1.46 + scarfWave);
-    targetCtx.quadraticCurveTo(-r * 0.34, r * 1.26, -r * 0.12, r * 1.12);
-    targetCtx.closePath();
-    targetCtx.fill();
-    targetCtx.stroke();
-
-    // Scarf collar band with golden hem trim
-    targetCtx.beginPath();
-    targetCtx.ellipse(0, r * 1.04, r * 0.72, r * 0.22, 0, 0, Math.PI * 2);
-    targetCtx.fill();
-    targetCtx.stroke();
-    targetCtx.strokeStyle = '#FFD166';
-    targetCtx.lineWidth = Math.max(1.3, r * 0.05);
-    targetCtx.beginPath();
-    targetCtx.ellipse(0, r * 1.04, r * 0.62, r * 0.13, 0, 0.15, Math.PI - 0.15);
-    targetCtx.stroke();
-
-    // Golden Captain Whistle on braided lanyard
-    targetCtx.strokeStyle = '#F59E0B';
-    targetCtx.lineWidth = Math.max(1.4, r * 0.055);
-    targetCtx.beginPath();
-    targetCtx.moveTo(-r * 0.16, r * 1.12);
-    targetCtx.quadraticCurveTo(0, r * 1.32, r * 0.16, r * 1.12);
-    targetCtx.stroke();
-
-    const whistleGrad = targetCtx.createRadialGradient(-r * 0.03, r * 1.22, r * 0.02, 0, r * 1.25, r * 0.15);
-    whistleGrad.addColorStop(0, '#FFFBEB');
-    whistleGrad.addColorStop(0.5, '#FFD166');
-    whistleGrad.addColorStop(1, '#D97706');
-    targetCtx.fillStyle = whistleGrad;
-    targetCtx.strokeStyle = '#3A1F0D';
-    targetCtx.lineWidth = Math.max(1.6, r * 0.065);
-    targetCtx.beginPath();
-    targetCtx.roundRect(-r * 0.14, r * 1.16, r * 0.28, r * 0.17, r * 0.07);
-    targetCtx.fill();
-    targetCtx.stroke();
-
-    // Red silk chin strap looping under Captain's chubby cheeks
-    targetCtx.strokeStyle = '#EF233C';
-    targetCtx.lineWidth = Math.max(1.8, r * 0.07);
-    targetCtx.beginPath();
-    targetCtx.moveTo(-r * 0.72, r * 0.16);
-    targetCtx.quadraticCurveTo(-r * 0.56, r * 0.88, 0, r * 0.98);
-    targetCtx.quadraticCurveTo(r * 0.56, r * 0.88, r * 0.72, r * 0.16);
-    targetCtx.stroke();
-
-    // Underside shadow of Vietnamese Conical Nón Lá Hat
-    targetCtx.fillStyle = 'rgba(74, 44, 17, 0.55)';
-    targetCtx.beginPath();
-    targetCtx.ellipse(0, r * 0.12, r * 1.34, r * 0.26, 0, 0, Math.PI * 2);
-    targetCtx.fill();
-
-    // Sculpted 3D Vietnamese Conical Nón Lá Straw Hat with sunlit gradient
-    const hatGrad = targetCtx.createLinearGradient(-r * 1.4, -r * 0.96, r * 1.4, r * 0.22);
-    hatGrad.addColorStop(0, '#FFFDF5');
-    hatGrad.addColorStop(0.32, '#FAE5B8');
-    hatGrad.addColorStop(0.72, '#E5B976');
-    hatGrad.addColorStop(1, '#B67B35');
-    targetCtx.fillStyle = hatGrad;
-    targetCtx.strokeStyle = '#3A1F0D';
-    targetCtx.lineWidth = Math.max(2.2, r * 0.09);
+    targetCtx.fillStyle = '#FF4D6D';
+    targetCtx.strokeStyle = lineCol;
+    targetCtx.lineWidth = Math.max(1.7, r * 0.068);
     targetCtx.lineJoin = 'round';
     targetCtx.beginPath();
-    targetCtx.moveTo(-r * 1.44, r * 0.10);
-    targetCtx.quadraticCurveTo(-r * 0.52, -r * 0.56, 0, -r * 0.96);
-    targetCtx.quadraticCurveTo(r * 0.52, -r * 0.56, r * 1.44, r * 0.10);
-    targetCtx.quadraticCurveTo(0, r * 0.36, -r * 1.44, r * 0.10);
+    targetCtx.moveTo(-r * 0.24, r * 1.02);
+    targetCtx.quadraticCurveTo(-r * 0.56, r * 1.18 + scarfWave, -r * 0.74, r * 1.32 + scarfWave);
+    targetCtx.lineTo(-r * 0.52, r * 1.40 + scarfWave);
+    targetCtx.quadraticCurveTo(-r * 0.30, r * 1.22, -r * 0.10, r * 1.08);
     targetCtx.closePath();
     targetCtx.fill();
     targetCtx.stroke();
 
-    // Radial palm-leaf ribs from peak to brim
-    targetCtx.strokeStyle = 'rgba(120, 72, 32, 0.28)';
-    targetCtx.lineWidth = Math.max(1.1, r * 0.045);
-    [-0.92, -0.58, -0.26, 0, 0.26, 0.58, 0.92].forEach(rx => {
-        targetCtx.beginPath();
-        targetCtx.moveTo(0, -r * 0.92);
-        targetCtx.lineTo(rx * r * 1.32, r * (0.14 + (1 - Math.abs(rx)) * 0.12));
-        targetCtx.stroke();
-    });
-
-    // Woven bamboo concentric rings on conical hat
-    targetCtx.strokeStyle = 'rgba(92, 58, 33, 0.42)';
-    targetCtx.lineWidth = Math.max(1.2, r * 0.05);
-    [0.26, 0.52, 0.78].forEach(t => {
-        const hw = r * 1.40 * t;
-        const hy = -r * 0.94 + (r * 1.04) * t;
-        targetCtx.beginPath();
-        targetCtx.moveTo(-hw, hy);
-        targetCtx.quadraticCurveTo(0, hy + r * 0.21 * t, hw, hy);
-        targetCtx.stroke();
-    });
-
-    // Decorative red silk hat band & golden star captain emblem
-    targetCtx.fillStyle = '#EF233C';
-    targetCtx.strokeStyle = '#3A1F0D';
-    targetCtx.lineWidth = Math.max(1.4, r * 0.055);
+    // Soft rounded sailor neckerchief collar with gold stitch trim
     targetCtx.beginPath();
-    targetCtx.arc(0, -r * 0.36, r * 0.21, 0, Math.PI * 2);
+    targetCtx.ellipse(0, r * 1.00, r * 0.66, r * 0.20, 0, 0, Math.PI * 2);
+    targetCtx.fill();
+    targetCtx.stroke();
+    targetCtx.strokeStyle = '#FFE066';
+    targetCtx.lineWidth = Math.max(1.3, r * 0.048);
+    targetCtx.beginPath();
+    targetCtx.ellipse(0, r * 1.00, r * 0.55, r * 0.11, 0, 0.18, Math.PI - 0.18);
+    targetCtx.stroke();
+
+    // Cute golden bell / captain charm at the center of the bandana
+    const bellGrad = targetCtx.createRadialGradient(-r * 0.04, r * 1.12, r * 0.02, 0, r * 1.16, r * 0.14);
+    bellGrad.addColorStop(0, '#FFFDF0');
+    bellGrad.addColorStop(0.5, '#FFD966');
+    bellGrad.addColorStop(1, '#E89B22');
+    targetCtx.fillStyle = bellGrad;
+    targetCtx.strokeStyle = lineCol;
+    targetCtx.lineWidth = Math.max(1.5, r * 0.06);
+    targetCtx.beginPath();
+    targetCtx.arc(0, r * 1.16, r * 0.125, 0, Math.PI * 2);
+    targetCtx.fill();
+    targetCtx.stroke();
+    targetCtx.fillStyle = '#FFFFFF';
+    targetCtx.beginPath();
+    targetCtx.arc(-r * 0.04, r * 1.12, r * 0.036, 0, Math.PI * 2);
+    targetCtx.fill();
+
+    // Soft cherry-pink silk chin strap looping gently under Captain's mochi cheeks
+    targetCtx.strokeStyle = '#FF5C7C';
+    targetCtx.lineWidth = Math.max(1.7, r * 0.065);
+    targetCtx.beginPath();
+    targetCtx.moveTo(-r * 0.70, r * 0.12);
+    targetCtx.quadraticCurveTo(-r * 0.54, r * 0.84, 0, r * 0.94);
+    targetCtx.quadraticCurveTo(r * 0.54, r * 0.84, r * 0.70, r * 0.12);
+    targetCtx.stroke();
+
+    // Soft underside shadow of Vietnamese Conical Nón Lá Hat
+    targetCtx.fillStyle = 'rgba(110, 66, 30, 0.36)';
+    targetCtx.beginPath();
+    targetCtx.ellipse(0, r * 0.10, r * 1.32, r * 0.25, 0, 0, Math.PI * 2);
+    targetCtx.fill();
+
+    // Sunlit plush Vietnamese Conical Nón Lá Straw Hat
+    const hatGrad = targetCtx.createLinearGradient(-r * 1.4, -r * 0.94, r * 1.4, r * 0.20);
+    hatGrad.addColorStop(0, '#FFFDF7');
+    hatGrad.addColorStop(0.32, '#FCEBC2');
+    hatGrad.addColorStop(0.72, '#EDC582');
+    hatGrad.addColorStop(1, '#CC9248');
+    targetCtx.fillStyle = hatGrad;
+    targetCtx.strokeStyle = lineCol;
+    targetCtx.lineWidth = Math.max(2.1, r * 0.082);
+    targetCtx.lineJoin = 'round';
+    targetCtx.beginPath();
+    targetCtx.moveTo(-r * 1.42, r * 0.08);
+    targetCtx.quadraticCurveTo(-r * 0.50, -r * 0.56, 0, -r * 0.94);
+    targetCtx.quadraticCurveTo(r * 0.50, -r * 0.56, r * 1.42, r * 0.08);
+    targetCtx.quadraticCurveTo(0, r * 0.34, -r * 1.42, r * 0.08);
+    targetCtx.closePath();
     targetCtx.fill();
     targetCtx.stroke();
 
-    targetCtx.fillStyle = '#FFD166';
+    // Delicate palm-leaf ribs
+    targetCtx.strokeStyle = 'rgba(138, 86, 40, 0.22)';
+    targetCtx.lineWidth = Math.max(1.0, r * 0.04);
+    [-0.90, -0.56, -0.25, 0, 0.25, 0.56, 0.90].forEach(rx => {
+        targetCtx.beginPath();
+        targetCtx.moveTo(0, -r * 0.90);
+        targetCtx.lineTo(rx * r * 1.30, r * (0.12 + (1 - Math.abs(rx)) * 0.12));
+        targetCtx.stroke();
+    });
+
+    // Woven bamboo concentric rings
+    targetCtx.strokeStyle = 'rgba(115, 74, 38, 0.32)';
+    targetCtx.lineWidth = Math.max(1.1, r * 0.044);
+    [0.28, 0.55, 0.80].forEach(t => {
+        const hw = r * 1.38 * t;
+        const hy = -r * 0.92 + (r * 1.02) * t;
+        targetCtx.beginPath();
+        targetCtx.moveTo(-hw, hy);
+        targetCtx.quadraticCurveTo(0, hy + r * 0.20 * t, hw, hy);
+        targetCtx.stroke();
+    });
+
+    // Cute Coral-Red Captain Star Badge + Pastel Hibiscus Blossom on the brim!
+    targetCtx.fillStyle = '#FF4D6D';
+    targetCtx.strokeStyle = lineCol;
+    targetCtx.lineWidth = Math.max(1.3, r * 0.05);
+    targetCtx.beginPath();
+    targetCtx.arc(0, -r * 0.36, r * 0.22, 0, Math.PI * 2);
+    targetCtx.fill();
+    targetCtx.stroke();
+
+    targetCtx.fillStyle = '#FFE066';
     targetCtx.beginPath();
     for (let s = 0; s < 10; s++) {
-        const sr = s % 2 === 0 ? r * 0.13 : r * 0.058;
+        const sr = s % 2 === 0 ? r * 0.135 : r * 0.062;
         const sa = -Math.PI / 2 + (s * Math.PI) / 5;
         const sx = Math.cos(sa) * sr;
         const sy = -r * 0.36 + Math.sin(sa) * sr;
@@ -760,102 +959,114 @@ function drawCaptainHatAndPaddle(targetCtx: CanvasRenderingContext2D, r: number,
     targetCtx.closePath();
     targetCtx.fill();
 
-    // Warm sunlight edge glint on left slope of hat
-    targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
-    targetCtx.lineWidth = Math.max(1.8, r * 0.07);
+    // Adorable mini tropical pink hibiscus tucked onto right brim
+    targetCtx.save();
+    targetCtx.translate(r * 0.64, -r * 0.12);
+    targetCtx.fillStyle = '#FF8FAB';
+    targetCtx.strokeStyle = lineCol;
+    targetCtx.lineWidth = Math.max(1.1, r * 0.042);
+    for (let p = 0; p < 5; p++) {
+        const a = (p / 5) * Math.PI * 2;
+        targetCtx.beginPath();
+        targetCtx.arc(Math.cos(a) * r * 0.12, Math.sin(a) * r * 0.12, r * 0.095, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.stroke();
+    }
+    targetCtx.fillStyle = '#FFE066';
+    targetCtx.beginPath();
+    targetCtx.arc(0, 0, r * 0.075, 0, Math.PI * 2);
+    targetCtx.fill();
+    targetCtx.restore();
+
+    // Soft glossy sunlight edge glint on left slope of hat
+    targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+    targetCtx.lineWidth = Math.max(1.8, r * 0.068);
     targetCtx.lineCap = 'round';
     targetCtx.beginPath();
-    targetCtx.moveTo(-r * 0.14, -r * 0.78);
-    targetCtx.lineTo(-r * 0.96, -r * 0.08);
+    targetCtx.moveTo(-r * 0.16, -r * 0.76);
+    targetCtx.lineTo(-r * 0.94, -r * 0.08);
     targetCtx.stroke();
 
     targetCtx.restore();
 
-    // Artisanal Bamboo Rowing Oar dipping rhythmically into the lagoon
-    const strokeAngle = Math.sin(captainPaddlePhase) * 0.46;
+    // Artisanal Golden Bamboo Rowing Oar dipping rhythmically into the lagoon
+    const strokeAngle = Math.sin(captainPaddlePhase) * 0.44;
     targetCtx.save();
-    targetCtx.translate(r * 0.44, r * 0.30);
+    targetCtx.translate(r * 0.42, r * 0.28);
     targetCtx.rotate(0.50 + strokeAngle);
 
-    // Dark outline of bamboo shaft
-    targetCtx.strokeStyle = '#3A1F0D';
-    targetCtx.lineWidth = Math.max(7.5, r * 0.29);
+    targetCtx.strokeStyle = lineCol;
+    targetCtx.lineWidth = Math.max(7.2, r * 0.27);
     targetCtx.lineCap = 'round';
     targetCtx.beginPath();
-    targetCtx.moveTo(-r * 1.0, -r * 0.44);
-    targetCtx.lineTo(r * 2.18, r * 0.94);
+    targetCtx.moveTo(-r * 0.96, -r * 0.42);
+    targetCtx.lineTo(r * 2.12, r * 0.92);
     targetCtx.stroke();
 
-    // Warm golden bamboo shaft gradient
     const shaftGrad = targetCtx.createLinearGradient(-r, -r * 0.5, r * 2.2, r);
-    shaftGrad.addColorStop(0, '#F6D79A');
-    shaftGrad.addColorStop(0.5, '#E4B465');
-    shaftGrad.addColorStop(1, '#C58B3B');
+    shaftGrad.addColorStop(0, '#FBE2AD');
+    shaftGrad.addColorStop(0.5, '#EBC176');
+    shaftGrad.addColorStop(1, '#CC9446');
     targetCtx.strokeStyle = shaftGrad;
-    targetCtx.lineWidth = Math.max(4.6, r * 0.18);
+    targetCtx.lineWidth = Math.max(4.5, r * 0.17);
     targetCtx.beginPath();
-    targetCtx.moveTo(-r * 1.0, -r * 0.44);
-    targetCtx.lineTo(r * 2.18, r * 0.94);
+    targetCtx.moveTo(-r * 0.96, -r * 0.42);
+    targetCtx.lineTo(r * 2.12, r * 0.92);
     targetCtx.stroke();
 
-    // Bamboo node rings along the pole
-    targetCtx.strokeStyle = '#5C3A21';
-    targetCtx.lineWidth = Math.max(1.6, r * 0.06);
-    [0.12, 0.42, 0.72].forEach(t => {
-        const nx = -r * 1.0 + r * 3.18 * t;
-        const ny = -r * 0.44 + r * 1.38 * t;
+    targetCtx.strokeStyle = '#7A4B28';
+    targetCtx.lineWidth = Math.max(1.5, r * 0.055);
+    [0.14, 0.44, 0.72].forEach(t => {
+        const nx = -r * 0.96 + r * 3.08 * t;
+        const ny = -r * 0.42 + r * 1.34 * t;
         targetCtx.beginPath();
-        targetCtx.moveTo(nx - r * 0.05, ny + r * 0.11);
-        targetCtx.lineTo(nx + r * 0.05, ny - r * 0.11);
+        targetCtx.moveTo(nx - r * 0.05, ny + r * 0.10);
+        targetCtx.lineTo(nx + r * 0.05, ny - r * 0.10);
         targetCtx.stroke();
     });
 
-    // Sculpted teardrop wooden paddle blade with grain highlight
-    const bladeGrad = targetCtx.createLinearGradient(r * 1.85, r * 0.68, r * 2.85, r * 1.26);
-    bladeGrad.addColorStop(0, '#E6B88A');
-    bladeGrad.addColorStop(0.5, '#C0824F');
-    bladeGrad.addColorStop(1, '#7F4F24');
+    const bladeGrad = targetCtx.createLinearGradient(r * 1.80, r * 0.66, r * 2.80, r * 1.24);
+    bladeGrad.addColorStop(0, '#F2CCA2');
+    bladeGrad.addColorStop(0.5, '#D1935F');
+    bladeGrad.addColorStop(1, '#986032');
     targetCtx.fillStyle = bladeGrad;
-    targetCtx.strokeStyle = '#3A1F0D';
-    targetCtx.lineWidth = Math.max(2.2, r * 0.08);
+    targetCtx.strokeStyle = lineCol;
+    targetCtx.lineWidth = Math.max(2.0, r * 0.075);
     targetCtx.beginPath();
-    targetCtx.ellipse(r * 2.38, r * 1.03, r * 0.58, r * 0.27, 0.4, 0, Math.PI * 2);
+    targetCtx.ellipse(r * 2.34, r * 1.01, r * 0.56, r * 0.27, 0.4, 0, Math.PI * 2);
     targetCtx.fill();
     targetCtx.stroke();
 
-    // Blade specular rib
-    targetCtx.strokeStyle = 'rgba(255, 245, 225, 0.45)';
-    targetCtx.lineWidth = Math.max(1.4, r * 0.055);
+    targetCtx.strokeStyle = 'rgba(255, 248, 232, 0.55)';
+    targetCtx.lineWidth = Math.max(1.4, r * 0.05);
     targetCtx.beginPath();
-    targetCtx.moveTo(r * 1.98, r * 0.85);
-    targetCtx.lineTo(r * 2.66, r * 1.15);
+    targetCtx.moveTo(r * 1.94, r * 0.84);
+    targetCtx.lineTo(r * 2.60, r * 1.12);
     targetCtx.stroke();
 
-    // Rattan binding wrap where blade meets shaft
-    targetCtx.strokeStyle = '#EF233C';
-    targetCtx.lineWidth = Math.max(2.4, r * 0.09);
+    targetCtx.strokeStyle = '#FF4D6D';
+    targetCtx.lineWidth = Math.max(2.3, r * 0.085);
     targetCtx.beginPath();
-    targetCtx.moveTo(r * 1.76, r * 0.86);
-    targetCtx.lineTo(r * 1.88, r * 0.66);
+    targetCtx.moveTo(r * 1.72, r * 0.84);
+    targetCtx.lineTo(r * 1.84, r * 0.65);
     targetCtx.stroke();
 
-    // Captain's gripping paws right on the oar handle!
-    targetCtx.fillStyle = '#FFF8E7';
-    targetCtx.strokeStyle = '#3A1F0D';
-    targetCtx.lineWidth = Math.max(1.6, r * 0.065);
+    // Cute chubby creamy captain paws gripping the bamboo oar!
+    targetCtx.fillStyle = '#FFF9EE';
+    targetCtx.strokeStyle = lineCol;
+    targetCtx.lineWidth = Math.max(1.5, r * 0.06);
     targetCtx.beginPath();
-    targetCtx.ellipse(-r * 0.46, -r * 0.20, r * 0.16, r * 0.13, 0.4, 0, Math.PI * 2);
-    targetCtx.ellipse(r * 0.18, r * 0.08, r * 0.16, r * 0.13, 0.4, 0, Math.PI * 2);
+    targetCtx.ellipse(-r * 0.44, -r * 0.19, r * 0.17, r * 0.135, 0.4, 0, Math.PI * 2);
+    targetCtx.ellipse(r * 0.18, r * 0.08, r * 0.17, r * 0.135, 0.4, 0, Math.PI * 2);
     targetCtx.fill();
     targetCtx.stroke();
 
-    // Dynamic sparkling turquoise & white foam splash at paddle tip
     const splashPulse = 0.85 + Math.abs(Math.cos(captainPaddlePhase)) * 0.35;
-    targetCtx.fillStyle = 'rgba(224, 242, 254, 0.92)';
+    targetCtx.fillStyle = 'rgba(224, 242, 254, 0.94)';
     targetCtx.beginPath();
-    targetCtx.arc(r * 2.60, r * 1.12, r * 0.22 * splashPulse, 0, Math.PI * 2);
-    targetCtx.arc(r * 2.18, r * 1.22, r * 0.17 * splashPulse, 0, Math.PI * 2);
-    targetCtx.arc(r * 2.86, r * 0.96, r * 0.11 * splashPulse, 0, Math.PI * 2);
+    targetCtx.arc(r * 2.56, r * 1.10, r * 0.22 * splashPulse, 0, Math.PI * 2);
+    targetCtx.arc(r * 2.14, r * 1.20, r * 0.17 * splashPulse, 0, Math.PI * 2);
+    targetCtx.arc(r * 2.82, r * 0.95, r * 0.11 * splashPulse, 0, Math.PI * 2);
     targetCtx.fill();
 
     targetCtx.restore();
@@ -863,133 +1074,209 @@ function drawCaptainHatAndPaddle(targetCtx: CanvasRenderingContext2D, r: number,
 
 function drawHamsterAccessory(targetCtx: CanvasRenderingContext2D, r: number, type: string, time = 0) {
     targetCtx.save();
-    targetCtx.strokeStyle = '#3A1F0D';
-    targetCtx.lineWidth = Math.max(1.8, r * 0.08);
+    targetCtx.strokeStyle = '#5A3320';
+    targetCtx.lineWidth = Math.max(1.6, r * 0.072);
+    targetCtx.lineJoin = 'round';
 
     if (type === 'pink_bow') {
-        targetCtx.translate(-r * 0.44, -r * 0.78);
-        targetCtx.rotate(-0.18);
-        targetCtx.fillStyle = '#FF4D6D';
+        targetCtx.translate(-r * 0.48, -r * 0.78);
+        targetCtx.rotate(-0.22);
+        // Cute little ribbon tails
+        targetCtx.fillStyle = '#FF7597';
         targetCtx.beginPath();
-        targetCtx.ellipse(-r * 0.22, 0, r * 0.24, r * 0.15, -0.25, 0, Math.PI * 2);
-        targetCtx.ellipse(r * 0.22, 0, r * 0.24, r * 0.15, 0.25, 0, Math.PI * 2);
+        targetCtx.ellipse(-r * 0.12, r * 0.16, r * 0.08, r * 0.15, 0.35, 0, Math.PI * 2);
+        targetCtx.ellipse(r * 0.12, r * 0.16, r * 0.08, r * 0.15, -0.35, 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.stroke();
-        targetCtx.fillStyle = '#FF8FA3';
+        // Puffy polka-dot bow loops
+        targetCtx.fillStyle = '#FF5D8F';
         targetCtx.beginPath();
-        targetCtx.arc(0, 0, r * 0.11, 0, Math.PI * 2);
+        targetCtx.ellipse(-r * 0.24, 0, r * 0.25, r * 0.18, -0.22, 0, Math.PI * 2);
+        targetCtx.ellipse(r * 0.24, 0, r * 0.25, r * 0.18, 0.22, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.stroke();
+        // Cute white polka dots
+        targetCtx.fillStyle = '#FFF5F8';
+        targetCtx.beginPath();
+        targetCtx.arc(-r * 0.27, -r * 0.03, r * 0.045, 0, Math.PI * 2);
+        targetCtx.arc(r * 0.27, -r * 0.03, r * 0.045, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.fillStyle = '#FFA6C1';
+        targetCtx.beginPath();
+        targetCtx.arc(0, 0, r * 0.12, 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.stroke();
     } else if (type === 'sunglasses') {
-        targetCtx.fillStyle = '#111827';
+        // Cute rounded pastel-framed sunny shades perched jauntily
+        targetCtx.fillStyle = '#FF7AA2';
         targetCtx.beginPath();
-        targetCtx.roundRect(-r * 0.66, -r * 0.30, r * 0.54, r * 0.32, r * 0.08);
-        targetCtx.roundRect(r * 0.12, -r * 0.30, r * 0.54, r * 0.32, r * 0.08);
+        targetCtx.roundRect(-r * 0.68, -r * 0.24, r * 0.56, r * 0.36, r * 0.16);
+        targetCtx.roundRect(r * 0.12, -r * 0.24, r * 0.56, r * 0.36, r * 0.16);
         targetCtx.fill();
         targetCtx.stroke();
-        // Lens glare
-        targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
-        targetCtx.lineWidth = Math.max(1.5, r * 0.06);
+        targetCtx.fillStyle = '#2B2340';
         targetCtx.beginPath();
-        targetCtx.moveTo(-r * 0.54, -r * 0.22);
-        targetCtx.lineTo(-r * 0.38, -r * 0.08);
-        targetCtx.moveTo(r * 0.24, -r * 0.22);
-        targetCtx.lineTo(r * 0.40, -r * 0.08);
+        targetCtx.roundRect(-r * 0.61, -r * 0.18, r * 0.42, r * 0.24, r * 0.11);
+        targetCtx.roundRect(r * 0.19, -r * 0.18, r * 0.42, r * 0.24, r * 0.11);
+        targetCtx.fill();
+        // Glossy pastel lens glints
+        targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        targetCtx.lineWidth = Math.max(1.5, r * 0.058);
+        targetCtx.lineCap = 'round';
+        targetCtx.beginPath();
+        targetCtx.moveTo(-r * 0.52, -r * 0.12);
+        targetCtx.lineTo(-r * 0.38, -r * 0.01);
+        targetCtx.moveTo(r * 0.28, -r * 0.12);
+        targetCtx.lineTo(r * 0.42, -r * 0.01);
         targetCtx.stroke();
-        // Gold bridge
         targetCtx.strokeStyle = '#FFD166';
-        targetCtx.lineWidth = Math.max(2, r * 0.08);
+        targetCtx.lineWidth = Math.max(2, r * 0.075);
         targetCtx.beginPath();
-        targetCtx.moveTo(-r * 0.12, -r * 0.18);
-        targetCtx.lineTo(r * 0.12, -r * 0.18);
+        targetCtx.moveTo(-r * 0.12, -r * 0.09);
+        targetCtx.lineTo(r * 0.12, -r * 0.09);
         targetCtx.stroke();
     } else if (type === 'sailor_hat') {
         targetCtx.translate(0, -r * 0.86);
         targetCtx.fillStyle = '#FFFFFF';
         targetCtx.beginPath();
+        targetCtx.ellipse(0, -r * 0.14, r * 0.48, r * 0.32, 0, Math.PI, 0);
+        targetCtx.closePath();
+        targetCtx.fill();
+        targetCtx.stroke();
+        targetCtx.fillStyle = '#3B82F6';
+        targetCtx.beginPath();
+        targetCtx.roundRect(-r * 0.48, -r * 0.16, r * 0.96, r * 0.17, r * 0.06);
+        targetCtx.fill();
+        targetCtx.stroke();
+        // Cute fluffy white pom-pom on top + gold star
+        targetCtx.fillStyle = '#FF7597';
+        targetCtx.beginPath();
+        targetCtx.arc(0, -r * 0.46, r * 0.10, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.stroke();
+        targetCtx.fillStyle = '#FFE066';
+        targetCtx.beginPath();
+        targetCtx.arc(0, -r * 0.26, r * 0.075, 0, Math.PI * 2);
+        targetCtx.fill();
+    } else if (type === 'headband') {
+        // Cute pastel coral knotted headband with little bunny-ribbon ears!
+        targetCtx.fillStyle = '#FF6B8A';
+        targetCtx.beginPath();
+        targetCtx.roundRect(-r * 0.84, -r * 0.56, r * 1.68, r * 0.20, r * 0.10);
+        targetCtx.fill();
+        targetCtx.stroke();
+        targetCtx.fillStyle = '#FFF5F8';
+        targetCtx.beginPath();
+        targetCtx.ellipse(0, -r * 0.46, r * 0.65, r * 0.035, 0, 0, Math.PI * 2);
+        targetCtx.fill();
+        // Cute little side bow knot
+        targetCtx.fillStyle = '#FF8FAB';
+        targetCtx.beginPath();
+        targetCtx.ellipse(r * 0.54, -r * 0.64, r * 0.14, r * 0.10, -0.45, 0, Math.PI * 2);
+        targetCtx.ellipse(r * 0.72, -r * 0.56, r * 0.14, r * 0.10, 0.35, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.stroke();
+    } else if (type === 'flower') {
+        targetCtx.translate(r * 0.50, -r * 0.74);
+        // Little mint leaf behind sakura blossom
+        targetCtx.fillStyle = '#6EE7B7';
+        targetCtx.beginPath();
+        targetCtx.ellipse(r * 0.22, r * 0.12, r * 0.16, r * 0.09, 0.45, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.stroke();
+        targetCtx.fillStyle = '#FF9EBB';
+        for (let p = 0; p < 5; p++) {
+            const a = (p / 5) * Math.PI * 2 - Math.PI / 2;
+            targetCtx.beginPath();
+            targetCtx.arc(Math.cos(a) * r * 0.17, Math.sin(a) * r * 0.17, r * 0.14, 0, Math.PI * 2);
+            targetCtx.fill();
+            targetCtx.stroke();
+        }
+        targetCtx.fillStyle = '#FFE066';
+        targetCtx.beginPath();
+        targetCtx.arc(0, 0, r * 0.115, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.stroke();
+        targetCtx.fillStyle = '#FFFFFF';
+        targetCtx.beginPath();
+        targetCtx.arc(-r * 0.03, -r * 0.03, r * 0.035, 0, Math.PI * 2);
+        targetCtx.fill();
+    } else if (type === 'propeller_cap') {
+        targetCtx.translate(0, -r * 0.84);
+        targetCtx.fillStyle = '#5EEAD4';
+        targetCtx.beginPath();
         targetCtx.arc(0, 0, r * 0.46, Math.PI, 0);
         targetCtx.closePath();
         targetCtx.fill();
         targetCtx.stroke();
-        targetCtx.fillStyle = '#1D4ED8';
-        targetCtx.fillRect(-r * 0.46, -r * 0.14, r * 0.92, r * 0.14);
-        targetCtx.strokeRect(-r * 0.46, -r * 0.14, r * 0.92, r * 0.14);
-        // Tiny gold anchor dot
-        targetCtx.fillStyle = '#FFD166';
+        targetCtx.fillStyle = '#FFE066';
         targetCtx.beginPath();
-        targetCtx.arc(0, -r * 0.28, r * 0.07, 0, Math.PI * 2);
-        targetCtx.fill();
-    } else if (type === 'headband') {
-        targetCtx.fillStyle = '#EF233C';
-        targetCtx.beginPath();
-        targetCtx.roundRect(-r * 0.82, -r * 0.56, r * 1.64, r * 0.20, r * 0.08);
+        targetCtx.arc(0, 0, r * 0.46, Math.PI * 1.25, Math.PI * 1.75);
+        targetCtx.lineTo(0, 0);
+        targetCtx.closePath();
         targetCtx.fill();
         targetCtx.stroke();
-        // White center stripe
-        targetCtx.fillStyle = '#FFFFFF';
-        targetCtx.fillRect(-r * 0.78, -r * 0.48, r * 1.56, r * 0.05);
-    } else if (type === 'flower') {
-        targetCtx.translate(r * 0.46, -r * 0.76);
-        targetCtx.fillStyle = '#FF5D8F';
-        for (let p = 0; p < 5; p++) {
-            const a = (p / 5) * Math.PI * 2;
-            targetCtx.beginPath();
-            targetCtx.arc(Math.cos(a) * r * 0.17, Math.sin(a) * r * 0.17, r * 0.13, 0, Math.PI * 2);
-            targetCtx.fill();
-            targetCtx.stroke();
-        }
-        targetCtx.fillStyle = '#FFD166';
         targetCtx.beginPath();
-        targetCtx.arc(0, 0, r * 0.10, 0, Math.PI * 2);
-        targetCtx.fill();
-    } else if (type === 'propeller_cap') {
-        targetCtx.translate(0, -r * 0.84);
-        targetCtx.fillStyle = '#06D6A0';
-        targetCtx.beginPath();
-        targetCtx.arc(0, 0, r * 0.45, Math.PI, 0);
-        targetCtx.fill();
+        targetCtx.moveTo(0, -r * 0.46);
+        targetCtx.lineTo(0, -r * 0.60);
         targetCtx.stroke();
-        targetCtx.fillStyle = '#FFD166';
+        const spinW = Math.max(0.26, Math.abs(Math.cos(time * 14))) * r * 0.46;
+        targetCtx.fillStyle = '#FF6B9A';
         targetCtx.beginPath();
-        targetCtx.moveTo(0, -r * 0.45);
-        targetCtx.lineTo(0, -r * 0.58);
-        targetCtx.stroke();
-        const spinW = Math.max(0.25, Math.abs(Math.cos(time * 14))) * r * 0.44;
-        targetCtx.fillStyle = '#EF476F';
-        targetCtx.beginPath();
-        targetCtx.ellipse(0, -r * 0.58, spinW, r * 0.07, 0, 0, Math.PI * 2);
+        targetCtx.ellipse(0, -r * 0.60, spinW, r * 0.08, 0, 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.stroke();
     } else if (type === 'straw_hat') {
         targetCtx.translate(0, -r * 0.82);
-        // Cute mini Nón Lá / sun straw hat
-        targetCtx.fillStyle = '#F4D35E';
+        targetCtx.fillStyle = '#FCE28B';
         targetCtx.beginPath();
-        targetCtx.ellipse(0, 0, r * 0.84, r * 0.20, 0, 0, Math.PI * 2);
+        targetCtx.ellipse(0, 0, r * 0.88, r * 0.21, 0, 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.stroke();
         targetCtx.beginPath();
-        targetCtx.arc(0, -r * 0.02, r * 0.46, Math.PI, 0);
+        targetCtx.arc(0, -r * 0.02, r * 0.48, Math.PI, 0);
+        targetCtx.closePath();
         targetCtx.fill();
         targetCtx.stroke();
-        targetCtx.fillStyle = '#EF233C';
-        targetCtx.fillRect(-r * 0.45, -r * 0.10, r * 0.90, r * 0.09);
+        targetCtx.fillStyle = '#FF6B8A';
+        targetCtx.beginPath();
+        targetCtx.roundRect(-r * 0.47, -r * 0.12, r * 0.94, r * 0.11, r * 0.05);
+        targetCtx.fill();
+        targetCtx.stroke();
+        // Cute tiny white daisy on hat band
+        targetCtx.fillStyle = '#FFFFFF';
+        targetCtx.beginPath();
+        targetCtx.arc(r * 0.30, -r * 0.07, r * 0.09, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.fillStyle = '#FFE066';
+        targetCtx.beginPath();
+        targetCtx.arc(r * 0.30, -r * 0.07, r * 0.045, 0, Math.PI * 2);
+        targetCtx.fill();
     } else if (type === 'leaf_sprout') {
-        targetCtx.translate(0, -r * 0.88);
-        targetCtx.strokeStyle = '#2D6A4F';
-        targetCtx.lineWidth = Math.max(2, r * 0.09);
+        const sway = Math.sin(time * 4.5) * 0.12;
+        targetCtx.translate(0, -r * 0.86);
+        targetCtx.rotate(sway);
+        targetCtx.strokeStyle = '#2D8A61';
+        targetCtx.lineWidth = Math.max(2.0, r * 0.085);
+        targetCtx.lineCap = 'round';
         targetCtx.beginPath();
         targetCtx.moveTo(0, 0);
-        targetCtx.lineTo(0, -r * 0.22);
+        targetCtx.quadraticCurveTo(r * 0.04, -r * 0.14, 0, -r * 0.26);
         targetCtx.stroke();
-        targetCtx.fillStyle = '#52B788';
-        targetCtx.strokeStyle = '#1B4332';
-        targetCtx.lineWidth = 1.6;
+        targetCtx.fillStyle = '#6EE7B7';
+        targetCtx.strokeStyle = '#246B4B';
+        targetCtx.lineWidth = Math.max(1.4, r * 0.06);
         targetCtx.beginPath();
-        targetCtx.ellipse(-r * 0.17, -r * 0.22, r * 0.20, r * 0.10, -0.4, 0, Math.PI * 2);
-        targetCtx.ellipse(r * 0.17, -r * 0.22, r * 0.20, r * 0.10, 0.4, 0, Math.PI * 2);
+        targetCtx.ellipse(-r * 0.20, -r * 0.26, r * 0.22, r * 0.12, -0.42, 0, Math.PI * 2);
+        targetCtx.ellipse(r * 0.20, -r * 0.26, r * 0.22, r * 0.12, 0.42, 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.stroke();
+        // Tiny glossy dewdrop highlight
+        targetCtx.fillStyle = '#FFFFFF';
+        targetCtx.beginPath();
+        targetCtx.arc(-r * 0.22, -r * 0.29, r * 0.045, 0, Math.PI * 2);
+        targetCtx.arc(r * 0.18, -r * 0.29, r * 0.045, 0, Math.PI * 2);
+        targetCtx.fill();
     }
 
     targetCtx.restore();
@@ -997,21 +1284,35 @@ function drawHamsterAccessory(targetCtx: CanvasRenderingContext2D, r: number, ty
 
 function drawWinnerCrown(targetCtx: CanvasRenderingContext2D, r: number) {
     targetCtx.save();
-    targetCtx.translate(0, -r * 1.05);
-    targetCtx.fillStyle = '#FFD700';
-    targetCtx.strokeStyle = '#3A1F0D';
-    targetCtx.lineWidth = 2.4;
+    targetCtx.translate(0, -r * 1.02);
+    const crownGrad = targetCtx.createLinearGradient(-r * 0.5, -r * 0.55, r * 0.5, 0);
+    crownGrad.addColorStop(0, '#FFF3B0');
+    crownGrad.addColorStop(0.5, '#FFD60A');
+    crownGrad.addColorStop(1, '#F59E0B');
+    targetCtx.fillStyle = crownGrad;
+    targetCtx.strokeStyle = '#5A3320';
+    targetCtx.lineWidth = Math.max(2.0, r * 0.08);
+    targetCtx.lineJoin = 'round';
     targetCtx.beginPath();
     targetCtx.moveTo(-r * 0.48, 0);
-    targetCtx.lineTo(-r * 0.55, -r * 0.45);
-    targetCtx.lineTo(-r * 0.2, -r * 0.2);
-    targetCtx.lineTo(0, -r * 0.55);
-    targetCtx.lineTo(r * 0.2, -r * 0.2);
-    targetCtx.lineTo(r * 0.55, -r * 0.45);
+    targetCtx.lineTo(-r * 0.56, -r * 0.44);
+    targetCtx.lineTo(-r * 0.20, -r * 0.18);
+    targetCtx.lineTo(0, -r * 0.54);
+    targetCtx.lineTo(r * 0.20, -r * 0.18);
+    targetCtx.lineTo(r * 0.56, -r * 0.44);
     targetCtx.lineTo(r * 0.48, 0);
     targetCtx.closePath();
     targetCtx.fill();
     targetCtx.stroke();
+    // Sparkling pink gem in crown center
+    targetCtx.fillStyle = '#FF5D8F';
+    targetCtx.beginPath();
+    targetCtx.arc(0, -r * 0.13, r * 0.085, 0, Math.PI * 2);
+    targetCtx.fill();
+    targetCtx.fillStyle = '#FFFFFF';
+    targetCtx.beginPath();
+    targetCtx.arc(-r * 0.025, -r * 0.155, r * 0.03, 0, Math.PI * 2);
+    targetCtx.fill();
     targetCtx.restore();
 }
 
@@ -1032,296 +1333,340 @@ function drawHamsterCharacter(
     const wobble = hamster.wobbleAngle || 0;
     targetCtx.rotate(wobble);
 
+    // Subtle squishy mochi breathing bounce for lively kawaii charm!
+    const bobSeed = hamster.bobOffset || 0;
+    const breath = isIdleState ? Math.sin(time * 3.8 + bobSeed) * 0.035 : Math.sin(time * 7.5 + bobSeed) * 0.022;
+    targetCtx.scale(1 + breath, 1 - breath * 0.85);
+
     const palette = hamster.palette || FUR_PALETTES[0];
     const vest = isCaptain
-        ? { main: '#C1121F', dark: '#780000', stripe: '#FFD166' }
+        ? { main: '#FF4D6D', dark: '#C9184A', stripe: '#FFE066' }
         : (hamster.vest || VEST_COLORS[0]);
-    const furColor = isCaptain ? '#DD883E' : palette.body;
-    const bellyColor = isCaptain ? '#FFF8E7' : palette.belly;
-    const furShadow = isCaptain ? '#9D5317' : palette.shadow;
+    const furColor = isCaptain ? '#F4A95B' : palette.body;
+    const bellyColor = isCaptain ? '#FFFBF0' : palette.belly;
+    const furShadow = isCaptain ? '#CC7A32' : palette.shadow;
+    const earInnerCol = isCaptain ? '#FFA6B8' : palette.ear;
+    const lineCol = '#5A3320';
     const expr = isCaptain ? 'captain' : (hamster.expression || 'happy');
-    const outlineW = Math.max(2.0, radius * 0.095);
+    const outlineW = Math.max(1.85, radius * 0.084);
 
-    // Grounded soft contact shadow under plush body
-    targetCtx.fillStyle = 'rgba(28, 16, 8, 0.30)';
+    // Natural periodic blinking when calm/happy/captain
+    const blinkCycle = (time * 0.42 + bobSeed * 0.73) % 1;
+    const isBlinking = (expr === 'happy' || expr === 'captain') && blinkCycle > 0.955;
+
+    // Grounded soft pastel contact shadow under plush body
+    targetCtx.fillStyle = 'rgba(70, 38, 22, 0.22)';
     targetCtx.beginPath();
-    targetCtx.ellipse(0, radius * 1.10, radius * 0.96, radius * 0.36, 0, 0, Math.PI * 2);
+    targetCtx.ellipse(0, radius * 1.06, radius * 0.86, radius * 0.30, 0, 0, Math.PI * 2);
     targetCtx.fill();
 
-    // Adorable stubby rosy hamster feet peeking beneath the chubby belly
-    targetCtx.fillStyle = '#FFC2D1';
-    targetCtx.strokeStyle = '#3A1F0D';
-    targetCtx.lineWidth = Math.max(1.7, radius * 0.075);
+    // Cute tiny rosy stubby mochi feet peeking under the plump belly
+    targetCtx.fillStyle = '#FFC8D6';
+    targetCtx.strokeStyle = lineCol;
+    targetCtx.lineWidth = Math.max(1.5, radius * 0.068);
     [-1, 1].forEach(dir => {
         targetCtx.beginPath();
-        targetCtx.ellipse(dir * radius * 0.42, radius * 1.00, radius * 0.25, radius * 0.14, dir * 0.18, 0, Math.PI * 2);
+        targetCtx.ellipse(dir * radius * 0.38, radius * 0.97, radius * 0.22, radius * 0.13, dir * 0.16, 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.stroke();
-        // Tiny toe crease
+        // Tiny pink paw bean highlight
+        targetCtx.fillStyle = '#FF94B2';
         targetCtx.beginPath();
-        targetCtx.moveTo(dir * radius * 0.46, radius * 0.94);
-        targetCtx.lineTo(dir * radius * 0.50, radius * 1.08);
-        targetCtx.stroke();
+        targetCtx.arc(dir * radius * 0.40, radius * 0.97, radius * 0.055, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.fillStyle = '#FFC8D6';
     });
 
-    // Plump pear-shaped furry lower torso base
-    const bodyGrad = targetCtx.createRadialGradient(-radius * 0.2, radius * 0.5, radius * 0.1, 0, radius * 0.65, radius * 0.95);
+    // Compact round squishy chibi lower body
+    const bodyGrad = targetCtx.createRadialGradient(-radius * 0.22, radius * 0.45, radius * 0.08, 0, radius * 0.62, radius * 0.86);
     bodyGrad.addColorStop(0, bellyColor);
-    bodyGrad.addColorStop(0.55, furColor);
+    bodyGrad.addColorStop(0.58, furColor);
     bodyGrad.addColorStop(1, furShadow);
     targetCtx.fillStyle = bodyGrad;
-    targetCtx.strokeStyle = '#3A1F0D';
+    targetCtx.strokeStyle = lineCol;
     targetCtx.lineWidth = outlineW;
     targetCtx.beginPath();
-    targetCtx.moveTo(-radius * 0.72, radius * 0.24);
-    targetCtx.bezierCurveTo(-radius * 0.96, radius * 0.54, -radius * 0.88, radius * 1.02, 0, radius * 1.04);
-    targetCtx.bezierCurveTo(radius * 0.88, radius * 1.02, radius * 0.96, radius * 0.54, radius * 0.72, radius * 0.24);
-    targetCtx.closePath();
+    targetCtx.ellipse(0, radius * 0.64, radius * 0.78, radius * 0.44, 0, 0, Math.PI * 2);
     targetCtx.fill();
     targetCtx.stroke();
 
-    // Puffy tailored life-vest neck collar & contoured 3D vest jacket
-    targetCtx.fillStyle = vest.main;
-    targetCtx.strokeStyle = '#3A1F0D';
-    targetCtx.lineWidth = outlineW;
-    targetCtx.beginPath();
-    targetCtx.ellipse(0, radius * 0.30, radius * 0.94, radius * 0.38, 0, 0, Math.PI * 2);
-    targetCtx.fill();
-    targetCtx.stroke();
-
-    const vestGrad = targetCtx.createLinearGradient(-radius * 0.85, radius * 0.24, radius * 0.85, radius * 1.02);
+    // Cute rounded pastel life-vest / sailor jacket (compact & plush so chibi head is the star!)
+    const vestGrad = targetCtx.createLinearGradient(-radius * 0.78, radius * 0.32, radius * 0.78, radius * 0.96);
     vestGrad.addColorStop(0, vest.main);
-    vestGrad.addColorStop(0.58, vest.main);
+    vestGrad.addColorStop(0.62, vest.main);
     vestGrad.addColorStop(1, vest.dark);
     targetCtx.fillStyle = vestGrad;
+    targetCtx.strokeStyle = lineCol;
+    targetCtx.lineWidth = outlineW;
     targetCtx.beginPath();
-    targetCtx.moveTo(-radius * 0.76, radius * 0.26);
-    targetCtx.bezierCurveTo(-radius * 0.92, radius * 0.56, -radius * 0.86, radius * 0.96, -radius * 0.42, radius * 0.98);
-    targetCtx.quadraticCurveTo(0, radius * 1.03, radius * 0.42, radius * 0.98);
-    targetCtx.bezierCurveTo(radius * 0.86, radius * 0.96, radius * 0.92, radius * 0.56, radius * 0.76, radius * 0.26);
+    targetCtx.moveTo(-radius * 0.72, radius * 0.36);
+    targetCtx.bezierCurveTo(-radius * 0.86, radius * 0.62, -radius * 0.76, radius * 0.94, -radius * 0.34, radius * 0.96);
+    targetCtx.quadraticCurveTo(0, radius * 1.00, radius * 0.34, radius * 0.96);
+    targetCtx.bezierCurveTo(radius * 0.76, radius * 0.94, radius * 0.86, radius * 0.62, radius * 0.72, radius * 0.36);
     targetCtx.closePath();
     targetCtx.fill();
     targetCtx.stroke();
 
-    // Soft top-left highlight sheen on life vest panels
-    targetCtx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    // Soft glossy pill highlights on puffy vest shoulders
+    targetCtx.fillStyle = 'rgba(255, 255, 255, 0.34)';
     targetCtx.beginPath();
-    targetCtx.ellipse(-radius * 0.48, radius * 0.50, radius * 0.20, radius * 0.14, -0.35, 0, Math.PI * 2);
-    targetCtx.ellipse(radius * 0.48, radius * 0.50, radius * 0.16, radius * 0.11, 0.35, 0, Math.PI * 2);
+    targetCtx.ellipse(-radius * 0.46, radius * 0.54, radius * 0.16, radius * 0.10, -0.35, 0, Math.PI * 2);
+    targetCtx.ellipse(radius * 0.46, radius * 0.54, radius * 0.14, radius * 0.09, 0.35, 0, Math.PI * 2);
     targetCtx.fill();
 
-    // Plush cream furry chest V-neck peeking from center of vest
+    // Fluffy cream tummy oval peeking from center of vest
     targetCtx.fillStyle = bellyColor;
     targetCtx.beginPath();
-    targetCtx.ellipse(0, radius * 0.56, radius * 0.28, radius * 0.36, 0, 0, Math.PI * 2);
+    targetCtx.ellipse(0, radius * 0.64, radius * 0.30, radius * 0.31, 0, 0, Math.PI * 2);
     targetCtx.fill();
 
     if (isCaptain) {
-        // Captain's braided gold epaulettes & shiny brass tunic buttons
-        targetCtx.fillStyle = '#FFD166';
-        targetCtx.strokeStyle = '#3A1F0D';
-        targetCtx.lineWidth = Math.max(1.4, radius * 0.055);
+        // Captain's cute gold epaulettes & shiny brass buttons
+        targetCtx.fillStyle = '#FFE066';
+        targetCtx.strokeStyle = lineCol;
+        targetCtx.lineWidth = Math.max(1.3, radius * 0.05);
         [-1, 1].forEach(dir => {
             targetCtx.beginPath();
-            targetCtx.ellipse(dir * radius * 0.72, radius * 0.34, radius * 0.22, radius * 0.10, dir * 0.22, 0, Math.PI * 2);
+            targetCtx.ellipse(dir * radius * 0.68, radius * 0.40, radius * 0.20, radius * 0.095, dir * 0.20, 0, Math.PI * 2);
             targetCtx.fill();
             targetCtx.stroke();
-            // Twin brass coat buttons
             targetCtx.beginPath();
-            targetCtx.arc(dir * radius * 0.36, radius * 0.54, radius * 0.065, 0, Math.PI * 2);
-            targetCtx.arc(dir * radius * 0.38, radius * 0.76, radius * 0.065, 0, Math.PI * 2);
+            targetCtx.arc(dir * radius * 0.36, radius * 0.58, radius * 0.06, 0, Math.PI * 2);
+            targetCtx.arc(dir * radius * 0.38, radius * 0.78, radius * 0.06, 0, Math.PI * 2);
             targetCtx.fill();
             targetCtx.stroke();
         });
     } else {
-        // Contoured reflective safety stripes & chunky clip buckle on student life vest
+        // Soft pastel reflective stripes & cute shiny golden star clasp (no harsh dark belt!)
         targetCtx.fillStyle = vest.stripe;
         targetCtx.beginPath();
-        targetCtx.roundRect(-radius * 0.74, radius * 0.46, radius * 0.34, radius * 0.13, radius * 0.05);
-        targetCtx.roundRect(radius * 0.40, radius * 0.46, radius * 0.34, radius * 0.13, radius * 0.05);
+        targetCtx.roundRect(-radius * 0.68, radius * 0.56, radius * 0.28, radius * 0.11, radius * 0.055);
+        targetCtx.roundRect(radius * 0.40, radius * 0.56, radius * 0.28, radius * 0.11, radius * 0.055);
         targetCtx.fill();
 
-        // Curved waist buckle strap
-        targetCtx.fillStyle = '#1E293B';
+        // Soft cream waist ribbon + cute golden star clasp
+        targetCtx.fillStyle = '#FFF7E8';
+        targetCtx.strokeStyle = lineCol;
+        targetCtx.lineWidth = Math.max(1.2, radius * 0.048);
         targetCtx.beginPath();
-        targetCtx.roundRect(-radius * 0.74, radius * 0.69, radius * 1.48, radius * 0.14, radius * 0.06);
+        targetCtx.roundRect(-radius * 0.54, radius * 0.72, radius * 1.08, radius * 0.11, radius * 0.055);
         targetCtx.fill();
-        targetCtx.fillStyle = '#CBD5E1';
-        targetCtx.strokeStyle = '#1E293B';
-        targetCtx.lineWidth = Math.max(1.2, radius * 0.05);
+        targetCtx.stroke();
+
+        targetCtx.fillStyle = '#FFE066';
         targetCtx.beginPath();
-        targetCtx.roundRect(-radius * 0.17, radius * 0.66, radius * 0.34, radius * 0.20, radius * 0.06);
+        for (let s = 0; s < 10; s++) {
+            const sr = s % 2 === 0 ? radius * 0.13 : radius * 0.06;
+            const sa = -Math.PI / 2 + (s * Math.PI) / 5;
+            const sx = Math.cos(sa) * sr;
+            const sy = radius * 0.775 + Math.sin(sa) * sr;
+            if (s === 0) targetCtx.moveTo(sx, sy);
+            else targetCtx.lineTo(sx, sy);
+        }
+        targetCtx.closePath();
         targetCtx.fill();
         targetCtx.stroke();
     }
 
-    // Fluffy angled hamster ears with warm shaded rose-pink inner cups
-    const earSpread = radius * 0.70;
+    // Round bouncy kawaii hamster ears with subtle lively wiggle!
+    const earWiggle = Math.sin(time * 5.2 + bobSeed) * 0.07;
+    const earSpread = radius * 0.74;
     const earY = -radius * 0.64;
     [-1, 1].forEach(dir => {
         targetCtx.save();
         targetCtx.translate(dir * earSpread, earY);
-        targetCtx.rotate(dir * 0.22);
+        targetCtx.rotate(dir * (0.24 + earWiggle));
         targetCtx.fillStyle = furColor;
-        targetCtx.strokeStyle = '#3A1F0D';
+        targetCtx.strokeStyle = lineCol;
         targetCtx.lineWidth = outlineW;
         targetCtx.beginPath();
-        targetCtx.ellipse(0, 0, radius * 0.35, radius * 0.32, 0, 0, Math.PI * 2);
+        targetCtx.ellipse(0, 0, radius * 0.36, radius * 0.33, 0, 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.stroke();
 
         const innerGrad = targetCtx.createRadialGradient(0, radius * 0.04, radius * 0.02, 0, 0, radius * 0.22);
-        innerGrad.addColorStop(0, '#FF8FA3');
-        innerGrad.addColorStop(1, '#FFC2D1');
+        innerGrad.addColorStop(0, earInnerCol);
+        innerGrad.addColorStop(1, '#FFD6E0');
         targetCtx.fillStyle = innerGrad;
         targetCtx.beginPath();
-        targetCtx.ellipse(0, radius * 0.02, radius * 0.20, radius * 0.18, 0, 0, Math.PI * 2);
+        targetCtx.ellipse(0, radius * 0.03, radius * 0.21, radius * 0.18, 0, 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.restore();
     });
 
-    // Sculpted pear-rounded hamster head with irresistibly puffed-out chubby cheeks!
-    const headGrad = targetCtx.createRadialGradient(-radius * 0.28, -radius * 0.42, radius * 0.06, 0, -radius * 0.04, radius * 1.12);
+    // Ultra-squishy wide mochi chibi head with super puffed cheeks!
+    const headGrad = targetCtx.createRadialGradient(-radius * 0.28, -radius * 0.44, radius * 0.05, 0, -radius * 0.02, radius * 1.18);
     headGrad.addColorStop(0, '#FFFFFF');
-    headGrad.addColorStop(0.16, furColor);
-    headGrad.addColorStop(0.76, furColor);
+    headGrad.addColorStop(0.18, furColor);
+    headGrad.addColorStop(0.78, furColor);
     headGrad.addColorStop(1, furShadow);
     targetCtx.fillStyle = headGrad;
-    targetCtx.strokeStyle = '#3A1F0D';
-    targetCtx.lineWidth = Math.max(2.2, radius * 0.105);
+    targetCtx.strokeStyle = lineCol;
+    targetCtx.lineWidth = Math.max(2.0, radius * 0.092);
     targetCtx.beginPath();
     targetCtx.moveTo(0, -radius * 0.88);
-    targetCtx.bezierCurveTo(radius * 0.74, -radius * 0.88, radius * 1.04, -radius * 0.32, radius * 0.98, radius * 0.08);
-    targetCtx.bezierCurveTo(radius * 0.94, radius * 0.56, radius * 0.46, radius * 0.74, 0, radius * 0.74);
-    targetCtx.bezierCurveTo(-radius * 0.46, radius * 0.74, -radius * 0.94, radius * 0.56, -radius * 0.98, radius * 0.08);
-    targetCtx.bezierCurveTo(-radius * 1.04, -radius * 0.32, -radius * 0.74, -radius * 0.88, 0, -radius * 0.88);
+    targetCtx.bezierCurveTo(radius * 0.76, -radius * 0.88, radius * 1.12, -radius * 0.24, radius * 1.04, radius * 0.14);
+    targetCtx.bezierCurveTo(radius * 0.98, radius * 0.62, radius * 0.48, radius * 0.76, 0, radius * 0.76);
+    targetCtx.bezierCurveTo(-radius * 0.48, radius * 0.76, -radius * 0.98, radius * 0.62, -radius * 1.04, radius * 0.14);
+    targetCtx.bezierCurveTo(-radius * 1.12, -radius * 0.24, -radius * 0.76, -radius * 0.88, 0, -radius * 0.88);
     targetCtx.closePath();
     targetCtx.fill();
     targetCtx.stroke();
 
-    // Cute subtle forehead hamster markings (soft crown fur stripes)
-    targetCtx.fillStyle = furShadow;
-    targetCtx.globalAlpha = 0.28;
+    // Soft velvety top head highlight crescent (plush toy glow!)
+    targetCtx.fillStyle = 'rgba(255, 255, 255, 0.42)';
     targetCtx.beginPath();
-    targetCtx.ellipse(0, -radius * 0.64, radius * 0.11, radius * 0.18, 0, 0, Math.PI * 2);
-    targetCtx.ellipse(-radius * 0.24, -radius * 0.58, radius * 0.08, radius * 0.14, -0.25, 0, Math.PI * 2);
-    targetCtx.ellipse(radius * 0.24, -radius * 0.58, radius * 0.08, radius * 0.14, 0.25, 0, Math.PI * 2);
+    targetCtx.ellipse(-radius * 0.18, -radius * 0.56, radius * 0.34, radius * 0.14, -0.22, 0, Math.PI * 2);
+    targetCtx.fill();
+
+    // Cute gentle forehead fur stripes
+    targetCtx.fillStyle = furShadow;
+    targetCtx.globalAlpha = 0.22;
+    targetCtx.beginPath();
+    targetCtx.ellipse(0, -radius * 0.68, radius * 0.09, radius * 0.15, 0, 0, Math.PI * 2);
+    targetCtx.ellipse(-radius * 0.22, -radius * 0.63, radius * 0.07, radius * 0.12, -0.25, 0, Math.PI * 2);
+    targetCtx.ellipse(radius * 0.22, -radius * 0.63, radius * 0.07, radius * 0.12, 0.25, 0, Math.PI * 2);
     targetCtx.fill();
     targetCtx.globalAlpha = 1;
 
-    // Plush twin-puff cream muzzle / hamster cheek pouch patch
+    // Creamy fluffy lower-cheek muzzle puff
     targetCtx.fillStyle = bellyColor;
     targetCtx.beginPath();
-    targetCtx.ellipse(-radius * 0.26, radius * 0.18, radius * 0.44, radius * 0.34, -0.1, 0, Math.PI * 2);
-    targetCtx.ellipse(radius * 0.26, radius * 0.18, radius * 0.44, radius * 0.34, 0.1, 0, Math.PI * 2);
-    targetCtx.ellipse(0, radius * 0.26, radius * 0.48, radius * 0.32, 0, 0, Math.PI * 2);
+    targetCtx.ellipse(-radius * 0.30, radius * 0.22, radius * 0.46, radius * 0.34, -0.10, 0, Math.PI * 2);
+    targetCtx.ellipse(radius * 0.30, radius * 0.22, radius * 0.46, radius * 0.34, 0.10, 0, Math.PI * 2);
+    targetCtx.ellipse(0, radius * 0.30, radius * 0.52, radius * 0.32, 0, 0, Math.PI * 2);
     targetCtx.fill();
 
-    // Fluffy top head fur cowlick tuft
+    // Fluffy baby curl tuft on top of head
     targetCtx.fillStyle = furColor;
-    targetCtx.strokeStyle = '#3A1F0D';
-    targetCtx.lineWidth = Math.max(1.8, radius * 0.08);
+    targetCtx.strokeStyle = lineCol;
+    targetCtx.lineWidth = Math.max(1.6, radius * 0.072);
+    targetCtx.lineJoin = 'round';
     targetCtx.beginPath();
-    targetCtx.moveTo(-radius * 0.18, -radius * 0.84);
-    targetCtx.quadraticCurveTo(-radius * 0.04, -radius * 1.12, radius * 0.06, -radius * 0.88);
-    targetCtx.quadraticCurveTo(radius * 0.22, -radius * 1.08, radius * 0.20, -radius * 0.82);
+    targetCtx.moveTo(-radius * 0.16, -radius * 0.85);
+    targetCtx.quadraticCurveTo(-radius * 0.03, -radius * 1.12, radius * 0.08, -radius * 0.88);
+    targetCtx.quadraticCurveTo(radius * 0.20, -radius * 1.04, radius * 0.18, -radius * 0.83);
     targetCtx.fill();
     targetCtx.stroke();
 
-    // Soft glowing rosy pink cheeks & delicate whiskers
+    // Big Soft Kawaii Rosy Blush Ovals + Anime Glossy Blush Dots!
     [-1, 1].forEach(dir => {
-        const blushGrad = targetCtx.createRadialGradient(
-            dir * radius * 0.58, radius * 0.08, radius * 0.02,
-            dir * radius * 0.58, radius * 0.08, radius * 0.26
-        );
-        blushGrad.addColorStop(0, 'rgba(255, 89, 138, 0.78)');
-        blushGrad.addColorStop(1, 'rgba(255, 89, 138, 0)');
+        const bx = dir * radius * 0.62;
+        const by = radius * 0.14;
+        const blushGrad = targetCtx.createRadialGradient(bx, by, radius * 0.02, bx, by, radius * 0.28);
+        blushGrad.addColorStop(0, 'rgba(255, 107, 149, 0.78)');
+        blushGrad.addColorStop(0.65, 'rgba(255, 138, 174, 0.42)');
+        blushGrad.addColorStop(1, 'rgba(255, 138, 174, 0)');
         targetCtx.fillStyle = blushGrad;
         targetCtx.beginPath();
-        targetCtx.ellipse(dir * radius * 0.58, radius * 0.08, radius * 0.26, radius * 0.17, 0, 0, Math.PI * 2);
+        targetCtx.ellipse(bx, by, radius * 0.28, radius * 0.18, 0, 0, Math.PI * 2);
         targetCtx.fill();
 
-        targetCtx.strokeStyle = 'rgba(58, 31, 13, 0.65)';
-        targetCtx.lineWidth = Math.max(1.2, radius * 0.05);
+        // Cute tiny white shine dot on rosy cheek!
+        targetCtx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+        targetCtx.beginPath();
+        targetCtx.ellipse(bx - dir * radius * 0.05, by - radius * 0.04, radius * 0.055, radius * 0.032, -0.3 * dir, 0, Math.PI * 2);
+        targetCtx.fill();
+
+        // Short delicate cute whiskers
+        targetCtx.strokeStyle = 'rgba(90, 51, 32, 0.48)';
+        targetCtx.lineWidth = Math.max(1.1, radius * 0.045);
         targetCtx.lineCap = 'round';
         targetCtx.beginPath();
-        targetCtx.moveTo(dir * radius * 0.72, 0);
-        targetCtx.quadraticCurveTo(dir * radius * 0.94, -radius * 0.04, dir * radius * 1.12, -radius * 0.10);
-        targetCtx.moveTo(dir * radius * 0.72, radius * 0.10);
-        targetCtx.quadraticCurveTo(dir * radius * 0.94, radius * 0.12, dir * radius * 1.10, radius * 0.16);
+        targetCtx.moveTo(dir * radius * 0.78, radius * 0.08);
+        targetCtx.quadraticCurveTo(dir * radius * 0.96, radius * 0.04, dir * radius * 1.09, 0);
+        targetCtx.moveTo(dir * radius * 0.78, radius * 0.18);
+        targetCtx.quadraticCurveTo(dir * radius * 0.96, radius * 0.20, dir * radius * 1.08, radius * 0.24);
         targetCtx.stroke();
     });
 
-    // Expressive Glossy Anime Eyes + Emotion-Driven Eyebrows
-    const eyeX = radius * 0.36;
-    const eyeY = -radius * 0.16;
+    // Big Sparkling Kawaii Chibi Eyes (slightly lower & wider for maximum cuteness!)
+    const eyeX = radius * 0.39;
+    const eyeY = -radius * 0.08;
 
     if (expr === 'dizzy') {
-        targetCtx.strokeStyle = '#3A1F0D';
-        targetCtx.lineWidth = Math.max(2, radius * 0.09);
+        targetCtx.strokeStyle = lineCol;
+        targetCtx.lineWidth = Math.max(2.0, radius * 0.088);
+        targetCtx.lineCap = 'round';
         [-1, 1].forEach(dir => {
             targetCtx.save();
             targetCtx.translate(dir * eyeX, eyeY);
             targetCtx.rotate(time * 9 * dir);
             targetCtx.beginPath();
-            targetCtx.arc(0, 0, radius * 0.18, 0, Math.PI * 1.55);
+            targetCtx.arc(0, 0, radius * 0.19, 0, Math.PI * 1.55);
             targetCtx.stroke();
             targetCtx.restore();
         });
     } else if (expr === 'terrified') {
-        const jitterX = Math.sin(time * 58) * radius * 0.04;
-        const jitterY = Math.cos(time * 64) * radius * 0.04;
+        // Super cute watery anime pleading/terrified eyes (🥺) with shimmering wobbling tears!
+        const jitterX = Math.sin(time * 48) * radius * 0.03;
+        const jitterY = Math.cos(time * 54) * radius * 0.03;
         [-1, 1].forEach(dir => {
             targetCtx.fillStyle = '#FFFFFF';
-            targetCtx.strokeStyle = '#3A1F0D';
-            targetCtx.lineWidth = Math.max(1.8, radius * 0.085);
+            targetCtx.strokeStyle = lineCol;
+            targetCtx.lineWidth = Math.max(1.7, radius * 0.075);
             targetCtx.beginPath();
-            targetCtx.arc(dir * eyeX, eyeY, radius * 0.28, 0, Math.PI * 2);
+            targetCtx.ellipse(dir * eyeX, eyeY, radius * 0.26, radius * 0.27, 0, 0, Math.PI * 2);
             targetCtx.fill();
             targetCtx.stroke();
 
-            targetCtx.fillStyle = '#1F1209';
+            // Shimmering glossy dark pupil
+            targetCtx.fillStyle = '#2B1610';
             targetCtx.beginPath();
-            targetCtx.arc(dir * eyeX + jitterX, eyeY + jitterY, radius * 0.068, 0, Math.PI * 2);
+            targetCtx.arc(dir * eyeX + jitterX, eyeY + jitterY, radius * 0.14, 0, Math.PI * 2);
             targetCtx.fill();
 
-            // Worried raised trembling eyebrows
-            targetCtx.strokeStyle = '#3A1F0D';
-            targetCtx.lineWidth = Math.max(1.8, radius * 0.075);
+            // Sparkling tear pool at bottom of eye
+            targetCtx.fillStyle = '#7DD3FC';
             targetCtx.beginPath();
-            targetCtx.moveTo(dir * (eyeX - radius * 0.18), eyeY - radius * 0.36);
-            targetCtx.lineTo(dir * (eyeX + radius * 0.16), eyeY - radius * 0.28);
+            targetCtx.ellipse(dir * eyeX, eyeY + radius * 0.15, radius * 0.17, radius * 0.075, 0, 0, Math.PI * 2);
+            targetCtx.fill();
+
+            // Big watery anime highlights
+            targetCtx.fillStyle = '#FFFFFF';
+            targetCtx.beginPath();
+            targetCtx.arc(dir * eyeX - radius * 0.06, eyeY - radius * 0.06, radius * 0.075, 0, Math.PI * 2);
+            targetCtx.arc(dir * eyeX + radius * 0.07, eyeY + radius * 0.08, radius * 0.04, 0, Math.PI * 2);
+            targetCtx.fill();
+
+            // Cute worried slanted puppy-dog eyebrows
+            targetCtx.strokeStyle = lineCol;
+            targetCtx.lineWidth = Math.max(1.6, radius * 0.065);
+            targetCtx.lineCap = 'round';
+            targetCtx.beginPath();
+            targetCtx.moveTo(dir * (eyeX - radius * 0.16), eyeY - radius * 0.34);
+            targetCtx.lineTo(dir * (eyeX + radius * 0.16), eyeY - radius * 0.26);
             targetCtx.stroke();
         });
-        // Panic blue sweat drop flying off forehead
-        const dropY = -radius * 0.56 + Math.sin(time * 14) * radius * 0.08;
-        targetCtx.fillStyle = '#38BDF8';
-        targetCtx.strokeStyle = '#0369A1';
-        targetCtx.lineWidth = 1.4;
+        // Cute shiny sweat drop near forehead
+        const dropY = -radius * 0.52 + Math.sin(time * 14) * radius * 0.06;
+        targetCtx.fillStyle = '#7DD3FC';
+        targetCtx.strokeStyle = '#0284C7';
+        targetCtx.lineWidth = 1.3;
         targetCtx.beginPath();
-        targetCtx.moveTo(radius * 0.64, dropY - radius * 0.19);
-        targetCtx.quadraticCurveTo(radius * 0.80, dropY + radius * 0.06, radius * 0.64, dropY + radius * 0.15);
-        targetCtx.quadraticCurveTo(radius * 0.48, dropY + radius * 0.06, radius * 0.64, dropY - radius * 0.19);
+        targetCtx.moveTo(radius * 0.66, dropY - radius * 0.16);
+        targetCtx.quadraticCurveTo(radius * 0.80, dropY + radius * 0.05, radius * 0.66, dropY + radius * 0.13);
+        targetCtx.quadraticCurveTo(radius * 0.52, dropY + radius * 0.05, radius * 0.66, dropY - radius * 0.16);
         targetCtx.fill();
         targetCtx.stroke();
     } else if (expr === 'crying_funny') {
         const tearFlow = (time * 18) % 6;
         [-1, 1].forEach(dir => {
-            targetCtx.fillStyle = 'rgba(56, 189, 248, 0.88)';
+            targetCtx.fillStyle = 'rgba(125, 211, 252, 0.90)';
             targetCtx.beginPath();
             targetCtx.moveTo(dir * (eyeX - radius * 0.06), eyeY + radius * 0.06);
-            targetCtx.quadraticCurveTo(dir * (eyeX + radius * 0.24), eyeY + radius * 0.34, dir * (eyeX + radius * 0.13), eyeY + radius * 0.64);
-            targetCtx.lineTo(dir * (eyeX - radius * 0.08), eyeY + radius * 0.60);
-            targetCtx.quadraticCurveTo(dir * (eyeX + radius * 0.02), eyeY + radius * 0.30, dir * (eyeX - radius * 0.06), eyeY + radius * 0.06);
+            targetCtx.quadraticCurveTo(dir * (eyeX + radius * 0.24), eyeY + radius * 0.34, dir * (eyeX + radius * 0.13), eyeY + radius * 0.62);
+            targetCtx.lineTo(dir * (eyeX - radius * 0.08), eyeY + radius * 0.58);
+            targetCtx.quadraticCurveTo(dir * (eyeX + radius * 0.02), eyeY + radius * 0.28, dir * (eyeX - radius * 0.06), eyeY + radius * 0.06);
             targetCtx.fill();
 
-            targetCtx.fillStyle = '#E0F2FE';
+            targetCtx.fillStyle = '#FFFFFF';
             targetCtx.beginPath();
-            targetCtx.arc(dir * (eyeX + radius * 0.14), eyeY + radius * (0.28 + tearFlow * 0.055), radius * 0.08, 0, Math.PI * 2);
+            targetCtx.arc(dir * (eyeX + radius * 0.13), eyeY + radius * (0.26 + tearFlow * 0.05), radius * 0.07, 0, Math.PI * 2);
             targetCtx.fill();
 
-            targetCtx.strokeStyle = '#3A1F0D';
-            targetCtx.lineWidth = Math.max(2.2, radius * 0.10);
+            targetCtx.strokeStyle = lineCol;
+            targetCtx.lineWidth = Math.max(2.1, radius * 0.095);
             targetCtx.lineCap = 'round';
             targetCtx.beginPath();
             targetCtx.moveTo(dir * (eyeX + radius * 0.16), eyeY - radius * 0.12);
@@ -1329,207 +1674,233 @@ function drawHamsterCharacter(
             targetCtx.lineTo(dir * (eyeX + radius * 0.16), eyeY + radius * 0.12);
             targetCtx.stroke();
         });
-    } else if (expr === 'relieved_smug') {
-        targetCtx.strokeStyle = '#3A1F0D';
-        targetCtx.lineWidth = Math.max(2.3, radius * 0.105);
+    } else if (expr === 'relieved_smug' || isBlinking) {
+        // Super happy smiling crescent eyes (^ ◡ ^)
+        targetCtx.strokeStyle = lineCol;
+        targetCtx.lineWidth = Math.max(2.2, radius * 0.098);
         targetCtx.lineCap = 'round';
         [-1, 1].forEach(dir => {
             targetCtx.beginPath();
-            targetCtx.arc(dir * eyeX, eyeY + radius * 0.05, radius * 0.18, Math.PI * 1.15, Math.PI * 1.85);
+            targetCtx.arc(dir * eyeX, eyeY + radius * 0.06, radius * 0.18, Math.PI * 1.12, Math.PI * 1.88);
             targetCtx.stroke();
         });
+        // Tiny floating sparkle/heart when relieved!
+        if (expr === 'relieved_smug') {
+            targetCtx.fillStyle = '#FF7597';
+            const hy = -radius * 0.58 + Math.sin(time * 9) * radius * 0.05;
+            targetCtx.beginPath();
+            targetCtx.arc(radius * 0.62 - radius * 0.045, hy, radius * 0.055, 0, Math.PI * 2);
+            targetCtx.arc(radius * 0.62 + radius * 0.045, hy, radius * 0.055, 0, Math.PI * 2);
+            targetCtx.lineTo(radius * 0.62, hy + radius * 0.12);
+            targetCtx.closePath();
+            targetCtx.fill();
+        }
     } else if (expr === 'shocked' || expr === 'scream' || expr === 'hiding') {
         [-1, 1].forEach(dir => {
             targetCtx.fillStyle = '#FFFFFF';
-            targetCtx.strokeStyle = '#3A1F0D';
-            targetCtx.lineWidth = Math.max(1.8, radius * 0.08);
+            targetCtx.strokeStyle = lineCol;
+            targetCtx.lineWidth = Math.max(1.7, radius * 0.075);
             targetCtx.beginPath();
-            targetCtx.arc(dir * eyeX, eyeY, radius * 0.24, 0, Math.PI * 2);
+            targetCtx.ellipse(dir * eyeX, eyeY, radius * 0.24, radius * 0.25, 0, 0, Math.PI * 2);
             targetCtx.fill();
             targetCtx.stroke();
 
-            targetCtx.fillStyle = '#1F1209';
+            targetCtx.fillStyle = '#2B1610';
             targetCtx.beginPath();
-            targetCtx.arc(dir * eyeX, eyeY, radius * 0.105, 0, Math.PI * 2);
+            targetCtx.arc(dir * eyeX, eyeY, radius * 0.13, 0, Math.PI * 2);
             targetCtx.fill();
 
             targetCtx.fillStyle = '#FFFFFF';
             targetCtx.beginPath();
-            targetCtx.arc(dir * eyeX - radius * 0.04, eyeY - radius * 0.04, radius * 0.045, 0, Math.PI * 2);
+            targetCtx.arc(dir * eyeX - radius * 0.05, eyeY - radius * 0.055, radius * 0.06, 0, Math.PI * 2);
+            targetCtx.arc(dir * eyeX + radius * 0.05, eyeY + radius * 0.05, radius * 0.028, 0, Math.PI * 2);
             targetCtx.fill();
         });
     } else {
+        // Signature Ultra-Cute Sparkling Starry Kawaii Eyes!
         [-1, 1].forEach(dir => {
-            // Deep glossy chocolate eyes with warm golden bottom crescent reflection!
-            targetCtx.fillStyle = '#1E1108';
+            const ex = dir * eyeX;
+            const ey = eyeY;
+
+            // Glossy espresso-plum iris gradient
+            const eyeGrad = targetCtx.createLinearGradient(ex, ey - radius * 0.24, ex, ey + radius * 0.24);
+            eyeGrad.addColorStop(0, '#2A1410');
+            eyeGrad.addColorStop(0.55, '#4A251B');
+            eyeGrad.addColorStop(1, '#8C4E2C');
+            targetCtx.fillStyle = eyeGrad;
             targetCtx.beginPath();
-            targetCtx.ellipse(dir * eyeX, eyeY, radius * 0.20, radius * 0.22, 0, 0, Math.PI * 2);
+            targetCtx.ellipse(ex, ey, radius * 0.225, radius * 0.245, 0, 0, Math.PI * 2);
             targetCtx.fill();
 
-            // Warm lower iris crescent glow
-            targetCtx.fillStyle = '#9A5B25';
+            // Warm golden-honey lower crescent shimmer inside iris
+            targetCtx.fillStyle = '#F4B860';
+            targetCtx.globalAlpha = 0.72;
             targetCtx.beginPath();
-            targetCtx.arc(dir * eyeX, eyeY + radius * 0.05, radius * 0.12, 0.15 * Math.PI, 0.85 * Math.PI);
+            targetCtx.ellipse(ex, ey + radius * 0.11, radius * 0.125, radius * 0.065, 0, 0, Math.PI);
             targetCtx.fill();
+            targetCtx.globalAlpha = 1;
 
-            // Dual anime eye catchlights
+            // Big glossy upper-left anime catchlight + crisp lower sparkle dot
             targetCtx.fillStyle = '#FFFFFF';
             targetCtx.beginPath();
-            targetCtx.arc(dir * eyeX - radius * 0.065, eyeY - radius * 0.075, radius * 0.082, 0, Math.PI * 2);
+            targetCtx.ellipse(ex - radius * 0.072, ey - radius * 0.082, radius * 0.092, radius * 0.078, -0.35, 0, Math.PI * 2);
             targetCtx.fill();
 
             targetCtx.beginPath();
-            targetCtx.arc(dir * eyeX + radius * 0.06, eyeY + radius * 0.06, radius * 0.038, 0, Math.PI * 2);
+            targetCtx.arc(ex + radius * 0.072, ey + radius * 0.072, radius * 0.042, 0, Math.PI * 2);
             targetCtx.fill();
 
-            // Captain gets jaunty determined bushy brows!
+            // Delicate cute little outer eyelash flick
+            targetCtx.strokeStyle = '#3B1E14';
+            targetCtx.lineWidth = Math.max(1.4, radius * 0.055);
+            targetCtx.lineCap = 'round';
+            targetCtx.beginPath();
+            targetCtx.moveTo(ex + dir * radius * 0.18, ey - radius * 0.12);
+            targetCtx.lineTo(ex + dir * radius * 0.25, ey - radius * 0.19);
+            targetCtx.stroke();
+
+            // Captain gets friendly, warm, expressive adventurous eyebrows (cute, never grumpy!)
             if (isCaptain) {
-                targetCtx.fillStyle = '#5C2C0C';
-                targetCtx.strokeStyle = '#3A1F0D';
-                targetCtx.lineWidth = Math.max(1.2, radius * 0.05);
+                targetCtx.strokeStyle = '#6D3B1A';
+                targetCtx.lineWidth = Math.max(2.0, radius * 0.075);
+                targetCtx.lineCap = 'round';
                 targetCtx.beginPath();
-                targetCtx.ellipse(dir * eyeX, eyeY - radius * 0.28, radius * 0.22, radius * 0.075, dir * -0.18, 0, Math.PI * 2);
-                targetCtx.fill();
+                targetCtx.moveTo(ex - dir * radius * 0.14, ey - radius * 0.30);
+                targetCtx.quadraticCurveTo(ex, ey - radius * 0.36, ex + dir * radius * 0.15, ey - radius * 0.28);
                 targetCtx.stroke();
             }
         });
     }
 
-    // Sculpted shiny pink button nose with pinpoint white highlight
-    targetCtx.fillStyle = '#FF5D8F';
-    targetCtx.strokeStyle = '#881337';
-    targetCtx.lineWidth = Math.max(1.0, radius * 0.04);
+    // Cute tiny glossy strawberry-pink heart-button nose!
+    targetCtx.fillStyle = '#FF6B9A';
     targetCtx.beginPath();
-    targetCtx.ellipse(0, 0, radius * 0.125, radius * 0.085, 0, 0, Math.PI * 2);
+    targetCtx.ellipse(0, radius * 0.06, radius * 0.105, radius * 0.072, 0, 0, Math.PI * 2);
     targetCtx.fill();
-    targetCtx.stroke();
-    targetCtx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    targetCtx.fillStyle = 'rgba(255, 255, 255, 0.90)';
     targetCtx.beginPath();
-    targetCtx.arc(-radius * 0.04, -radius * 0.025, radius * 0.032, 0, Math.PI * 2);
+    targetCtx.arc(-radius * 0.035, radius * 0.04, radius * 0.028, 0, Math.PI * 2);
     targetCtx.fill();
 
-    // Expressive Mouth (+ Captain Coconut's charming curled mustache!)
-    targetCtx.strokeStyle = '#3A1F0D';
-    targetCtx.lineWidth = Math.max(1.8, radius * 0.08);
+    // Super Cute Expressive Mouths!
+    targetCtx.strokeStyle = lineCol;
+    targetCtx.lineWidth = Math.max(1.7, radius * 0.072);
+    targetCtx.lineCap = 'round';
     if (isCaptain) {
-        // Confident grinning Captain smile
-        targetCtx.fillStyle = '#D90429';
+        // Joyful warm smiling Captain mouth + adorable soft mini-mustache!
+        targetCtx.fillStyle = '#FF6B8A';
         targetCtx.beginPath();
-        targetCtx.arc(0, radius * 0.16, radius * 0.17, 0, Math.PI);
+        targetCtx.arc(0, radius * 0.22, radius * 0.14, 0, Math.PI);
         targetCtx.closePath();
         targetCtx.fill();
         targetCtx.stroke();
 
-        // Jaunty curled caramel-brown Captain mustache!
-        targetCtx.fillStyle = '#7C3E14';
-        targetCtx.strokeStyle = '#3A1F0D';
-        targetCtx.lineWidth = Math.max(1.4, radius * 0.06);
+        // Soft warm caramel miniature curled captain mustache
+        targetCtx.fillStyle = '#9C5524';
+        targetCtx.strokeStyle = lineCol;
+        targetCtx.lineWidth = Math.max(1.3, radius * 0.052);
         [-1, 1].forEach(dir => {
             targetCtx.beginPath();
-            targetCtx.moveTo(0, radius * 0.08);
-            targetCtx.quadraticCurveTo(dir * radius * 0.22, radius * 0.01, dir * radius * 0.44, radius * 0.11);
-            targetCtx.quadraticCurveTo(dir * radius * 0.26, radius * 0.24, 0, radius * 0.14);
+            targetCtx.moveTo(0, radius * 0.13);
+            targetCtx.quadraticCurveTo(dir * radius * 0.18, radius * 0.07, dir * radius * 0.34, radius * 0.15);
+            targetCtx.quadraticCurveTo(dir * radius * 0.20, radius * 0.26, 0, radius * 0.18);
             targetCtx.closePath();
             targetCtx.fill();
             targetCtx.stroke();
         });
     } else if (expr === 'terrified') {
-        const chatter = Math.sin(time * 48) * radius * 0.03;
-        targetCtx.fillStyle = '#FFFFFF';
+        // Cute trembling wavy 'o' worry mouth
+        const wobbleM = Math.sin(time * 36) * radius * 0.025;
+        targetCtx.fillStyle = '#FF7597';
         targetCtx.beginPath();
-        targetCtx.roundRect(-radius * 0.26, radius * 0.10 + chatter, radius * 0.52, radius * 0.23, radius * 0.08);
+        targetCtx.ellipse(0, radius * 0.25 + wobbleM, radius * 0.14, radius * 0.15, 0, 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.stroke();
+        targetCtx.fillStyle = '#FFB3C6';
         targetCtx.beginPath();
-        targetCtx.moveTo(-radius * 0.23, radius * 0.215 + chatter);
-        targetCtx.lineTo(radius * 0.23, radius * 0.215 + chatter);
-        targetCtx.moveTo(-radius * 0.08, radius * 0.10 + chatter);
-        targetCtx.lineTo(-radius * 0.08, radius * 0.33 + chatter);
-        targetCtx.moveTo(radius * 0.08, radius * 0.10 + chatter);
-        targetCtx.lineTo(radius * 0.08, radius * 0.33 + chatter);
-        targetCtx.stroke();
+        targetCtx.arc(0, radius * 0.31 + wobbleM, radius * 0.075, 0, Math.PI, true);
+        targetCtx.fill();
     } else if (expr === 'scream' || expr === 'shocked' || expr === 'crying_funny') {
-        targetCtx.fillStyle = '#D90429';
+        targetCtx.fillStyle = '#FF5D8F';
         targetCtx.beginPath();
-        targetCtx.ellipse(0, radius * 0.20, radius * 0.19, radius * 0.23, 0, 0, Math.PI * 2);
+        targetCtx.ellipse(0, radius * 0.25, radius * 0.16, radius * 0.19, 0, 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.stroke();
-        targetCtx.fillStyle = '#FF8FA3';
+        targetCtx.fillStyle = '#FFA6C1';
         targetCtx.beginPath();
-        targetCtx.arc(0, radius * 0.29, radius * 0.095, 0, Math.PI, true);
+        targetCtx.arc(0, radius * 0.32, radius * 0.085, 0, Math.PI, true);
         targetCtx.fill();
     } else if (expr === 'relieved_smug') {
         targetCtx.beginPath();
-        targetCtx.arc(0, radius * 0.10, radius * 0.21, 0.1 * Math.PI, 0.9 * Math.PI);
+        targetCtx.arc(-radius * 0.10, radius * 0.17, radius * 0.10, 0.1 * Math.PI, Math.PI);
+        targetCtx.arc(radius * 0.10, radius * 0.17, radius * 0.10, 0, 0.9 * Math.PI);
         targetCtx.stroke();
-        targetCtx.fillStyle = '#FF5D8F';
+        targetCtx.fillStyle = '#FF7597';
         targetCtx.beginPath();
-        targetCtx.ellipse(radius * 0.08, radius * 0.25, radius * 0.115, radius * 0.145, 0.25, 0, Math.PI * 2);
+        targetCtx.ellipse(0, radius * 0.27, radius * 0.09, radius * 0.11, 0, 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.stroke();
     } else {
-        // Cute hamster 'w' smile with bright little buck tooth
-        targetCtx.fillStyle = '#FFFFFF';
-        targetCtx.strokeStyle = '#3A1F0D';
-        targetCtx.lineWidth = Math.max(1.5, radius * 0.07);
+        // Ultra-cute kawaii ':3' hamster/cat 'ω' smile with a sweet little pink tongue peek!
+        targetCtx.fillStyle = '#FF8FAB';
         targetCtx.beginPath();
-        targetCtx.roundRect(-radius * 0.06, radius * 0.11, radius * 0.12, radius * 0.10, radius * 0.03);
+        targetCtx.arc(0, radius * 0.22, radius * 0.09, 0, Math.PI);
         targetCtx.fill();
+        targetCtx.beginPath();
+        targetCtx.arc(-radius * 0.095, radius * 0.16, radius * 0.095, 0.05 * Math.PI, Math.PI);
         targetCtx.stroke();
         targetCtx.beginPath();
-        targetCtx.arc(-radius * 0.10, radius * 0.08, radius * 0.10, 0, Math.PI);
-        targetCtx.arc(radius * 0.10, radius * 0.08, radius * 0.10, 0, Math.PI);
+        targetCtx.arc(radius * 0.095, radius * 0.16, radius * 0.095, 0, 0.95 * Math.PI);
         targetCtx.stroke();
     }
 
-    // Expressive Oval Cupped Paws with tiny pink paw pads!
+    // Adorable Chubby Round Kawaii Paws with Soft Pink Toe-Beans!
     if (!isCaptain) {
         const isPanic = expr === 'scream' || expr === 'shocked' || expr === 'dizzy' || expr === 'crying_funny';
         const pawWave = isPanic
-            ? Math.sin(time * 24 + (hamster.bobOffset || 0)) * radius * 0.26
-            : Math.sin(time * 4 + (hamster.bobOffset || 0)) * radius * 0.07;
-        targetCtx.lineWidth = Math.max(1.8, radius * 0.08);
+            ? Math.sin(time * 22 + bobSeed) * radius * 0.22
+            : Math.sin(time * 4.2 + bobSeed) * radius * 0.06;
+        targetCtx.lineWidth = Math.max(1.6, radius * 0.072);
         [-1, 1].forEach(dir => {
-            let px = dir * radius * (isPanic ? 0.80 : 0.58);
-            let py = isPanic ? (-radius * 0.10 + dir * pawWave) : (radius * 0.50 - Math.abs(pawWave));
-            let pawRot = isPanic ? dir * -0.55 : dir * 0.35;
+            let px = dir * radius * (isPanic ? 0.80 : 0.56);
+            let py = isPanic ? (-radius * 0.06 + dir * pawWave) : (radius * 0.52 - Math.abs(pawWave));
+            let pawRot = isPanic ? dir * -0.52 : dir * 0.34;
             if (expr === 'terrified') {
-                px = dir * radius * 0.64;
-                py = radius * 0.14 + Math.sin(time * 44) * radius * 0.05;
-                pawRot = dir * -0.25;
+                px = dir * radius * 0.62;
+                py = radius * 0.20 + Math.sin(time * 38) * radius * 0.04;
+                pawRot = dir * -0.22;
             } else if (expr === 'hiding') {
-                px = dir * radius * 0.35;
-                py = -radius * 0.10 + Math.sin(time * 16) * radius * 0.03;
-                pawRot = dir * 0.15;
+                px = dir * radius * 0.36;
+                py = -radius * 0.04 + Math.sin(time * 16) * radius * 0.03;
+                pawRot = dir * 0.16;
             } else if (expr === 'relieved_smug') {
                 px = dir * radius * 0.78;
-                py = -radius * 0.06 + Math.sin(time * 12 + dir) * radius * 0.14;
-                pawRot = dir * -0.5;
+                py = -radius * 0.02 + Math.sin(time * 12 + dir) * radius * 0.12;
+                pawRot = dir * -0.48;
             }
             targetCtx.save();
             targetCtx.translate(px, py);
             targetCtx.rotate(pawRot);
             targetCtx.fillStyle = bellyColor;
-            targetCtx.strokeStyle = '#3A1F0D';
+            targetCtx.strokeStyle = lineCol;
             targetCtx.beginPath();
-            targetCtx.ellipse(0, 0, radius * 0.20, radius * 0.16, 0, 0, Math.PI * 2);
+            targetCtx.ellipse(0, 0, radius * 0.19, radius * 0.15, 0, 0, Math.PI * 2);
             targetCtx.fill();
             targetCtx.stroke();
-            // Cute pink inner paw pad
-            targetCtx.fillStyle = '#FFAEBC';
+            targetCtx.fillStyle = '#FFB3C6';
             targetCtx.beginPath();
-            targetCtx.ellipse(0, radius * 0.02, radius * 0.09, radius * 0.07, 0, 0, Math.PI * 2);
+            targetCtx.ellipse(0, radius * 0.02, radius * 0.085, radius * 0.065, 0, 0, Math.PI * 2);
             targetCtx.fill();
             targetCtx.restore();
         });
     }
 
     if (!isCaptain && hamster.eatingSeed && isIdleState) {
-        targetCtx.fillStyle = '#3D405B';
+        targetCtx.fillStyle = '#4A4E69';
         targetCtx.strokeStyle = '#FFFFFF';
         targetCtx.lineWidth = 1.2;
         targetCtx.beginPath();
-        targetCtx.ellipse(0, radius * 0.34, radius * 0.12, radius * 0.18, 0.3, 0, Math.PI * 2);
+        targetCtx.ellipse(0, radius * 0.38, radius * 0.11, radius * 0.16, 0.3, 0, Math.PI * 2);
         targetCtx.fill();
         targetCtx.stroke();
     }
@@ -1551,6 +1922,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
     students,
     isMuted,
     volume,
+    weatherMode = 'sunny',
     canClickToSpin = false,
     onStageClick,
     onStateChange,
@@ -1561,6 +1933,38 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
 
     const gameRef = useRef({
         state: 'IDLE' as 'IDLE' | 'READY' | 'SLOW_SPIN' | 'CHAOS_SPIN' | 'LILY_HUNT' | 'CROCODILE_BITE' | 'LAUNCHING' | 'RESULT',
+        weatherMode: weatherMode as CoconutWeatherMode,
+        effectiveWeather: (weatherMode === 'stormy' ? 'stormy' : 'sunny') as 'sunny' | 'stormy',
+        mixSpinCounter: 0,
+        stormIntensity: weatherMode === 'stormy' ? 1 : 0,
+        stormFlashAlpha: 0,
+        stormStrikeTriggered: false,
+        stormStrandedAnnounced: false,
+        ambientLightningTimer: 2.5,
+        lightningBolts: [] as {
+            points: { x: number; y: number }[];
+            branches: { x: number; y: number }[][];
+            alpha: number;
+            width: number;
+        }[],
+        shockwaves: [] as {
+            x: number;
+            y: number;
+            radius: number;
+            maxRadius: number;
+            color: string;
+            alpha: number;
+            lineWidth: number;
+            ellipseRatio: number;
+        }[],
+        rainSplashes: [] as {
+            x: number;
+            y: number;
+            r: number;
+            maxR: number;
+            alpha: number;
+        }[],
+        boatElectrifiedTimer: 0,
         boatAngle: 0,
         boatSpeed: 0.28,
         boatRockPhase: 0,
@@ -1673,6 +2077,14 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
         soundRef.current.setAudioConfig(isMuted, volume);
     }, [isMuted, volume]);
 
+    useEffect(() => {
+        const g = gameRef.current;
+        g.weatherMode = weatherMode;
+        if (weatherMode === 'sunny' || weatherMode === 'stormy') {
+            g.effectiveWeather = weatherMode;
+        }
+    }, [weatherMode]);
+
     const createHamsterFromName = (name: string, index: number): HamsterStudent => {
         const seed = hashString(name) + index * 7;
         const palette = FUR_PALETTES[seed % FUR_PALETTES.length];
@@ -1689,6 +2101,22 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             onLilyPadIndex: null,
             lilyLandTime: 0,
             chompedByCroc: false,
+            inStormWater: false,
+            stormSwimPhase: 'treading',
+            stormWaterX: 0,
+            stormWaterY: 0,
+            stormStartX: 0,
+            stormStartY: 0,
+            stormSwimStartX: 0,
+            stormSwimStartY: 0,
+            stormEjectT: 1,
+            stormSwimBackStartTime: Infinity,
+            stormSwimBackProgress: 0,
+            stormClimbT: 0,
+            stormReturnTime: Infinity,
+            stormWaterAngle: 0,
+            stormWaterRadiusRatio: 1.16,
+            stormSwimTrail: [],
             panicStyle: panicStyles[seed % panicStyles.length],
             speechBubble: '',
             speechExpiry: 0,
@@ -1770,12 +2198,12 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             for (let ri = 0; ri < numRings; ri++) {
                 const frac = numRings === 1 ? 1 : ri / (numRings - 1);
                 const radius = innerR + (outerR - innerR) * frac;
-                // Reserve a clean bow helm arc around -PI/2 on outer rings so nobody hides behind Captain Coconut
+                // Reserve a wider bow helm arc around -PI/2 on outer rings so nobody hides behind the bigger Captain Coconut
                 let gapHalfRad = 0;
                 if (radius >= 0.72) {
-                    gapHalfRad = Math.PI * 0.16;
-                } else if (radius >= 0.56) {
-                    gapHalfRad = Math.PI * 0.10;
+                    gapHalfRad = Math.PI * 0.21;
+                } else if (radius >= 0.54) {
+                    gapHalfRad = Math.PI * 0.13;
                 }
                 const span = Math.PI * 2 - gapHalfRad * 2;
                 const weight = radius * span;
@@ -1871,6 +2299,12 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
         g.nextBoatSwapTime = 2.7;
         g.recentReturnedIds.clear();
         g.didClimaxLilyFlight = false;
+        g.stormStrikeTriggered = false;
+        g.stormStrandedAnnounced = false;
+        g.stormFlashAlpha = 0;
+        g.lightningBolts = [];
+        g.shockwaves = [];
+        g.boatElectrifiedTimer = 0;
         g.screenShake = 0;
         g.lotusPads.forEach(pad => {
             pad.occupantId = null;
@@ -1886,6 +2320,14 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             s.onLilyPadIndex = null;
             s.lilyLandTime = 0;
             s.chompedByCroc = false;
+            s.inStormWater = false;
+            s.stormSwimPhase = 'treading';
+            s.stormEjectT = 1;
+            s.stormSwimBackStartTime = Infinity;
+            s.stormSwimBackProgress = 0;
+            s.stormClimbT = 0;
+            s.stormReturnTime = Infinity;
+            s.stormSwimTrail = [];
             s.speechBubble = '';
             s.speechExpiry = 0;
             s.relievedUntil = 0;
@@ -1948,6 +2390,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 activeCount: roster.length,
                 chaseSecondsLeft: Math.ceil(g.roundDuration),
                 cameraMode: g.cameraMode,
+                weatherMode: g.weatherMode,
+                effectiveWeather: g.effectiveWeather,
                 isMusicPlaying: false
             });
         },
@@ -1955,53 +2399,100 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const g = gameRef.current;
             if (g.state !== 'READY' && g.state !== 'IDLE') return;
             resetRoundEntities();
+            // In Mix Mode, automatically switch/change weather on every click to spin!
+            if (g.weatherMode === 'mix') {
+                g.mixSpinCounter += 1;
+                g.effectiveWeather = g.mixSpinCounter === 1
+                    ? (Math.random() < 0.5 ? 'stormy' : 'sunny')
+                    : (g.effectiveWeather === 'sunny' ? 'stormy' : 'sunny');
+            } else {
+                g.effectiveWeather = g.weatherMode;
+            }
+            const isStormyRound = g.effectiveWeather === 'stormy';
             g.phaseTimer = 0;
             g.quoteTimer = 1.1;
             g.slowMoFactor = 1.0;
             g.state = 'SLOW_SPIN';
-            g.activeBanner = '🚣 HOLD ON! LAND ON A WATER LILY TO STAY SAFE! 🪷';
+            const initMsg = g.weatherMode === 'mix'
+                ? (isStormyRound
+                    ? '🎲 MIX MODE ROLLED ⚡ STORMY MODE!! LIGHTNING IS COMING!! ⛈️'
+                    : '🎲 MIX MODE ROLLED ☀️ SUNNY LAGOON!! LAND ON A WATER LILY!! 🪷')
+                : isStormyRound
+                    ? '⛈️ STORMY MODE!! DARK STORM CLOUDS & LIGHTNING ARE APPROACHING!! ⚡'
+                    : '🚣 HOLD ON! LAND ON A WATER LILY TO STAY SAFE! 🪷';
+            g.activeBanner = initMsg;
             g.bannerExpiry = performance.now() + 2400;
             g.lastReportedSec = Math.ceil(g.roundDuration);
 
             soundRef.current.init();
             soundRef.current.playPop(580);
             soundRef.current.playPaddleSplash(0.8);
+            if (isStormyRound) {
+                soundRef.current.playThunderRumble();
+                g.stormFlashAlpha = 0.35;
+            } else if (g.weatherMode === 'mix') {
+                soundRef.current.playModeSwitchChime();
+            }
             soundRef.current.startTropicalMusic();
 
             onStateChangeRef.current?.({
                 phase: 'SLOW_SPIN',
-                msg: '🚣 HOLD ON! LAND ON A WATER LILY TO STAY SAFE! 🪷',
+                msg: initMsg,
                 eliminatedThisRound: [],
                 activeCount: g.students.filter(s => !s.eliminated).length,
                 chaseSecondsLeft: Math.ceil(g.roundDuration),
                 cameraMode: g.cameraMode,
+                weatherMode: g.weatherMode,
+                effectiveWeather: g.effectiveWeather,
                 isMusicPlaying: true
             });
         },
         startRound: (roster: string[], targetsToPick: string[], durationSec: number) => {
             const g = gameRef.current;
             syncRoster(roster);
+            if (g.weatherMode === 'mix') {
+                g.mixSpinCounter += 1;
+                g.effectiveWeather = g.mixSpinCounter === 1
+                    ? (Math.random() < 0.5 ? 'stormy' : 'sunny')
+                    : (g.effectiveWeather === 'sunny' ? 'stormy' : 'sunny');
+            } else {
+                g.effectiveWeather = g.weatherMode;
+            }
+            const isStormyRound = g.effectiveWeather === 'stormy';
             g.targetsToEliminate = targetsToPick;
             g.roundDuration = Math.max(4, durationSec);
             g.phaseTimer = 0;
             g.quoteTimer = 1.1;
             g.slowMoFactor = 1.0;
             g.state = 'SLOW_SPIN';
-            g.activeBanner = '🚣 HOLD ON! LAND ON A WATER LILY TO STAY SAFE! 🪷';
+            const initMsg = g.weatherMode === 'mix'
+                ? (isStormyRound
+                    ? '🎲 MIX MODE ROLLED ⚡ STORMY MODE!! LIGHTNING IS COMING!! ⛈️'
+                    : '🎲 MIX MODE ROLLED ☀️ SUNNY LAGOON!! LAND ON A WATER LILY!! 🪷')
+                : isStormyRound
+                    ? '⛈️ STORMY MODE!! DARK STORM CLOUDS & LIGHTNING ARE APPROACHING!! ⚡'
+                    : '🚣 HOLD ON! LAND ON A WATER LILY TO STAY SAFE! 🪷';
+            g.activeBanner = initMsg;
             g.bannerExpiry = performance.now() + 2400;
             g.lastReportedSec = Math.ceil(g.roundDuration);
 
             soundRef.current.init();
             soundRef.current.playPop(580);
+            if (isStormyRound) {
+                soundRef.current.playThunderRumble();
+                g.stormFlashAlpha = 0.35;
+            }
             soundRef.current.startTropicalMusic();
 
             onStateChangeRef.current?.({
                 phase: 'SLOW_SPIN',
-                msg: '🚣 HOLD ON! LAND ON A WATER LILY TO STAY SAFE! 🪷',
+                msg: initMsg,
                 eliminatedThisRound: [],
                 activeCount: roster.length,
                 chaseSecondsLeft: Math.ceil(g.roundDuration),
                 cameraMode: g.cameraMode,
+                weatherMode: g.weatherMode,
+                effectiveWeather: g.effectiveWeather,
                 isMusicPlaying: true
             });
         },
@@ -2021,6 +2512,50 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             g.cameraMode = next;
             soundRef.current.playPop(640);
             return next;
+        },
+        cycleWeatherMode: () => {
+            const g = gameRef.current;
+            const order: CoconutWeatherMode[] = ['sunny', 'stormy', 'mix'];
+            const next = order[(order.indexOf(g.weatherMode) + 1) % order.length];
+            g.weatherMode = next;
+            if (next === 'stormy') {
+                g.effectiveWeather = 'stormy';
+                soundRef.current.playThunderRumble();
+                g.stormFlashAlpha = 0.45;
+            } else if (next === 'mix') {
+                // Immediately flip effectiveWeather so switching into Mix Mode gives an instant preview change
+                g.effectiveWeather = g.effectiveWeather === 'stormy' ? 'sunny' : 'stormy';
+                soundRef.current.playModeSwitchChime();
+                if (g.effectiveWeather === 'stormy') g.stormFlashAlpha = 0.3;
+            } else {
+                g.effectiveWeather = 'sunny';
+                soundRef.current.playPop(720);
+            }
+            onStateChangeRef.current?.({
+                phase: g.state === 'READY' ? 'COCONUT_READY' : g.state,
+                msg: g.activeBanner,
+                eliminatedThisRound: [],
+                activeCount: g.students.filter(s => !s.eliminated).length,
+                cameraMode: g.cameraMode,
+                weatherMode: g.weatherMode,
+                effectiveWeather: g.effectiveWeather
+            });
+            return next;
+        },
+        setWeatherMode: (mode: CoconutWeatherMode) => {
+            const g = gameRef.current;
+            g.weatherMode = mode;
+            if (mode === 'stormy') {
+                g.effectiveWeather = 'stormy';
+                soundRef.current.playThunderRumble();
+                g.stormFlashAlpha = 0.45;
+            } else if (mode === 'mix') {
+                g.effectiveWeather = g.effectiveWeather === 'stormy' ? 'sunny' : 'stormy';
+                soundRef.current.playModeSwitchChime();
+            } else {
+                g.effectiveWeather = 'sunny';
+                soundRef.current.playPop(720);
+            }
         },
         getHamsterAvatar: (name: string) => {
             const offscreen = document.createElement('canvas');
@@ -2267,7 +2802,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const smoothDensity = 1 / (1 + Math.pow(Math.max(0, activeCount - 8) / 26, 0.82));
             const rawHam = (15.5 + 19.5 * smoothDensity) * viewportScale;
             const hamRadius = Math.max(16, Math.min(35, rawHam));
-            const captainRadius = Math.max(24, Math.min(40, Math.max(hamRadius * 1.2 + 3.5, boatRadius * 0.125)));
+            // Make Captain Coconut prominently larger & proud at the helm!
+            const captainRadius = Math.max(36, Math.min(58, Math.max(hamRadius * 1.65 + 8, boatRadius * 0.19)));
 
             // Structural hull richness scales up smoothly with boat size (multiples of 4 keep RIM_COLORS symmetrical)
             const hullSegments =
@@ -2989,7 +3525,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             });
         };
 
-        // Extended mode (>10s): Hamsters NEVER jump into the crocodile — the crocodile swims straight to the hamster and bites them!
+        // Extended mode (>10s) & Stormy Mode: Hamsters NEVER jump into the crocodile — the crocodile swims straight to the hamster and bites them!
         const startDirectCrocodileBite = (w: number, h: number, time: number) => {
             const g = gameRef.current;
             const active = g.students.filter(s => !s.eliminated);
@@ -2999,6 +3535,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             g.escapeJumps.forEach(ej => {
                 if (ej.returnToBoat || ej.targetPadIndex === null) {
                     ej.hamster.onLilyPadIndex = null;
+                    ej.hamster.inStormWater = false;
                     ej.hamster.curX = ej.hamster.seatX;
                     ej.hamster.curY = ej.hamster.seatY;
                 } else {
@@ -3033,15 +3570,34 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const targetSet = new Set(g.targetsToEliminate);
             let victims = active.filter(s => targetSet.has(s.name));
             if (victims.length === 0) {
+                const stormSwimmers = active.filter(s => s.inStormWater);
                 const lilyRiders = active.filter(s => s.onLilyPadIndex !== null);
-                const pool = lilyRiders.length > 0 ? lilyRiders : active;
+                const pool = stormSwimmers.length > 0 ? stormSwimmers : lilyRiders.length > 0 ? lilyRiders : active;
                 victims = [pool[Math.floor(Math.random() * pool.length)]];
+            }
+
+            // In Stormy Mode (or Mix Mode Stormy round), ensure every non-victim swimmer is safely back inside the boat!
+            if (g.effectiveWeather === 'stormy') {
+                const victimIdSet = new Set(victims.map(v => v.id));
+                active.forEach(s => {
+                    if (!victimIdSet.has(s.id) && s.inStormWater) {
+                        s.inStormWater = false;
+                        s.stormSwimPhase = 'treading';
+                        s.stormSwimTrail = [];
+                        s.curX = s.seatX;
+                        s.curY = s.seatY;
+                        s.expression = 'relieved_smug';
+                    }
+                });
             }
 
             // Order multiple victims by distance from the crocodile so it hunts smoothly from nearest to next
             const layout = getBoatLayoutMetrics(w, h);
             const croc = g.crocodile;
             const getVictimPos = (v: HamsterStudent) => {
+                if (v.inStormWater) {
+                    return { x: v.stormWaterX, y: v.stormWaterY, r: 30 };
+                }
                 if (v.onLilyPadIndex !== null && g.lotusPads[v.onLilyPadIndex]) {
                     return getLotusPadScreenPos(g.lotusPads[v.onLilyPadIndex], v.onLilyPadIndex, w, h, time, layout);
                 }
@@ -3062,7 +3618,9 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const firstVictim = g.biteQueue[0];
             g.biteTargetId = firstVictim.id;
             firstVictim.expression = 'terrified';
-            firstVictim.speechBubble = "OH NO!! HE'S COMING!! 😱";
+            firstVictim.speechBubble = g.effectiveWeather === 'stormy'
+                ? "I COULDN'T SWIM BACK!! 😱"
+                : "OH NO!! HE'S COMING!! 😱";
             firstVictim.speechExpiry = time + 3.2;
 
             croc.phase = 'FINAL_APPROACH';
@@ -3075,7 +3633,9 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             croc.caughtHamsters = [];
             croc.chewTimer = 0;
 
-            const label = `🐊 WATCH OUT!! THE CROCODILE IS SWIMMING RIGHT FOR ${firstVictim.name.toUpperCase()}!! 😱`;
+            const label = g.effectiveWeather === 'stormy'
+                ? `⛈️ ${firstVictim.name.toUpperCase()} COULDN'T SWIM BACK TO THE BOAT — THE CROCODILE IS COMING!! 🐊`
+                : `🐊 WATCH OUT!! THE CROCODILE IS SWIMMING RIGHT FOR ${firstVictim.name.toUpperCase()}!! 😱`;
             g.activeBanner = label;
             g.bannerExpiry = performance.now() + 2600;
             soundRef.current.playCrocGrowl();
@@ -3087,7 +3647,9 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 eliminatedThisRound: [],
                 activeCount: active.length,
                 chaseSecondsLeft: 0,
-                cameraMode: g.cameraMode
+                cameraMode: g.cameraMode,
+                weatherMode: g.weatherMode,
+                effectiveWeather: g.effectiveWeather
             });
         };
 
@@ -3290,6 +3852,423 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             return { x, y };
         };
 
+        const spawnShockwave = (
+            x: number,
+            y: number,
+            maxRadius: number,
+            color: string,
+            lineWidth = 3.5,
+            ellipseRatio = 0.56
+        ) => {
+            gameRef.current.shockwaves.push({
+                x,
+                y,
+                radius: Math.max(8, maxRadius * 0.14),
+                maxRadius,
+                color,
+                alpha: 0.95,
+                lineWidth,
+                ellipseRatio
+            });
+        };
+
+        const spawnLightningBolt = (
+            startX: number,
+            startY: number,
+            endX: number,
+            endY: number,
+            isMainStrike = true
+        ) => {
+            const g = gameRef.current;
+            const steps = isMainStrike ? 12 : 8;
+            const points: { x: number; y: number }[] = [{ x: startX, y: startY }];
+            const branches: { x: number; y: number }[][] = [];
+
+            for (let i = 1; i < steps; i++) {
+                const t = i / steps;
+                const jitter = (1 - Math.abs(t - 0.5) * 1.1) * (isMainStrike ? 64 : 36);
+                const px = startX + (endX - startX) * t + (Math.random() - 0.5) * jitter;
+                const py = startY + (endY - startY) * t + (Math.random() - 0.5) * 14;
+                points.push({ x: px, y: py });
+
+                if (isMainStrike && (i === 3 || i === 6 || i === 8 || Math.random() < 0.35)) {
+                    const branchPts: { x: number; y: number }[] = [{ x: px, y: py }];
+                    const bDir = Math.random() < 0.5 ? -1 : 1;
+                    let bx = px;
+                    let by = py;
+                    for (let b = 0; b < 4; b++) {
+                        bx += bDir * (18 + Math.random() * 28);
+                        by += 22 + Math.random() * 26;
+                        branchPts.push({ x: bx, y: by });
+                    }
+                    branches.push(branchPts);
+                }
+            }
+            points.push({ x: endX, y: endY });
+            g.lightningBolts.push({
+                points,
+                branches,
+                alpha: 1.0,
+                width: isMainStrike ? 5.6 : 3.0
+            });
+        };
+
+        const triggerStormLightningStrike = (w: number, h: number, time: number) => {
+            const g = gameRef.current;
+            if (g.stormStrikeTriggered) return;
+            g.stormStrikeTriggered = true;
+            g.stormStrandedAnnounced = false;
+
+            const layout = getBoatLayoutMetrics(w, h);
+            const sinCam = Math.sin(g.cameraPitch);
+            const horizonY = Math.max(130, h * 0.25);
+            const strikeX = layout.cx;
+            const strikeY = layout.cy - layout.bowlDepth * 0.12;
+
+            // Spawn massive twin jagged lightning bolts crashing down onto the coconut boat!
+            spawnLightningBolt(strikeX - 58, -10, strikeX - 6, strikeY, true);
+            spawnLightningBolt(strikeX + 64, -10, strikeX + 10, strikeY + 4, true);
+
+            // Dramatic expanding electric & water shockwave rings across the lagoon
+            spawnShockwave(strikeX, strikeY + 12, layout.boatRadius * 2.1, '#38BDF8', 6.0, sinCam);
+            spawnShockwave(strikeX, strikeY + 12, layout.boatRadius * 1.55, '#FEF08A', 4.5, sinCam);
+
+            g.stormFlashAlpha = 1.0;
+            g.boatElectrifiedTimer = 1.85;
+            g.screenShake = 24;
+            soundRef.current.playThunderStrike();
+            soundRef.current.playElectricZap();
+            soundRef.current.playBigSplash();
+
+            // Electric spark shower & massive water spray from the boat center
+            const sparkColors = ['#FFFFFF', '#38BDF8', '#FACC15', '#7DD3FC', '#FEF08A'];
+            for (let i = 0; i < 64; i++) {
+                const ang = (i / 64) * Math.PI * 2 + Math.random() * 0.2;
+                const spd = 95 + Math.random() * 290;
+                g.particles.push({
+                    x: strikeX + (Math.random() - 0.5) * 32,
+                    y: strikeY + (Math.random() - 0.5) * 18,
+                    vx: Math.cos(ang) * spd,
+                    vy: Math.sin(ang) * spd - 125,
+                    gravity: 340,
+                    size: 4.5 + Math.random() * 6.5,
+                    color: sparkColors[i % sparkColors.length],
+                    life: 0.55 + Math.random() * 0.45,
+                    maxLife: 1.0,
+                    shape: 'circle'
+                });
+            }
+
+            // Clear any mid-air lily flights / escape jumps so ALL active players are blasted into the water
+            g.lilyFlights = [];
+            g.escapeJumps = [];
+            g.lotusPads.forEach(pad => {
+                pad.occupantId = null;
+            });
+
+            const active = g.students.filter(s => !s.eliminated);
+            if (active.length === 0) return;
+
+            const targetSet = new Set(g.targetsToEliminate);
+            let victims = active.filter(s => targetSet.has(s.name));
+            if (victims.length === 0) {
+                victims = [active[Math.floor(Math.random() * active.length)]];
+                g.targetsToEliminate = victims.map(v => v.name);
+            }
+            const victimIdSet = new Set(victims.map(v => v.id));
+
+            active.forEach((s, idx) => {
+                let startX = layout.cx;
+                let startY = layout.cy;
+                if (s.onLilyPadIndex !== null && g.lotusPads[s.onLilyPadIndex]) {
+                    const padPos = getLotusPadScreenPos(g.lotusPads[s.onLilyPadIndex], s.onLilyPadIndex, w, h, time, layout);
+                    startX = padPos.x;
+                    startY = padPos.y;
+                } else {
+                    const proj = projectBoatPoint(
+                        s.curX * layout.usableRadius,
+                        s.curY * layout.usableRadius,
+                        -layout.bowlDepth * 0.12,
+                        layout.cx,
+                        layout.cy
+                    );
+                    startX = proj.x;
+                    startY = proj.y;
+                }
+                s.onLilyPadIndex = null;
+
+                // Place ALL players around the boat at a generous swimming distance in the lagoon!
+                const isVictim = victimIdSet.has(s.id);
+                const ringLayer = active.length > 12 ? (idx % 2) : 0;
+                let waterAng = (idx / Math.max(1, active.length)) * Math.PI * 2 + 0.34;
+                if (isVictim) {
+                    // Place the last swimmer(s) in the clear foreground/side lagoon channel so everyone can watch the dramatic swim race & crocodile chase!
+                    waterAng = (idx % 2 === 0) ? Math.PI * 0.24 : Math.PI * 0.76;
+                }
+                const rRatio = isVictim ? 1.68 : (1.50 + ringLayer * 0.18);
+                const rx = layout.boatRadius * rRatio + 42;
+                const ry = layout.boatRadius * sinCam * rRatio + layout.bowlDepth * 0.38 + 30;
+                const rawWX = layout.cx + Math.cos(waterAng) * rx;
+                const rawWY = layout.cy + layout.bowlDepth * 0.10 + Math.sin(waterAng) * ry;
+                const clamped = clampPointOutsideBoat(rawWX, rawWY, layout, sinCam, w, h, 1.15);
+
+                s.stormStartX = startX;
+                s.stormStartY = startY;
+                s.stormWaterX = Math.max(layout.safeLeft + 44, Math.min(layout.safeRight - 44, clamped.x));
+                s.stormWaterY = Math.max(horizonY + 26, Math.min(h - 36, clamped.y));
+                s.stormSwimStartX = s.stormWaterX;
+                s.stormSwimStartY = s.stormWaterY;
+                s.stormWaterAngle = waterAng;
+                s.stormWaterRadiusRatio = rRatio;
+                s.inStormWater = true;
+                s.stormSwimPhase = 'ejecting';
+                s.stormEjectT = 0;
+                s.stormSwimBackProgress = 0;
+                s.stormClimbT = 0;
+                s.stormSwimTrail = [];
+                s.expression = 'scream';
+                if (isVictim || idx % 3 === 0) {
+                    s.speechBubble = STORM_PANIC_QUOTES[idx % STORM_PANIC_QUOTES.length];
+                    s.speechExpiry = time + 2.4;
+                }
+            });
+
+            // ALL players immediately start swimming back to the boat the moment they splash into the water!
+            // Survivors swim at varied speeds and reach the boat in staggered waves; the last swimmer(s) also swim hard toward the boat but get caught by the crocodile just short!
+            const survivors = active.filter(s => !victimIdSet.has(s.id));
+            const shuffled = [...survivors].sort(
+                (a, b) => ((hashString(a.name) + Math.floor(time * 19)) % 89) - ((hashString(b.name) + Math.floor(time * 19)) % 89)
+            );
+            const swimStart = g.phaseTimer + 0.62;
+            const firstArrival = swimStart + 1.55;
+            const lastArrival = Math.max(firstArrival + 0.95, g.roundDuration - 0.95);
+            shuffled.forEach((surv, sIdx) => {
+                const frac = shuffled.length <= 1 ? 0.45 : sIdx / (shuffled.length - 1);
+                const arrivalTime = firstArrival + frac * (lastArrival - firstArrival);
+                surv.stormReturnTime = arrivalTime;
+                // Everyone begins swimming immediately upon hitting the water!
+                surv.stormSwimBackStartTime = swimStart;
+            });
+            victims.forEach(v => {
+                v.stormReturnTime = Infinity;
+                v.stormSwimBackStartTime = swimStart;
+            });
+
+            const strikeMsg = '⚡ LIGHTNING STRUCK THE BOAT!! EVERYONE IS SWIMMING BACK TO THE BOAT!! 🏊';
+            g.activeBanner = strikeMsg;
+            g.bannerExpiry = performance.now() + 2800;
+            onStateChangeRef.current?.({
+                phase: g.state,
+                msg: strikeMsg,
+                eliminatedThisRound: [],
+                activeCount: active.length,
+                chaseSecondsLeft: Math.max(0, Math.ceil(g.roundDuration - g.phaseTimer)),
+                cameraMode: g.cameraMode,
+                weatherMode: g.weatherMode,
+                effectiveWeather: g.effectiveWeather
+            });
+        };
+
+        const updateStormWaterSwimmers = (
+            dt: number,
+            time: number,
+            w: number,
+            h: number,
+            layout: BoatLayoutMetrics
+        ) => {
+            const g = gameRef.current;
+            const active = g.students.filter(s => !s.eliminated);
+            const swimmers = active.filter(s => s.inStormWater);
+            if (swimmers.length === 0) return;
+
+            const sinCam = Math.sin(g.cameraPitch);
+            const horizonY = Math.max(130, h * 0.25);
+            const canSwimBackNow =
+                g.state === 'SLOW_SPIN' ||
+                g.state === 'CHAOS_SPIN' ||
+                g.state === 'LILY_HUNT';
+            const victimCanKeepPaddling =
+                canSwimBackNow ||
+                (g.state === 'CROCODILE_BITE' && g.crocodile.phase === 'FINAL_APPROACH');
+
+            swimmers.forEach((s, idx) => {
+                // Phase 1: Blasted out of boat by lightning strike -> splashes into water and IMMEDIATELY starts swimming back!
+                if (s.stormSwimPhase === 'ejecting' || s.stormEjectT < 1) {
+                    const prevT = s.stormEjectT;
+                    s.stormEjectT = Math.min(1, s.stormEjectT + dt / 0.62);
+                    if (prevT < 1 && s.stormEjectT >= 1) {
+                        s.stormSwimPhase = 'swimming_back';
+                        s.stormSwimStartX = s.stormWaterX;
+                        s.stormSwimStartY = s.stormWaterY;
+                        s.stormSwimBackProgress = 0;
+                        s.stormSwimTrail = [{ x: s.stormWaterX, y: s.stormWaterY }];
+                        spawnWaterSplash(s.stormWaterX, s.stormWaterY);
+                        spawnShockwave(s.stormWaterX, s.stormWaterY + 6, 44, '#BAE6FD', 2.4, 0.5);
+                        s.expression = 'shocked';
+                    }
+                    return;
+                }
+
+                // Phase 3: Reached the boat hull rim -> smoothly climb over the rim onto seat (NO high jump!)
+                if (s.stormSwimPhase === 'climbing_in') {
+                    s.stormClimbT = Math.min(1, s.stormClimbT + dt / 0.30);
+                    const seatProj = projectBoatPoint(
+                        s.seatX * layout.usableRadius,
+                        s.seatY * layout.usableRadius,
+                        -layout.bowlDepth * 0.10,
+                        layout.cx,
+                        layout.cy
+                    );
+                    const ease = 1 - Math.pow(1 - s.stormClimbT, 2);
+                    s.stormWaterX = s.stormSwimStartX + (seatProj.x - s.stormSwimStartX) * ease;
+                    // Low rim-clearance climb right over the bamboo rim (never a jump!)
+                    s.stormWaterY = s.stormSwimStartY + (seatProj.y - s.stormSwimStartY) * ease - Math.sin(s.stormClimbT * Math.PI) * 14;
+
+                    if (s.stormClimbT >= 1) {
+                        s.inStormWater = false;
+                        s.stormSwimPhase = 'treading';
+                        s.stormSwimTrail = [];
+                        s.curX = s.seatX;
+                        s.curY = s.seatY;
+                        s.wobbleAngle = 0;
+                        s.expression = 'relieved_smug';
+                        s.relievedUntil = time + 2.4;
+                        s.speechBubble = BOAT_RETURN_QUOTES[idx % BOAT_RETURN_QUOTES.length];
+                        s.speechExpiry = time + 1.8;
+                        spawnSaveSparkles(seatProj.x, seatProj.y - 6, false);
+                    }
+                    return;
+                }
+
+                // Phase 2: ALL PLAYERS (survivors AND the last stranded victim!) actively SWIM through the water straight to the boat!
+                const isStrandedVictim = !Number.isFinite(s.stormReturnTime);
+                if (s.stormSwimPhase !== 'swimming_back') {
+                    s.stormSwimPhase = 'swimming_back';
+                    s.stormSwimStartX = s.stormWaterX;
+                    s.stormSwimStartY = s.stormWaterY;
+                    s.stormSwimTrail = [{ x: s.stormWaterX, y: s.stormWaterY }];
+                }
+
+                // Target point right against the coconut boat's woven hull rim!
+                const rimGoalX = layout.cx + Math.cos(s.stormWaterAngle) * (layout.boatRadius * 0.99);
+                const rimGoalY = layout.cy + layout.bowlDepth * 0.08 + Math.sin(s.stormWaterAngle) * (layout.boatRadius * sinCam * 0.99);
+                const dirX = rimGoalX - s.stormSwimStartX;
+                const dirY = rimGoalY - s.stormSwimStartY;
+                const distLen = Math.max(1, Math.hypot(dirX, dirY));
+                const perpX = -dirY / distLen;
+                const perpY = dirX / distLen;
+
+                if (!isStrandedVictim && canSwimBackNow) {
+                    const swimTotalDur = Math.max(1.05, s.stormReturnTime - s.stormSwimBackStartTime);
+                    s.stormSwimBackProgress = Math.min(1, s.stormSwimBackProgress + dt / swimTotalDur);
+                } else if (isStrandedVictim && victimCanKeepPaddling) {
+                    // The last swimmer ALSO swims hard toward the boat the whole time, getting ~62% of the way
+                    // before choppy storm waves slow them just short of the rim!
+                    const slowSwimDur = Math.max(4.4, (g.roundDuration - s.stormSwimBackStartTime) * 1.12);
+                    const capProgress = 0.62;
+                    if (s.stormSwimBackProgress < capProgress) {
+                        s.stormSwimBackProgress = Math.min(capProgress, s.stormSwimBackProgress + (dt / slowSwimDur) * capProgress * 1.25);
+                    }
+                }
+
+                // Smooth rhythmic swimming progress (with realistic wave resistance for the last swimmer)
+                const waveStruggle = isStrandedVictim && s.stormSwimBackProgress >= 0.54
+                    ? Math.sin(time * 4.2 + idx) * 0.028
+                    : 0;
+                const p = Math.max(0, Math.min(1, s.stormSwimBackProgress + waveStruggle));
+                const strokeSurge = Math.sin(time * 16 + s.bobOffset) * 2.8;
+
+                // Stop updating victim coords during the actual jaw chomp so crocodile bite aligns cleanly
+                const isBeingChomped =
+                    g.state === 'CROCODILE_BITE' &&
+                    g.crocodile.phase === 'FINAL_BITE' &&
+                    g.biteTargetId === s.id;
+
+                if (!isBeingChomped) {
+                    const nextX = s.stormSwimStartX + dirX * p + perpX * strokeSurge;
+                    const nextY = s.stormSwimStartY + dirY * p + perpY * strokeSurge * 0.6;
+                    s.stormWaterX = Math.max(layout.safeLeft + 34, Math.min(layout.safeRight - 34, nextX));
+                    s.stormWaterY = Math.max(horizonY + 22, Math.min(h - 30, nextY));
+                }
+
+                // Record foaming swim wake trail behind EVERY swimming hamster!
+                const lastPt = s.stormSwimTrail[s.stormSwimTrail.length - 1];
+                if (!lastPt || Math.hypot(s.stormWaterX - lastPt.x, s.stormWaterY - lastPt.y) > 6) {
+                    s.stormSwimTrail.push({ x: s.stormWaterX, y: s.stormWaterY });
+                    if (s.stormSwimTrail.length > 18) s.stormSwimTrail.shift();
+                }
+
+                // Rhythmic kicking water splash droplets & swim stroke audio behind all swimmers
+                if (Math.random() < 0.34) {
+                    g.particles.push({
+                        x: s.stormWaterX - (dirX / distLen) * 12 + (Math.random() - 0.5) * 14,
+                        y: s.stormWaterY + 5,
+                        vx: -(dirX / distLen) * (26 + Math.random() * 34) + (Math.random() - 0.5) * 20,
+                        vy: -16 - Math.random() * 24,
+                        gravity: 165,
+                        size: 2.4 + Math.random() * 2.8,
+                        color: Math.random() < 0.5 ? '#FFFFFF' : '#BAE6FD',
+                        life: 0.35,
+                        maxLife: 0.35,
+                        shape: 'circle'
+                    });
+                }
+                if (Math.random() < 0.032) {
+                    soundRef.current.playSwimStrokeSplash();
+                }
+
+                // Survivors who reached the boat rim climb right over into their seat!
+                if (!isStrandedVictim && s.stormSwimBackProgress >= 1) {
+                    s.stormSwimPhase = 'climbing_in';
+                    s.stormClimbT = 0;
+                    s.stormSwimStartX = s.stormWaterX;
+                    s.stormSwimStartY = s.stormWaterY;
+                    spawnWaterSplash(s.stormWaterX, s.stormWaterY);
+                    spawnShockwave(s.stormWaterX, s.stormWaterY + 4, 38, '#38BDF8', 2.4, 0.52);
+                    soundRef.current.playClimbAboardChime();
+                    return;
+                }
+
+                if (isStrandedVictim && time > s.speechExpiry && Math.random() < 0.045) {
+                    s.speechBubble = STORM_STRANDED_QUOTES[Math.floor(Math.random() * STORM_STRANDED_QUOTES.length)];
+                    s.speechExpiry = time + 2.2;
+                }
+            });
+
+            // Once all survivors have swum back to the boat and only the last swimmer(s) remain in the water:
+            const remainingSurvivorsInWater = active.filter(s => s.inStormWater && Number.isFinite(s.stormReturnTime));
+            const strandedVictims = active.filter(s => s.inStormWater && !Number.isFinite(s.stormReturnTime));
+            if (
+                canSwimBackNow &&
+                !g.stormStrandedAnnounced &&
+                remainingSurvivorsInWater.length === 0 &&
+                strandedVictims.length > 0
+            ) {
+                g.stormStrandedAnnounced = true;
+                const lastVictim = strandedVictims[0];
+                lastVictim.expression = 'terrified';
+                lastVictim.speechBubble = "WAIT FOR ME!! I'M ALMOST THERE!! 😭";
+                lastVictim.speechExpiry = time + 2.8;
+                const strandedMsg = strandedVictims.length === 1
+                    ? `⛈️ EVERYONE SWAM BACK EXCEPT ${lastVictim.name.toUpperCase()}!! WATCH OUT FOR THE CROCODILE!! 🐊`
+                    : `⛈️ ${strandedVictims.length} PLAYERS COULDN'T REACH THE BOAT IN TIME!! 🐊`;
+                g.activeBanner = strandedMsg;
+                g.bannerExpiry = performance.now() + 2600;
+                soundRef.current.playSqueak();
+                soundRef.current.playCrocGrowl();
+                onStateChangeRef.current?.({
+                    phase: g.state,
+                    msg: strandedMsg,
+                    eliminatedThisRound: [],
+                    activeCount: active.length,
+                    chaseSecondsLeft: Math.max(0, Math.ceil(g.roundDuration - g.phaseTimer)),
+                    cameraMode: g.cameraMode,
+                    weatherMode: g.weatherMode,
+                    effectiveWeather: g.effectiveWeather
+                });
+            }
+        };
+
         const steerAngleSmooth = (current: number, target: number, maxRadPerSec: number, dt: number) => {
             let diff = target - current;
             while (diff > Math.PI) diff -= Math.PI * 2;
@@ -3430,6 +4409,9 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             layout: BoatLayoutMetrics
         ) => {
             const g = gameRef.current;
+            if (victim.inStormWater) {
+                return { x: victim.stormWaterX, y: victim.stormWaterY, r: 28, onLily: true };
+            }
             if (victim.onLilyPadIndex !== null && g.lotusPads[victim.onLilyPadIndex]) {
                 const pad = g.lotusPads[victim.onLilyPadIndex];
                 const pos = getLotusPadScreenPos(pad, victim.onLilyPadIndex, w, h, time, layout);
@@ -3866,6 +4848,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                             }
                             victim.onLilyPadIndex = null;
                         }
+                        victim.inStormWater = false;
                         victim.eliminated = true;
                         victim.chompedByCroc = true;
                         victim.expression = 'shocked';
@@ -3886,9 +4869,12 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
 
                         spawnWaterSplash(vPos.x, vPos.y - 4);
                         spawnSaveSparkles(vPos.x, vPos.y - 14, true);
+                        spawnShockwave(vPos.x, vPos.y + 4, 92, '#FF5D8F', 4.5, 0.54);
                         soundRef.current.playCrocChomp();
 
-                        const chompMsg = `🐊 CHOMP!! THE CROCODILE CAUGHT AND BIT ${victim.name.toUpperCase()}!!`;
+                        const chompMsg = g.effectiveWeather === 'stormy'
+                            ? `🐊 CHOMP!! ${victim.name.toUpperCase()} COULDN'T SWIM BACK TO THE BOAT AND WAS EATEN BY THE CROCODILE!!`
+                            : `🐊 CHOMP!! THE CROCODILE CAUGHT AND BIT ${victim.name.toUpperCase()}!!`;
                         g.activeBanner = chompMsg;
                         g.bannerExpiry = performance.now() + 2300;
                         onStateChangeRef.current?.({
@@ -3898,6 +4884,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                             activeCount: g.students.filter(s => !s.eliminated).length,
                             chaseSecondsLeft: 0,
                             cameraMode: g.cameraMode,
+                            weatherMode: g.weatherMode,
+                            effectiveWeather: g.effectiveWeather,
                             isMusicPlaying: g.biteQueue.length > 0
                         });
                     }
@@ -3955,11 +4943,66 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const activeList = g.students.filter(s => !s.eliminated);
             const activeCount = activeList.length;
             const eliminatedCount = g.students.length - activeCount;
-            // Only <=10s rounds have the hamster jump into the crocodile; >10s rounds run Crocodile Hunt & Direct Bite!
-            const isExtendedHunt = g.roundDuration > 10;
+            const isStormy = g.effectiveWeather === 'stormy';
+            // Only <=10s sunny rounds have the hamster jump into the crocodile; >10s rounds and Stormy Mode run Direct Crocodile Bite!
+            const isExtendedHunt = g.roundDuration > 10 && !isStormy;
 
             if (g.screenShake > 0) {
                 g.screenShake = Math.max(0, g.screenShake - dt * 28);
+            }
+            if (g.boatElectrifiedTimer > 0) {
+                g.boatElectrifiedTimer = Math.max(0, g.boatElectrifiedTimer - dt);
+            }
+
+            // Update expanding shockwave rings
+            for (let i = g.shockwaves.length - 1; i >= 0; i--) {
+                const sw = g.shockwaves[i];
+                sw.radius += (sw.maxRadius - sw.radius) * Math.min(1, 5.5 * dt) + 55 * dt;
+                sw.alpha -= dt * 1.45;
+                if (sw.alpha <= 0 || sw.radius >= sw.maxRadius) {
+                    g.shockwaves.splice(i, 1);
+                }
+            }
+
+            // Smooth storm atmosphere transition & lightning decay
+            const targetStorm = isStormy ? 1 : 0;
+            g.stormIntensity += (targetStorm - g.stormIntensity) * Math.min(1, 3.2 * dt);
+            if (g.stormFlashAlpha > 0) {
+                g.stormFlashAlpha = Math.max(0, g.stormFlashAlpha - dt * 2.4);
+            }
+            for (let i = g.lightningBolts.length - 1; i >= 0; i--) {
+                g.lightningBolts[i].alpha -= dt * 2.2;
+                if (g.lightningBolts[i].alpha <= 0) {
+                    g.lightningBolts.splice(i, 1);
+                }
+            }
+            if (isStormy) {
+                g.ambientLightningTimer -= dt;
+                if (g.ambientLightningTimer <= 0) {
+                    g.ambientLightningTimer = 2.6 + Math.random() * 3.0;
+                    g.stormFlashAlpha = Math.max(g.stormFlashAlpha, 0.28 + Math.random() * 0.22);
+                    const skyX = w * (0.15 + Math.random() * 0.7);
+                    spawnLightningBolt(skyX, -10, skyX + (Math.random() - 0.5) * 140, Math.max(115, h * 0.24), false);
+                }
+                // Spawn raindrop splash ripples hitting the storm lagoon surface
+                if (Math.random() < 0.55) {
+                    const horizonY = Math.max(130, h * 0.25);
+                    g.rainSplashes.push({
+                        x: Math.random() * w,
+                        y: horizonY + 18 + Math.random() * (h - horizonY - 24),
+                        r: 2,
+                        maxR: 12 + Math.random() * 14,
+                        alpha: 0.75
+                    });
+                }
+            }
+            for (let i = g.rainSplashes.length - 1; i >= 0; i--) {
+                const rs = g.rainSplashes[i];
+                rs.r += dt * 36;
+                rs.alpha -= dt * 1.9;
+                if (rs.alpha <= 0 || rs.r >= rs.maxR) {
+                    g.rainSplashes.splice(i, 1);
+                }
             }
 
             // Spring-physics bounce & ripple update for every water lily pad
@@ -4008,24 +5051,25 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const layout = getBoatLayoutMetrics(w, h);
             updateCrocodile(dt, time, w, h, layout);
             updateEscapeJumps(dt, time, w, h);
+            updateStormWaterSwimmers(dt, time, w, h, layout);
 
             // Smoothly ease seated hamsters into updated ring coordinates between rounds
             if (g.state !== 'CHAOS_SPIN') {
                 const seatEase = Math.min(1, 6.5 * dt);
                 activeList.forEach(ham => {
-                    if (ham.onLilyPadIndex !== null) return;
+                    if (ham.onLilyPadIndex !== null || ham.inStormWater) return;
                     ham.curX += (ham.seatX - ham.curX) * seatEase;
                     ham.curY += (ham.seatY - ham.curY) * seatEase;
                 });
             }
 
-            g.boatRockPhase += dt * (2.5 + g.boatSpeed * 10);
+            g.boatRockPhase += dt * (2.5 + g.boatSpeed * 10 + g.stormIntensity * 2.2);
 
-            let tiltIntensity = 0.08;
-            if (g.state === 'SLOW_SPIN') tiltIntensity = 0.20;
-            else if (g.state === 'CHAOS_SPIN') tiltIntensity = 0.34;
-            else if (g.state === 'LILY_HUNT') tiltIntensity = 0.15;
-            else if (g.state === 'CROCODILE_BITE') tiltIntensity = 0.12;
+            let tiltIntensity = 0.08 + g.stormIntensity * 0.06;
+            if (g.state === 'SLOW_SPIN') tiltIntensity = 0.20 + g.stormIntensity * 0.09;
+            else if (g.state === 'CHAOS_SPIN') tiltIntensity = 0.34 + g.stormIntensity * 0.11;
+            else if (g.state === 'LILY_HUNT') tiltIntensity = 0.15 + g.stormIntensity * 0.08;
+            else if (g.state === 'CROCODILE_BITE') tiltIntensity = 0.12 + g.stormIntensity * 0.06;
             else if (g.state === 'LAUNCHING') tiltIntensity = 0.28;
             const stabilityFactor = 1 / (1 + Math.max(0, g.currentBoatScale - 1) * 0.35);
             tiltIntensity *= stabilityFactor;
@@ -4039,7 +5083,11 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             } else if (g.state === 'SLOW_SPIN') {
                 g.phaseTimer += dt;
                 const totalDur = g.roundDuration;
-                const slowEnd = isExtendedHunt ? Math.min(2.1, totalDur * 0.14) : totalDur * 0.32;
+                const slowEnd = isStormy
+                    ? Math.min(1.85, totalDur * 0.22)
+                    : isExtendedHunt
+                        ? Math.min(2.1, totalDur * 0.14)
+                        : totalDur * 0.32;
                 g.boatSpeed = 1.2 + (g.phaseTimer / Math.max(1, slowEnd)) * 1.4;
                 g.boatAngle += g.boatSpeed * dt;
                 g.captainPaddlePhase += dt * 9;
@@ -4048,12 +5096,14 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     soundRef.current.playPaddleSplash(0.5);
                 }
 
-                updateLilyFlights(dt, time, w, h);
-                if (g.lilyFlights.length === 0 && g.phaseTimer >= g.nextLilyFlightTime && g.phaseTimer < totalDur - 0.9) {
-                    if (startLilySafeFlight(w, h, time, false, isExtendedHunt, false)) {
-                        g.nextLilyFlightTime = g.phaseTimer + (isExtendedHunt ? 0.65 : 1.55);
-                    } else {
-                        g.nextLilyFlightTime = g.phaseTimer + 1.4;
+                if (!isStormy) {
+                    updateLilyFlights(dt, time, w, h);
+                    if (g.lilyFlights.length === 0 && g.phaseTimer >= g.nextLilyFlightTime && g.phaseTimer < totalDur - 0.9) {
+                        if (startLilySafeFlight(w, h, time, false, isExtendedHunt, false)) {
+                            g.nextLilyFlightTime = g.phaseTimer + (isExtendedHunt ? 0.65 : 1.55);
+                        } else {
+                            g.nextLilyFlightTime = g.phaseTimer + 1.4;
+                        }
                     }
                 }
 
@@ -4063,18 +5113,23 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     if (g.lilyFlights.length === 0) {
                         onStateChangeRef.current?.({
                             phase: 'SLOW_SPIN',
-                            msg: '🚣 HOLD ON! LAND ON A WATER LILY TO STAY SAFE! 🪷',
+                            msg: isStormy
+                                ? '⛈️ STORMY MODE!! HOLD ON — LIGHTNING IS ABOUT TO STRIKE!! ⚡'
+                                : '🚣 HOLD ON! LAND ON A WATER LILY TO STAY SAFE! 🪷',
                             eliminatedThisRound: [],
                             activeCount,
                             chaseSecondsLeft: remSec,
-                            cameraMode: g.cameraMode
+                            cameraMode: g.cameraMode,
+                            weatherMode: g.weatherMode
                         });
                     }
                 }
 
                 if (g.phaseTimer >= slowEnd) {
                     g.state = 'CHAOS_SPIN';
-                    if (g.lilyFlights.length === 0) {
+                    if (isStormy && !g.stormStrikeTriggered) {
+                        triggerStormLightningStrike(w, h, time);
+                    } else if (g.lilyFlights.length === 0) {
                         const msg = isExtendedHunt
                             ? '🌪️ FLYING TO THE WATER LILIES!! WATCH THE CROCODILE!! 🐊'
                             : '🐊 THE CROCODILE IS CIRCLING! HANG ON!! 🌪️';
@@ -4086,21 +5141,26 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                             eliminatedThisRound: [],
                             activeCount,
                             chaseSecondsLeft: remSec,
-                            cameraMode: g.cameraMode
+                            cameraMode: g.cameraMode,
+                            weatherMode: g.weatherMode
                         });
                     }
                 }
             } else if (g.state === 'CHAOS_SPIN') {
                 g.phaseTimer += dt;
                 const totalDur = g.roundDuration;
-                const chaosStart = isExtendedHunt ? Math.min(2.1, totalDur * 0.14) : totalDur * 0.32;
+                const chaosStart = isStormy
+                    ? Math.min(1.85, totalDur * 0.22)
+                    : isExtendedHunt
+                        ? Math.min(2.1, totalDur * 0.14)
+                        : totalDur * 0.32;
                 const chaosEnd = isExtendedHunt
                     ? Math.min(totalDur * 0.36, Math.max(chaosStart + 1.8, totalDur - 5.5))
                     : totalDur;
                 const chaosProgress = Math.min(1, (g.phaseTimer - chaosStart) / Math.max(0.1, chaosEnd - chaosStart));
-                g.boatSpeed = 2.2 + chaosProgress * 5.8;
+                g.boatSpeed = isStormy ? (1.8 + (1 - chaosProgress) * 1.6) : (2.2 + chaosProgress * 5.8);
                 g.boatAngle += g.boatSpeed * dt;
-                g.captainPaddlePhase += dt * 22;
+                g.captainPaddlePhase += dt * (isStormy ? 14 : 22);
 
                 if (Math.random() < 0.28) {
                     soundRef.current.playPaddleSplash(1.2);
@@ -4109,60 +5169,75 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     soundRef.current.playSqueak();
                 }
 
-                updateLilyFlights(dt, time, w, h);
-
-                const occupiedCount = g.lotusPads.filter(p => p.occupantId !== null).length;
-                const maxConcurrentFlights = 2;
-                const lilyCooldown = isExtendedHunt ? 0.52 : 1.35;
-
-                if (
-                    g.lilyFlights.length < maxConcurrentFlights &&
-                    g.phaseTimer >= g.nextLilyFlightTime &&
-                    g.phaseTimer < chaosEnd - 0.3
-                ) {
-                    // In >10s mode, ensure all target victims land safely on water lilies so the crocodile hunts & bites them!
-                    const targetSet = new Set(g.targetsToEliminate);
-                    const inFlightTargetIds = new Set(g.lilyFlights.map(f => f.hamster.id));
-                    const anyTargetStillOnBoat = activeList.some(
-                        s => targetSet.has(s.name) && s.onLilyPadIndex === null && !inFlightTargetIds.has(s.id)
-                    );
-                    const preferTarget = isExtendedHunt && anyTargetStillOnBoat && (occupiedCount >= 1 || activeCount <= 2 || chaosProgress > 0.45);
-
-                    if (startLilySafeFlight(w, h, time, false, isExtendedHunt, preferTarget)) {
-                        g.nextLilyFlightTime = g.phaseTimer + lilyCooldown;
-                    } else {
-                        g.nextLilyFlightTime = g.phaseTimer + 1.1;
-                    }
+                // If user switched to Stormy Mode mid-spin, trigger the lightning strike immediately!
+                if (isStormy && !g.stormStrikeTriggered) {
+                    triggerStormLightningStrike(w, h, time);
                 }
 
-                // Mid-spin tag-out! Periodically let a character on a water lily jump BACK into the boat while a fresh one jumps OUT!
-                if (
-                    occupiedCount >= 1 &&
-                    g.escapeJumps.length === 0 &&
-                    g.lilyFlights.length === 0 &&
-                    g.phaseTimer >= g.nextBoatSwapTime &&
-                    g.phaseTimer < totalDur - 1.85
-                ) {
-                    if (triggerBoatReturnAndSwap(w, h, time)) {
-                        g.nextBoatSwapTime = g.phaseTimer + (isExtendedHunt ? 2.6 : 2.2);
-                        g.nextLilyFlightTime = Math.max(g.nextLilyFlightTime, g.phaseTimer + 1.15);
-                    } else {
-                        g.nextBoatSwapTime = g.phaseTimer + 1.4;
-                    }
-                }
+                if (!isStormy) {
+                    updateLilyFlights(dt, time, w, h);
 
-                g.quoteTimer -= dt;
-                if (g.quoteTimer <= 0 && g.lilyFlights.length === 0) {
-                    const quote = CHAOS_QUOTES[Math.floor(Math.random() * CHAOS_QUOTES.length)];
-                    g.activeBanner = quote;
-                    g.bannerExpiry = performance.now() + 1300;
-                    g.quoteTimer = 1.45;
+                    const occupiedCount = g.lotusPads.filter(p => p.occupantId !== null).length;
+                    const maxConcurrentFlights = 2;
+                    const lilyCooldown = isExtendedHunt ? 0.52 : 1.35;
+
+                    if (
+                        g.lilyFlights.length < maxConcurrentFlights &&
+                        g.phaseTimer >= g.nextLilyFlightTime &&
+                        g.phaseTimer < chaosEnd - 0.3
+                    ) {
+                        // In >10s mode, ensure all target victims land safely on water lilies so the crocodile hunts & bites them!
+                        const targetSet = new Set(g.targetsToEliminate);
+                        const inFlightTargetIds = new Set(g.lilyFlights.map(f => f.hamster.id));
+                        const anyTargetStillOnBoat = activeList.some(
+                            s => targetSet.has(s.name) && s.onLilyPadIndex === null && !inFlightTargetIds.has(s.id)
+                        );
+                        const preferTarget = isExtendedHunt && anyTargetStillOnBoat && (occupiedCount >= 1 || activeCount <= 2 || chaosProgress > 0.45);
+
+                        if (startLilySafeFlight(w, h, time, false, isExtendedHunt, preferTarget)) {
+                            g.nextLilyFlightTime = g.phaseTimer + lilyCooldown;
+                        } else {
+                            g.nextLilyFlightTime = g.phaseTimer + 1.1;
+                        }
+                    }
+
+                    // Mid-spin tag-out! Periodically let a character on a water lily jump BACK into the boat while a fresh one jumps OUT!
+                    if (
+                        occupiedCount >= 1 &&
+                        g.escapeJumps.length === 0 &&
+                        g.lilyFlights.length === 0 &&
+                        g.phaseTimer >= g.nextBoatSwapTime &&
+                        g.phaseTimer < totalDur - 1.85
+                    ) {
+                        if (triggerBoatReturnAndSwap(w, h, time)) {
+                            g.nextBoatSwapTime = g.phaseTimer + (isExtendedHunt ? 2.6 : 2.2);
+                            g.nextLilyFlightTime = Math.max(g.nextLilyFlightTime, g.phaseTimer + 1.15);
+                        } else {
+                            g.nextBoatSwapTime = g.phaseTimer + 1.4;
+                        }
+                    }
+
+                    g.quoteTimer -= dt;
+                    if (g.quoteTimer <= 0 && g.lilyFlights.length === 0) {
+                        const quote = CHAOS_QUOTES[Math.floor(Math.random() * CHAOS_QUOTES.length)];
+                        g.activeBanner = quote;
+                        g.bannerExpiry = performance.now() + 1300;
+                        g.quoteTimer = 1.45;
+                    }
                 }
 
                 const inLilyFlightIds = new Set(g.lilyFlights.map(f => f.hamster.id));
+                const inEscapeIds = new Set(g.escapeJumps.map(e => e.hamster.id));
                 const maxPushOut = activeCount > 24 ? 0.08 : 0.14;
                 activeList.forEach((ham, idx) => {
-                    if (ham.onLilyPadIndex !== null || inLilyFlightIds.has(ham.id)) return;
+                    if (ham.onLilyPadIndex !== null || ham.inStormWater || inLilyFlightIds.has(ham.id) || inEscapeIds.has(ham.id)) return;
+                    if (isStormy) {
+                        ham.curX += (ham.seatX - ham.curX) * Math.min(1, 8 * dt);
+                        ham.curY += (ham.seatY - ham.curY) * Math.min(1, 8 * dt);
+                        ham.wobbleAngle = Math.sin(time * 10 + idx) * 0.14;
+                        ham.expression = ham.relievedUntil > time ? 'relieved_smug' : 'shocked';
+                        return;
+                    }
                     ham.wobbleAngle = Math.sin(time * 18 + idx) * 0.32 - g.boatTiltRoll * 0.45;
                     const pushOut = 1 + Math.min(maxPushOut, chaosProgress * maxPushOut);
                     const slideGravityX = Math.sin(g.boatTiltRoll) * 0.06;
@@ -4185,16 +5260,48 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     if (g.lilyFlights.length === 0) {
                         onStateChangeRef.current?.({
                             phase: 'CHAOS_SPIN',
-                            msg: g.activeBanner || '🐊 THE CROCODILE IS CIRCLING! HANG ON!! 🌪️',
+                            msg: g.activeBanner || (isStormy
+                                ? '⛈️ SWIM BACK TO THE BOAT BEFORE THE CROCODILE GETS YOU!! 🐊'
+                                : '🐊 THE CROCODILE IS CIRCLING! HANG ON!! 🌪️'),
                             eliminatedThisRound: [],
                             activeCount,
                             chaseSecondsLeft: remSec,
-                            cameraMode: g.cameraMode
+                            cameraMode: g.cameraMode,
+                            weatherMode: g.weatherMode
                         });
                     }
                 }
 
-                if (isExtendedHunt && g.phaseTimer >= chaosEnd) {
+                // Spray dynamic white water droplets off the spinning coconut boat rim!
+                if (g.boatSpeed > 2.4 && Math.random() < 0.55) {
+                    const sprayAng = Math.random() * Math.PI * 2;
+                    const sinCamNow = Math.sin(g.cameraPitch);
+                    const rimX = layout.cx + Math.cos(sprayAng) * layout.boatRadius * 1.02;
+                    const rimY = layout.cy + Math.sin(sprayAng) * layout.boatRadius * sinCamNow * 1.02;
+                    const tangAng = sprayAng + Math.PI * 0.42;
+                    const spd = 65 + g.boatSpeed * 18 + Math.random() * 55;
+                    g.particles.push({
+                        x: rimX,
+                        y: rimY,
+                        vx: Math.cos(tangAng) * spd,
+                        vy: Math.sin(tangAng) * spd * 0.55 - 36,
+                        gravity: 210,
+                        size: 2.5 + Math.random() * 3.2,
+                        color: Math.random() < 0.55 ? '#FFFFFF' : '#90E0EF',
+                        life: 0.42,
+                        maxLife: 0.42,
+                        shape: 'circle'
+                    });
+                }
+
+                if (isStormy) {
+                    const anySurvivorStillSwimming = activeList.some(
+                        s => s.inStormWater && Number.isFinite(s.stormReturnTime)
+                    );
+                    if (g.phaseTimer >= totalDur && !anySurvivorStillSwimming) {
+                        startDirectCrocodileBite(w, h, time);
+                    }
+                } else if (isExtendedHunt && g.phaseTimer >= chaosEnd) {
                     // Enter Extended Act 2: LILY_HUNT!
                     g.state = 'LILY_HUNT';
                     g.crocodile.phase = 'LILY_ROAM';
@@ -4210,7 +5317,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                         eliminatedThisRound: [],
                         activeCount,
                         chaseSecondsLeft: remSec,
-                        cameraMode: g.cameraMode
+                        cameraMode: g.cameraMode,
+                        weatherMode: g.weatherMode
                     });
                 } else if (!isExtendedHunt && g.phaseTimer >= totalDur && g.lilyFlights.length === 0) {
                     if (!g.didClimaxLilyFlight && activeCount > 1) {
@@ -4224,6 +5332,12 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     }
                 }
             } else if (g.state === 'LILY_HUNT') {
+                // If user toggles Stormy Mode while already in LILY_HUNT, blast everyone into the storm water!
+                if (isStormy && !g.stormStrikeTriggered) {
+                    triggerStormLightningStrike(w, h, time);
+                    g.state = 'CHAOS_SPIN';
+                    return;
+                }
                 // Extended 20s+ Act 2: Crocodile prowls water lilies, scaring hamsters with funny emotions & near-miss escapes!
                 g.phaseTimer += dt;
                 const totalDur = g.roundDuration;
@@ -6908,7 +8022,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             }[] = [];
 
             active.forEach(ham => {
-                if (flyingIds.has(ham.id) || ham.onLilyPadIndex !== null) return;
+                if (flyingIds.has(ham.id) || ham.onLilyPadIndex !== null || ham.inStormWater) return;
                 const lx = ham.curX * usableRadius;
                 const ly = ham.curY * usableRadius;
                 const rNorm = Math.min(1, Math.hypot(lx, ly) / Math.max(1, boatRadius));
@@ -6917,8 +8031,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 renderEntities.push({ type: 'student', ham, proj, depth: proj.depth });
             });
 
-            const capBounce = Math.abs(Math.sin(g.captainPaddlePhase)) * 7 * Math.max(0.7, cameraScale);
-            const capProj = projectBoatPoint(0, -boatRadius * 0.84, hamRadius * 0.65 + capBounce, boatX, boatY);
+            const capBounce = Math.abs(Math.sin(g.captainPaddlePhase)) * 8.5 * Math.max(0.75, cameraScale);
+            const capProj = projectBoatPoint(0, -boatRadius * 0.85, captainRadius * 0.56 + capBounce, boatX, boatY);
             renderEntities.push({ type: 'captain', proj: capProj, depth: capProj.depth });
 
             renderEntities.sort((a, b) => a.depth - b.depth);
@@ -6928,6 +8042,17 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             renderEntities.forEach(ent => {
                 if (ent.type === 'captain') {
                     const capR = captainRadius;
+                    // Subtle golden captain aura glow behind the bigger Captain Coconut
+                    ctx.save();
+                    const capAura = ctx.createRadialGradient(ent.proj.x, ent.proj.y, capR * 0.2, ent.proj.x, ent.proj.y, capR * 1.45);
+                    capAura.addColorStop(0, 'rgba(255, 224, 130, 0.32)');
+                    capAura.addColorStop(1, 'rgba(255, 224, 130, 0)');
+                    ctx.fillStyle = capAura;
+                    ctx.beginPath();
+                    ctx.arc(ent.proj.x, ent.proj.y, capR * 1.45, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+
                     drawHamsterCharacter(
                         ctx,
                         ent.proj.x,
@@ -6939,7 +8064,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                         g.captainPaddlePhase,
                         isIdleLike
                     );
-                    const tagY = ent.proj.y - capR - 22;
+                    const tagY = ent.proj.y - capR * 1.34 - 18;
                     nameTagQueue.push({
                         x: ent.proj.x,
                         y: tagY,
@@ -6949,10 +8074,10 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                         displayText: active.length > 36 ? 'CAPTAIN 🥥' : 'CAPTAIN COCONUT 🥥',
                         isCaptain: true,
                         priority: 'captain',
-                        fontSize: active.length > 36 ? 12.5 : 14,
-                        boxH: active.length > 36 ? 23 : 25,
-                        paddingX: 10,
-                        maxWidth: 215
+                        fontSize: active.length > 36 ? 13 : 15,
+                        boxH: active.length > 36 ? 24 : 27,
+                        paddingX: 11,
+                        maxWidth: 230
                     });
                 } else if (ent.ham) {
                     const ham = ent.ham;
@@ -7078,15 +8203,241 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 });
             };
 
-            const bitingLilyHamster =
+            // Stormy Mode: Draw players blasted into the water SWIMMING back to the boat (no jumping!)
+            const drawStormWaterHamster = (ham: HamsterStudent) => {
+                if (!ham.inStormWater) return;
+                const arcScaleLocal = Math.max(0.68, cameraScale);
+
+                // Phase A: Airborne lightning-blast arc from boat into the water
+                if (ham.stormSwimPhase === 'ejecting' || ham.stormEjectT < 1) {
+                    const t = Math.max(0, Math.min(1, ham.stormEjectT));
+                    const curX = ham.stormStartX + (ham.stormWaterX - ham.stormStartX) * t;
+                    const arcH = Math.sin(t * Math.PI) * 165 * arcScaleLocal;
+                    const curY = ham.stormStartY + (ham.stormWaterY - ham.stormStartY) * t - arcH;
+                    const flyR = Math.max(20, hamRadius * (1 + Math.sin(t * Math.PI) * 0.42));
+
+                    ctx.save();
+                    ctx.strokeStyle = 'rgba(56, 189, 248, 0.82)';
+                    ctx.lineWidth = 3;
+                    ctx.setLineDash([6, 5]);
+                    ctx.beginPath();
+                    ctx.moveTo(ham.stormStartX, ham.stormStartY);
+                    ctx.quadraticCurveTo(
+                        (ham.stormStartX + curX) * 0.5,
+                        Math.min(ham.stormStartY, curY) - 60 * arcScaleLocal,
+                        curX,
+                        curY
+                    );
+                    ctx.stroke();
+                    ctx.restore();
+
+                    ham.wobbleAngle = t * Math.PI * 5;
+                    ham.expression = 'scream';
+                    drawHamsterCharacter(ctx, curX, curY, flyR, ham, time, false, g.captainPaddlePhase, false);
+                    return;
+                }
+
+                // Phase B: Climbing smoothly over the coconut boat rim onto their seat (no jump!)
+                if (ham.stormSwimPhase === 'climbing_in') {
+                    const climbR = Math.max(20, Math.min(29, hamRadius * 1.04));
+                    ham.expression = 'relieved_smug';
+                    ham.wobbleAngle = Math.sin(time * 22 + ham.bobOffset) * 0.14;
+                    drawHamsterCharacter(ctx, ham.stormWaterX, ham.stormWaterY - 4, climbR, ham, time, false, g.captainPaddlePhase, false);
+                    return;
+                }
+
+                // Phase C: ALL players actively SWIMMING through the lagoon straight toward the coconut boat!
+                const isStrandedTarget =
+                    (g.state === 'CROCODILE_BITE' && g.biteTargetId === ham.id) ||
+                    (g.stormStrandedAnnounced && !Number.isFinite(ham.stormReturnTime));
+                const swimToBoatAngle = Math.atan2(layout.cy - ham.stormWaterY, layout.cx - ham.stormWaterX);
+                const dirCos = Math.cos(swimToBoatAngle);
+                const dirSin = Math.sin(swimToBoatAngle);
+                const leanDir = dirCos >= 0 ? 1 : -1;
+                const strokeFreq = isStrandedTarget ? 21 : 17;
+                const strokePhase = time * strokeFreq + ham.bobOffset;
+                const shiverX = Math.sin(strokePhase) * (isStrandedTarget ? 2.2 : 1.5);
+                const bobY = Math.sin(strokePhase * 0.85) * 2.5;
+                const sx = ham.stormWaterX + shiverX;
+                const sy = ham.stormWaterY + bobY;
+                const swimR = Math.max(20, Math.min(29, hamRadius * 1.04));
+
+                // Draw foaming V-shaped water swim wake trail behind EVERY swimmer racing back to the boat!
+                if (ham.stormSwimTrail.length > 1) {
+                    ctx.save();
+                    for (let ti = 0; ti < ham.stormSwimTrail.length - 1; ti++) {
+                        const pt = ham.stormSwimTrail[ti];
+                        const nextPt = ham.stormSwimTrail[ti + 1];
+                        const ratio = (ti + 1) / ham.stormSwimTrail.length;
+                        ctx.strokeStyle = `rgba(224, 242, 254, ${ratio * 0.78})`;
+                        ctx.lineWidth = Math.max(2.5, ratio * 13);
+                        ctx.lineCap = 'round';
+                        ctx.beginPath();
+                        ctx.moveTo(pt.x, pt.y + 5);
+                        ctx.lineTo(nextPt.x, nextPt.y + 5);
+                        ctx.stroke();
+
+                        // Sparkling foam bubbles along the kicking wake
+                        if (ti % 2 === 0) {
+                            ctx.fillStyle = `rgba(255, 255, 255, ${ratio * 0.75})`;
+                            ctx.beginPath();
+                            ctx.arc(pt.x + Math.sin(time * 9 + ti) * 4, pt.y + 6, 1.8 + ratio * 2.5, 0, Math.PI * 2);
+                            ctx.fill();
+                        }
+                    }
+                    ctx.restore();
+                }
+
+                // Pulsing danger ring around the last player when everyone else has reached the boat!
+                if (isStrandedTarget) {
+                    ctx.save();
+                    const pulseR = swimR * (1.62 + Math.sin(time * 18) * 0.16);
+                    ctx.strokeStyle = 'rgba(239, 35, 60, 0.95)';
+                    ctx.lineWidth = 3.5;
+                    ctx.setLineDash([7, 5]);
+                    ctx.beginPath();
+                    ctx.ellipse(sx, sy + 6, pulseR, pulseR * 0.54, 0, 0, Math.PI * 2);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // Animated turquoise & white water ripple rings around the swimming character
+                ctx.save();
+                const rip1 = swimR * (1.28 + Math.sin(time * 13 + ham.bobOffset) * 0.12);
+                const rip2 = swimR * (1.66 + Math.cos(time * 10 + ham.bobOffset) * 0.15);
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+                ctx.lineWidth = 2.6;
+                ctx.beginPath();
+                ctx.ellipse(sx, sy + 6, rip1, rip1 * 0.46, 0, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.strokeStyle = 'rgba(56, 189, 248, 0.74)';
+                ctx.lineWidth = 1.9;
+                ctx.beginPath();
+                ctx.ellipse(sx, sy + 7, rip2, rip2 * 0.46, 0, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.restore();
+
+                // Bubbly kick-foam churning behind the swimmer's kicking feet (opposite the boat direction!)
+                ctx.save();
+                const kickBaseX = sx - dirCos * swimR * 0.95;
+                const kickBaseY = sy + 6 - dirSin * swimR * 0.45;
+                ctx.fillStyle = 'rgba(240, 249, 255, 0.92)';
+                for (let k = 0; k < 4; k++) {
+                    const kickPulse = (Math.sin(strokePhase * 1.4 + k * 1.6) + 1) * 0.5;
+                    const kx = kickBaseX - dirCos * (k * 4.5) + Math.sin(time * 14 + k) * 5;
+                    const ky = kickBaseY - dirSin * (k * 2.5) + Math.cos(time * 12 + k) * 3;
+                    ctx.beginPath();
+                    ctx.arc(kx, ky, 2.4 + kickPulse * 3.0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+
+                // Draw the kawaii character genuinely SUBMERGED in the water (clipped neatly at the wavy waterline!)
+                ham.expression = isStrandedTarget ? 'terrified' : 'excited';
+                ham.wobbleAngle = leanDir * 0.28 + Math.sin(strokePhase) * 0.14;
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(sx - swimR * 2.2, sy - swimR * 2.4, swimR * 4.4, swimR * 2.4 + 9);
+                ctx.clip();
+                drawHamsterCharacter(ctx, sx, sy + 2, swimR, ham, time, false, g.captainPaddlePhase, false);
+                ctx.restore();
+
+                // Cute alternating FREESTYLE PADDLING PAWS reaching toward the boat & splashing water!
+                ctx.save();
+                [-1, 1].forEach(side => {
+                    const pCycle = strokePhase + (side > 0 ? Math.PI : 0);
+                    const reach = Math.sin(pCycle);
+                    const lift = Math.max(0, Math.cos(pCycle));
+                    const pawX = sx + leanDir * (swimR * (0.48 + reach * 0.42)) + side * swimR * 0.22;
+                    const pawY = sy + 4 - lift * swimR * 0.40 + (side > 0 ? 2 : -2);
+
+                    // Cute chubby creamy swimming paw with pink pad
+                    ctx.fillStyle = ham.palette?.belly || '#FFFDF8';
+                    ctx.strokeStyle = '#5A3320';
+                    ctx.lineWidth = Math.max(1.5, swimR * 0.068);
+                    ctx.beginPath();
+                    ctx.ellipse(pawX, pawY, swimR * 0.21, swimR * 0.15, leanDir * (0.45 - lift * 0.4), 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+
+                    // Splash spray droplet bursting from each paddling stroke
+                    if (lift > 0.2) {
+                        ctx.fillStyle = 'rgba(224, 242, 254, 0.95)';
+                        ctx.beginPath();
+                        ctx.arc(pawX + leanDir * 6, pawY + 4, 2.8 + lift * 3.0, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                });
+
+                // Rippling white foam waterline collar wrapping right across the swimmer's chest!
+                ctx.fillStyle = 'rgba(232, 248, 255, 0.94)';
+                for (let f = -2; f <= 2; f++) {
+                    const fx = sx + f * (swimR * 0.35);
+                    const fy = sy + 8 + Math.sin(time * 16 + f * 1.7 + ham.bobOffset) * 2.0;
+                    const fr = (4.3 - Math.abs(f) * 0.45) * (0.9 + Math.sin(time * 14 + f) * 0.18);
+                    ctx.beginPath();
+                    ctx.arc(fx, fy, Math.max(2.2, fr), 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+
+                // Clean readable swim status pill below the swimmer
+                ctx.save();
+                const statusBadge = isStrandedTarget
+                    ? "😱 ALMOST THERE!!"
+                    : '🏊 SWIMMING!';
+                const badgeFill = isStrandedTarget ? '#EF233C' : '#0EA5E9';
+                ctx.font = "800 10.5px 'Fredoka', sans-serif";
+                const sbw = ctx.measureText(statusBadge).width + 12;
+                const sbx = Math.max(safeLeft + sbw / 2, Math.min(safeRight - sbw / 2, sx));
+                const sby = Math.min(h - 12, sy + swimR * 0.58 + 14);
+                ctx.fillStyle = badgeFill;
+                ctx.strokeStyle = '#FFFFFF';
+                ctx.lineWidth = 1.8;
+                ctx.beginPath();
+                ctx.roundRect(sbx - sbw / 2, sby - 9, sbw, 18, 9);
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = '#FFFFFF';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(statusBadge, sbx, sby + 0.5);
+                ctx.restore();
+
+                const swimTagY = sy - swimR - 14;
+                nameTagQueue.push({
+                    x: sx,
+                    y: swimTagY,
+                    anchorX: sx,
+                    anchorY: swimTagY,
+                    name: ham.name,
+                    displayText: formatSmartTagName(ham.name, Math.max(16, tagTier.maxChars)),
+                    isCaptain: false,
+                    priority: isStrandedTarget ? 'spotlight' : 'normal',
+                    accentColor: isStrandedTarget ? '#EF233C' : '#38BDF8',
+                    fontSize: Math.max(13, tagTier.fontSize),
+                    boxH: Math.max(22, tagTier.boxH),
+                    paddingX: Math.max(9, tagTier.paddingX),
+                    maxWidth: Math.max(195, tagTier.maxWidth)
+                });
+            };
+
+            const bitingTargetHamster =
                 g.state === 'CROCODILE_BITE' && croc.phase === 'FINAL_BITE' && g.biteTargetId
-                    ? active.find(hItem => hItem.id === g.biteTargetId && hItem.onLilyPadIndex !== null) || null
+                    ? active.find(
+                          hItem =>
+                              hItem.id === g.biteTargetId &&
+                              (hItem.onLilyPadIndex !== null || hItem.inStormWater)
+                      ) || null
                     : null;
 
             active.forEach(ham => {
-                if (ham.onLilyPadIndex === null) return;
-                if (bitingLilyHamster && ham.id === bitingLilyHamster.id) return;
-                drawLilyHamster(ham);
+                if (bitingTargetHamster && ham.id === bitingTargetHamster.id) return;
+                if (ham.onLilyPadIndex !== null) {
+                    drawLilyHamster(ham);
+                } else if (ham.inStormWater) {
+                    drawStormWaterHamster(ham);
+                }
             });
 
             // Foreground patrolling/stalking/approaching crocodile
@@ -7100,8 +8451,12 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             }
 
             // Draw the hamster currently being bitten right between the crocodile's lower and upper jaws!
-            if (bitingLilyHamster) {
-                drawLilyHamster(bitingLilyHamster);
+            if (bitingTargetHamster) {
+                if (bitingTargetHamster.inStormWater) {
+                    drawStormWaterHamster(bitingTargetHamster);
+                } else {
+                    drawLilyHamster(bitingTargetHamster);
+                }
             }
 
             // Resolve overlapping name tags cleanly within safe HUD bounds and render upright badges
@@ -7283,6 +8638,47 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 drawCrocodileLunging(croc, time, crocScale * 1.15, 'front');
             }
 
+            // Expanding shockwave / water ripple impact rings
+            g.shockwaves.forEach(sw => {
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, Math.min(1, sw.alpha));
+                ctx.strokeStyle = sw.color;
+                ctx.lineWidth = sw.lineWidth;
+                ctx.shadowColor = sw.color;
+                ctx.shadowBlur = 12;
+                ctx.beginPath();
+                ctx.ellipse(sw.x, sw.y, sw.radius, sw.radius * sw.ellipseRatio, 0, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.restore();
+            });
+
+            // Electrified cyan/gold crackling arcs around the coconut boat right after lightning strike!
+            if (g.boatElectrifiedTimer > 0) {
+                const elecAlpha = Math.min(1, g.boatElectrifiedTimer / 1.2);
+                ctx.save();
+                ctx.strokeStyle = `rgba(125, 211, 252, ${elecAlpha * 0.9})`;
+                ctx.shadowColor = '#38BDF8';
+                ctx.shadowBlur = 14;
+                ctx.lineWidth = 2.6;
+                for (let arcIdx = 0; arcIdx < 6; arcIdx++) {
+                    const baseAng = time * 5.2 + (arcIdx * Math.PI) / 3;
+                    const p1x = boatX + Math.cos(baseAng) * boatRadius * 1.02;
+                    const p1y = boatY + Math.sin(baseAng) * boatRadius * sinCam * 1.02;
+                    const midAng = baseAng + 0.16;
+                    const midX = boatX + Math.cos(midAng) * boatRadius * (1.10 + Math.sin(time * 38 + arcIdx) * 0.08);
+                    const midY = boatY + Math.sin(midAng) * boatRadius * sinCam * (1.10 + Math.cos(time * 34 + arcIdx) * 0.08);
+                    const endAng = baseAng + 0.34;
+                    const p2x = boatX + Math.cos(endAng) * boatRadius * 1.02;
+                    const p2y = boatY + Math.sin(endAng) * boatRadius * sinCam * 1.02;
+                    ctx.beginPath();
+                    ctx.moveTo(p1x, p1y);
+                    ctx.lineTo(midX, midY);
+                    ctx.lineTo(p2x, p2y);
+                    ctx.stroke();
+                }
+                ctx.restore();
+            }
+
             // Splash & sparkle particles
             g.particles.forEach(p => {
                 ctx.save();
@@ -7293,6 +8689,204 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ctx.fill();
                 ctx.restore();
             });
+
+            // High-speed spin radial action lines around viewport edges!
+            if (g.state === 'CHAOS_SPIN' && g.boatSpeed > 3.2) {
+                const speedAlpha = Math.min(0.28, ((g.boatSpeed - 3.2) / 4.8) * 0.28);
+                ctx.save();
+                ctx.strokeStyle = g.stormIntensity > 0.5
+                    ? `rgba(125, 211, 252, ${speedAlpha})`
+                    : `rgba(255, 248, 220, ${speedAlpha})`;
+                ctx.lineWidth = 2.2;
+                ctx.lineCap = 'round';
+                const outerR = Math.hypot(w, h) * 0.56;
+                const innerR = outerR * 0.76;
+                for (let sl = 0; sl < 18; sl++) {
+                    const a = (sl / 18) * Math.PI * 2 + time * 1.6;
+                    const lenJitter = 0.88 + Math.sin(time * 22 + sl * 2.1) * 0.12;
+                    ctx.beginPath();
+                    ctx.moveTo(w * 0.5 + Math.cos(a) * innerR * lenJitter, h * 0.5 + Math.sin(a) * innerR * lenJitter);
+                    ctx.lineTo(w * 0.5 + Math.cos(a) * outerR, h * 0.5 + Math.sin(a) * outerR);
+                    ctx.stroke();
+                }
+                ctx.restore();
+            }
+
+            // Sunny Lagoon Effects: Shimmering golden diagonal sunbeams & drifting lotus petals!
+            if (g.stormIntensity < 0.7) {
+                const sunAlpha = 1 - g.stormIntensity / 0.7;
+                ctx.save();
+                // Soft golden tropical sunbeams slanting from upper-right sun
+                for (let b = 0; b < 3; b++) {
+                    const bx = w * (0.72 + b * 0.09) + Math.sin(time * 0.4 + b) * 18;
+                    const beamGrad = ctx.createLinearGradient(bx, 0, bx - 180, h * 0.65);
+                    beamGrad.addColorStop(0, `rgba(255, 248, 200, ${0.11 * sunAlpha})`);
+                    beamGrad.addColorStop(0.55, `rgba(255, 244, 180, ${0.04 * sunAlpha})`);
+                    beamGrad.addColorStop(1, 'rgba(255, 244, 180, 0)');
+                    ctx.fillStyle = beamGrad;
+                    ctx.beginPath();
+                    ctx.moveTo(bx - 22, 0);
+                    ctx.lineTo(bx + 36, 0);
+                    ctx.lineTo(bx - 120, h * 0.72);
+                    ctx.lineTo(bx - 210, h * 0.72);
+                    ctx.closePath();
+                    ctx.fill();
+                }
+                // Gently drifting pink & gold tropical petals / sparkles
+                const petalColors = ['rgba(255, 165, 190, 0.68)', 'rgba(255, 224, 130, 0.72)', 'rgba(255, 255, 255, 0.65)'];
+                for (let pt = 0; pt < 14; pt++) {
+                    const px = ((pt * 173 + time * (24 + (pt % 3) * 10)) % (w + 60)) - 30;
+                    const py = ((pt * 97 + Math.sin(time * 1.4 + pt) * 28 + time * 14) % (h + 40)) - 20;
+                    ctx.save();
+                    ctx.globalAlpha = sunAlpha * 0.8;
+                    ctx.translate(px, py);
+                    ctx.rotate(time * 1.2 + pt);
+                    ctx.fillStyle = petalColors[pt % petalColors.length];
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, 4.5, 2.2, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                }
+                ctx.restore();
+            }
+
+            // Stormy Mode Atmosphere: Dark thunderclouds, raindrop lagoon splashes, driving diagonal rain, jagged lightning bolts, vignette & sky flash
+            if (g.stormIntensity > 0.01 || g.lightningBolts.length > 0 || g.stormFlashAlpha > 0.01) {
+                const si = g.stormIntensity;
+                const horizonY = Math.max(130, h * 0.25);
+
+                if (si > 0.01) {
+                    ctx.save();
+                    // Raindrop surface splash rings across the stormy lagoon
+                    g.rainSplashes.forEach(rs => {
+                        ctx.strokeStyle = `rgba(186, 230, 253, ${rs.alpha * si * 0.65})`;
+                        ctx.lineWidth = 1.4;
+                        ctx.beginPath();
+                        ctx.ellipse(rs.x, rs.y, rs.r, rs.r * 0.42, 0, 0, Math.PI * 2);
+                        ctx.stroke();
+                    });
+
+                    // Moody slate-indigo storm tint across sky and lagoon
+                    const stormOverlay = ctx.createLinearGradient(0, 0, 0, h);
+                    stormOverlay.addColorStop(0, `rgba(15, 23, 42, ${0.58 * si})`);
+                    stormOverlay.addColorStop(0.32, `rgba(30, 41, 59, ${0.42 * si})`);
+                    stormOverlay.addColorStop(1, `rgba(15, 23, 42, ${0.28 * si})`);
+                    ctx.fillStyle = stormOverlay;
+                    ctx.fillRect(0, 0, w, h);
+
+                    // Dramatic storm edge vignette framing the action
+                    const vig = ctx.createRadialGradient(w * 0.5, h * 0.52, Math.min(w, h) * 0.28, w * 0.5, h * 0.52, Math.max(w, h) * 0.72);
+                    vig.addColorStop(0, 'rgba(15, 23, 42, 0)');
+                    vig.addColorStop(1, `rgba(2, 6, 23, ${0.44 * si})`);
+                    ctx.fillStyle = vig;
+                    ctx.fillRect(0, 0, w, h);
+
+                    // Rolling dark thunderclouds along the upper sky (glowing faintly during lightning!)
+                    const stormClouds = [
+                        { x: 0.12, y: 0.08, r: 95, spd: 18 },
+                        { x: 0.32, y: 0.06, r: 115, spd: 14 },
+                        { x: 0.54, y: 0.09, r: 125, spd: 21 },
+                        { x: 0.76, y: 0.07, r: 110, spd: 16 },
+                        { x: 0.94, y: 0.08, r: 98, spd: 19 }
+                    ];
+                    stormClouds.forEach((sc, cIdx) => {
+                        const cloudX = ((sc.x * w + time * sc.spd) % (w + 260)) - 130;
+                        const cloudY = horizonY * sc.y + Math.sin(time * 1.4 + cIdx) * 4;
+                        const cg = ctx.createRadialGradient(cloudX, cloudY, sc.r * 0.15, cloudX, cloudY, sc.r);
+                        const flashGlow = Math.min(1, g.stormFlashAlpha * 1.4);
+                        cg.addColorStop(0, flashGlow > 0.1 ? `rgba(148, 197, 255, ${(0.55 + flashGlow * 0.35) * si})` : `rgba(30, 41, 59, ${0.84 * si})`);
+                        cg.addColorStop(0.65, `rgba(51, 65, 85, ${0.58 * si})`);
+                        cg.addColorStop(1, 'rgba(51, 65, 85, 0)');
+                        ctx.fillStyle = cg;
+                        ctx.beginPath();
+                        ctx.ellipse(cloudX, cloudY, sc.r * 1.38, sc.r * 0.56, 0, 0, Math.PI * 2);
+                        ctx.fill();
+                    });
+
+                    // Driving diagonal rain streaks across the viewport
+                    ctx.strokeStyle = `rgba(186, 230, 253, ${0.46 * si})`;
+                    ctx.lineWidth = 1.6;
+                    ctx.lineCap = 'round';
+                    ctx.beginPath();
+                    const rainCount = 86;
+                    for (let rIdx = 0; rIdx < rainCount; rIdx++) {
+                        const seedX = (rIdx * 137.5) % w;
+                        const seedY = (rIdx * 293.7) % h;
+                        const fallSpeed = 720 + (rIdx % 5) * 95;
+                        const rx = (seedX - time * 210 + w * 10) % w;
+                        const ry = (seedY + time * fallSpeed) % h;
+                        ctx.moveTo(rx, ry);
+                        ctx.lineTo(rx - 10, ry + 30);
+                    }
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // Jagged multi-branch lightning bolts striking the boat or flashing across the sky
+                g.lightningBolts.forEach(bolt => {
+                    ctx.save();
+                    const a = Math.max(0, Math.min(1, bolt.alpha));
+
+                    // Outer electric cyan glow
+                    ctx.strokeStyle = `rgba(56, 189, 248, ${a * 0.9})`;
+                    ctx.lineWidth = bolt.width * 3.0;
+                    ctx.lineCap = 'round';
+                    ctx.lineJoin = 'round';
+                    ctx.shadowColor = '#38BDF8';
+                    ctx.shadowBlur = 24;
+                    ctx.beginPath();
+                    bolt.points.forEach((pt, idx) => {
+                        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+                        else ctx.lineTo(pt.x, pt.y);
+                    });
+                    ctx.stroke();
+
+                    // Forked side branches
+                    ctx.lineWidth = bolt.width * 1.3;
+                    bolt.branches.forEach(br => {
+                        ctx.beginPath();
+                        br.forEach((pt, idx) => {
+                            if (idx === 0) ctx.moveTo(pt.x, pt.y);
+                            else ctx.lineTo(pt.x, pt.y);
+                        });
+                        ctx.stroke();
+                    });
+
+                    // Inner white-gold high-voltage core
+                    ctx.shadowBlur = 8;
+                    ctx.shadowColor = '#FEF08A';
+                    ctx.strokeStyle = `rgba(254, 252, 232, ${a})`;
+                    ctx.lineWidth = bolt.width;
+                    ctx.beginPath();
+                    bolt.points.forEach((pt, idx) => {
+                        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+                        else ctx.lineTo(pt.x, pt.y);
+                    });
+                    ctx.stroke();
+
+                    // Impact corona burst at strike point
+                    const endPt = bolt.points[bolt.points.length - 1];
+                    if (endPt && bolt.width > 4) {
+                        const corona = ctx.createRadialGradient(endPt.x, endPt.y, 4, endPt.x, endPt.y, 76);
+                        corona.addColorStop(0, `rgba(254, 249, 195, ${a * 0.98})`);
+                        corona.addColorStop(0.4, `rgba(56, 189, 248, ${a * 0.6})`);
+                        corona.addColorStop(1, 'rgba(56, 189, 248, 0)');
+                        ctx.fillStyle = corona;
+                        ctx.beginPath();
+                        ctx.arc(endPt.x, endPt.y, 76, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    ctx.restore();
+                });
+
+                // Full-screen lightning flash overlay
+                if (g.stormFlashAlpha > 0.01) {
+                    ctx.save();
+                    ctx.fillStyle = `rgba(224, 242, 254, ${Math.min(0.65, g.stormFlashAlpha * 0.55)})`;
+                    ctx.fillRect(0, 0, w, h);
+                    ctx.restore();
+                }
+            }
 
             ctx.restore();
         };
