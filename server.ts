@@ -431,6 +431,29 @@ async function startServer() {
 
       const deletedGameIds = new Set<string>([
         "lbwoT7kdbBzxdxZF85nk",
+        "0wWZNrEpREhEFgOO10cU",
+        "BJtFhNbrudZctDkyECNj",
+        "GvREUmdkX6DhKfBf7qT1",
+        "Hy70xxHIhgkqUcGhPP8j",
+        "MqrWP5Ox50Tv5Eq5ZXMw",
+        "NOQ7VXjKVi1jRJw4Blxb",
+        "OAzo6qb6K0FxBVUxzll3",
+        "QxgWG6NTKsxwUygKbHmt",
+        "TrJphVAvN82CT4jkbiK7",
+        "U2v8AEstxkVHg7eSt6ZU",
+        "UL3KGnV5ywfO0RdtDiiu",
+        "Vpl0wBuzbEwGUm1ze6Hh",
+        "VspBGd9hoaiqadHVO5wK",
+        "WaU36dkGHwXVGvfaWYTZ",
+        "gIrSs48xmD6ArvgylJ9M",
+        "hiN5qWGUEzpwyHem352p",
+        "hz4DMhbmvywXXy1VI0LZ",
+        "jpfnNNk8RBMBIOFjVxZh",
+        "k8jbQakx9z3sK0Lt5aY4",
+        "klPVj1yIu39rTETKZ0io",
+        "olfusc7vvN7F1FKlCU2S",
+        "rj22PZT1Vgrb9aYrOkmw",
+        "wRPxTHyxHN4CBRiryV5F",
         ...(Array.isArray(existing.deletedGameIds) ? existing.deletedGameIds.map(String) : []),
         ...(Array.isArray(incoming.deletedGameIds) ? incoming.deletedGameIds.map(String) : []),
       ]);
@@ -438,7 +461,19 @@ async function startServer() {
       const isInvalidGameRecord = (g: any) => {
         if (!g || !g.id) return true;
         const id = String(g.id).trim();
-        if (id.startsWith("comm-") || id.startsWith("sample-") || deletedGameIds.has(id)) {
+        if (
+          id.startsWith("comm-") ||
+          id.startsWith("sample-") ||
+          id.startsWith("slide-game-") ||
+          id.startsWith("deck-imported-") ||
+          id.startsWith("local-yoga-") ||
+          deletedGameIds.has(id)
+        ) {
+          return true;
+        }
+        const gType = String(g.gameType || "").trim();
+        const title = String(g.name || g.title || g.topic || "").trim();
+        if (gType === "my-slides" || /\(Slides\)$/i.test(title)) {
           return true;
         }
         return false;
@@ -447,8 +482,6 @@ async function startServer() {
       const isLocalOnlyGameId = (id: string) =>
         id.startsWith("local-") ||
         id.startsWith("game-") ||
-        id.startsWith("slide-game-") ||
-        id.startsWith("yoga-") ||
         id.startsWith("pq-");
 
       // Merge users by uid/id/email without ever overwriting a valid lastLoginAt or photoURL with null

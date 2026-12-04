@@ -123,6 +123,15 @@ const STORM_STRANDED_QUOTES = [
     "OH NO!! I'M THE LAST ONE OUT!! 🐊"
 ];
 
+const CROC_RIDER_QUOTES = [
+    "YEEHAW!! GIDDYUP CROC!! 🤠🐊",
+    "WHO NEEDS A BOAT?! 😎🐊",
+    "BEST SEAT IN THE LAGOON!! ✨",
+    "FREE CROC TAXI!! 🚕🐊",
+    "FASTER, MR. CROC!! 🏄🐊",
+    "WE'RE BESTIES NOW!! 💖🐊"
+];
+
 const RIM_COLORS = ['#E63946', '#F4C44E', '#219EBC', '#2A9D8F'];
 
 class CoconutSoundEngine {
@@ -624,7 +633,9 @@ interface HamsterStudent {
     lilyLandTime: number;
     chompedByCroc: boolean;
     inStormWater: boolean;
-    stormSwimPhase: 'ejecting' | 'treading' | 'swimming_back' | 'climbing_in';
+    wantsCrocRide: boolean;
+    ridingCroc: boolean;
+    stormSwimPhase: 'ejecting' | 'treading' | 'swimming_back' | 'climbing_in' | 'swimming_to_croc' | 'hopping_on_croc' | 'riding_croc';
     stormWaterX: number;
     stormWaterY: number;
     stormStartX: number;
@@ -702,8 +713,9 @@ interface EscapeJump {
     hamster: HamsterStudent;
     startX: number;
     startY: number;
-    targetPadIndex: number | null; // null when leaping back into the coconut boat!
+    targetPadIndex: number | null; // null when leaping back into the coconut boat or onto the crocodile!
     returnToBoat?: boolean;
+    rideCroc?: boolean;
     targetX: number;
     targetY: number;
     t: number;
@@ -2102,6 +2114,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             lilyLandTime: 0,
             chompedByCroc: false,
             inStormWater: false,
+            wantsCrocRide: false,
+            ridingCroc: false,
             stormSwimPhase: 'treading',
             stormWaterX: 0,
             stormWaterY: 0,
@@ -2321,6 +2335,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             s.lilyLandTime = 0;
             s.chompedByCroc = false;
             s.inStormWater = false;
+            s.wantsCrocRide = false;
+            s.ridingCroc = false;
             s.stormSwimPhase = 'treading';
             s.stormEjectT = 1;
             s.stormSwimBackStartTime = Infinity;
@@ -2976,6 +2992,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             let candidates = g.students.filter(
                 s =>
                     !s.eliminated &&
+                    !s.ridingCroc &&
                     s.onLilyPadIndex === null &&
                     !inFlightIds.has(s.id) &&
                     s.id !== excludeId &&
@@ -3141,6 +3158,12 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 g.crocodile.huntTimer = 0;
             }
 
+            // Fun twist: One non-target student leaps onto the CROCODILE'S BACK instead of going back to the boat!
+            const alreadyHasCrocRider =
+                g.students.some(s => !s.eliminated && s.ridingCroc) ||
+                g.escapeJumps.some(e => e.rideCroc);
+            const shouldRideCroc = !alreadyHasCrocRider && !targetSet.has(returningHam.name);
+
             const seatProj = projectBoatPoint(
                 returningHam.seatX * layout.usableRadius,
                 returningHam.seatY * layout.usableRadius,
@@ -3148,18 +3171,21 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 layout.cx,
                 layout.cy
             );
-            const returnQuote = BOAT_RETURN_QUOTES[Math.floor(Math.random() * BOAT_RETURN_QUOTES.length)];
+            const returnQuote = shouldRideCroc
+                ? CROC_RIDER_QUOTES[Math.floor(Math.random() * CROC_RIDER_QUOTES.length)]
+                : BOAT_RETURN_QUOTES[Math.floor(Math.random() * BOAT_RETURN_QUOTES.length)];
 
             g.escapeJumps.push({
                 hamster: returningHam,
                 startX: fromPos.x,
                 startY: fromPos.y - 10,
                 targetPadIndex: null,
-                returnToBoat: true,
-                targetX: seatProj.x,
-                targetY: seatProj.y,
+                returnToBoat: !shouldRideCroc,
+                rideCroc: shouldRideCroc,
+                targetX: shouldRideCroc ? g.crocodile.x : seatProj.x,
+                targetY: shouldRideCroc ? (g.crocodile.y - 18) : seatProj.y,
                 t: 0,
-                duration: 0.88,
+                duration: shouldRideCroc ? 0.92 : 0.88,
                 escapeQuote: returnQuote,
                 trail: [{ x: fromPos.x, y: fromPos.y - 10 }]
             });
@@ -3181,11 +3207,13 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 fromPadIndex
             );
 
-            const swapMsg = launchedReplacement
-                ? `🔄 ${returningHam.name.toUpperCase()} JUMPED BACK IN! A NEW PLAYER FLEW OUT!! 🪷`
-                : `🚣 ${returningHam.name.toUpperCase()} HOPPED BACK INTO THE BOAT!! "${returnQuote}"`;
+            const swapMsg = shouldRideCroc
+                ? `🤠 WHOA!! ${returningHam.name.toUpperCase()} JUMPED ON THE CROCODILE INSTEAD OF THE BOAT!! 🐊✨`
+                : launchedReplacement
+                    ? `🔄 ${returningHam.name.toUpperCase()} JUMPED BACK IN! A NEW PLAYER FLEW OUT!! 🪷`
+                    : `🚣 ${returningHam.name.toUpperCase()} HOPPED BACK INTO THE BOAT!! "${returnQuote}"`;
             g.activeBanner = swapMsg;
-            g.bannerExpiry = performance.now() + 2100;
+            g.bannerExpiry = performance.now() + (shouldRideCroc ? 2700 : 2100);
             const remSec = Math.max(0, Math.ceil(g.roundDuration - g.phaseTimer));
             onStateChangeRef.current?.({
                 phase: g.state,
@@ -3405,7 +3433,12 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
 
             // Settle any mid-air escape jumps cleanly (either back into the boat or onto their destination water lily)
             g.escapeJumps.forEach(ej => {
-                if (ej.returnToBoat || ej.targetPadIndex === null) {
+                if (ej.rideCroc) {
+                    ej.hamster.onLilyPadIndex = null;
+                    ej.hamster.inStormWater = false;
+                    ej.hamster.ridingCroc = true;
+                    ej.hamster.stormSwimPhase = 'riding_croc';
+                } else if (ej.returnToBoat || ej.targetPadIndex === null) {
                     ej.hamster.onLilyPadIndex = null;
                     ej.hamster.curX = ej.hamster.seatX;
                     ej.hamster.curY = ej.hamster.seatY;
@@ -3533,7 +3566,12 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
 
             // Settle any active mid-air escape jumps cleanly (back into boat or onto their destination water lily)
             g.escapeJumps.forEach(ej => {
-                if (ej.returnToBoat || ej.targetPadIndex === null) {
+                if (ej.rideCroc) {
+                    ej.hamster.onLilyPadIndex = null;
+                    ej.hamster.inStormWater = false;
+                    ej.hamster.ridingCroc = true;
+                    ej.hamster.stormSwimPhase = 'riding_croc';
+                } else if (ej.returnToBoat || ej.targetPadIndex === null) {
                     ej.hamster.onLilyPadIndex = null;
                     ej.hamster.inStormWater = false;
                     ej.hamster.curX = ej.hamster.seatX;
@@ -3551,7 +3589,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                         ej.hamster.lilyLandTime = time;
                     }
                 }
-                ej.hamster.expression = 'happy';
+                ej.hamster.expression = ej.rideCroc ? 'relieved_smug' : 'happy';
                 ej.hamster.wobbleAngle = 0;
             });
             g.escapeJumps = [];
@@ -3576,17 +3614,23 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 victims = [pool[Math.floor(Math.random() * pool.length)]];
             }
 
-            // In Stormy Mode (or Mix Mode Stormy round), ensure every non-victim swimmer is safely back inside the boat!
+            // In Stormy Mode (or Mix Mode Stormy round), settle any remaining non-victim swimmer (boat OR crocodile back!)
             if (g.effectiveWeather === 'stormy') {
                 const victimIdSet = new Set(victims.map(v => v.id));
                 active.forEach(s => {
                     if (!victimIdSet.has(s.id) && s.inStormWater) {
                         s.inStormWater = false;
-                        s.stormSwimPhase = 'treading';
                         s.stormSwimTrail = [];
-                        s.curX = s.seatX;
-                        s.curY = s.seatY;
-                        s.expression = 'relieved_smug';
+                        if (s.wantsCrocRide) {
+                            s.ridingCroc = true;
+                            s.stormSwimPhase = 'riding_croc';
+                            s.expression = 'relieved_smug';
+                        } else {
+                            s.stormSwimPhase = 'treading';
+                            s.curX = s.seatX;
+                            s.curY = s.seatY;
+                            s.expression = 'relieved_smug';
+                        }
                     }
                 });
             }
@@ -4021,6 +4065,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 s.stormWaterAngle = waterAng;
                 s.stormWaterRadiusRatio = rRatio;
                 s.inStormWater = true;
+                s.wantsCrocRide = false;
+                s.ridingCroc = false;
                 s.stormSwimPhase = 'ejecting';
                 s.stormEjectT = 0;
                 s.stormSwimBackProgress = 0;
@@ -4033,20 +4079,32 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 }
             });
 
-            // ALL players immediately start swimming back to the boat the moment they splash into the water!
-            // Survivors swim at varied speeds and reach the boat in staggered waves; the last swimmer(s) also swim hard toward the boat but get caught by the crocodile just short!
+            // ALL players immediately start swimming the moment they splash into the water!
+            // One funny daredevil survivor swims straight to the CROCODILE to RIDE IT instead of returning to the boat!
             const survivors = active.filter(s => !victimIdSet.has(s.id));
             const shuffled = [...survivors].sort(
-                (a, b) => ((hashString(a.name) + Math.floor(time * 19)) % 89) - ((hashString(b.name) + Math.floor(time * 19)) % 89)
+                (a, b) => ((hashString(a.name) + Math.floor(time * 31) + Math.floor(Math.random() * 17)) % 89) - ((hashString(b.name) + Math.floor(time * 31)) % 89)
             );
             const swimStart = g.phaseTimer + 0.62;
             const firstArrival = swimStart + 1.55;
             const lastArrival = Math.max(firstArrival + 0.95, g.roundDuration - 0.95);
-            shuffled.forEach((surv, sIdx) => {
-                const frac = shuffled.length <= 1 ? 0.45 : sIdx / (shuffled.length - 1);
+
+            // Pick ONE survivor to become the Crocodile Rider!
+            const crocRider = shuffled.length >= 1 ? shuffled[Math.floor(Math.random() * shuffled.length)] : null;
+            const boatSurvivors = shuffled.filter(s => !crocRider || s.id !== crocRider.id);
+
+            if (crocRider) {
+                crocRider.wantsCrocRide = true;
+                crocRider.stormSwimBackStartTime = swimStart;
+                crocRider.stormReturnTime = Math.min(lastArrival, swimStart + 2.15);
+                crocRider.speechBubble = "WAIT!! I'M RIDING THE CROC!! 🤠🐊";
+                crocRider.speechExpiry = time + 2.6;
+            }
+
+            boatSurvivors.forEach((surv, sIdx) => {
+                const frac = boatSurvivors.length <= 1 ? 0.45 : sIdx / (boatSurvivors.length - 1);
                 const arrivalTime = firstArrival + frac * (lastArrival - firstArrival);
                 surv.stormReturnTime = arrivalTime;
-                // Everyone begins swimming immediately upon hitting the water!
                 surv.stormSwimBackStartTime = swimStart;
             });
             victims.forEach(v => {
@@ -4054,7 +4112,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 v.stormSwimBackStartTime = swimStart;
             });
 
-            const strikeMsg = '⚡ LIGHTNING STRUCK THE BOAT!! EVERYONE IS SWIMMING BACK TO THE BOAT!! 🏊';
+            const strikeMsg = '⚡ LIGHTNING STRUCK THE BOAT!! EVERYONE IS SWIMMING — WAIT, WHO IS RIDING THE CROC?! 🤠🐊';
             g.activeBanner = strikeMsg;
             g.bannerExpiry = performance.now() + 2800;
             onStateChangeRef.current?.({
@@ -4092,19 +4150,116 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 (g.state === 'CROCODILE_BITE' && g.crocodile.phase === 'FINAL_APPROACH');
 
             swimmers.forEach((s, idx) => {
-                // Phase 1: Blasted out of boat by lightning strike -> splashes into water and IMMEDIATELY starts swimming back!
+                // Phase 1: Blasted out of boat by lightning strike -> splashes into water and IMMEDIATELY starts swimming!
                 if (s.stormSwimPhase === 'ejecting' || s.stormEjectT < 1) {
                     const prevT = s.stormEjectT;
                     s.stormEjectT = Math.min(1, s.stormEjectT + dt / 0.62);
                     if (prevT < 1 && s.stormEjectT >= 1) {
-                        s.stormSwimPhase = 'swimming_back';
+                        s.stormSwimPhase = s.wantsCrocRide ? 'swimming_to_croc' : 'swimming_back';
                         s.stormSwimStartX = s.stormWaterX;
                         s.stormSwimStartY = s.stormWaterY;
                         s.stormSwimBackProgress = 0;
                         s.stormSwimTrail = [{ x: s.stormWaterX, y: s.stormWaterY }];
                         spawnWaterSplash(s.stormWaterX, s.stormWaterY);
-                        spawnShockwave(s.stormWaterX, s.stormWaterY + 6, 44, '#BAE6FD', 2.4, 0.5);
-                        s.expression = 'shocked';
+                        spawnShockwave(s.stormWaterX, s.stormWaterY + 6, 44, s.wantsCrocRide ? '#FACC15' : '#BAE6FD', 2.4, 0.5);
+                        s.expression = s.wantsCrocRide ? 'excited' : 'shocked';
+                    }
+                    return;
+                }
+
+                // Special Fun Phase A: One daredevil student swims straight to the CROCODILE instead of the boat!
+                if (s.wantsCrocRide && s.stormSwimPhase === 'swimming_to_croc') {
+                    const croc = g.crocodile;
+                    const swimDur = Math.max(1.0, s.stormReturnTime - s.stormSwimBackStartTime);
+                    s.stormSwimBackProgress = Math.min(1, s.stormSwimBackProgress + dt / swimDur);
+
+                    const goalX = croc.x;
+                    const goalY = croc.y;
+                    const dx = goalX - s.stormWaterX;
+                    const dy = goalY - s.stormWaterY;
+                    const dist = Math.hypot(dx, dy);
+
+                    // Steer eagerly right toward the moving crocodile!
+                    const baseSpeed = Math.max(175, dist / Math.max(0.28, (1 - s.stormSwimBackProgress) * swimDur));
+                    if (dist > 1) {
+                        const step = Math.min(dist, baseSpeed * dt);
+                        s.stormWaterX += (dx / dist) * step;
+                        s.stormWaterY += (dy / dist) * step;
+                    }
+
+                    const lastPt = s.stormSwimTrail[s.stormSwimTrail.length - 1];
+                    if (!lastPt || Math.hypot(s.stormWaterX - lastPt.x, s.stormWaterY - lastPt.y) > 6) {
+                        s.stormSwimTrail.push({ x: s.stormWaterX, y: s.stormWaterY });
+                        if (s.stormSwimTrail.length > 18) s.stormSwimTrail.shift();
+                    }
+
+                    if (Math.random() < 0.42) {
+                        g.particles.push({
+                            x: s.stormWaterX + (Math.random() - 0.5) * 14,
+                            y: s.stormWaterY + 4,
+                            vx: (Math.random() - 0.5) * 36,
+                            vy: -18 - Math.random() * 24,
+                            gravity: 160,
+                            size: 2.6 + Math.random() * 2.8,
+                            color: Math.random() < 0.45 ? '#FEF08A' : '#BAE6FD',
+                            life: 0.36,
+                            maxLife: 0.36,
+                            shape: 'circle'
+                        });
+                    }
+                    if (Math.random() < 0.04) {
+                        soundRef.current.playSwimStrokeSplash();
+                    }
+
+                    // Close enough to the crocodile (or time's up) -> HOP RIGHT ONTO ITS BACK!
+                    if (dist < 46 || s.stormSwimBackProgress >= 1) {
+                        s.stormSwimPhase = 'hopping_on_croc';
+                        s.stormClimbT = 0;
+                        s.stormSwimStartX = s.stormWaterX;
+                        s.stormSwimStartY = s.stormWaterY;
+                        spawnWaterSplash(s.stormWaterX, s.stormWaterY);
+                        soundRef.current.playBoingSave();
+                    }
+                    return;
+                }
+
+                // Special Fun Phase B: Playful bouncy hop right onto the crocodile's scaly back!
+                if (s.wantsCrocRide && s.stormSwimPhase === 'hopping_on_croc') {
+                    s.stormClimbT = Math.min(1, s.stormClimbT + dt / 0.36);
+                    const croc = g.crocodile;
+                    const saddleX = croc.x;
+                    const saddleY = croc.y - 16;
+                    const ease = 1 - Math.pow(1 - s.stormClimbT, 2);
+                    s.stormWaterX = s.stormSwimStartX + (saddleX - s.stormSwimStartX) * ease;
+                    s.stormWaterY = s.stormSwimStartY + (saddleY - s.stormSwimStartY) * ease - Math.sin(s.stormClimbT * Math.PI) * 52;
+
+                    if (s.stormClimbT >= 1) {
+                        s.inStormWater = false;
+                        s.ridingCroc = true;
+                        s.stormSwimPhase = 'riding_croc';
+                        s.stormSwimTrail = [];
+                        s.wobbleAngle = 0;
+                        s.expression = 'relieved_smug';
+                        s.relievedUntil = time + 14;
+                        s.speechBubble = CROC_RIDER_QUOTES[Math.floor(Math.random() * CROC_RIDER_QUOTES.length)];
+                        s.speechExpiry = time + 4.2;
+                        spawnSaveSparkles(saddleX, saddleY, true);
+                        spawnShockwave(croc.x, croc.y + 4, 58, '#FACC15', 3.2, 0.52);
+                        soundRef.current.playClimbAboardChime();
+
+                        const rideMsg = `🤠 WHOA!! ${s.name.toUpperCase()} IS RIDING THE CROCODILE INSTEAD OF THE BOAT!! 🐊✨`;
+                        g.activeBanner = rideMsg;
+                        g.bannerExpiry = performance.now() + 2800;
+                        onStateChangeRef.current?.({
+                            phase: g.state,
+                            msg: rideMsg,
+                            eliminatedThisRound: [],
+                            activeCount: active.length,
+                            chaseSecondsLeft: Math.max(0, Math.ceil(g.roundDuration - g.phaseTimer)),
+                            cameraMode: g.cameraMode,
+                            weatherMode: g.weatherMode,
+                            effectiveWeather: g.effectiveWeather
+                        });
                     }
                     return;
                 }
@@ -4140,7 +4295,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     return;
                 }
 
-                // Phase 2: ALL PLAYERS (survivors AND the last stranded victim!) actively SWIM through the water straight to the boat!
+                // Phase 2: ALL OTHER PLAYERS (boat survivors AND the last stranded victim!) actively SWIM straight to the boat!
                 const isStrandedVictim = !Number.isFinite(s.stormReturnTime);
                 if (s.stormSwimPhase !== 'swimming_back') {
                     s.stormSwimPhase = 'swimming_back';
@@ -4235,7 +4390,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 }
             });
 
-            // Once all survivors have swum back to the boat and only the last swimmer(s) remain in the water:
+            // Once all boat survivors & the croc rider are safe and only the last swimmer(s) remain in the water:
             const remainingSurvivorsInWater = active.filter(s => s.inStormWater && Number.isFinite(s.stormReturnTime));
             const strandedVictims = active.filter(s => s.inStormWater && !Number.isFinite(s.stormReturnTime));
             if (
@@ -4250,7 +4405,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 lastVictim.speechBubble = "WAIT FOR ME!! I'M ALMOST THERE!! 😭";
                 lastVictim.speechExpiry = time + 2.8;
                 const strandedMsg = strandedVictims.length === 1
-                    ? `⛈️ EVERYONE SWAM BACK EXCEPT ${lastVictim.name.toUpperCase()}!! WATCH OUT FOR THE CROCODILE!! 🐊`
+                    ? `⛈️ EVERYONE IS SAFE EXCEPT ${lastVictim.name.toUpperCase()}!! WATCH OUT FOR THE CROCODILE!! 🐊`
                     : `⛈️ ${strandedVictims.length} PLAYERS COULDN'T REACH THE BOAT IN TIME!! 🐊`;
                 g.activeBanner = strandedMsg;
                 g.bannerExpiry = performance.now() + 2600;
@@ -5057,7 +5212,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             if (g.state !== 'CHAOS_SPIN') {
                 const seatEase = Math.min(1, 6.5 * dt);
                 activeList.forEach(ham => {
-                    if (ham.onLilyPadIndex !== null || ham.inStormWater) return;
+                    if (ham.onLilyPadIndex !== null || ham.inStormWater || ham.ridingCroc) return;
                     ham.curX += (ham.seatX - ham.curX) * seatEase;
                     ham.curY += (ham.seatY - ham.curY) * seatEase;
                 });
@@ -5230,7 +5385,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 const inEscapeIds = new Set(g.escapeJumps.map(e => e.hamster.id));
                 const maxPushOut = activeCount > 24 ? 0.08 : 0.14;
                 activeList.forEach((ham, idx) => {
-                    if (ham.onLilyPadIndex !== null || ham.inStormWater || inLilyFlightIds.has(ham.id) || inEscapeIds.has(ham.id)) return;
+                    if (ham.onLilyPadIndex !== null || ham.inStormWater || ham.ridingCroc || inLilyFlightIds.has(ham.id) || inEscapeIds.has(ham.id)) return;
                     if (isStormy) {
                         ham.curX += (ham.seatX - ham.curX) * Math.min(1, 8 * dt);
                         ham.curY += (ham.seatY - ham.curY) * Math.min(1, 8 * dt);

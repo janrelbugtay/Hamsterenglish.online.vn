@@ -2,6 +2,7 @@ import React from "react";
 import { Wrench, Camera, Gamepad2, Users } from "lucide-react";
 import { Game, GameCategoryId } from "../types";
 import noiseControlCardImg from "../assets/images/noise_control_card_1795022921714.jpg";
+import hamscanCardImg from "../assets/images/hamscan_classroom_banner_1796363160201.jpg";
 
 const mosquitoSlapCardImg = "/images/mosquito-slap-card.jpg?v=3";
 const hamsterPaintballCardImg = "/images/hamster-paintball-card.jpg?v=3";
@@ -39,7 +40,25 @@ export const GAME_CATEGORY_SECTIONS: {
 ];
 
 export const STUDIO_GAMES: Game[] = [
-  // 1. Classroom Tools (5)
+  // 1. Classroom Tools & Optical Scanner
+  {
+    id: "hamscan",
+    title: "HamScan",
+    description:
+      "Next-Gen Optical Classroom Response System! Students hold up rotatable A/B/C/D HamTag cards while Professor Hammy scans the entire classroom in seconds!",
+    difficulty: "Easy",
+    players: "Classroom (No Student Devices)",
+    time: "5-20m",
+    subject: "All Subjects & Live Assessment",
+    grade: "Grade 1-12",
+    imageUrl: hamscanCardImg,
+    isPopular: true,
+    isNew: true,
+    isAI: false,
+    color: "from-blue-600 to-violet-600",
+    icon: "📱",
+    category: "ar-camera",
+  },
   {
     id: "squid-game-picker",
     title: "NAME PICKER",

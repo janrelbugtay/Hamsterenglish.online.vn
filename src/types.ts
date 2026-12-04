@@ -30,6 +30,7 @@ export type ViewState =
   | "roller-coaster-quiz"
   | "hamster-paintball"
   | "sleeping-hamster"
+  | "hamscan"
   | "my-slides"
   | "ai-3d-character-studio";
 

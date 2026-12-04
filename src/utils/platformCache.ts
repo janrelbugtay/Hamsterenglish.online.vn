@@ -976,26 +976,61 @@ const DEFAULT_SAMPLE_IDS = new Set([
   'sample-yoga-1',
   'sample-sumo-1',
   'sample-mystery-1',
-]);
-
-const DEFAULT_SLIDE_DECK_IDS = new Set([
-  'deck-cambridge-flyers-1',
-  'deck-phonics-magic-e-2',
-  'deck-grammar-past-vs-present-3',
-  'deck-starters-monster-art',
+  // Auto-migrated legacy yogaQuizzes & unattributed duplicate/sample unfiled records
+  '0wWZNrEpREhEFgOO10cU',
+  'BJtFhNbrudZctDkyECNj',
+  'GvREUmdkX6DhKfBf7qT1',
+  'Hy70xxHIhgkqUcGhPP8j',
+  'MqrWP5Ox50Tv5Eq5ZXMw',
+  'NOQ7VXjKVi1jRJw4Blxb',
+  'OAzo6qb6K0FxBVUxzll3',
+  'QxgWG6NTKsxwUygKbHmt',
+  'TrJphVAvN82CT4jkbiK7',
+  'U2v8AEstxkVHg7eSt6ZU',
+  'UL3KGnV5ywfO0RdtDiiu',
+  'Vpl0wBuzbEwGUm1ze6Hh',
+  'VspBGd9hoaiqadHVO5wK',
+  'WaU36dkGHwXVGvfaWYTZ',
+  'gIrSs48xmD6ArvgylJ9M',
+  'hiN5qWGUEzpwyHem352p',
+  'hz4DMhbmvywXXy1VI0LZ',
+  'jpfnNNk8RBMBIOFjVxZh',
+  'k8jbQakx9z3sK0Lt5aY4',
+  'klPVj1yIu39rTETKZ0io',
+  'olfusc7vvN7F1FKlCU2S',
+  'rj22PZT1Vgrb9aYrOkmw',
+  'wRPxTHyxHN4CBRiryV5F',
 ]);
 
 export function getDeletedGameIds(): Set<string> {
   const arr = safeReadLocalArray(CACHE_KEY_DELETED_GAMES);
-  return new Set(['lbwoT7kdbBzxdxZF85nk', ...arr.map((id: any) => String(id))]);
+  return new Set([
+    'lbwoT7kdbBzxdxZF85nk',
+    ...Array.from(DEFAULT_SAMPLE_IDS),
+    ...arr.map((id: any) => String(id)),
+  ]);
 }
 
 export function isSyntheticOrSampleGame(g: any): boolean {
   if (!g) return true;
   const id = String(typeof g === 'string' ? g : g.id || '').trim();
-  if (!id) return false;
-  if (id.startsWith('comm-') || id.startsWith('sample-') || DEFAULT_SAMPLE_IDS.has(id)) {
+  if (
+    id &&
+    (id.startsWith('comm-') ||
+      id.startsWith('sample-') ||
+      id.startsWith('slide-game-') ||
+      id.startsWith('deck-imported-') ||
+      id.startsWith('local-yoga-') ||
+      DEFAULT_SAMPLE_IDS.has(id))
+  ) {
     return true;
+  }
+  if (typeof g === 'object') {
+    const gType = String(g.gameType || '').trim();
+    const title = String(g.name || g.title || g.topic || '').trim();
+    if (gType === 'my-slides' || /\(Slides\)$/i.test(title)) {
+      return true;
+    }
   }
   return false;
 }
@@ -1044,6 +1079,18 @@ export function isGameOwnedByUser(game: any, user: any): boolean {
   const uid = String(user.uid || user.id || '').trim();
   const userIdAlt = String(user.id || user.uid || '').trim();
   const gameUid = String(game.userId || game.createdByUid || '').trim();
+  const userEmail = String(user.email || '').toLowerCase().trim();
+  const gameEmail = String(game.creatorEmail || game.userEmail || game.createdByEmail || '').toLowerCase().trim();
+  const hasRealFolder = Boolean(game.folderId && String(game.folderId).trim() && String(game.folderId).trim() !== 'unfiled');
+
+  // For Super Admin, ignore unfiled legacy/orphan games that have no explicit creatorEmail
+  if (
+    userEmail === SUPER_ADMIN_EMAIL.toLowerCase() &&
+    !hasRealFolder &&
+    !gameEmail
+  ) {
+    return false;
+  }
 
   if (gameUid && (gameUid === uid || gameUid === userIdAlt)) {
     return true;
@@ -1057,8 +1104,6 @@ export function isGameOwnedByUser(game: any, user: any): boolean {
     return true;
   }
 
-  const userEmail = String(user.email || '').toLowerCase().trim();
-  const gameEmail = String(game.creatorEmail || game.userEmail || game.createdByEmail || '').toLowerCase().trim();
   if (userEmail && !GENERIC_NAMES.has(userEmail) && gameEmail && userEmail === gameEmail) {
     return true;
   }
@@ -1075,7 +1120,7 @@ export function isGameOwnedByUser(game: any, user: any): boolean {
     return true;
   }
 
-  if (userEmail === SUPER_ADMIN_EMAIL.toLowerCase()) {
+  if (userEmail === SUPER_ADMIN_EMAIL.toLowerCase() && hasRealFolder) {
     const hasOtherUserId =
       gameUid &&
       gameUid !== uid &&
@@ -1209,8 +1254,6 @@ export function isLocalOnlyGameId(id: string): boolean {
   return (
     s.startsWith('local-') ||
     s.startsWith('game-') ||
-    s.startsWith('slide-game-') ||
-    s.startsWith('yoga-') ||
     s.startsWith('pq-')
   );
 }
@@ -1219,8 +1262,6 @@ export function isLocalOnlyGameId(id: string): boolean {
  * Reads all locally cached/saved user games on this computer across all localStorage keys:
  * - `hamster_cached_user_games`
  * - `hamster_esl_saved_games_v1` (`getSavedGames()`)
- * - `yogaQuizzes`
- * - `hamster_my_slides` (custom user-created slide decks)
  * - `hamster_pop_quizzes` (saved Video Quizzes)
  */
 export function getAllLocalUserGames(currentUser?: any): any[] {
@@ -1229,49 +1270,6 @@ export function getAllLocalUserGames(currentUser?: any): any[] {
   const fromLocalStore = (getSavedGames() || []).filter(
     (g: any) => g && g.id && !isSyntheticOrSampleGame(g) && !deletedIds.has(String(g.id))
   );
-  const fromYogaQuizzes = safeReadLocalArray('yogaQuizzes').map((q: any, idx: number) => ({
-    id: q.id || `local-yoga-${idx + 1}`,
-    name: q.title || q.topic || 'Yoga Quiz',
-    title: q.title || q.topic || 'Yoga Quiz',
-    topic: q.topic || q.title || 'Yoga Quiz',
-    className: q.classLevel || '',
-    gameType: 'yoga-quiz',
-    customQuestions: Array.isArray(q.questions) ? q.questions : [],
-    isPublic: Boolean(q.isPublic),
-    savedOnComputer: true,
-    createdAt: q.createdAt || new Date().toISOString(),
-  }));
-  const fromMySlides = safeReadLocalArray('hamster_my_slides')
-    .filter(
-      (d: any) =>
-        d &&
-        d.id &&
-        !DEFAULT_SLIDE_DECK_IDS.has(String(d.id)) &&
-        !String(d.id).startsWith('deck-cambridge-flyers') &&
-        !String(d.id).startsWith('deck-phonics-magic-e') &&
-        !String(d.id).startsWith('deck-grammar-past-vs-present')
-    )
-    .map((d: any) => ({
-      id: `slide-game-${d.id}`,
-      name: d.title || d.topic || 'Custom Slide Deck',
-      title: d.title || d.topic || 'Custom Slide Deck',
-      topic: d.topic || d.title || 'Interactive Slides',
-      className: d.level || d.grade || '',
-      gameType: 'my-slides',
-      customQuestions: Array.isArray(d.slides)
-        ? d.slides.map((s: any, i: number) => ({
-            id: s.id || `slide-${i + 1}`,
-            question: s.title || s.heading || s.question || `Slide #${i + 1}`,
-            options: Array.isArray(s.options) ? s.options : [],
-          }))
-        : [],
-      userId: d.userId || currentUser?.uid,
-      creatorName: d.authorName || currentUser?.displayName,
-      creatorEmail: currentUser?.email,
-      isPublic: false,
-      savedOnComputer: true,
-      createdAt: d.updatedAt ? new Date(d.updatedAt).toISOString() : new Date().toISOString(),
-    }));
   const fromPopQuizzes = safeReadLocalArray('hamster_pop_quizzes');
 
   const map = new Map<string, any>();
@@ -1302,8 +1300,6 @@ export function getAllLocalUserGames(currentUser?: any): any[] {
   };
 
   fromLocalStore.forEach(addLocalEntry);
-  fromYogaQuizzes.forEach(addLocalEntry);
-  fromMySlides.forEach(addLocalEntry);
   fromPopQuizzes.forEach(addLocalEntry);
   fromCloudCache.forEach(addLocalEntry);
 

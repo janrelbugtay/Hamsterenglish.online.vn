@@ -37,6 +37,7 @@ import { Homework } from "./views/Homework";
 import { PhonemicMaster } from "./views/PhonemicMaster";
 import SquidGamePicker from "./views/SquidGamePicker";
 import { SleepingHamster } from "./views/SleepingHamster";
+import { HamScan } from "./views/HamScan";
 import { MySlides } from "./views/MySlides";
 import { useAuth } from "./contexts/AuthContext";
 import { useLanguage } from "./contexts/LanguageContext";
@@ -883,6 +884,8 @@ export default function App() {
         return <PhonemicMaster onViewChange={handleViewChange} />;
       case "sleeping-hamster":
         return <SleepingHamster onViewChange={handleViewChange} />;
+      case "hamscan":
+        return <HamScan onViewChange={handleViewChange} initialGame={selectedGame} />;
       case "dashboard":
         return <UserDashboard />;
       case "public-dashboard":
@@ -926,7 +929,7 @@ export default function App() {
     "mystery-box", "bubble-pop", "roller-coaster-quiz", "hamster-paintball", "slap-and-chop", "shark-attack", "yoga-quiz", "bubble-sentence-pro",
     "family-feud", "sumo", "hamster-pop-quiz", "student-race",
     "squid-game-picker", "letter-lock", "tic-tac-toe", "neon-chain",
-    "flashcards-match", "phonemic-master", "sleeping-hamster"
+    "flashcards-match", "phonemic-master", "sleeping-hamster", "hamscan"
   ].includes(currentView);
   const isClass = currentView === "class-record" || currentView === "class-rewards";
   const isAutoFullscreenView = isGame || isClass || isTabLaunchPending || Boolean(newTabPickerGame);

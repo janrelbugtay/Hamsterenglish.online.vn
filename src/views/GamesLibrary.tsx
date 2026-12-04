@@ -36,6 +36,7 @@ import { CreateHomeworkModal } from '../components/CreateHomeworkModal';
 import { openGameInNewTab } from '../utils/gameTabLauncher';
 import { logUserActivity } from '../utils/activityTracker';
 import noiseControlCardImg from '../assets/images/noise_control_card_1795022921714.jpg';
+import hamscanCardImg from '../assets/images/hamscan_classroom_banner_1796363160201.jpg';
 import {
   getSavedGames,
   mergeAllFolders,
@@ -260,6 +261,7 @@ export const GamesLibrary = ({
     { id: "phonemic-master", title: "Phonemic Master", icon: "/images/phonemic-master-card-v3.jpg?v=3", color: "bg-emerald-100 text-emerald-600", category: "classroom-tools" },
     { id: "sleeping-hamster", title: "Noise Control", icon: noiseControlCardImg, color: "bg-purple-100 text-purple-600", category: "classroom-tools" },
     // AR Camera Games
+    { id: "hamscan", title: "HamScan", icon: hamscanCardImg, color: "bg-blue-100 text-blue-600", category: "ar-camera" },
     { id: "slap-and-chop", title: "Mosquito Slap", icon: mosquitoSlapCardImg, color: "bg-purple-100 text-purple-600", category: "ar-camera" },
     { id: "bubble-pop", title: "Bubble Pop", icon: "/images/bubble-pop-card.jpg?v=3", color: "bg-blue-100 text-blue-600", category: "ar-camera" },
     { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", icon: "/images/roller-coaster-quiz-card.jpg?v=3", color: "bg-amber-100 text-amber-600", category: "ar-camera" },
@@ -398,28 +400,9 @@ export const GamesLibrary = ({
   const loadData = async () => {
     setLoading(true);
     try {
-      const savedYogaQuizzes = localStorage.getItem('yogaQuizzes');
-      if (savedYogaQuizzes && user) {
-        try {
-          const parsedQuizzes = JSON.parse(savedYogaQuizzes);
-          for (const q of parsedQuizzes) {
-            if (q.title && q.questions && q.questions.length > 0) {
-              await persistUserGameToCloudAndCache(db, user, {
-                name: q.title || "Yoga Quiz",
-                folderId: "",
-                topic: q.topic || "",
-                className: q.classLevel || "",
-                gameType: "yoga-quiz",
-                customQuestions: q.questions,
-                isPublic: false,
-              }, { skipActivityLog: true });
-            }
-          }
-          localStorage.removeItem('yogaQuizzes');
-        } catch (err) {
-          console.error('Failed to migrate yoga quizzes', err);
-        }
-      }
+      try {
+        localStorage.removeItem('yogaQuizzes');
+      } catch {}
 
       const currentUid = user!.uid;
       const qGames = query(
@@ -442,7 +425,14 @@ export const GamesLibrary = ({
       const userGames: any[] = [];
       if (gamesSnap && typeof gamesSnap.forEach === 'function') {
         gamesSnap.forEach((docSnap: any) => {
-          userGames.push({ id: docSnap.id, ...docSnap.data() });
+          const item = { id: docSnap.id, ...docSnap.data() };
+          if (isSyntheticOrSampleGame(item) || !isGameOwnedByUser(item, user)) {
+            if (isAdmin && isSyntheticOrSampleGame(item)) {
+              safeFirestoreWrite(() => deleteDoc(doc(db, "mysteryBoxGames", docSnap.id)));
+            }
+            return;
+          }
+          userGames.push(item);
         });
       }
 

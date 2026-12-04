@@ -147,6 +147,21 @@ export function MySlides({ onViewChange }: { onViewChange: (view: ViewState, dat
     return [];
   });
 
+  const isAutoImportedGameSlideDeck = (d: any): boolean => {
+    if (!d) return true;
+    const id = String(d.id || '').trim();
+    const title = String(d.title || '').trim();
+    const desc = String(d.description || '').trim();
+    return (
+      id.startsWith('deck-imported-') ||
+      id.startsWith('deck-cambridge-flyers') ||
+      id.startsWith('deck-phonics-magic-e') ||
+      id.startsWith('deck-grammar-past-vs-present') ||
+      /\(Slides\)$/i.test(title) ||
+      /^Classroom slide presentation for .* with \d+ questions\.$/i.test(desc)
+    );
+  };
+
   // Load real slide decks created by the Admin, plus official Cambridge Starters Monster Art Class Studio
   const [decks, setDecks] = useState<SlideDeck[]>(() => {
     let deletedIds: string[] = [];
@@ -163,14 +178,12 @@ export function MySlides({ onViewChange }: { onViewChange: (view: ViewState, dat
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
-          // Strictly remove pre-generated demo mock decks & deleted decks
+          // Strictly remove pre-generated demo mock decks, auto-imported (Slides) game decks, & deleted decks
           const realUserDecks = parsed.filter(
             d =>
               d &&
               !deletedIds.includes(d.id) &&
-              !d.id?.startsWith('deck-cambridge-flyers') &&
-              !d.id?.startsWith('deck-phonics-magic-e') &&
-              !d.id?.startsWith('deck-grammar-past-vs-present')
+              !isAutoImportedGameSlideDeck(d)
           );
           const updatedDecks = realUserDecks.map(d =>
             d.id === STARTERS_MONSTER_ART_DECK_ID && (d.updatedAt || 0) < STARTERS_MONSTER_ART_DECK.updatedAt
@@ -254,47 +267,47 @@ export function MySlides({ onViewChange }: { onViewChange: (view: ViewState, dat
         const cloudDecks: SlideDeck[] = [];
         snap.forEach((docSnap) => {
           const data = docSnap.data() as SlideDeck;
-          if (
-            data &&
-            data.id &&
-            Array.isArray(data.slides) &&
-            !data.id.startsWith('deck-cambridge-flyers') &&
-            !data.id.startsWith('deck-phonics-magic-e') &&
-            !data.id.startsWith('deck-grammar-past-vs-present')
-          ) {
-            cloudDecks.push(data);
+          if (!data || !data.id || !Array.isArray(data.slides)) return;
+          if (isAutoImportedGameSlideDeck(data)) {
+            if (isAdmin) {
+              safeFirestoreWrite(() => deleteDoc(doc(db, 'mySlides', docSnap.id)));
+            }
+            return;
           }
+          cloudDecks.push(data);
         });
 
-        if (cloudDecks.length > 0) {
-          setDecks((prev) => {
-            const mergedMap = new Map<string, SlideDeck>();
-            // Start with cloud decks that haven't been locally deleted
-            cloudDecks.forEach((cd) => {
-              if (!deletedDeckIds.includes(cd.id)) {
-                mergedMap.set(cd.id, cd);
-              }
-            });
-            // Keep any local decks not yet in cloud (unless deleted)
-            prev.forEach((ld) => {
-              if (!deletedDeckIds.includes(ld.id) && !mergedMap.has(ld.id)) {
-                mergedMap.set(ld.id, ld);
-              }
-            });
-            if (
-              !mergedMap.has(STARTERS_MONSTER_ART_DECK_ID) &&
-              !deletedDeckIds.includes(STARTERS_MONSTER_ART_DECK_ID)
-            ) {
-              mergedMap.set(STARTERS_MONSTER_ART_DECK_ID, STARTERS_MONSTER_ART_DECK);
+        setDecks((prev) => {
+          const mergedMap = new Map<string, SlideDeck>();
+          // Start with cloud decks that haven't been locally deleted
+          cloudDecks.forEach((cd) => {
+            if (!deletedDeckIds.includes(cd.id) && !isAutoImportedGameSlideDeck(cd)) {
+              mergedMap.set(cd.id, cd);
             }
-            return Array.from(mergedMap.values());
           });
-        }
+          // Keep any local decks not yet in cloud (unless deleted or auto-imported)
+          prev.forEach((ld) => {
+            if (
+              !deletedDeckIds.includes(ld.id) &&
+              !isAutoImportedGameSlideDeck(ld) &&
+              !mergedMap.has(ld.id)
+            ) {
+              mergedMap.set(ld.id, ld);
+            }
+          });
+          if (
+            !mergedMap.has(STARTERS_MONSTER_ART_DECK_ID) &&
+            !deletedDeckIds.includes(STARTERS_MONSTER_ART_DECK_ID)
+          ) {
+            mergedMap.set(STARTERS_MONSTER_ART_DECK_ID, STARTERS_MONSTER_ART_DECK);
+          }
+          return Array.from(mergedMap.values());
+        });
       },
       () => {}
     );
     return () => unsub();
-  }, [deletedDeckIds]);
+  }, [deletedDeckIds, isAdmin]);
 
   const saveDeckToCloud = (deck: SlideDeck) => {
     if (!isAdmin || !user) return;
@@ -761,22 +774,6 @@ export function MySlides({ onViewChange }: { onViewChange: (view: ViewState, dat
           {isAdmin && (
             <div className="flex flex-wrap items-center gap-3">
               <button
-                onClick={() => handleImportGlobalSuccessDecks()}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 font-bold text-sm hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors shadow-xs cursor-pointer"
-                title="Add official Global Success 6 to 9 curriculum slide decks"
-              >
-                <BookOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                <span>Import Global Success (6–9)</span>
-              </button>
-              <button
-                onClick={() => handleImportFromGames()}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800/60 font-bold text-sm hover:bg-purple-100 dark:hover:bg-purple-900/40 transition-colors shadow-xs cursor-pointer"
-                title="Convert question sets from My Games into slide presentations"
-              >
-                <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400" />
-                <span>Import from My Games</span>
-              </button>
-              <button
                 onClick={() => {
                   const newDeck: SlideDeck = {
                     id: `deck-${Date.now()}`,
@@ -949,19 +946,6 @@ export function MySlides({ onViewChange }: { onViewChange: (view: ViewState, dat
                 </button>
               ) : isAdmin ? (
                 <>
-                  <button
-                    onClick={() => handleImportGlobalSuccessDecks()}
-                    className="px-5 py-2.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-xl font-bold text-sm hover:bg-emerald-100 transition-colors cursor-pointer flex items-center gap-2"
-                  >
-                    <BookOpen size={16} />
-                    <span>Import Global Success 6–9</span>
-                  </button>
-                  <button
-                    onClick={() => handleImportFromGames()}
-                    className="px-5 py-2.5 bg-purple-50 dark:bg-purple-950/40 text-brand-purple border border-purple-200 dark:border-purple-800 rounded-xl font-bold text-sm hover:bg-purple-100 transition-colors cursor-pointer"
-                  >
-                    Import from My Games
-                  </button>
                   <button
                     onClick={() => {
                       const newDeck: SlideDeck = {

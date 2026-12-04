@@ -31,10 +31,13 @@ import { GameCategoryId } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
 import { CreateHomeworkModal } from './CreateHomeworkModal';
 
+import hamscanCardImg from '../assets/images/hamscan_classroom_banner_1796363160201.jpg';
+
 const mosquitoSlapCardImg = '/images/mosquito-slap-card.jpg?v=3';
 const hamsterPaintballCardImg = '/images/hamster-paintball-card.jpg?v=3';
 
 export type PlayableGameMode =
+  | 'hamscan'
   | 'bubble-pop'
   | 'roller-coaster-quiz'
   | 'hamster-paintball'
@@ -149,6 +152,23 @@ export const PLAYABLE_GAME_OPTIONS: GameOptionConfig[] = [
   },
 
   // 2. AR Camera Games
+  {
+    id: 'hamscan',
+    title: 'HamScan',
+    shortAction: 'Play in HamScan',
+    tagline: 'Optical Classroom Response System',
+    description: 'Students hold up rotatable A/B/C/D HamTag cards while Professor Hammy scans the classroom in seconds!',
+    players: 'Classroom · Optical Card Scanner',
+    category: 'ar-camera',
+    emoji: '📱',
+    image: hamscanCardImg,
+    gradient: 'from-blue-600 via-indigo-600 to-violet-600',
+    cardBg: 'bg-blue-50/70 dark:bg-blue-950/25 hover:bg-blue-100/80 dark:hover:bg-blue-900/35',
+    cardBorder: 'border-blue-200 dark:border-blue-800/70',
+    btnBg: 'bg-blue-600 hover:bg-blue-700',
+    btnShadow: 'shadow-[0_4px_0_#1e40af]',
+    accentText: 'text-blue-600 dark:text-blue-400',
+  },
   {
     id: 'slap-and-chop',
     title: 'Mosquito Slap',

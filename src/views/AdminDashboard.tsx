@@ -27,6 +27,7 @@ import {
   markUserDeleted,
 } from '../utils/platformCache';
 import noiseControlCardImg from '../assets/images/noise_control_card_1795022921714.jpg';
+import hamscanCardImg from '../assets/images/hamscan_classroom_banner_1796363160201.jpg';
 
 // Helper to safely parse timestamps into epoch milliseconds
 const getTimestampMillis = (val: any): number => {
@@ -205,6 +206,7 @@ const APP_GAMES = [
   { id: "phonemic-master", title: "Phonemic Master", category: "Classroom Tools", imageUrl: "/images/phonemic-master-card-v3.jpg?v=3", icon: "🗣️" },
   { id: "sleeping-hamster", title: "Noise Control", category: "Classroom Tools", imageUrl: noiseControlCardImg, icon: "🐹" },
   // AR Camera Games
+  { id: "hamscan", title: "HamScan", category: "AR Camera Games", imageUrl: hamscanCardImg, icon: "📱" },
   { id: "slap-and-chop", title: "Mosquito Slap", category: "AR Camera Games", imageUrl: "/images/mosquito-slap-card.jpg?v=3", icon: "🦟" },
   { id: "bubble-pop", title: "Bubble Pop", category: "AR Camera Games", imageUrl: "/images/bubble-pop-card.jpg?v=3", icon: "🫧" },
   { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", category: "AR Camera Games", imageUrl: "/images/roller-coaster-quiz-card.jpg?v=3", icon: "🎢" },
@@ -2378,7 +2380,7 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
                 <div className="max-w-3xl space-y-6">
                   <Card
                     title="Studio App Visibility"
-                    subtitle="Control whether all 16 Studio games are visible to teachers and students on the Home Studio"
+                    subtitle={`Control whether all ${APP_GAMES.length} Studio games are visible to teachers and students on the Home Studio`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-4">
                       <div>
@@ -2386,7 +2388,7 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
                           Bulk App Publishing
                         </p>
                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          Quickly publish all 16 games or hide them while performing maintenance.
+                          Quickly publish all {APP_GAMES.length} games or hide them while performing maintenance.
                         </p>
                       </div>
                       <div className="flex items-center gap-3">
@@ -2395,7 +2397,7 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
                           onClick={() => publishAllGames(true)}
                           className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
                         >
-                          Publish All 16 Apps
+                          Publish All {APP_GAMES.length} Apps
                         </button>
                         <button
                           type="button"
