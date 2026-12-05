@@ -40,16 +40,102 @@ import {
   Undo2,
   RefreshCw,
   ClipboardList,
+  Trophy,
+  Zap,
+  Grid,
+  Star,
+  Flame,
+  Eye,
+  Lightbulb,
+  Crown,
 } from 'lucide-react';
 import { collection, query, where, getDocs, doc, addDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { persistUserGameToCloudAndCache } from '../utils/platformCache';
-import { CUTE_HAMSTER_BREEDS } from '../lib/studentCharacters';
+import classicFlipModeImg from '../assets/images/classic_flip_mode_1796449039950.jpg';
+import matchingPairsModeImg from '../assets/images/matching_pairs_mode_1796449042042.jpg';
+import memoryGridModeImg from '../assets/images/memory_grid_mode_1796449041525.jpg';
 
 /*************************************************************
- * 1. THEMES DEFINITION (5 ILLUSTRATED STAGE THEMES)
+ * 1. VIBRANT CARD COLOR PALETTES & THEMES DEFINITION
  *************************************************************/
+export type FlashcardPlayMode = 'flip' | 'match' | 'memory';
+
+export interface CardColorPalette {
+  name: string;
+  headerGrad: string;
+  borderClass: string;
+  surfaceBg: string;
+  innerBorder: string;
+  pillClass: string;
+  accentText: string;
+  glowShadow: string;
+}
+
+export const CARD_PALETTES: CardColorPalette[] = [
+  {
+    name: 'Emerald Jewel',
+    headerGrad: 'bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-500',
+    borderClass: 'border-emerald-400',
+    surfaceBg: 'bg-gradient-to-br from-white via-emerald-50/50 to-teal-50/70',
+    innerBorder: 'border-emerald-200/80',
+    pillClass: 'bg-white/25 text-white border-white/40',
+    accentText: 'text-emerald-700',
+    glowShadow: 'shadow-[0_28px_70px_-14px_rgba(16,185,129,0.5)]',
+  },
+  {
+    name: 'Royal Violet',
+    headerGrad: 'bg-gradient-to-r from-violet-600 via-purple-600 to-fuchsia-500',
+    borderClass: 'border-violet-400',
+    surfaceBg: 'bg-gradient-to-br from-white via-violet-50/50 to-fuchsia-50/70',
+    innerBorder: 'border-violet-200/80',
+    pillClass: 'bg-white/25 text-white border-white/40',
+    accentText: 'text-violet-700',
+    glowShadow: 'shadow-[0_28px_70px_-14px_rgba(139,92,246,0.5)]',
+  },
+  {
+    name: 'Sunburst Amber',
+    headerGrad: 'bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500',
+    borderClass: 'border-amber-400',
+    surfaceBg: 'bg-gradient-to-br from-white via-amber-50/55 to-orange-50/70',
+    innerBorder: 'border-amber-200/80',
+    pillClass: 'bg-white/25 text-white border-white/40',
+    accentText: 'text-amber-700',
+    glowShadow: 'shadow-[0_28px_70px_-14px_rgba(245,158,11,0.5)]',
+  },
+  {
+    name: 'Ocean Cyan',
+    headerGrad: 'bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600',
+    borderClass: 'border-sky-400',
+    surfaceBg: 'bg-gradient-to-br from-white via-sky-50/55 to-indigo-50/70',
+    innerBorder: 'border-sky-200/80',
+    pillClass: 'bg-white/25 text-white border-white/40',
+    accentText: 'text-sky-700',
+    glowShadow: 'shadow-[0_28px_70px_-14px_rgba(14,165,233,0.5)]',
+  },
+  {
+    name: 'Coral Rose',
+    headerGrad: 'bg-gradient-to-r from-rose-500 via-pink-500 to-fuchsia-600',
+    borderClass: 'border-rose-400',
+    surfaceBg: 'bg-gradient-to-br from-white via-rose-50/50 to-pink-50/70',
+    innerBorder: 'border-rose-200/80',
+    pillClass: 'bg-white/25 text-white border-white/40',
+    accentText: 'text-rose-700',
+    glowShadow: 'shadow-[0_28px_70px_-14px_rgba(244,63,94,0.5)]',
+  },
+  {
+    name: 'Electric Indigo',
+    headerGrad: 'bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-500',
+    borderClass: 'border-indigo-400',
+    surfaceBg: 'bg-gradient-to-br from-white via-indigo-50/55 to-sky-50/70',
+    innerBorder: 'border-indigo-200/80',
+    pillClass: 'bg-white/25 text-white border-white/40',
+    accentText: 'text-indigo-700',
+    glowShadow: 'shadow-[0_28px_70px_-14px_rgba(99,102,241,0.5)]',
+  },
+];
+
 export interface FlashcardTheme {
   id: 'london' | 'cyber' | 'jungle' | 'space' | 'classroom';
   name: string;
@@ -65,14 +151,14 @@ export interface FlashcardTheme {
 const THEMES: Record<string, FlashcardTheme> = {
   london: {
     id: 'london',
-    name: 'London Fog',
-    subtitle: 'Big Ben, Red Bus & Crown',
-    badge: '🇬🇧 London Fog',
+    name: 'London Sunset',
+    subtitle: 'Big Ben, Red Bus & Golden Glow',
+    badge: '🇬🇧 London Sunset',
     cardFont: "font-['Playfair_Display',Georgia,serif]",
-    previewBgClass: 'bg-gradient-to-br from-slate-800 via-slate-600 to-rose-600',
-    deckCardBg: 'bg-gradient-to-b from-amber-50 via-white to-slate-100 border-amber-400 text-slate-700',
+    previewBgClass: 'bg-gradient-to-br from-indigo-900 via-rose-700 to-amber-500',
+    deckCardBg: 'bg-gradient-to-br from-amber-400 via-rose-500 to-indigo-700 border-amber-200 text-white',
     emblemSvg: (
-      <svg viewBox="0 0 120 100" className="w-24 h-20 sm:w-28 sm:h-24 text-amber-500 fill-current drop-shadow">
+      <svg viewBox="0 0 120 100" className="w-24 h-20 sm:w-28 sm:h-24 text-amber-300 fill-current drop-shadow">
         <rect x="53" y="6" width="14" height="14" rx="2" fill="none" stroke="currentColor" strokeWidth="4" />
         <path d="M56 20 H64 V30 H56 Z" />
         <path d="M22 65 C18 42, 35 30, 58 34 C45 42, 42 54, 45 65 Z" opacity="0.85" />
@@ -86,49 +172,52 @@ const THEMES: Record<string, FlashcardTheme> = {
     ),
     stageSvg: (
       <div className="absolute inset-0 overflow-hidden pointer-events-none select-none">
-        <div className="absolute inset-0 bg-gradient-to-b from-[#0f172a] via-[#1e293b] to-[#334155]" />
+        <div className="absolute inset-0 bg-gradient-to-br from-[#1e1b4b] via-[#4c1d95] to-[#be185d]" />
+        <div className="absolute -top-24 -left-24 w-96 h-96 rounded-full bg-amber-400/25 blur-3xl" />
+        <div className="absolute bottom-0 right-10 w-[28rem] h-[28rem] rounded-full bg-cyan-400/20 blur-3xl" />
         <svg viewBox="0 0 1440 800" preserveAspectRatio="xMidYMax slice" className="absolute inset-0 w-full h-full">
           <defs>
             <linearGradient id="fogGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#0f172a" stopOpacity="0.15" />
-              <stop offset="70%" stopColor="#1e293b" stopOpacity="0.35" />
-              <stop offset="100%" stopColor="#334155" stopOpacity="0.65" />
+              <stop offset="0%" stopColor="#1e1b4b" stopOpacity="0.1" />
+              <stop offset="70%" stopColor="#311042" stopOpacity="0.25" />
+              <stop offset="100%" stopColor="#0f172a" stopOpacity="0.55" />
             </linearGradient>
           </defs>
-          <g opacity="0.45" transform="translate(610, 60)">
-            <path d="M40 90 C40 30, 120 30, 120 90 Z" fill="#64748b" />
-            <rect x="35" y="90" width="90" height="580" fill="#475569" />
-            <rect x="48" y="130" width="22" height="40" rx="11" fill="#fef08a" opacity="0.55" />
-            <rect x="90" y="130" width="22" height="40" rx="11" fill="#fef08a" opacity="0.55" />
-            <rect x="48" y="210" width="22" height="40" rx="11" fill="#94a3b8" />
-            <rect x="90" y="210" width="22" height="40" rx="11" fill="#94a3b8" />
+          <circle cx="1180" cy="150" r="110" fill="#fde047" opacity="0.22" />
+          <g opacity="0.55" transform="translate(610, 60)">
+            <path d="M40 90 C40 30, 120 30, 120 90 Z" fill="#6366f1" />
+            <rect x="35" y="90" width="90" height="580" fill="#4338ca" />
+            <rect x="48" y="130" width="22" height="40" rx="11" fill="#fef08a" opacity="0.8" />
+            <rect x="90" y="130" width="22" height="40" rx="11" fill="#fef08a" opacity="0.8" />
+            <rect x="48" y="210" width="22" height="40" rx="11" fill="#38bdf8" opacity="0.65" />
+            <rect x="90" y="210" width="22" height="40" rx="11" fill="#38bdf8" opacity="0.65" />
           </g>
-          <g opacity="0.85" transform="translate(960, -20)">
-            <polygon points="90,0 45,120 135,120" fill="#64748b" />
-            <rect x="40" y="120" width="100" height="580" fill="#475569" stroke="#64748b" strokeWidth="3" />
-            <rect x="30" y="160" width="120" height="110" fill="#334155" stroke="#94a3b8" strokeWidth="4" />
-            <circle cx="90" cy="215" r="38" fill="#fef9c3" stroke="#eab308" strokeWidth="5" />
+          <g opacity="0.9" transform="translate(960, -20)">
+            <polygon points="90,0 45,120 135,120" fill="#f59e0b" />
+            <rect x="40" y="120" width="100" height="580" fill="#3730a3" stroke="#818cf8" strokeWidth="3" />
+            <rect x="30" y="160" width="120" height="110" fill="#1e1b4b" stroke="#fbbf24" strokeWidth="4" />
+            <circle cx="90" cy="215" r="38" fill="#fef9c3" stroke="#f59e0b" strokeWidth="5" />
             <line x1="90" y1="215" x2="90" y2="190" stroke="#1e293b" strokeWidth="4" strokeLinecap="round" />
             <line x1="90" y1="215" x2="110" y2="225" stroke="#1e293b" strokeWidth="3" strokeLinecap="round" />
           </g>
-          <g opacity="0.55" transform="translate(45, 75)">
-            <path d="M20 75 C20 15, 290 15, 290 75 Z" fill="#991b1b" />
-            <rect x="15" y="75" width="280" height="680" rx="8" fill="#b91c1c" stroke="#7f1d1d" strokeWidth="6" />
-            <rect x="45" y="150" width="95" height="520" fill="#38bdf8" opacity="0.35" />
-            <rect x="165" y="150" width="95" height="520" fill="#38bdf8" opacity="0.35" />
+          <g opacity="0.7" transform="translate(45, 75)">
+            <path d="M20 75 C20 15, 290 15, 290 75 Z" fill="#e11d48" />
+            <rect x="15" y="75" width="280" height="680" rx="8" fill="#f43f5e" stroke="#9f1239" strokeWidth="6" />
+            <rect x="45" y="150" width="95" height="520" fill="#7dd3fc" opacity="0.55" />
+            <rect x="165" y="150" width="95" height="520" fill="#7dd3fc" opacity="0.55" />
           </g>
-          <g className="bus-bob" opacity="0.75" transform="translate(680, 460)">
-            <rect x="0" y="0" width="330" height="220" rx="18" fill="#dc2626" />
-            <rect x="15" y="20" width="65" height="55" rx="6" fill="#fef08a" opacity="0.85" />
-            <rect x="92" y="20" width="65" height="55" rx="6" fill="#fef08a" opacity="0.85" />
-            <rect x="170" y="20" width="65" height="55" rx="6" fill="#fef08a" opacity="0.85" />
-            <rect x="248" y="20" width="65" height="55" rx="6" fill="#fef08a" opacity="0.85" />
-            <rect x="10" y="95" width="310" height="16" fill="#fde047" opacity="0.9" />
+          <g className="bus-bob" opacity="0.88" transform="translate(680, 460)">
+            <rect x="0" y="0" width="330" height="220" rx="18" fill="#ef4444" />
+            <rect x="15" y="20" width="65" height="55" rx="6" fill="#fef08a" opacity="0.95" />
+            <rect x="92" y="20" width="65" height="55" rx="6" fill="#fef08a" opacity="0.95" />
+            <rect x="170" y="20" width="65" height="55" rx="6" fill="#fef08a" opacity="0.95" />
+            <rect x="248" y="20" width="65" height="55" rx="6" fill="#fef08a" opacity="0.95" />
+            <rect x="10" y="95" width="310" height="16" fill="#fde047" opacity="0.95" />
             <rect x="90" y="125" width="145" height="65" rx="6" fill="#bae6fd" />
             <circle cx="65" cy="220" r="28" fill="#0f172a" />
-            <circle cx="65" cy="220" r="14" fill="#64748b" />
+            <circle cx="65" cy="220" r="14" fill="#cbd5e1" />
             <circle cx="265" cy="220" r="28" fill="#0f172a" />
-            <circle cx="265" cy="220" r="14" fill="#64748b" />
+            <circle cx="265" cy="220" r="14" fill="#cbd5e1" />
           </g>
           <rect width="1440" height="800" fill="url(#fogGrad)" />
         </svg>
@@ -142,9 +231,9 @@ const THEMES: Record<string, FlashcardTheme> = {
     badge: '⚡ Cyber Neon',
     cardFont: "font-['Orbitron',sans-serif]",
     previewBgClass: 'bg-gradient-to-br from-slate-900 via-purple-900 to-pink-500',
-    deckCardBg: 'bg-gradient-to-br from-slate-900 via-indigo-950 to-purple-950 border-cyan-400 text-cyan-400',
+    deckCardBg: 'bg-gradient-to-br from-cyan-500 via-purple-600 to-pink-500 border-cyan-200 text-white',
     emblemSvg: (
-      <svg viewBox="0 0 120 120" className="w-24 h-24 sm:w-28 sm:h-28 text-cyan-400 fill-none stroke-current drop-shadow-[0_0_12px_rgba(34,211,238,0.8)]" strokeWidth="4">
+      <svg viewBox="0 0 120 120" className="w-24 h-24 sm:w-28 sm:h-28 text-cyan-200 fill-none stroke-current drop-shadow-[0_0_12px_rgba(34,211,238,0.9)]" strokeWidth="4">
         <polygon points="60,8 106,34 106,86 60,112 14,86 14,34" />
         <polygon points="60,22 92,40 92,80 60,98 28,80 28,40" stroke="#f472b6" />
         <path d="M64 36 L44 64 H62 L56 86 L78 56 H60 Z" fill="currentColor" />
@@ -152,18 +241,18 @@ const THEMES: Record<string, FlashcardTheme> = {
     ),
     stageSvg: (
       <div className="absolute inset-0 overflow-hidden pointer-events-none select-none">
-        <div className="absolute inset-0 bg-gradient-to-b from-[#090418] via-[#1e0b36] to-[#3b0764]" />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#090418] via-[#2e1065] to-[#701a75]" />
         <svg viewBox="0 0 1440 800" preserveAspectRatio="xMidYMax slice" className="absolute inset-0 w-full h-full">
           <defs>
             <linearGradient id="sunGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#f43f5e" />
-              <stop offset="50%" stopColor="#f59e0b" />
+              <stop offset="0%" stopColor="#fde047" />
+              <stop offset="45%" stopColor="#f43f5e" />
               <stop offset="100%" stopColor="#a855f7" />
             </linearGradient>
           </defs>
-          <circle cx="720" cy="390" r="185" fill="url(#sunGrad)" opacity="0.8" />
+          <circle cx="720" cy="390" r="195" fill="url(#sunGrad)" opacity="0.9" />
           <polygon points="0,480 220,370 430,450 670,350 920,460 1190,360 1440,480 1440,800 0,800" fill="#090418" />
-          <g stroke="#22d3ee" strokeWidth="1.5" opacity="0.45">
+          <g stroke="#22d3ee" strokeWidth="2" opacity="0.65">
             <line x1="0" y1="480" x2="1440" y2="480" />
             <line x1="0" y1="520" x2="1440" y2="520" />
             <line x1="0" y1="570" x2="1440" y2="570" />
@@ -184,28 +273,28 @@ const THEMES: Record<string, FlashcardTheme> = {
   jungle: {
     id: 'jungle',
     name: 'Jungle Safari',
-    subtitle: 'Tropical Leaves & Explorer Compass',
+    subtitle: 'Tropical Canopy & Golden Compass',
     badge: '🌴 Jungle Safari',
     cardFont: "font-['Fredoka',sans-serif]",
-    previewBgClass: 'bg-gradient-to-br from-emerald-800 via-emerald-600 to-amber-500',
-    deckCardBg: 'bg-gradient-to-b from-amber-100 to-amber-200 border-amber-700 text-amber-800',
+    previewBgClass: 'bg-gradient-to-br from-emerald-700 via-teal-500 to-amber-400',
+    deckCardBg: 'bg-gradient-to-br from-emerald-500 via-teal-500 to-amber-400 border-amber-200 text-white',
     emblemSvg: (
-      <svg viewBox="0 0 120 120" className="w-24 h-24 sm:w-28 sm:h-28 text-amber-800/75 fill-current">
+      <svg viewBox="0 0 120 120" className="w-24 h-24 sm:w-28 sm:h-28 text-amber-100 fill-current drop-shadow">
         <circle cx="60" cy="60" r="46" fill="none" stroke="currentColor" strokeWidth="6" />
         <polygon points="60,18 70,50 102,60 70,70 60,102 50,70 18,60 50,50" />
-        <circle cx="60" cy="60" r="8" fill="#fef3c7" />
+        <circle cx="60" cy="60" r="8" fill="#f59e0b" />
       </svg>
     ),
     stageSvg: (
       <div className="absolute inset-0 overflow-hidden pointer-events-none select-none">
-        <div className="absolute inset-0 bg-gradient-to-b from-[#064e3b] via-[#047857] to-[#065f46]" />
+        <div className="absolute inset-0 bg-gradient-to-br from-[#064e3b] via-[#0d9488] to-[#15803d]" />
         <svg viewBox="0 0 1440 800" preserveAspectRatio="xMidYMax slice" className="absolute inset-0 w-full h-full">
-          <polygon points="200,0 450,0 900,800 400,800" fill="#fef08a" opacity="0.08" />
-          <polygon points="700,0 950,0 1350,800 950,800" fill="#fef08a" opacity="0.08" />
-          <path d="M0 560 Q360 450 720 550 T1440 520 L1440 800 L0 800 Z" fill="#065f46" opacity="0.8" />
-          <path d="M0 640 Q420 540 860 640 T1440 600 L1440 800 L0 800 Z" fill="#022c22" opacity="0.7" />
-          <path d="M120,0 Q150,180 90,320" stroke="#10b981" strokeWidth="8" fill="none" opacity="0.5" />
-          <path d="M1320,0 Q1260,210 1340,360" stroke="#10b981" strokeWidth="8" fill="none" opacity="0.5" />
+          <polygon points="200,0 450,0 900,800 400,800" fill="#fef08a" opacity="0.16" />
+          <polygon points="700,0 950,0 1350,800 950,800" fill="#fef08a" opacity="0.16" />
+          <path d="M0 560 Q360 450 720 550 T1440 520 L1440 800 L0 800 Z" fill="#047857" opacity="0.85" />
+          <path d="M0 640 Q420 540 860 640 T1440 600 L1440 800 L0 800 Z" fill="#064e3b" opacity="0.85" />
+          <path d="M120,0 Q150,180 90,320" stroke="#34d399" strokeWidth="8" fill="none" opacity="0.7" />
+          <path d="M1320,0 Q1260,210 1340,360" stroke="#34d399" strokeWidth="8" fill="none" opacity="0.7" />
         </svg>
       </div>
     ),
@@ -213,37 +302,39 @@ const THEMES: Record<string, FlashcardTheme> = {
   space: {
     id: 'space',
     name: 'Space Odyssey',
-    subtitle: 'Galactic Planets & Starfleet Rocket',
+    subtitle: 'Galactic Nebula & Starfleet Rocket',
     badge: '🚀 Space Odyssey',
     cardFont: "font-['Plus_Jakarta_Sans',sans-serif]",
-    previewBgClass: 'bg-gradient-to-br from-slate-950 via-blue-900 to-sky-400',
-    deckCardBg: 'bg-gradient-to-b from-indigo-950 to-slate-900 border-sky-400 text-sky-400',
+    previewBgClass: 'bg-gradient-to-br from-indigo-950 via-blue-700 to-cyan-400',
+    deckCardBg: 'bg-gradient-to-br from-indigo-600 via-blue-600 to-cyan-400 border-sky-200 text-white',
     emblemSvg: (
-      <svg viewBox="0 0 120 120" className="w-24 h-24 sm:w-28 sm:h-28 text-sky-400 fill-current drop-shadow">
+      <svg viewBox="0 0 120 120" className="w-24 h-24 sm:w-28 sm:h-28 text-white fill-current drop-shadow">
         <path d="M60 14 C78 34, 82 62, 78 82 L94 96 L76 96 L60 88 L44 96 L26 96 L42 82 C38 62, 42 34, 60 14 Z" />
-        <circle cx="60" cy="52" r="10" fill="#0f172a" />
+        <circle cx="60" cy="52" r="10" fill="#0284c7" />
       </svg>
     ),
     stageSvg: (
       <div className="absolute inset-0 overflow-hidden pointer-events-none select-none">
-        <div className="absolute inset-0 bg-gradient-to-b from-[#030712] via-[#0f172a] to-[#1e1b4b]" />
+        <div className="absolute inset-0 bg-gradient-to-br from-[#0f172a] via-[#1e1b4b] to-[#311042]" />
+        <div className="absolute top-12 left-1/4 w-96 h-96 rounded-full bg-fuchsia-500/20 blur-3xl" />
+        <div className="absolute bottom-12 right-1/4 w-96 h-96 rounded-full bg-cyan-400/20 blur-3xl" />
         <svg viewBox="0 0 1440 800" preserveAspectRatio="xMidYMax slice" className="absolute inset-0 w-full h-full">
-          <g fill="#ffffff" opacity="0.8">
-            <circle cx="150" cy="120" r="2" />
-            <circle cx="380" cy="80" r="3" />
-            <circle cx="620" cy="160" r="1.5" />
-            <circle cx="890" cy="95" r="2.5" />
-            <circle cx="1180" cy="150" r="2" />
-            <circle cx="1350" cy="70" r="3" />
-            <circle cx="240" cy="340" r="2" />
-            <circle cx="1060" cy="310" r="2.5" />
-            <circle cx="1290" cy="410" r="1.5" />
+          <g fill="#ffffff" opacity="0.9">
+            <circle cx="150" cy="120" r="2.5" />
+            <circle cx="380" cy="80" r="3.5" />
+            <circle cx="620" cy="160" r="2" />
+            <circle cx="890" cy="95" r="3" />
+            <circle cx="1180" cy="150" r="2.5" />
+            <circle cx="1350" cy="70" r="3.5" />
+            <circle cx="240" cy="340" r="2.5" />
+            <circle cx="1060" cy="310" r="3" />
+            <circle cx="1290" cy="410" r="2" />
           </g>
           <g className="float-slow" transform="translate(1050, 140)">
             <circle cx="120" cy="120" r="85" fill="#6366f1" />
-            <ellipse cx="120" cy="125" rx="155" ry="32" fill="none" stroke="#38bdf8" strokeWidth="12" opacity="0.65" transform="rotate(-18 120 120)" />
+            <ellipse cx="120" cy="125" rx="155" ry="32" fill="none" stroke="#38bdf8" strokeWidth="12" opacity="0.85" transform="rotate(-18 120 120)" />
           </g>
-          <circle cx="210" cy="210" r="55" fill="#f43f5e" opacity="0.65" />
+          <circle cx="210" cy="210" r="55" fill="#f43f5e" opacity="0.8" />
         </svg>
       </div>
     ),
@@ -254,19 +345,19 @@ const THEMES: Record<string, FlashcardTheme> = {
     subtitle: 'Warm Green Board & Gold Trophy',
     badge: '🏫 Chalkboard',
     cardFont: "font-['Fredoka',sans-serif]",
-    previewBgClass: 'bg-gradient-to-br from-green-900 via-green-800 to-yellow-600',
-    deckCardBg: 'bg-gradient-to-b from-amber-50 to-orange-100 border-amber-400 text-amber-600',
+    previewBgClass: 'bg-gradient-to-br from-emerald-800 via-teal-700 to-amber-500',
+    deckCardBg: 'bg-gradient-to-br from-amber-400 via-orange-500 to-rose-500 border-amber-100 text-white',
     emblemSvg: (
-      <svg viewBox="0 0 120 120" className="w-24 h-24 sm:w-28 sm:h-28 text-amber-500 fill-current drop-shadow">
+      <svg viewBox="0 0 120 120" className="w-24 h-24 sm:w-28 sm:h-28 text-white fill-current drop-shadow">
         <polygon points="60,15 73,44 105,48 81,70 87,102 60,86 33,102 39,70 15,48 47,44" />
       </svg>
     ),
     stageSvg: (
       <div className="absolute inset-0 overflow-hidden pointer-events-none select-none">
-        <div className="absolute inset-0 bg-[#1b4332] border-[16px] border-[#92400e]" />
-        <svg viewBox="0 0 1440 800" preserveAspectRatio="xMidYMax slice" className="absolute inset-0 w-full h-full opacity-20">
-          <text x="120" y="160" fill="#ffffff" fontSize="42" fontFamily="serif">A B C • 1 2 3</text>
-          <circle cx="1240" cy="180" r="70" fill="none" stroke="#ffffff" strokeWidth="4" strokeDasharray="10 8" />
+        <div className="absolute inset-0 bg-gradient-to-br from-[#14532d] via-[#1b4332] to-[#0f5132] border-[16px] border-[#b45309]" />
+        <svg viewBox="0 0 1440 800" preserveAspectRatio="xMidYMax slice" className="absolute inset-0 w-full h-full opacity-25">
+          <text x="120" y="160" fill="#fef08a" fontSize="42" fontFamily="serif">A B C • 1 2 3 ★</text>
+          <circle cx="1240" cy="180" r="70" fill="none" stroke="#38bdf8" strokeWidth="4" strokeDasharray="10 8" />
         </svg>
       </div>
     ),
@@ -478,17 +569,56 @@ export function FlashcardsMatch({
 
   // Play / Dealer State
   const [screen, setScreen] = useState<'setup' | 'play'>('setup');
+  const [playMode, setPlayMode] = useState<FlashcardPlayMode>('flip');
   const [undealtDeck, setUndealtDeck] = useState<FlashcardItem[]>([]);
   const [dealtHistory, setDealtHistory] = useState<FlashcardItem[]>([]);
   const [currentCard, setCurrentCard] = useState<FlashcardItem | null>(null);
   const [isCurrentFlipped, setIsCurrentFlipped] = useState<boolean>(false);
+  const [flipAnimDirection, setFlipAnimDirection] = useState<'to-back' | 'to-front' | null>(null);
+  const flipAnimTimeoutRef = useRef<number | null>(null);
   const [dealFrontFirst, setDealFrontFirst] = useState<boolean>(true);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [autoSpeak, setAutoSpeak] = useState<boolean>(false);
   const [fontSizeStep, setFontSizeStep] = useState<number>(0); // -2 to +2 around smart auto-fit
 
-  // Cute Hamster Card Dealer on the Small Deck + Live Flip Animation State
-  const [dealerHamsterIdx, setDealerHamsterIdx] = useState<number>(0);
+  // Celebratory Match / Correct Answer Burst Overlay
+  const [matchBurst, setMatchBurst] = useState<{ key: number; label: string } | null>(null);
+  const matchBurstTimeoutRef = useRef<number | null>(null);
+
+  // Classic Flip Arcade Mastery State
+  const [masteredCardIds, setMasteredCardIds] = useState<string[]>([]);
+  const [flipXp, setFlipXp] = useState<number>(0);
+  const [flipStreak, setFlipStreak] = useState<number>(0);
+  const [flipBestStreak, setFlipBestStreak] = useState<number>(0);
+  const [flipComplete, setFlipComplete] = useState<boolean>(false);
+
+  // Matching Pairs & Memory Grid Board State
+  const [boardTiles, setBoardTiles] = useState<
+    {
+      uid: string;
+      pairId: string;
+      side: 'front' | 'back';
+      text: string;
+      media?: string;
+      paletteIdx: number;
+      matched: boolean;
+    }[]
+  >([]);
+  const [selectedTileIds, setSelectedTileIds] = useState<string[]>([]);
+  const [mismatchTileIds, setMismatchTileIds] = useState<string[]>([]);
+  const [hintTileIds, setHintTileIds] = useState<string[]>([]);
+  const [isMemoryPeeking, setIsMemoryPeeking] = useState<boolean>(false);
+  const [memoryPeekCount, setMemoryPeekCount] = useState<number>(0);
+  const [boardRound, setBoardRound] = useState<number>(0);
+  const [boardMoves, setBoardMoves] = useState<number>(0);
+  const [boardScore, setBoardScore] = useState<number>(0);
+  const [boardStreak, setBoardStreak] = useState<number>(0);
+  const [boardBestStreak, setBoardBestStreak] = useState<number>(0);
+  const [boardElapsedSec, setBoardElapsedSec] = useState<number>(0);
+  const peekTimeoutRef = useRef<number | null>(null);
+  const hintTimeoutRef = useRef<number | null>(null);
+
+  // Deck Card Dealer + Live Flip Animation State
   const [deckAnimState, setDeckAnimState] = useState<{
     type: 'deal' | 'flip' | 'shuffle' | 'undo' | null;
     key: number;
@@ -522,6 +652,16 @@ export function FlashcardsMatch({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const noiseBufferRef = useRef<AudioBuffer | null>(null);
 
+  const triggerMatchBurst = (label: string) => {
+    if (matchBurstTimeoutRef.current) {
+      window.clearTimeout(matchBurstTimeoutRef.current);
+    }
+    setMatchBurst((prev) => ({ key: (prev?.key || 0) + 1, label }));
+    matchBurstTimeoutRef.current = window.setTimeout(() => {
+      setMatchBurst(null);
+    }, 950);
+  };
+
   const triggerDeckHamsterAnimation = (
     type: 'deal' | 'flip' | 'shuffle' | 'undo',
     customCaption?: string
@@ -531,7 +671,7 @@ export function FlashcardsMatch({
     }
     const defaultCaptions: Record<'deal' | 'flip' | 'shuffle' | 'undo', string[]> = {
       deal: ['Flip & Deal! 🎴', 'Here it comes! ✨', 'Fresh card! 🐾', 'Watch me deal! 🌟'],
-      flip: ['Hamster Flip! 🔄', 'Turn it over! ✨', 'Check the other side! 🐾', 'Whoosh flip! 🎯'],
+      flip: ['3D Spring Flip! 🔄', 'Turn it over! ✨', 'Check the other side! 🐾', 'Whoosh flip! 🎯'],
       shuffle: ['Riffle Shuffle! 🔀', 'Mixing cards! 🐾', 'Super shuffle! ✨'],
       undo: ['Back to deck! ⏪', 'Rewinding card! 🐾'],
     };
@@ -589,6 +729,11 @@ export function FlashcardsMatch({
       if (Array.isArray(initialGame.cards) && initialGame.cards.length > 0) {
         loadedCards = initialGame.cards.map((c: any, i: number) => {
           const q = rawQuestions[i];
+          const hasExplicitCardSchema =
+            c &&
+            typeof c === 'object' &&
+            ('frontText' in c || 'backText' in c || 'frontMedia' in c || 'backMedia' in c);
+
           const rawFront =
             typeof (c?.frontText ?? c?.front ?? c?.text) === 'string'
               ? (c.frontText ?? c.front ?? c.text)
@@ -605,12 +750,15 @@ export function FlashcardsMatch({
           const qOpt0 = q ? (q.options?.[q.answerIndex || 0] || q.options?.[0] || '') : '';
           const parsedQAns = parseOptionContent(qOpt0);
 
-          const frontMedia =
-            (typeof (c?.frontMedia ?? c?.image) === 'string' ? (c.frontMedia ?? c.image) : '') ||
-            parsedFront.imageUrl ||
-            parsedQPrompt.imageUrl ||
-            q?.image ||
-            '';
+          let frontMedia = hasExplicitCardSchema
+            ? (typeof (c?.frontMedia ?? c?.image) === 'string' ? (c.frontMedia ?? c.image) : '') ||
+              parsedFront.imageUrl ||
+              ''
+            : (typeof (c?.frontMedia ?? c?.image) === 'string' ? (c.frontMedia ?? c.image) : '') ||
+              parsedFront.imageUrl ||
+              parsedQPrompt.imageUrl ||
+              q?.image ||
+              '';
 
           let backMedia =
             (typeof c?.backMedia === 'string' ? c.backMedia : '') ||
@@ -620,24 +768,23 @@ export function FlashcardsMatch({
             '';
 
           const frontText = parsedFront.text || parsedQPrompt.text || '';
-          let backText = parsedBack.text || (!backMedia ? parsedQAns.text : '');
+          let backText = hasExplicitCardSchema
+            ? parsedBack.text
+            : parsedBack.text || (!backMedia ? parsedQAns.text : '');
+
+          // Repair any card where backMedia was previously copied into frontMedia
+          if (frontMedia && backMedia && frontMedia.trim() === backMedia.trim() && frontText.trim() && !backText.trim()) {
+            frontMedia = '';
+          }
 
           if (
-            resolvedSides === 2 &&
-            !backMedia &&
-            frontText &&
-            (!backText || backText.trim().toLowerCase() === frontText.trim().toLowerCase())
-          ) {
-            const autoImg = getInstantCartoonPng(frontText);
-            if (autoImg) {
-              backMedia = autoImg;
-              backText = '';
-            }
-          } else if (
             backMedia &&
             backText &&
-            frontText &&
-            backText.trim().toLowerCase() === frontText.trim().toLowerCase()
+            (
+              (frontText && backText.trim().toLowerCase() === frontText.trim().toLowerCase()) ||
+              /^option\s+\d+$/i.test(backText.trim()) ||
+              backText.trim().toLowerCase() === 'answer'
+            )
           ) {
             backText = '';
           }
@@ -656,7 +803,7 @@ export function FlashcardsMatch({
           const opt0 = q.options?.[q.answerIndex || 0] || q.options?.[0] || '';
           const parsedAns = parseOptionContent(opt0);
 
-          const frontMedia = parsedPrompt.imageUrl || q.image || '';
+          let frontMedia = parsedPrompt.imageUrl || q.image || '';
           let backMedia =
             parsedAns.imageUrl ||
             (Array.isArray(q.optionImages) ? q.optionImages[q.answerIndex || 0] || q.optionImages[0] || '' : '') ||
@@ -665,22 +812,18 @@ export function FlashcardsMatch({
           const frontText = parsedPrompt.text || q.text || '';
           let backText = parsedAns.text || (!backMedia ? opt0 : '');
 
+          if (frontMedia && backMedia && frontMedia.trim() === backMedia.trim() && frontText.trim()) {
+            frontMedia = '';
+          }
+
           if (
-            resolvedSides === 2 &&
-            !backMedia &&
-            frontText &&
-            (!backText || backText.trim().toLowerCase() === frontText.trim().toLowerCase())
-          ) {
-            const autoImg = getInstantCartoonPng(frontText);
-            if (autoImg) {
-              backMedia = autoImg;
-              backText = '';
-            }
-          } else if (
             backMedia &&
             backText &&
-            frontText &&
-            backText.trim().toLowerCase() === frontText.trim().toLowerCase()
+            (
+              (frontText && backText.trim().toLowerCase() === frontText.trim().toLowerCase()) ||
+              /^option\s+\d+$/i.test(backText.trim()) ||
+              backText.trim().toLowerCase() === 'answer'
+            )
           ) {
             backText = '';
           }
@@ -718,7 +861,24 @@ export function FlashcardsMatch({
         setUndealtDeck(deckCopy);
         setDealtHistory([]);
         setCurrentCard(null);
+        setFlipAnimDirection(null);
         setIsCurrentFlipped(resolvedSides === 2 ? !dealFrontFirst : false);
+        setMasteredCardIds([]);
+        setFlipXp(0);
+        setFlipStreak(0);
+        setFlipBestStreak(0);
+        setFlipComplete(false);
+
+        const incomingPlayMode: FlashcardPlayMode =
+          initialGame.initialPlayMode === 'match' ||
+          initialGame.initialPlayMode === 'memory' ||
+          initialGame.initialPlayMode === 'flip'
+            ? initialGame.initialPlayMode
+            : 'flip';
+        setPlayMode(incomingPlayMode);
+        if (incomingPlayMode === 'match' || incomingPlayMode === 'memory') {
+          initBoardForMode(incomingPlayMode, 0, validDeck);
+        }
         setScreen('play');
       }
     }
@@ -732,8 +892,8 @@ export function FlashcardsMatch({
     });
   }, [user]);
 
-  // Realistic Multi-Layered Card Flipping, Dealing & Shuffling Sound Engine
-  const playSoundFx = (type: 'deal' | 'flip' | 'undo' | 'shuffle') => {
+  // Realistic Multi-Layered Card Flipping, Dealing, Shuffling & Match Sound Engine
+  const playSoundFx = (type: 'deal' | 'flip' | 'undo' | 'shuffle' | 'match' | 'wrong' | 'victory') => {
     if (!soundEnabled) return;
     try {
       if (!audioCtxRef.current) {
@@ -744,7 +904,6 @@ export function FlashcardsMatch({
       if (!ctx) return;
       if (ctx.state === 'suspended') ctx.resume();
 
-      // Ensure white noise buffer for tactile paper-card flick & aerodynamic whoosh
       if (!noiseBufferRef.current) {
         const sr = ctx.sampleRate;
         const buffer = ctx.createBuffer(1, Math.floor(sr * 0.35), sr);
@@ -789,7 +948,6 @@ export function FlashcardsMatch({
       };
 
       if (type === 'flip') {
-        // 1. Crisp card-edge thumb flick snap
         const snapOsc = ctx.createOscillator();
         const snapGain = ctx.createGain();
         snapOsc.type = 'triangle';
@@ -802,10 +960,8 @@ export function FlashcardsMatch({
         snapOsc.start(now);
         snapOsc.stop(now + 0.036);
 
-        // 2. Aerodynamic paper card-flip whoosh
         triggerPaperBurst(now + 0.01, 0.16, 480, 2600, 620, 2.2, 0.34);
 
-        // 3. Soft card settle tap on table
         const landOsc = ctx.createOscillator();
         const landGain = ctx.createGain();
         landOsc.type = 'sine';
@@ -818,7 +974,6 @@ export function FlashcardsMatch({
         landOsc.start(now + 0.11);
         landOsc.stop(now + 0.2);
 
-        // 4. Subtle cheerful flip harmonic
         const chimeOsc = ctx.createOscillator();
         const chimeGain = ctx.createGain();
         chimeOsc.type = 'sine';
@@ -831,10 +986,8 @@ export function FlashcardsMatch({
         chimeOsc.start(now + 0.03);
         chimeOsc.stop(now + 0.165);
       } else if (type === 'deal') {
-        // 1. Thumb peel & crisp card slide off deck
         triggerPaperBurst(now, 0.19, 700, 3100, 820, 2.6, 0.36);
 
-        // 2. Card launch & stage landing pop
         const dealOsc = ctx.createOscillator();
         const dealGain = ctx.createGain();
         dealOsc.type = 'triangle';
@@ -848,10 +1001,8 @@ export function FlashcardsMatch({
         dealOsc.start(now);
         dealOsc.stop(now + 0.205);
 
-        // 3. Soft landing tap
         triggerPaperBurst(now + 0.12, 0.07, 1400, 900, 350, 3.0, 0.2);
       } else if (type === 'undo') {
-        // Reverse paper slide back into deck
         triggerPaperBurst(now, 0.15, 2200, 1100, 420, 2.5, 0.28);
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -865,7 +1016,6 @@ export function FlashcardsMatch({
         osc.start(now);
         osc.stop(now + 0.165);
       } else if (type === 'shuffle') {
-        // 8-card rapid riffle shuffle cascade + deck tap
         for (let i = 0; i < 8; i++) {
           const t = now + i * 0.046;
           triggerPaperBurst(t, 0.042, 900 + i * 140, 2600 + i * 120, 750, 3.2, 0.24);
@@ -881,13 +1031,294 @@ export function FlashcardsMatch({
           osc.start(t);
           osc.stop(t + 0.042);
         }
+      } else if (type === 'match') {
+        // Cheerful 3-note crystal arpeggio (C5 - E5 - G5 - C6)
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((freq, i) => {
+          const t = now + i * 0.055;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(0.18, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.23);
+        });
+      } else if (type === 'wrong') {
+        // Soft descending two-tone mismatch thud
+        const notes = [260, 185];
+        notes.forEach((freq, i) => {
+          const t = now + i * 0.085;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(0.12, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.15);
+        });
+      } else if (type === 'victory') {
+        const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+        notes.forEach((freq, i) => {
+          const t = now + i * 0.075;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(0.22, t);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.36);
+        });
       }
     } catch {}
   };
 
+  // Build normalized playable pairs from the deck for Matching Pairs, Memory Grid, and Quiz modes
+  const getValidDeckCards = () => {
+    return cards.filter(
+      (c) =>
+        (c.frontText && c.frontText.trim()) ||
+        (c.backText && c.backText.trim()) ||
+        c.frontMedia ||
+        c.backMedia
+    );
+  };
+
+  const buildPlayablePairs = (sourceCards: FlashcardItem[]) => {
+    return sourceCards.map((c, idx) => {
+      const fText = (c.frontText || '').trim();
+      const fMedia = (c.frontMedia || '').trim();
+      let bText = (c.backText || '').trim();
+      let bMedia = (c.backMedia || '').trim();
+
+      // If 1-sided or back side is empty, pair front text with front media, or create a twin card pair
+      if (!bText && !bMedia) {
+        if (fText && fMedia) {
+          return {
+            pairId: String(c.id || `pair_${idx}`),
+            frontText: fText,
+            frontMedia: '',
+            backText: '',
+            backMedia: fMedia,
+            paletteIdx: idx % CARD_PALETTES.length,
+          };
+        }
+        bText = fText;
+        bMedia = fMedia;
+      }
+
+      return {
+        pairId: String(c.id || `pair_${idx}`),
+        frontText: fText,
+        frontMedia: fMedia,
+        backText: bText,
+        backMedia: bMedia,
+        paletteIdx: idx % CARD_PALETTES.length,
+      };
+    });
+  };
+
+  const initBoardForMode = (
+    mode: 'match' | 'memory',
+    roundIdx: number = 0,
+    sourceCardsOverride?: FlashcardItem[]
+  ) => {
+    const valid = sourceCardsOverride || getValidDeckCards();
+    const pairs = buildPlayablePairs(valid);
+    if (pairs.length === 0) return;
+
+    if (peekTimeoutRef.current) window.clearTimeout(peekTimeoutRef.current);
+    if (hintTimeoutRef.current) window.clearTimeout(hintTimeoutRef.current);
+    setIsMemoryPeeking(false);
+    setHintTileIds([]);
+
+    const pairsPerRound = 6; // Up to 6 pairs = 12 tiles on screen for crisp readability
+    const totalRounds = Math.max(1, Math.ceil(pairs.length / pairsPerRound));
+    const safeRound = ((roundIdx % totalRounds) + totalRounds) % totalRounds;
+    let slice = pairs.slice(safeRound * pairsPerRound, (safeRound + 1) * pairsPerRound);
+    if (slice.length < 2 && pairs.length >= 2) {
+      slice = pairs.slice(0, Math.min(pairsPerRound, pairs.length));
+    }
+
+    const tiles: {
+      uid: string;
+      pairId: string;
+      side: 'front' | 'back';
+      text: string;
+      media?: string;
+      paletteIdx: number;
+      matched: boolean;
+    }[] = [];
+
+    slice.forEach((p) => {
+      tiles.push({
+        uid: `${p.pairId}_front`,
+        pairId: p.pairId,
+        side: 'front',
+        text: p.frontText,
+        media: p.frontMedia,
+        paletteIdx: p.paletteIdx,
+        matched: false,
+      });
+      tiles.push({
+        uid: `${p.pairId}_back`,
+        pairId: p.pairId,
+        side: 'back',
+        text: p.backText,
+        media: p.backMedia,
+        paletteIdx: p.paletteIdx,
+        matched: false,
+      });
+    });
+
+    // Fisher-Yates shuffle tiles
+    for (let i = tiles.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [tiles[i], tiles[j]] = [tiles[j], tiles[i]];
+    }
+
+    setBoardTiles(tiles);
+    setSelectedTileIds([]);
+    setMismatchTileIds([]);
+    setBoardRound(safeRound);
+    setBoardMoves(0);
+    setMemoryPeekCount(0);
+    if (safeRound === 0) {
+      setBoardScore(0);
+      setBoardStreak(0);
+      setBoardBestStreak(0);
+      setBoardElapsedSec(0);
+    }
+    playSoundFx('shuffle');
+  };
+
+  const handleUseHint = () => {
+    const unmatched = boardTiles.filter((t) => !t.matched);
+    if (unmatched.length < 2) return;
+    // Prefer matching the currently selected tile if one is selected
+    const anchor = selectedTileIds.length === 1
+      ? unmatched.find((t) => t.uid === selectedTileIds[0]) || unmatched[0]
+      : unmatched[0];
+    const partner = unmatched.find((t) => t.pairId === anchor.pairId && t.uid !== anchor.uid);
+    if (!partner) return;
+
+    if (hintTimeoutRef.current) window.clearTimeout(hintTimeoutRef.current);
+    setHintTileIds([anchor.uid, partner.uid]);
+    playSoundFx('deal');
+    triggerMatchBurst('💡 PAIR HINT!');
+    hintTimeoutRef.current = window.setTimeout(() => {
+      setHintTileIds([]);
+    }, 1900);
+  };
+
+  const handleMemoryQuickPeek = () => {
+    if (isMemoryPeeking || mismatchTileIds.length > 0) return;
+    const unmatchedCount = boardTiles.filter((t) => !t.matched).length;
+    if (unmatchedCount === 0) return;
+    if (peekTimeoutRef.current) window.clearTimeout(peekTimeoutRef.current);
+    setIsMemoryPeeking(true);
+    setMemoryPeekCount((c) => c + 1);
+    playSoundFx('deal');
+    triggerMatchBurst('👀 QUICK PEEK (2s)!');
+    peekTimeoutRef.current = window.setTimeout(() => {
+      setIsMemoryPeeking(false);
+      playSoundFx('flip');
+    }, 2000);
+  };
+
+  const switchPlayMode = (nextMode: FlashcardPlayMode) => {
+    setPlayMode(nextMode);
+    if (nextMode === 'match' || nextMode === 'memory') {
+      initBoardForMode(nextMode, 0);
+    } else {
+      playSoundFx('deal');
+    }
+  };
+
+  // Live timer for Matching Pairs & Memory Grid
+  useEffect(() => {
+    if (screen !== 'play' || (playMode !== 'match' && playMode !== 'memory')) return;
+    const allMatched = boardTiles.length > 0 && boardTiles.every((t) => t.matched);
+    if (allMatched) return;
+    const timer = window.setInterval(() => {
+      setBoardElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [screen, playMode, boardTiles]);
+
+  const handleBoardTileClick = (tileUid: string) => {
+    if (mismatchTileIds.length > 0 || isMemoryPeeking) return;
+    const clicked = boardTiles.find((t) => t.uid === tileUid);
+    if (!clicked || clicked.matched) return;
+    if (selectedTileIds.includes(tileUid)) {
+      if (playMode === 'match') {
+        setSelectedTileIds([]);
+      }
+      return;
+    }
+    if (selectedTileIds.length >= 2) return;
+
+    playSoundFx('flip');
+    const nextSelected = [...selectedTileIds, tileUid];
+    setSelectedTileIds(nextSelected);
+
+    if (nextSelected.length === 2) {
+      setBoardMoves((m) => m + 1);
+      const first = boardTiles.find((t) => t.uid === nextSelected[0]);
+      const second = clicked;
+
+      if (first && second && first.pairId === second.pairId && first.uid !== second.uid) {
+        // Match found!
+        const nextStreak = boardStreak + 1;
+        const pointsEarned = 100 + (nextStreak - 1) * 50;
+        setBoardStreak(nextStreak);
+        setBoardBestStreak((b) => Math.max(b, nextStreak));
+        setBoardScore((s) => s + pointsEarned);
+        setHintTileIds([]);
+        playSoundFx('match');
+        triggerMatchBurst(
+          nextStreak >= 3
+            ? `🔥 ${nextStreak}x FEVER! +${pointsEarned} PTS`
+            : nextStreak === 2
+            ? `⚡ 2x COMBO! +${pointsEarned} PTS`
+            : `✨ MATCH! +${pointsEarned} PTS`
+        );
+
+        setBoardTiles((prev) => {
+          const updated = prev.map((t) =>
+            t.pairId === first.pairId ? { ...t, matched: true } : t
+          );
+          if (updated.every((t) => t.matched)) {
+            setTimeout(() => playSoundFx('victory'), 260);
+          }
+          return updated;
+        });
+        setSelectedTileIds([]);
+      } else {
+        // Mismatch
+        setBoardStreak(0);
+        setMismatchTileIds(nextSelected);
+        playSoundFx('wrong');
+        setTimeout(() => {
+          setSelectedTileIds([]);
+          setMismatchTileIds([]);
+        }, playMode === 'memory' ? 760 : 520);
+      }
+    }
+  };
+
   // Keyboard Navigation in Play Mode
   useEffect(() => {
-    if (screen !== 'play') return;
+    if (screen !== 'play' || playMode !== 'flip') return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (showSpotlightModal) {
         if (e.key === 'Escape') setShowSpotlightModal(false);
@@ -913,17 +1344,11 @@ export function FlashcardsMatch({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [screen, cardSides, currentCard, showSpotlightModal, undealtDeck, dealtHistory, isCurrentFlipped, dealFrontFirst]);
+  }, [screen, playMode, cardSides, currentCard, showSpotlightModal, undealtDeck, dealtHistory, isCurrentFlipped, dealFrontFirst]);
 
   // Game Action Handlers
   const handlePlayButtonClick = () => {
-    const valid = cards.filter(
-      (c) =>
-        (c.frontText && c.frontText.trim()) ||
-        (c.backText && c.backText.trim()) ||
-        c.frontMedia ||
-        c.backMedia
-    );
+    const valid = getValidDeckCards();
     if (valid.length === 0) {
       showToast('Please add at least 1 card with text or media before playing!');
       return;
@@ -931,14 +1356,8 @@ export function FlashcardsMatch({
     setShowPlayThemeModal(true);
   };
 
-  const handleStartPlay = (shouldShuffle: boolean = shuffleBeforeDeal) => {
-    const valid = cards.filter(
-      (c) =>
-        (c.frontText && c.frontText.trim()) ||
-        (c.backText && c.backText.trim()) ||
-        c.frontMedia ||
-        c.backMedia
-    );
+  const handleStartPlay = (shouldShuffle: boolean = shuffleBeforeDeal, targetMode: FlashcardPlayMode = playMode) => {
+    const valid = getValidDeckCards();
     if (valid.length === 0) {
       showToast('Please add at least 1 card with text or media!');
       return;
@@ -953,11 +1372,21 @@ export function FlashcardsMatch({
     setUndealtDeck(deck);
     setDealtHistory([]);
     setCurrentCard(null);
+    setFlipAnimDirection(null);
     setIsCurrentFlipped(cardSides === 2 ? !dealFrontFirst : false);
+    setMasteredCardIds([]);
+    setFlipXp(0);
+    setFlipStreak(0);
+    setFlipBestStreak(0);
+    setFlipComplete(false);
+    setPlayMode(targetMode);
+    if (targetMode === 'match' || targetMode === 'memory') {
+      initBoardForMode(targetMode, 0, valid);
+    }
     setShowPlayThemeModal(false);
     setScreen('play');
     playSoundFx('shuffle');
-    triggerDeckHamsterAnimation('shuffle', 'Ready to deal! 🐾');
+    triggerDeckHamsterAnimation('shuffle', 'Ready to play! 🐾');
   };
 
   const handleDealNext = () => {
@@ -970,6 +1399,7 @@ export function FlashcardsMatch({
     setUndealtDeck(rest);
     setDealtHistory((prev) => [...prev, next]);
     setCurrentCard(next);
+    setFlipAnimDirection(null);
     setIsCurrentFlipped(nextFlipped);
     playSoundFx('deal');
     triggerDeckHamsterAnimation('deal', `Dealt #${dealtHistory.length + 1}! 🎴`);
@@ -995,6 +1425,7 @@ export function FlashcardsMatch({
     setDealtHistory(historyCopy);
     setUndealtDeck((prev) => [returned, ...prev]);
     setCurrentCard(historyCopy[historyCopy.length - 1] || null);
+    setFlipAnimDirection(null);
     setIsCurrentFlipped(cardSides === 2 ? !dealFrontFirst : false);
     playSoundFx('undo');
     triggerDeckHamsterAnimation('undo', 'Card returned! ⏪');
@@ -1003,7 +1434,15 @@ export function FlashcardsMatch({
   const handleFlip = () => {
     if (cardSides !== 2 || !currentCard) return;
     const nextSideFlipped = !isCurrentFlipped;
+    if (flipAnimTimeoutRef.current) {
+      window.clearTimeout(flipAnimTimeoutRef.current);
+    }
+    setFlipAnimDirection(nextSideFlipped ? 'to-back' : 'to-front');
     setIsCurrentFlipped(nextSideFlipped);
+    flipAnimTimeoutRef.current = window.setTimeout(() => {
+      setFlipAnimDirection(null);
+    }, 620);
+
     playSoundFx('flip');
     triggerDeckHamsterAnimation(
       'flip',
@@ -1029,13 +1468,7 @@ export function FlashcardsMatch({
     const combined =
       existingCombined.length > 0
         ? existingCombined
-        : cards.filter(
-            (c) =>
-              (c.frontText && c.frontText.trim()) ||
-              (c.backText && c.backText.trim()) ||
-              c.frontMedia ||
-              c.backMedia
-          );
+        : getValidDeckCards();
     for (let i = combined.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [combined[i], combined[j]] = [combined[j], combined[i]];
@@ -1043,10 +1476,44 @@ export function FlashcardsMatch({
     setUndealtDeck(combined);
     setDealtHistory([]);
     setCurrentCard(null);
+    setFlipAnimDirection(null);
     setIsCurrentFlipped(cardSides === 2 ? !dealFrontFirst : false);
+    setMasteredCardIds([]);
+    setFlipXp(0);
+    setFlipStreak(0);
+    setFlipBestStreak(0);
+    setFlipComplete(false);
     playSoundFx('shuffle');
     triggerDeckHamsterAnimation('shuffle', 'Deck shuffled! 🔀');
     showToast('Deck shuffled!');
+  };
+
+  const handleMarkMasteredAndNext = () => {
+    if (!currentCard) return;
+    const cardKey = String(currentCard.id);
+    const alreadyMastered = masteredCardIds.includes(cardKey);
+    const nextStreak = flipStreak + 1;
+    const earned = alreadyMastered ? 25 : 50 + (nextStreak - 1) * 25;
+
+    if (!alreadyMastered) {
+      setMasteredCardIds((prev) => [...prev, cardKey]);
+    }
+    setFlipStreak(nextStreak);
+    setFlipBestStreak((b) => Math.max(b, nextStreak));
+    setFlipXp((x) => x + earned);
+    playSoundFx('match');
+    triggerMatchBurst(
+      nextStreak >= 3
+        ? `🔥 ${nextStreak}x STREAK! +${earned} XP`
+        : `⭐ GOT IT! +${earned} XP`
+    );
+
+    if (undealtDeck.length > 0) {
+      handleDealNext();
+    } else {
+      setFlipComplete(true);
+      setTimeout(() => playSoundFx('victory'), 240);
+    }
   };
 
   const handleRequeueCurrent = () => {
@@ -1059,6 +1526,9 @@ export function FlashcardsMatch({
     deckCopy.splice(insertIdx, 0, popped);
     setUndealtDeck(deckCopy);
     setCurrentCard(historyCopy[historyCopy.length - 1] || null);
+    setFlipAnimDirection(null);
+    setFlipStreak(0);
+    setFlipComplete(false);
     playSoundFx('undo');
     triggerDeckHamsterAnimation('undo', 'Saved for review! 🔁');
     showToast('Card placed back into deck for review!');
@@ -1458,15 +1928,32 @@ export function FlashcardsMatch({
   const renderCardContentHTML = (text: string, media?: string, side?: 'front' | 'back') => {
     const rawText = typeof text === 'string' ? text : '';
     const parsedFromText = parseOptionContent(rawText);
-    const cleanMedia = (media || parsedFromText.imageUrl || '').trim();
+    let cleanMedia = (media || parsedFromText.imageUrl || '').trim();
+    let safeText = parsedFromText.imageUrl ? parsedFromText.text : rawText;
+
+    // On a 2-sided card, if front has text and back has only an image, ensure backMedia never appears on front
+    if (
+      side === 'front' &&
+      cardSides === 2 &&
+      cleanMedia &&
+      currentCard?.backMedia &&
+      cleanMedia === currentCard.backMedia.trim() &&
+      safeText.trim() !== '' &&
+      !(currentCard.backText || '').trim()
+    ) {
+      cleanMedia = '';
+    }
+
     const hasMedia = Boolean(cleanMedia && cleanMedia !== '✨');
 
-    let safeText = parsedFromText.imageUrl ? parsedFromText.text : rawText;
     if (
       side === 'back' &&
       hasMedia &&
-      currentCard?.frontText &&
-      safeText.trim().toLowerCase() === currentCard.frontText.trim().toLowerCase()
+      (
+        (currentCard?.frontText && safeText.trim().toLowerCase() === currentCard.frontText.trim().toLowerCase()) ||
+        /^option\s+\d+$/i.test(safeText.trim()) ||
+        safeText.trim().toLowerCase() === 'answer'
+      )
     ) {
       safeText = '';
     }
@@ -1525,6 +2012,89 @@ export function FlashcardsMatch({
     return <div className="text-slate-400 font-medium text-lg">No content on this side</div>;
   };
 
+  // Compact content renderer for Matching Pairs, Memory Grid, and Quiz Option Tiles
+  const renderTileContentHTML = (text: string, media?: string, isLargePrompt: boolean = false) => {
+    const rawText = typeof text === 'string' ? text : '';
+    const parsed = parseOptionContent(rawText);
+    const cleanMedia = (media || parsed.imageUrl || '').trim();
+    const safeText = (parsed.imageUrl ? parsed.text : rawText).trim();
+    const hasMedia = Boolean(cleanMedia && cleanMedia !== '✨');
+    const showText = contentMode !== 'photo' || !hasMedia;
+    const hasText = Boolean(showText && safeText !== '');
+    const isUrl =
+      hasMedia &&
+      (isDirectMediaUrl(cleanMedia) ||
+        cleanMedia.startsWith('/images/') ||
+        cleanMedia.startsWith('blob:'));
+
+    const textSizeClass = isLargePrompt
+      ? safeText.length <= 14
+        ? 'text-2xl sm:text-4xl lg:text-5xl'
+        : safeText.length <= 35
+        ? 'text-xl sm:text-2xl lg:text-3xl'
+        : 'text-base sm:text-xl lg:text-2xl'
+      : safeText.length <= 14
+      ? 'text-base sm:text-xl lg:text-2xl'
+      : safeText.length <= 35
+      ? 'text-sm sm:text-base lg:text-lg'
+      : 'text-xs sm:text-sm lg:text-base';
+
+    if (hasText && hasMedia) {
+      return (
+        <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-2 text-center overflow-hidden">
+          <div className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+            {isUrl ? (
+              <img
+                src={cleanMedia}
+                alt={safeText || 'Tile'}
+                referrerPolicy="no-referrer"
+                className="max-h-full max-w-full object-contain drop-shadow-md rounded-xl"
+              />
+            ) : (
+              <span className={isLargePrompt ? 'text-6xl sm:text-7xl leading-none' : 'text-4xl sm:text-5xl leading-none'}>
+                {cleanMedia}
+              </span>
+            )}
+          </div>
+          <div className={`${themeObj.cardFont} ${textSizeClass} font-extrabold text-slate-900 leading-tight line-clamp-2 break-words w-full`}>
+            {safeText}
+          </div>
+        </div>
+      );
+    }
+
+    if (hasMedia) {
+      return (
+        <div className="w-full h-full flex items-center justify-center p-2 overflow-hidden">
+          {isUrl ? (
+            <img
+              src={cleanMedia}
+              alt="Tile visual"
+              referrerPolicy="no-referrer"
+              className="w-full h-full max-w-full max-h-full object-contain drop-shadow-md rounded-xl"
+            />
+          ) : (
+            <span className={isLargePrompt ? 'text-7xl sm:text-8xl leading-none' : 'text-5xl sm:text-6xl leading-none'}>
+              {cleanMedia}
+            </span>
+          )}
+        </div>
+      );
+    }
+
+    if (hasText) {
+      return (
+        <div className="w-full h-full flex items-center justify-center p-3 text-center overflow-hidden">
+          <div className={`${themeObj.cardFont} ${textSizeClass} font-extrabold text-slate-900 leading-snug break-words line-clamp-4`}>
+            {safeText}
+          </div>
+        </div>
+      );
+    }
+
+    return <span className="text-slate-400 text-xs font-bold">Empty</span>;
+  };
+
   const themeObj = THEMES[theme] || THEMES.london;
 
   return (
@@ -1533,47 +2103,107 @@ export function FlashcardsMatch({
       className="w-full min-h-full flex-1 bg-slate-100 text-slate-800 flex flex-col font-['Plus_Jakarta_Sans','DM_Sans',sans-serif] overflow-x-hidden relative rounded-xl select-none"
     >
       <style>{`
-        @keyframes dealFadeSlide {
+        @keyframes dealArcStage {
           0% {
             opacity: 0;
-            transform: perspective(1800px) translate3d(-140px, 24px, -80px) rotateY(-65deg) rotateZ(-6deg) scale(0.82);
+            transform: perspective(2000px) translate3d(-240px, 55px, -140px) rotateY(-58deg) rotateX(14deg) rotateZ(-9deg) scale(0.72);
           }
-          60% {
+          58% {
             opacity: 1;
-            transform: perspective(1800px) translate3d(10px, -6px, 30px) rotateY(6deg) rotateZ(0.8deg) scale(1.02);
+            transform: perspective(2000px) translate3d(16px, -12px, 55px) rotateY(7deg) rotateX(-3deg) rotateZ(1.4deg) scale(1.035);
+          }
+          82% {
+            opacity: 1;
+            transform: perspective(2000px) translate3d(-4px, 3px, 12px) rotateY(-2deg) rotateX(1deg) rotateZ(-0.4deg) scale(0.995);
           }
           100% {
             opacity: 1;
-            transform: perspective(1800px) translate3d(0, 0, 0) rotateY(0deg) rotateZ(0deg) scale(1);
+            transform: perspective(2000px) translate3d(0, 0, 0) rotateY(0deg) rotateX(0deg) rotateZ(0deg) scale(1);
           }
         }
         .animate-deal-stage {
-          animation: dealFadeSlide 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+          animation: dealArcStage 0.58s cubic-bezier(0.22, 1, 0.36, 1);
         }
-        @keyframes hamsterDealerIdle {
-          0%, 100% { transform: translateY(0px) rotate(0deg); }
-          50% { transform: translateY(-6px) rotate(2deg); }
+        @keyframes springLiftFlipToBack {
+          0% {
+            transform: perspective(2200px) translate3d(0, 0, 0) rotateY(0deg) rotateZ(0deg) scale(1);
+          }
+          45% {
+            transform: perspective(2200px) translate3d(0, -14px, 110px) rotateY(90deg) rotateZ(2deg) scale(1.05);
+          }
+          78% {
+            transform: perspective(2200px) translate3d(0, -3px, 24px) rotateY(186deg) rotateZ(-0.5deg) scale(1.012);
+          }
+          100% {
+            transform: perspective(2200px) translate3d(0, 0, 0) rotateY(180deg) rotateZ(0deg) scale(1);
+          }
         }
-        .animate-hamster-dealer-idle {
-          animation: hamsterDealerIdle 2.6s ease-in-out infinite;
+        @keyframes springLiftFlipToFront {
+          0% {
+            transform: perspective(2200px) translate3d(0, 0, 0) rotateY(180deg) rotateZ(0deg) scale(1);
+          }
+          45% {
+            transform: perspective(2200px) translate3d(0, -14px, 110px) rotateY(90deg) rotateZ(-2deg) scale(1.05);
+          }
+          78% {
+            transform: perspective(2200px) translate3d(0, -3px, 24px) rotateY(-6deg) rotateZ(0.5deg) scale(1.012);
+          }
+          100% {
+            transform: perspective(2200px) translate3d(0, 0, 0) rotateY(0deg) rotateZ(0deg) scale(1);
+          }
         }
-        @keyframes hamsterDealerFlipHop {
-          0% { transform: translate(0, 0) scale(1) rotate(0deg); }
-          28% { transform: translate(14px, -22px) scale(1.16) rotate(14deg); }
-          62% { transform: translate(6px, -10px) scale(1.08) rotate(-8deg); }
-          100% { transform: translate(0, 0) scale(1) rotate(0deg); }
+        .fc-spring-flip-to-back {
+          animation: springLiftFlipToBack 0.58s cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
-        .animate-hamster-dealer-hop {
-          animation: hamsterDealerFlipHop 0.56s cubic-bezier(0.22, 1, 0.36, 1);
+        .fc-spring-flip-to-front {
+          animation: springLiftFlipToFront 0.58s cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
-        @keyframes hamsterPawFlick {
-          0% { transform: translate(0, 0) rotate(-18deg) scale(1); }
-          35% { transform: translate(26px, -34px) rotate(42deg) scale(1.25); }
-          70% { transform: translate(10px, -14px) rotate(12deg) scale(1.1); }
-          100% { transform: translate(0, 0) rotate(-18deg) scale(1); }
+        @keyframes cardShineSweep {
+          0% {
+            opacity: 0;
+            transform: translateX(-140%) skewX(-24deg);
+          }
+          35% {
+            opacity: 0.75;
+          }
+          100% {
+            opacity: 0;
+            transform: translateX(220%) skewX(-24deg);
+          }
         }
-        .animate-hamster-paw-flick {
-          animation: hamsterPawFlick 0.54s cubic-bezier(0.22, 1, 0.36, 1);
+        .animate-card-shine {
+          animation: cardShineSweep 0.58s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        @keyframes mismatchShake {
+          0%, 100% { transform: translateX(0); }
+          20% { transform: translateX(-10px) rotate(-2deg); }
+          40% { transform: translateX(10px) rotate(2deg); }
+          60% { transform: translateX(-7px) rotate(-1deg); }
+          80% { transform: translateX(7px) rotate(1deg); }
+        }
+        .animate-mismatch-shake {
+          animation: mismatchShake 0.42s ease-in-out;
+        }
+        @keyframes matchBurstPop {
+          0% {
+            opacity: 0;
+            transform: scale(0.45) translateY(18px);
+          }
+          35% {
+            opacity: 1;
+            transform: scale(1.12) translateY(-6px);
+          }
+          75% {
+            opacity: 1;
+            transform: scale(1) translateY(-12px);
+          }
+          100% {
+            opacity: 0;
+            transform: scale(0.92) translateY(-28px);
+          }
+        }
+        .animate-match-burst {
+          animation: matchBurstPop 0.92s cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
         @keyframes smallDeckCardFlip3D {
           0% {
@@ -1609,16 +2239,6 @@ export function FlashcardsMatch({
         .animate-small-card-launch {
           animation: smallCardDealLaunch 0.54s cubic-bezier(0.22, 1, 0.36, 1) forwards;
         }
-        @keyframes bigCardFlipPopFront {
-          0% { transform: perspective(1800px) translateZ(0px) rotateY(180deg) scale(1); }
-          45% { transform: perspective(1800px) translateZ(75px) translateY(-10px) rotateY(90deg) rotateZ(-1.5deg) scale(1.035); }
-          100% { transform: perspective(1800px) translateZ(0px) rotateY(0deg) scale(1); }
-        }
-        @keyframes bigCardFlipPopBack {
-          0% { transform: perspective(1800px) translateZ(0px) rotateY(0deg) scale(1); }
-          45% { transform: perspective(1800px) translateZ(75px) translateY(-10px) rotateY(90deg) rotateZ(1.5deg) scale(1.035); }
-          100% { transform: perspective(1800px) translateZ(0px) rotateY(180deg) scale(1); }
-        }
         @keyframes shuffleRiffleLeft {
           0%, 100% { transform: translate(0, 0) rotate(0deg); }
           25% { transform: translate(-22px, -14px) rotate(-9deg); }
@@ -1643,29 +2263,32 @@ export function FlashcardsMatch({
           animation: busDrive 8s ease-in-out infinite;
         }
         .fc-perspective-stage {
-          perspective: 1800px;
+          perspective: 2200px;
+          -webkit-perspective: 2200px;
         }
         .fc-flip-container {
           transform-style: preserve-3d;
-          transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+          -webkit-transform-style: preserve-3d;
+          will-change: transform;
+          transition: transform 0.56s cubic-bezier(0.22, 1, 0.36, 1);
         }
         .fc-flipped-true {
           transform: rotateY(180deg);
-          animation: bigCardFlipPopBack 0.6s cubic-bezier(0.22, 1, 0.36, 1);
         }
         .fc-flipped-false {
           transform: rotateY(0deg);
-          animation: bigCardFlipPopFront 0.6s cubic-bezier(0.22, 1, 0.36, 1);
         }
         .fc-card-face-front {
           backface-visibility: hidden;
           -webkit-backface-visibility: hidden;
-          transform: rotateY(0deg);
+          transform: rotateY(0deg) translateZ(1px);
+          -webkit-transform: rotateY(0deg) translateZ(1px);
         }
         .fc-card-face-back {
           backface-visibility: hidden;
           -webkit-backface-visibility: hidden;
-          transform: rotateY(180deg);
+          transform: rotateY(180deg) translateZ(1px);
+          -webkit-transform: rotateY(180deg) translateZ(1px);
         }
       `}</style>
 
@@ -1704,7 +2327,7 @@ export function FlashcardsMatch({
                   <div className="flex items-center gap-2.5 flex-wrap">
                     <button
                       type="button"
-                      onClick={() => handleStartPlay(shuffleBeforeDeal)}
+                      onClick={handlePlayButtonClick}
                       className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-colors shadow-lg shadow-emerald-500/30 cursor-pointer text-sm sm:text-base whitespace-nowrap shrink-0"
                     >
                       <Play size={18} className="fill-current" />
@@ -2053,35 +2676,49 @@ export function FlashcardsMatch({
       )}
 
       {/* ========================================================= */}
-      {/* VIEW 2: FULL-SCREEN PLAY / CARD DEALER VIEW               */}
+      {/* VIEW 2: FULL-SCREEN PLAY / MULTI-MODE STAGE VIEW          */}
       {/* ========================================================= */}
       {screen === 'play' && (
         <div className="absolute inset-0 z-40 flex flex-col justify-between overflow-hidden select-none">
           {/* Dynamic Illustrated Background Stage */}
           {themeObj.stageSvg}
 
-          {/* TOP HUD BAR (Back to Setup + Deck Title | Controls + Theme + Sound + Fullscreen) */}
-          <header className="relative z-20 px-4 sm:px-8 pt-4 pb-2 flex flex-wrap items-center justify-between gap-4">
+          {/* Celebratory Match / Correct Answer Star Burst Overlay */}
+          {matchBurst && (
+            <div
+              key={matchBurst.key}
+              className="pointer-events-none fixed inset-x-0 top-20 z-50 flex items-center justify-center"
+            >
+              <div className="animate-match-burst px-6 py-2.5 rounded-full bg-gradient-to-r from-amber-400 via-emerald-500 to-teal-500 text-white font-black text-base sm:text-xl shadow-[0_16px_40px_rgba(16,185,129,0.6)] border-2 border-white flex items-center gap-2.5">
+                <Star size={22} className="text-yellow-200 fill-yellow-200 animate-spin" />
+                <span>{matchBurst.label}</span>
+                <Sparkles size={22} className="text-yellow-100" />
+              </div>
+            </div>
+          )}
+
+          {/* TOP HUD BAR (Back to Setup + Deck Title | Mode Switcher | Controls + Theme + Sound + Fullscreen) */}
+          <header className="relative z-20 px-3 sm:px-6 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2.5">
             {/* Left: Setup Button + High-Contrast Glass Title Pill */}
-            <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={() => setScreen('setup')}
                 title="Return to Setup (Esc)"
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900/75 hover:bg-slate-800 text-white backdrop-blur-md border border-white/25 shadow-lg transition-colors cursor-pointer text-xs sm:text-sm font-bold whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-white backdrop-blur-md border border-white/25 shadow-lg transition-colors cursor-pointer text-xs sm:text-sm font-bold whitespace-nowrap shrink-0"
               >
                 <ArrowLeft size={15} />
                 <span>Setup</span>
               </button>
 
-              <div className="flex items-center gap-2 min-w-0 px-3.5 py-1.5 rounded-xl bg-slate-900/65 backdrop-blur-md border border-white/20 text-white shadow-md">
-                <h2 className="font-extrabold text-sm sm:text-base leading-tight truncate max-w-[180px] sm:max-w-[300px]">
+              <div className="hidden xl:flex items-center gap-2 min-w-0 px-3.5 py-1.5 rounded-xl bg-slate-900/70 backdrop-blur-md border border-white/20 text-white shadow-md">
+                <h2 className="font-extrabold text-sm sm:text-base leading-tight truncate max-w-[200px]">
                   {topic || 'Flashcards'}
                 </h2>
                 {classLevel && (
                   <>
                     <span className="text-white/50 text-xs" aria-hidden="true">•</span>
-                    <span className="text-xs text-amber-300 font-bold truncate max-w-[130px]">
+                    <span className="text-xs text-amber-300 font-bold truncate max-w-[110px]">
                       {classLevel}
                     </span>
                   </>
@@ -2089,22 +2726,64 @@ export function FlashcardsMatch({
               </div>
             </div>
 
-            {/* Right: Progress Count, Front/Back Toggle, Auto-Speak, Theme, Audio & Fullscreen */}
-            <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap justify-end">
-              <span className="px-3.5 py-1.5 rounded-xl bg-slate-900/75 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-extrabold tabular-nums whitespace-nowrap shadow-md">
-                Card {dealtHistory.length} / {dealtHistory.length + undealtDeck.length}
-              </span>
+            {/* Center: Interactive 3-Mode Arcade Switcher (Classic Flip · Matching Pairs · Memory Grid) */}
+            <div className="flex items-center bg-slate-950/85 backdrop-blur-md p-1 rounded-2xl border-2 border-white/25 shadow-xl gap-1 overflow-x-auto max-w-full">
+              <button
+                type="button"
+                onClick={() => switchPlayMode('flip')}
+                className={`px-3.5 sm:px-4 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  playMode === 'flip'
+                    ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-[0_3px_0_#065f46] scale-[1.02]'
+                    : 'text-white/80 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <RotateCw size={15} />
+                <span>Classic Flip</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchPlayMode('match')}
+                className={`px-3.5 sm:px-4 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  playMode === 'match'
+                    ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-[0_3px_0_#9a3412] scale-[1.02]'
+                    : 'text-white/80 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <Zap size={15} />
+                <span>Matching Pairs</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchPlayMode('memory')}
+                className={`px-3.5 sm:px-4 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  playMode === 'memory'
+                    ? 'bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white shadow-[0_3px_0_#581c87] scale-[1.02]'
+                    : 'text-white/80 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <Grid size={15} />
+                <span>Memory Grid</span>
+              </button>
+            </div>
 
-              {cardSides === 2 && (
-                <div className="hidden md:flex items-center bg-slate-900/75 backdrop-blur-md p-1 rounded-xl border border-white/25 text-white text-xs shadow-md">
+            {/* Right: Progress Count / Score, Front/Back Toggle, Auto-Speak, Theme, Audio & Fullscreen */}
+            <div className="flex items-center gap-2 flex-wrap justify-end">
+              {playMode === 'flip' && (
+                <span className="px-3.5 py-1.5 rounded-xl bg-slate-900/80 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-extrabold tabular-nums whitespace-nowrap shadow-md">
+                  Card {dealtHistory.length} / {dealtHistory.length + undealtDeck.length}
+                </span>
+              )}
+
+              {playMode === 'flip' && cardSides === 2 && (
+                <div className="hidden md:flex items-center bg-slate-900/80 backdrop-blur-md p-1 rounded-xl border border-white/25 text-white text-xs shadow-md">
                   <button
                     type="button"
                     onClick={() => {
                       setDealFrontFirst(true);
                       if (currentCard) {
+                        setFlipAnimDirection('to-front');
                         setIsCurrentFlipped(false);
                         playSoundFx('flip');
-                        triggerDeckHamsterAnimation('flip', 'Front First! ✨');
                       }
                     }}
                     className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer whitespace-nowrap ${
@@ -2118,9 +2797,9 @@ export function FlashcardsMatch({
                     onClick={() => {
                       setDealFrontFirst(false);
                       if (currentCard) {
+                        setFlipAnimDirection('to-back');
                         setIsCurrentFlipped(true);
                         playSoundFx('flip');
-                        triggerDeckHamsterAnimation('flip', 'Back First! 🔄');
                       }
                     }}
                     className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer whitespace-nowrap ${
@@ -2132,27 +2811,28 @@ export function FlashcardsMatch({
                 </div>
               )}
 
-              {/* Auto-Read Voice Toggle */}
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !autoSpeak;
-                  setAutoSpeak(next);
-                  showToast(next ? '🔊 Auto-Speak ON when flipping/dealing' : '🔇 Auto-Speak OFF');
-                }}
-                title="Automatically read card aloud when dealt or flipped"
-                className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold backdrop-blur-md transition cursor-pointer flex items-center gap-1.5 shadow-md ${
-                  autoSpeak
-                    ? 'bg-emerald-600/90 border-emerald-300 text-white'
-                    : 'bg-slate-900/70 hover:bg-slate-800/85 border-white/25 text-white/85'
-                }`}
-              >
-                <Sparkles size={13} className={autoSpeak ? 'text-amber-200' : 'text-slate-300'} />
-                <span className="hidden sm:inline">Auto Voice</span>
-              </button>
+              {playMode === 'flip' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !autoSpeak;
+                    setAutoSpeak(next);
+                    showToast(next ? '🔊 Auto-Speak ON when flipping/dealing' : '🔇 Auto-Speak OFF');
+                  }}
+                  title="Automatically read card aloud when dealt or flipped"
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold backdrop-blur-md transition cursor-pointer flex items-center gap-1.5 shadow-md whitespace-nowrap ${
+                    autoSpeak
+                      ? 'bg-emerald-600/90 border-emerald-300 text-white'
+                      : 'bg-slate-900/75 hover:bg-slate-800/85 border-white/25 text-white/85'
+                  }`}
+                >
+                  <Sparkles size={13} className={autoSpeak ? 'text-amber-200' : 'text-slate-300'} />
+                  <span className="hidden sm:inline">Auto Voice</span>
+                </button>
+              )}
 
               {/* Theme Switcher on Top */}
-              <div className="relative flex items-center bg-slate-900/75 hover:bg-slate-800/90 border border-white/25 rounded-xl px-2.5 py-1.5 backdrop-blur-md text-white transition-colors shadow-md">
+              <div className="relative flex items-center bg-slate-900/80 hover:bg-slate-800/90 border border-white/25 rounded-xl px-2.5 py-1.5 backdrop-blur-md text-white transition-colors shadow-md">
                 <Palette size={15} className="text-amber-300 shrink-0 mr-1.5 pointer-events-none" />
                 <select
                   value={theme}
@@ -2161,7 +2841,7 @@ export function FlashcardsMatch({
                   aria-label="Stage Theme"
                   className="bg-transparent text-white text-xs sm:text-sm font-bold outline-none cursor-pointer pr-1"
                 >
-                  <option value="london" className="text-slate-900">London Fog</option>
+                  <option value="london" className="text-slate-900">London Sunset</option>
                   <option value="cyber" className="text-slate-900">Cyber Neon</option>
                   <option value="jungle" className="text-slate-900">Jungle Safari</option>
                   <option value="space" className="text-slate-900">Space Odyssey</option>
@@ -2171,12 +2851,9 @@ export function FlashcardsMatch({
 
               <button
                 type="button"
-                onClick={() => {
-                  const nextSound = !soundEnabled;
-                  setSoundEnabled(nextSound);
-                }}
-                title={soundEnabled ? 'Mute Card Flip Sound Effects' : 'Enable Card Flip Sound Effects'}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-900/75 hover:bg-slate-800/90 text-white border border-white/25 flex items-center justify-center transition cursor-pointer shrink-0 shadow-md"
+                onClick={() => setSoundEnabled((prev) => !prev)}
+                title={soundEnabled ? 'Mute Sound Effects' : 'Enable Sound Effects'}
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-900/80 hover:bg-slate-800/90 text-white border border-white/25 flex items-center justify-center transition cursor-pointer shrink-0 shadow-md"
               >
                 {soundEnabled ? <Volume2 size={17} className="text-amber-300" /> : <VolumeX size={17} className="text-rose-400" />}
               </button>
@@ -2189,417 +2866,863 @@ export function FlashcardsMatch({
             </div>
           </header>
 
-          {/* CENTER STAGE: LEFT 3D SMALL DECK WITH BIG HAMSTER DEALER AT BOTTOM-LEFT + LARGE ACTIVE CARD */}
-          <div className="relative z-10 flex-1 w-full max-w-[1880px] mx-auto px-3 sm:px-6 lg:px-10 py-1 flex flex-col lg:flex-row items-center justify-center gap-5 lg:gap-8 min-h-0">
-            {/* LEFT COLUMN: SMALL 3D STACKED DECK WITH BIG CUTE HAMSTER DEALER AT BOTTOM-LEFT */}
-            <div className="w-full lg:w-[21%] xl:w-[20%] flex flex-col items-center justify-center shrink-0">
-              {(() => {
-                const activeHamster =
-                  CUTE_HAMSTER_BREEDS[dealerHamsterIdx % CUTE_HAMSTER_BREEDS.length] ||
-                  CUTE_HAMSTER_BREEDS[0];
-                const isAnimating = Boolean(deckAnimState.type);
-                const stackDepth = Math.min(undealtDeck.length, 5);
-                const stackOffsetClasses = [
-                  'translate-y-0',
-                  'translate-y-1.5',
-                  'translate-y-3',
-                  'translate-y-4.5',
-                  'translate-y-6',
-                ];
+          {/* ========================================================= */}
+          {/* MODE 1: CLASSIC FLIP ARCADE STAGE                         */}
+          {/* ========================================================= */}
+          {playMode === 'flip' && (() => {
+            const totalDeckSize = Math.max(1, dealtHistory.length + undealtDeck.length);
+            const masteredPct = Math.min(100, Math.round((masteredCardIds.length / totalDeckSize) * 100));
+            const flipStars = masteredPct >= 85 ? 3 : masteredPct >= 50 ? 2 : 1;
 
-                return (
-                  <div className="w-full max-w-[230px] sm:max-w-[265px] lg:max-w-[290px] flex flex-col items-center">
-                    {/* SMALL 3D STACKED DECK CARD + BIG HAMSTER DEALER ANCHORED AT BOTTOM-LEFT */}
-                    <div
-                      onClick={handleDealNext}
-                      className={`relative w-full aspect-[4/3] cursor-pointer group select-none ${
-                        deckAnimState.type === 'shuffle' ? 'animate-shuffle' : ''
-                      }`}
-                    >
-                      {undealtDeck.length === 0 ? (
+            return (
+              <>
+                {/* Arcade Mastery Progress & XP Strip */}
+                <div className="relative z-10 w-full max-w-[1880px] mx-auto px-3 sm:px-6 lg:px-10 pt-1 pb-1.5 shrink-0">
+                  <div className="bg-slate-950/75 backdrop-blur-md border border-white/20 rounded-2xl px-4 py-2 flex flex-wrap items-center justify-between gap-3 text-white shadow-lg">
+                    <div className="flex items-center gap-3 flex-1 min-w-[200px]">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white text-xs font-black uppercase tracking-wider whitespace-nowrap shadow-xs">
+                        <Crown size={13} />
+                        <span>Mastery</span>
+                      </span>
+                      <div className="flex-1 h-3 bg-white/15 rounded-full overflow-hidden border border-white/15 max-w-md">
                         <div
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleShuffle();
-                          }}
-                          className="absolute inset-0 rounded-3xl border-2 border-dashed border-amber-300/70 bg-slate-900/65 hover:bg-slate-900/80 backdrop-blur-md flex flex-col items-center justify-center text-white p-6 text-center shadow-2xl transition"
-                        >
-                          <Shuffle size={38} className="text-amber-300 mb-2 animate-pulse" />
-                          <p className="font-extrabold text-sm sm:text-base">Deck Complete!</p>
-                          <p className="text-xs text-amber-200/90 mt-1">Click to Shuffle &amp; Deal Again</p>
-                        </div>
-                      ) : (
-                        <div className="absolute inset-0 transition-transform duration-200 group-hover:-translate-y-1.5">
-                          {/* Deep 3D Base Shadow */}
-                          <div className="absolute inset-x-1 top-5 -bottom-3 rounded-3xl bg-slate-950/65 border-2 border-white/15 shadow-[0_26px_50px_rgba(0,0,0,0.65)]" />
-
-                          {/* Stacked Cards in Deck */}
-                          {Array.from({ length: stackDepth })
-                            .map((_, i) => i)
-                            .reverse()
-                            .map((i) => {
-                              const isTop = i === 0;
-                              const offsetClass = stackOffsetClasses[i] || 'translate-y-6';
-                              return (
-                                <div
-                                  key={`stack-${i}-${isTop ? deckAnimState.key : 'base'}`}
-                                  className={`absolute inset-0 rounded-3xl ${themeObj.deckCardBg} border-4 shadow-xl flex items-center justify-center p-4 transition-all ${offsetClass} ${
-                                    isTop && (deckAnimState.type === 'flip' || deckAnimState.type === 'deal')
-                                      ? 'animate-small-deck-flip ring-4 ring-amber-300/90'
-                                      : ''
-                                  }`}
-                                >
-                                  <div className="w-full h-full rounded-2xl border-2 border-current/30 flex flex-col items-center justify-center relative overflow-hidden">
-                                    <span className="absolute top-2.5 left-2.5 w-3 h-3 border-t-2 border-l-2 border-current/50" />
-                                    <span className="absolute top-2.5 right-2.5 w-3 h-3 border-t-2 border-r-2 border-current/50" />
-                                    <span className="absolute bottom-2.5 left-2.5 w-3 h-3 border-b-2 border-l-2 border-current/50" />
-                                    <span className="absolute bottom-2.5 right-2.5 w-3 h-3 border-b-2 border-r-2 border-current/50" />
-                                    {isTop && (
-                                      <div className="scale-110 transition-transform duration-300 group-hover:scale-125">
-                                        {themeObj.emblemSvg}
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })}
-
-                          {/* Flying 3D Card Animation Launching from Small Deck to Big Stage on Deal */}
-                          {deckAnimState.type === 'deal' && (
-                            <div
-                              key={`launch-${deckAnimState.key}`}
-                              className={`absolute inset-0 rounded-3xl ${themeObj.deckCardBg} border-4 border-amber-300 shadow-2xl flex items-center justify-center p-4 pointer-events-none z-40 animate-small-card-launch`}
-                            >
-                              <div className="w-full h-full rounded-2xl border-2 border-current/40 flex flex-col items-center justify-center">
-                                {themeObj.emblemSvg}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* BIG CUTE HAMSTER DEALER AT THE BOTTOM-LEFT OF THE SMALL CARD */}
-                      <div
-                        key={`hamster-${deckAnimState.key}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (cardSides === 2 && currentCard) {
-                            handleFlip();
-                          } else {
-                            handleDealNext();
-                          }
-                        }}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setDealerHamsterIdx((prev) => (prev + 1) % CUTE_HAMSTER_BREEDS.length);
-                          playSoundFx('flip');
-                          triggerDeckHamsterAnimation('flip');
-                        }}
-                        title="Click Dealer Hamster to Flip / Deal! (Right-click to switch hamster)"
-                        className={`absolute -bottom-7 -left-5 sm:-bottom-8 sm:-left-6 z-30 cursor-pointer group/hamster flex items-center justify-center ${
-                          isAnimating ? 'animate-hamster-dealer-hop' : 'animate-hamster-dealer-idle'
-                        }`}
-                      >
-                        {/* Golden Glow Aura When Flipping/Dealing */}
-                        <div
-                          className={`absolute -inset-2.5 rounded-full blur-md transition-opacity duration-300 ${
-                            isAnimating
-                              ? 'bg-amber-400/85 opacity-100 scale-110'
-                              : 'bg-amber-300/30 opacity-70 group-hover/hamster:opacity-100'
-                          }`}
+                          className="h-full bg-gradient-to-r from-emerald-400 via-teal-300 to-amber-300 rounded-full transition-all duration-500"
+                          style={{ width: `${masteredPct}%` }}
                         />
-
-                        {/* Big Cute Hamster Portrait at Bottom-Left of Deck */}
-                        <div className="relative w-24 h-24 sm:w-28 sm:h-28 lg:w-32 lg:h-32 rounded-full border-4 border-amber-300 bg-gradient-to-b from-amber-50 to-orange-100 shadow-[0_14px_30px_rgba(0,0,0,0.55)] overflow-hidden flex items-center justify-center transition-transform group-hover/hamster:scale-105">
-                          <img
-                            src={activeHamster.imageUrl}
-                            alt={activeHamster.name}
-                            className="w-full h-full object-cover scale-110"
-                          />
-                        </div>
-
-                        {/* Animated Right Paw Flicking & Flipping the Deck Card */}
-                        <div
-                          className={`absolute -right-3 top-2 w-9 h-7 sm:w-10 sm:h-8 rounded-full bg-amber-200 border-2 border-amber-700/70 shadow-lg flex items-center justify-center ${
-                            isAnimating ? 'animate-hamster-paw-flick' : '-rotate-12 group-hover/hamster:rotate-12 transition-transform'
-                          }`}
-                        >
-                          <RotateCw size={14} className="text-amber-700" />
-                        </div>
-
-                        {/* Clean Dealer Tag at Bottom-Left of Hamster */}
-                        <div className="absolute -bottom-2 left-2 px-2.5 py-0.5 rounded-full bg-slate-900/90 text-amber-300 text-[10px] font-black uppercase tracking-wider border border-amber-300/50 shadow-md">
-                          Dealer
-                        </div>
                       </div>
-                    </div>
-
-                    {/* Minimal Remaining Deck Count */}
-                    <div className="mt-8 flex items-center justify-center">
-                      <span className="px-4 py-1 rounded-full bg-slate-900/80 border border-white/20 text-white text-xs sm:text-sm font-extrabold tabular-nums shadow-md backdrop-blur-md">
-                        {undealtDeck.length} left
+                      <span className="text-xs sm:text-sm font-black text-emerald-300 tabular-nums whitespace-nowrap">
+                        {masteredCardIds.length} / {totalDeckSize} ({masteredPct}%)
                       </span>
                     </div>
-                  </div>
-                );
-              })()}
-            </div>
 
-            {/* RIGHT COLUMN: MUCH LARGER ACTIVE DEALT CARD */}
-            <div className="w-full lg:w-[79%] xl:w-[80%] h-full flex flex-col items-center justify-center min-h-0">
-              <div className="relative w-full h-[64vh] sm:h-[74vh] lg:h-[81vh] max-h-[860px] min-h-[400px] fc-perspective-stage">
-                {!currentCard ? (
-                  <div
-                    onClick={handleDealNext}
-                    className="absolute inset-0 rounded-[2.25rem] border-2 border-dashed border-white/50 bg-slate-900/45 hover:bg-slate-900/60 backdrop-blur-md flex flex-col items-center justify-center text-white p-8 text-center cursor-pointer transition shadow-2xl group"
-                  >
-                    <div className="w-24 h-24 rounded-3xl bg-amber-400/20 border-2 border-amber-300/60 flex items-center justify-center mb-5 group-hover:scale-110 transition-transform">
-                      <Layers size={48} className="text-amber-300" />
+                    <div className="flex items-center gap-2.5">
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-500/20 border border-amber-300/50 text-amber-200 text-xs sm:text-sm font-black tabular-nums whitespace-nowrap">
+                        <Star size={14} className="text-amber-300 fill-amber-300" />
+                        <span>{flipXp} XP</span>
+                      </span>
+                      {flipStreak > 0 && (
+                        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-gradient-to-r from-orange-500 to-rose-500 border border-amber-200/70 text-white text-xs sm:text-sm font-black tabular-nums whitespace-nowrap shadow-md">
+                          <Flame size={14} className="text-yellow-200 fill-yellow-200" />
+                          <span>{flipStreak}x Streak</span>
+                        </span>
+                      )}
                     </div>
-                    <h3 className="text-3xl sm:text-5xl font-extrabold tracking-tight">
-                      Ready to Deal
-                    </h3>
-                    <p className="text-base sm:text-lg text-white/85 mt-3 max-w-md">
-                      Click the deck on the left or press <span className="text-amber-300 font-bold">Deal</span> to flip out your first card!
-                    </p>
                   </div>
-                ) : (
-                  <div
-                    key={currentCard.id}
-                    className="w-full h-full animate-deal-stage fc-perspective-stage"
-                  >
-                    <div
-                      onClick={() => (cardSides === 2 ? handleFlip() : handleDealNext())}
-                      className={`relative w-full h-full rounded-[2.25rem] cursor-pointer fc-flip-container ${
-                        cardSides === 2 && isCurrentFlipped ? 'fc-flipped-true' : 'fc-flipped-false'
-                      }`}
-                    >
-                      {/* FRONT FACE */}
-                      <div
-                        aria-hidden={cardSides === 2 && isCurrentFlipped}
-                        className={`absolute inset-0 rounded-[2.25rem] bg-gradient-to-b from-white via-slate-50 to-slate-100 border-[6px] border-white shadow-[0_32px_75px_-16px_rgba(0,0,0,0.7)] flex flex-col justify-between p-5 sm:p-7 lg:p-9 overflow-hidden fc-card-face-front transition-opacity duration-200 ${
-                          cardSides === 2 && isCurrentFlipped
-                            ? 'opacity-0 invisible pointer-events-none'
-                            : 'opacity-100 visible pointer-events-auto'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 z-10 shrink-0">
-                          <div className="flex items-center gap-2">
-                            {cardSides === 2 ? (
-                              <span className="px-3.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs sm:text-sm font-extrabold uppercase tracking-wider shadow-2xs">
-                                Front
-                              </span>
-                            ) : (
-                              <span className="px-3.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-xs sm:text-sm font-extrabold uppercase tracking-wider">
-                                Card #{dealtHistory.length}
-                              </span>
-                            )}
-                          </div>
-                          <div
-                            className="flex items-center gap-2"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {/* Font Size Adjuster Pill (A- / Auto / A+) */}
-                            <div className="inline-flex items-center bg-slate-100 border border-slate-200 rounded-xl p-0.5 shadow-2xs">
-                              <button
-                                type="button"
-                                onClick={() => setFontSizeStep((prev) => Math.max(-2, prev - 1))}
-                                disabled={fontSizeStep <= -2}
-                                title="Decrease Font Size"
-                                className="px-2.5 py-1.5 rounded-lg text-xs font-black text-slate-700 hover:bg-white hover:text-slate-900 disabled:opacity-35 transition cursor-pointer"
-                              >
-                                A-
-                              </button>
-                              {fontSizeStep !== 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => setFontSizeStep(0)}
-                                  title="Reset to Smart Auto-Fit Font Size"
-                                  className="px-2 py-1 rounded-lg text-[11px] font-bold text-blue-600 hover:bg-white transition cursor-pointer"
-                                >
-                                  Auto
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => setFontSizeStep((prev) => Math.min(2, prev + 1))}
-                                disabled={fontSizeStep >= 2}
-                                title="Increase Font Size"
-                                className="px-2.5 py-1.5 rounded-lg text-xs font-black text-slate-700 hover:bg-white hover:text-slate-900 disabled:opacity-35 transition cursor-pointer"
-                              >
-                                A+
-                              </button>
-                            </div>
+                </div>
 
-                            <button
-                              type="button"
-                              onClick={() => speakCard('front')}
-                              title="Speak Card Aloud"
-                              className="w-11 h-11 rounded-xl bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700 border border-slate-200 flex items-center justify-center transition cursor-pointer shadow-2xs"
-                            >
-                              <Volume2 size={20} />
-                            </button>
+                {flipComplete ? (
+                  /* 3-STAR DECK MASTERED VICTORY SCREEN */
+                  <div className="relative z-10 flex-1 flex items-center justify-center px-4 py-4 min-h-0">
+                    <div className="max-w-xl w-full rounded-[2.5rem] bg-gradient-to-br from-slate-900/95 via-indigo-950/95 to-purple-950/95 border-4 border-b-[10px] border-amber-400 p-7 sm:p-9 text-center text-white shadow-[0_32px_90px_rgba(0,0,0,0.8)] backdrop-blur-md space-y-5 animate-deal-stage">
+                      <div className="flex items-center justify-center gap-2.5">
+                        {[1, 2, 3].map((starIdx) => (
+                          <Star
+                            key={starIdx}
+                            size={starIdx === 2 ? 52 : 38}
+                            className={`transition-all ${
+                              starIdx <= flipStars
+                                ? 'text-amber-300 fill-amber-300 drop-shadow-[0_0_16px_rgba(251,191,36,0.9)] -translate-y-1'
+                                : 'text-white/20'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <div>
+                        <span className="inline-block px-3.5 py-1 rounded-full bg-emerald-500/25 border border-emerald-300/60 text-emerald-200 text-xs font-black uppercase tracking-widest mb-2">
+                          Deck Complete!
+                        </span>
+                        <h3 className="text-3xl sm:text-4xl font-black tracking-tight bg-gradient-to-r from-amber-200 via-white to-emerald-200 bg-clip-text text-transparent">
+                          Flashcard Champion!
+                        </h3>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-3 bg-white/10 rounded-2xl p-4 border border-white/15">
+                        <div>
+                          <div className="text-[11px] text-white/70 font-extrabold uppercase">Total XP</div>
+                          <div className="text-2xl font-black text-amber-300 tabular-nums">{flipXp}</div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-white/70 font-extrabold uppercase">Mastered</div>
+                          <div className="text-2xl font-black text-emerald-300 tabular-nums">
+                            {masteredCardIds.length}/{totalDeckSize}
                           </div>
                         </div>
-
-                        <div className="flex-1 min-h-0 w-full my-1.5 flex items-center justify-center overflow-hidden">
-                          {renderCardContentHTML(currentCard.frontText, currentCard.frontMedia, 'front')}
-                        </div>
-
-                        <div className="flex items-center justify-between pt-2.5 z-10 shrink-0 border-t border-slate-200/70">
-                          <span className="text-xs sm:text-sm font-bold text-slate-400 tabular-nums">
-                            #{dealtHistory.length} / {dealtHistory.length + undealtDeck.length}
-                          </span>
-
-                          <div onClick={(e) => e.stopPropagation()}>
-                            <button
-                              type="button"
-                              onClick={handleRequeueCurrent}
-                              title="Put card back into deck to review again"
-                              className="px-3.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 font-bold text-xs sm:text-sm flex items-center gap-1.5 transition cursor-pointer"
-                            >
-                              <RotateCw size={14} /> Review Again
-                            </button>
-                          </div>
+                        <div>
+                          <div className="text-[11px] text-white/70 font-extrabold uppercase">Best Streak</div>
+                          <div className="text-2xl font-black text-rose-300 tabular-nums">{flipBestStreak}x</div>
                         </div>
                       </div>
 
-                      {/* BACK FACE (2-SIDED MODE) */}
-                      {cardSides === 2 && (
-                        <div
-                          aria-hidden={!isCurrentFlipped}
-                          className={`absolute inset-0 rounded-[2.25rem] bg-gradient-to-b from-indigo-50 via-white to-slate-50 border-[6px] border-indigo-300 shadow-[0_32px_75px_-16px_rgba(0,0,0,0.7)] flex flex-col justify-between p-5 sm:p-7 lg:p-9 overflow-hidden fc-card-face-back transition-opacity duration-200 ${
-                            isCurrentFlipped
-                              ? 'opacity-100 visible pointer-events-auto'
-                              : 'opacity-0 invisible pointer-events-none'
-                          }`}
+                      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={handleShuffle}
+                          className="px-6 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white font-black text-sm sm:text-base border-b-4 border-emerald-700 active:translate-y-0.5 shadow-xl transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
                         >
-                          <div className="flex items-center justify-between gap-2 z-10 shrink-0">
-                            <span className="px-3.5 py-1 rounded-full bg-indigo-600 text-white text-xs sm:text-sm font-extrabold uppercase tracking-wider shadow-xs">
-                              Back • Answer
-                            </span>
+                          <Shuffle size={18} />
+                          <span>Play Again</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => switchPlayMode('match')}
+                          className="px-5 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white font-black text-sm sm:text-base border-b-4 border-orange-700 active:translate-y-0.5 shadow-xl transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                        >
+                          <Zap size={17} />
+                          <span>Matching Pairs</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => switchPlayMode('memory')}
+                          className="px-5 py-3 rounded-2xl bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 text-white font-black text-sm sm:text-base border-b-4 border-purple-800 active:translate-y-0.5 shadow-xl transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                        >
+                          <Grid size={17} />
+                          <span>Memory Grid</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="relative z-10 flex-1 w-full max-w-[1880px] mx-auto px-3 sm:px-6 lg:px-10 py-1 flex flex-col lg:flex-row items-center justify-center gap-5 lg:gap-8 min-h-0">
+                    {/* LEFT COLUMN: TACTILE 3D STACKED DRAW DECK */}
+                    <div className="w-full lg:w-[21%] xl:w-[20%] flex flex-col items-center justify-center shrink-0">
+                      {(() => {
+                        const stackDepth = Math.min(undealtDeck.length, 5);
+                        const stackOffsetClasses = [
+                          'translate-y-0',
+                          'translate-y-1.5',
+                          'translate-y-3',
+                          'translate-y-4.5',
+                          'translate-y-6',
+                        ];
+
+                        return (
+                          <div className="w-full max-w-[220px] sm:max-w-[260px] lg:max-w-[285px] flex flex-col items-center">
                             <div
-                              className="flex items-center gap-2"
-                              onClick={(e) => e.stopPropagation()}
+                              onClick={handleDealNext}
+                              className={`relative w-full aspect-[4/3] cursor-pointer group select-none ${
+                                deckAnimState.type === 'shuffle' ? 'animate-shuffle' : ''
+                              }`}
                             >
-                              {/* Font Size Adjuster Pill (A- / Auto / A+) */}
-                              <div className="inline-flex items-center bg-indigo-100/80 border border-indigo-200 rounded-xl p-0.5 shadow-2xs">
-                                <button
-                                  type="button"
-                                  onClick={() => setFontSizeStep((prev) => Math.max(-2, prev - 1))}
-                                  disabled={fontSizeStep <= -2}
-                                  title="Decrease Font Size"
-                                  className="px-2.5 py-1.5 rounded-lg text-xs font-black text-indigo-700 hover:bg-white hover:text-indigo-900 disabled:opacity-35 transition cursor-pointer"
+                              {undealtDeck.length === 0 ? (
+                                <div
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleShuffle();
+                                  }}
+                                  className="absolute inset-0 rounded-3xl border-2 border-dashed border-amber-300/80 bg-slate-900/75 hover:bg-slate-900/90 backdrop-blur-md flex flex-col items-center justify-center text-white p-6 text-center shadow-2xl transition"
                                 >
-                                  A-
-                                </button>
-                                {fontSizeStep !== 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setFontSizeStep(0)}
-                                    title="Reset to Smart Auto-Fit Font Size"
-                                    className="px-2 py-1 rounded-lg text-[11px] font-bold text-indigo-600 hover:bg-white transition cursor-pointer"
+                                  <Shuffle size={38} className="text-amber-300 mb-2 animate-pulse" />
+                                  <p className="font-black text-sm sm:text-base">Last Card Dealt!</p>
+                                  <p className="text-xs text-amber-200/90 mt-1">Click to Shuffle &amp; Restart</p>
+                                </div>
+                              ) : (
+                                <div className="absolute inset-0 transition-transform duration-200 group-hover:-translate-y-2">
+                                  <div className="absolute inset-x-1 top-5 -bottom-3 rounded-3xl bg-slate-950/65 border-2 border-white/15 shadow-[0_26px_50px_rgba(0,0,0,0.65)]" />
+
+                                  {Array.from({ length: stackDepth })
+                                    .map((_, i) => i)
+                                    .reverse()
+                                    .map((i) => {
+                                      const isTop = i === 0;
+                                      const offsetClass = stackOffsetClasses[i] || 'translate-y-6';
+                                      return (
+                                        <div
+                                          key={`stack-${i}-${isTop ? deckAnimState.key : 'base'}`}
+                                          className={`absolute inset-0 rounded-3xl ${themeObj.deckCardBg} border-4 border-b-[8px] shadow-xl flex items-center justify-center p-4 transition-all ${offsetClass} ${
+                                            isTop && (deckAnimState.type === 'flip' || deckAnimState.type === 'deal')
+                                              ? 'animate-small-deck-flip ring-4 ring-amber-300/90'
+                                              : ''
+                                          }`}
+                                        >
+                                          <div className="w-full h-full rounded-2xl border-2 border-white/45 flex flex-col items-center justify-center relative overflow-hidden">
+                                            <span className="absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 border-white/75" />
+                                            <span className="absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 border-white/75" />
+                                            <span className="absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 border-white/75" />
+                                            <span className="absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 border-white/75" />
+                                            {isTop && (
+                                              <div className="scale-110 transition-transform duration-300 group-hover:scale-125">
+                                                {themeObj.emblemSvg}
+                                              </div>
+                                            )}
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+
+                                  {deckAnimState.type === 'deal' && (
+                                    <div
+                                      key={`launch-${deckAnimState.key}`}
+                                      className={`absolute inset-0 rounded-3xl ${themeObj.deckCardBg} border-4 border-amber-300 shadow-2xl flex items-center justify-center p-4 pointer-events-none z-40 animate-small-card-launch`}
+                                    >
+                                      <div className="w-full h-full rounded-2xl border-2 border-white/50 flex flex-col items-center justify-center">
+                                        {themeObj.emblemSvg}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="mt-7 flex items-center justify-center">
+                              <button
+                                type="button"
+                                onClick={handleDealNext}
+                                disabled={undealtDeck.length === 0}
+                                className="px-4 py-1.5 rounded-full bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 border-2 border-amber-200/80 text-white text-xs sm:text-sm font-black tabular-nums shadow-lg transition cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                              >
+                                🎴 {undealtDeck.length} cards left
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+
+                    {/* RIGHT COLUMN: COLLECTIBLE 3D ARCADE FLASHCARD */}
+                    <div className="w-full lg:w-[79%] xl:w-[80%] h-full flex flex-col items-center justify-center min-h-0">
+                      <div className="relative w-full h-[60vh] sm:h-[70vh] lg:h-[74vh] max-h-[820px] min-h-[380px] fc-perspective-stage">
+                        {!currentCard ? (
+                          <div
+                            onClick={handleDealNext}
+                            className="absolute inset-0 rounded-[2.25rem] border-4 border-b-[10px] border-amber-300/85 bg-gradient-to-br from-slate-900/80 via-indigo-950/80 to-purple-950/80 hover:from-slate-900/90 hover:to-purple-900/90 backdrop-blur-md flex flex-col items-center justify-center text-white p-8 text-center cursor-pointer transition shadow-2xl group"
+                          >
+                            <div className="w-24 h-24 rounded-3xl bg-gradient-to-br from-amber-400 via-orange-500 to-rose-500 border-4 border-white/80 flex items-center justify-center mb-5 shadow-[0_18px_40px_rgba(245,158,11,0.5)] group-hover:scale-110 group-hover:rotate-3 transition-transform">
+                              <Layers size={48} className="text-white" />
+                            </div>
+                            <h3 className="text-3xl sm:text-5xl font-black tracking-tight bg-gradient-to-r from-amber-200 via-white to-cyan-200 bg-clip-text text-transparent">
+                              Tap to Deal Card #1!
+                            </h3>
+                            <p className="text-base sm:text-lg text-white/90 mt-3 max-w-md font-semibold">
+                              Flip cards to reveal answers, hit <span className="text-emerald-300 font-black">Got It!</span> to earn XP &amp; build fiery streaks!
+                            </p>
+                          </div>
+                        ) : (
+                          (() => {
+                            const cardNumber = Math.max(1, dealtHistory.length);
+                            const frontPalette = CARD_PALETTES[(cardNumber - 1) % CARD_PALETTES.length];
+                            const backPalette = CARD_PALETTES[cardNumber % CARD_PALETTES.length];
+                            const isMastered = masteredCardIds.includes(String(currentCard.id));
+
+                            return (
+                              <div
+                                key={currentCard.id}
+                                className="w-full h-full animate-deal-stage fc-perspective-stage"
+                              >
+                                <div
+                                  onClick={() => (cardSides === 2 ? handleFlip() : handleDealNext())}
+                                  className={`relative w-full h-full rounded-[2.25rem] cursor-pointer fc-flip-container ${
+                                    flipAnimDirection === 'to-back'
+                                      ? 'fc-spring-flip-to-back'
+                                      : flipAnimDirection === 'to-front'
+                                      ? 'fc-spring-flip-to-front'
+                                      : cardSides === 2 && isCurrentFlipped
+                                      ? 'fc-flipped-true'
+                                      : 'fc-flipped-false'
+                                  }`}
+                                >
+                                  {/* FRONT FACE — COLLECTIBLE 3D ARCADE CARD */}
+                                  <div
+                                    aria-hidden={cardSides === 2 && isCurrentFlipped}
+                                    className={`absolute inset-0 rounded-[2.25rem] ${frontPalette.surfaceBg} border-[6px] border-b-[12px] ${frontPalette.borderClass} ${frontPalette.glowShadow} flex flex-col justify-between overflow-hidden fc-card-face-front ${
+                                      cardSides === 2 && isCurrentFlipped
+                                        ? 'pointer-events-none'
+                                        : 'pointer-events-auto'
+                                    }`}
                                   >
-                                    Auto
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => setFontSizeStep((prev) => Math.min(2, prev + 1))}
-                                  disabled={fontSizeStep >= 2}
-                                  title="Increase Font Size"
-                                  className="px-2.5 py-1.5 rounded-lg text-xs font-black text-indigo-700 hover:bg-white hover:text-indigo-900 disabled:opacity-35 transition cursor-pointer"
-                                >
-                                  A+
-                                </button>
+                                    {flipAnimDirection && (
+                                      <div className="pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/75 to-transparent z-30 animate-card-shine" />
+                                    )}
+
+                                    <div className={`${frontPalette.headerGrad} px-5 sm:px-7 py-3.5 flex items-center justify-between gap-2 text-white shadow-md z-10 shrink-0`}>
+                                      <div className="flex items-center gap-2.5">
+                                        <span className="px-3.5 py-1 rounded-full bg-white/25 backdrop-blur-xs border border-white/45 text-white text-xs sm:text-sm font-black uppercase tracking-wider shadow-2xs">
+                                          {cardSides === 2 ? 'Front • Prompt' : `Card #${dealtHistory.length}`}
+                                        </span>
+                                        {isMastered && (
+                                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-400 text-slate-950 text-xs font-black shadow-xs">
+                                            <Check size={12} strokeWidth={3} /> Mastered
+                                          </span>
+                                        )}
+                                        <span className="hidden sm:inline-flex items-center gap-1 text-xs font-bold text-white/95">
+                                          <Sparkles size={13} />
+                                          <span>{cardSides === 2 ? 'Tap card to 3D flip' : 'Tap card to deal next'}</span>
+                                        </span>
+                                      </div>
+
+                                      <div
+                                        className="flex items-center gap-2"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        <div className="inline-flex items-center bg-black/20 backdrop-blur-xs border border-white/30 rounded-xl p-0.5">
+                                          <button
+                                            type="button"
+                                            onClick={() => setFontSizeStep((prev) => Math.max(-2, prev - 1))}
+                                            disabled={fontSizeStep <= -2}
+                                            title="Decrease Font Size"
+                                            className="px-2.5 py-1 rounded-lg text-xs font-black text-white hover:bg-white/20 disabled:opacity-35 transition cursor-pointer"
+                                          >
+                                            A-
+                                          </button>
+                                          {fontSizeStep !== 0 && (
+                                            <button
+                                              type="button"
+                                              onClick={() => setFontSizeStep(0)}
+                                              title="Reset to Smart Auto-Fit Font Size"
+                                              className="px-2 py-1 rounded-lg text-[11px] font-bold text-amber-200 hover:bg-white/20 transition cursor-pointer"
+                                            >
+                                              Auto
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            onClick={() => setFontSizeStep((prev) => Math.min(2, prev + 1))}
+                                            disabled={fontSizeStep >= 2}
+                                            title="Increase Font Size"
+                                            className="px-2.5 py-1 rounded-lg text-xs font-black text-white hover:bg-white/20 disabled:opacity-35 transition cursor-pointer"
+                                          >
+                                            A+
+                                          </button>
+                                        </div>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => setShowSpotlightModal(true)}
+                                          title="Spotlight Zoom"
+                                          className="w-10 h-10 rounded-xl bg-white/20 hover:bg-white hover:text-slate-900 text-white border border-white/35 flex items-center justify-center transition cursor-pointer"
+                                        >
+                                          <Maximize2 size={17} />
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => speakCard('front')}
+                                          title="Speak Card Aloud"
+                                          className="w-10 h-10 rounded-xl bg-white/20 hover:bg-white hover:text-slate-900 text-white border border-white/35 flex items-center justify-center transition cursor-pointer"
+                                        >
+                                          <Volume2 size={19} />
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex-1 min-h-0 w-full p-4 sm:p-6 lg:p-8 flex items-center justify-center overflow-hidden">
+                                      <div className={`relative w-full h-full rounded-3xl border-2 border-dashed ${frontPalette.innerBorder} bg-white/90 backdrop-blur-xs p-4 sm:p-6 flex items-center justify-center overflow-hidden shadow-inner`}>
+                                        {renderCardContentHTML(currentCard.frontText, currentCard.frontMedia, 'front')}
+                                      </div>
+                                    </div>
+
+                                    {/* Arcade Action Footer Bar */}
+                                    <div className="px-5 sm:px-7 pb-4 pt-2 flex flex-wrap items-center justify-between gap-2 z-10 shrink-0">
+                                      <span className={`text-xs sm:text-sm font-black ${frontPalette.accentText} tabular-nums`}>
+                                        Card #{dealtHistory.length} of {totalDeckSize}
+                                      </span>
+
+                                      <div className="flex items-center gap-2.5" onClick={(e) => e.stopPropagation()}>
+                                        <button
+                                          type="button"
+                                          onClick={handleRequeueCurrent}
+                                          title="Put card back into deck to review again"
+                                          className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white font-black text-xs sm:text-sm flex items-center gap-1.5 border-b-4 border-orange-700 active:translate-y-0.5 shadow-md transition cursor-pointer whitespace-nowrap"
+                                        >
+                                          <RotateCw size={14} />
+                                          <span>Review Again</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={handleMarkMasteredAndNext}
+                                          title="Mark mastered, earn XP, and advance!"
+                                          className="px-4 sm:px-5 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white font-black text-xs sm:text-sm flex items-center gap-1.5 border-b-4 border-emerald-700 active:translate-y-0.5 shadow-md transition cursor-pointer whitespace-nowrap"
+                                        >
+                                          <Check size={15} strokeWidth={3} />
+                                          <span>Got It! (+{50 + flipStreak * 25} XP)</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {/* BACK FACE — COLLECTIBLE 3D ARCADE CARD (2-SIDED MODE) */}
+                                  {cardSides === 2 && (
+                                    <div
+                                      aria-hidden={!isCurrentFlipped}
+                                      className={`absolute inset-0 rounded-[2.25rem] ${backPalette.surfaceBg} border-[6px] border-b-[12px] ${backPalette.borderClass} ${backPalette.glowShadow} flex flex-col justify-between overflow-hidden fc-card-face-back ${
+                                        isCurrentFlipped
+                                          ? 'pointer-events-auto'
+                                          : 'pointer-events-none'
+                                      }`}
+                                    >
+                                      {flipAnimDirection && (
+                                        <div className="pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/75 to-transparent z-30 animate-card-shine" />
+                                      )}
+
+                                      <div className={`${backPalette.headerGrad} px-5 sm:px-7 py-3.5 flex items-center justify-between gap-2 text-white shadow-md z-10 shrink-0`}>
+                                        <div className="flex items-center gap-2.5">
+                                          <span className="px-3.5 py-1 rounded-full bg-white/25 backdrop-blur-xs border border-white/45 text-white text-xs sm:text-sm font-black uppercase tracking-wider shadow-2xs">
+                                            Back • Answer
+                                          </span>
+                                          {isMastered && (
+                                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-400 text-slate-950 text-xs font-black shadow-xs">
+                                              <Check size={12} strokeWidth={3} /> Mastered
+                                            </span>
+                                          )}
+                                          <span className="hidden sm:inline-flex items-center gap-1 text-xs font-bold text-white/95">
+                                            <Sparkles size={13} />
+                                            <span>Tap card to flip back</span>
+                                          </span>
+                                        </div>
+
+                                        <div
+                                          className="flex items-center gap-2"
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          <div className="inline-flex items-center bg-black/20 backdrop-blur-xs border border-white/30 rounded-xl p-0.5">
+                                            <button
+                                              type="button"
+                                              onClick={() => setFontSizeStep((prev) => Math.max(-2, prev - 1))}
+                                              disabled={fontSizeStep <= -2}
+                                              title="Decrease Font Size"
+                                              className="px-2.5 py-1 rounded-lg text-xs font-black text-white hover:bg-white/20 disabled:opacity-35 transition cursor-pointer"
+                                            >
+                                              A-
+                                            </button>
+                                            {fontSizeStep !== 0 && (
+                                              <button
+                                                type="button"
+                                                onClick={() => setFontSizeStep(0)}
+                                                title="Reset to Smart Auto-Fit Font Size"
+                                                className="px-2 py-1 rounded-lg text-[11px] font-bold text-amber-200 hover:bg-white/20 transition cursor-pointer"
+                                              >
+                                                Auto
+                                              </button>
+                                            )}
+                                            <button
+                                              type="button"
+                                              onClick={() => setFontSizeStep((prev) => Math.min(2, prev + 1))}
+                                              disabled={fontSizeStep >= 2}
+                                              title="Increase Font Size"
+                                              className="px-2.5 py-1 rounded-lg text-xs font-black text-white hover:bg-white/20 disabled:opacity-35 transition cursor-pointer"
+                                            >
+                                              A+
+                                            </button>
+                                          </div>
+
+                                          <button
+                                            type="button"
+                                            onClick={() => setShowSpotlightModal(true)}
+                                            title="Spotlight Zoom"
+                                            className="w-10 h-10 rounded-xl bg-white/20 hover:bg-white hover:text-slate-900 text-white border border-white/35 flex items-center justify-center transition cursor-pointer"
+                                          >
+                                            <Maximize2 size={17} />
+                                          </button>
+
+                                          <button
+                                            type="button"
+                                            onClick={() => speakCard('back')}
+                                            title="Speak Answer Aloud"
+                                            className="w-10 h-10 rounded-xl bg-white/20 hover:bg-white hover:text-slate-900 text-white border border-white/35 flex items-center justify-center transition cursor-pointer"
+                                          >
+                                            <Volume2 size={19} />
+                                          </button>
+                                        </div>
+                                      </div>
+
+                                      <div className="flex-1 min-h-0 w-full p-4 sm:p-6 lg:p-8 flex items-center justify-center overflow-hidden">
+                                        <div className={`w-full h-full rounded-3xl border-2 border-dashed ${backPalette.innerBorder} bg-white/90 backdrop-blur-xs p-4 sm:p-6 flex items-center justify-center overflow-hidden shadow-inner`}>
+                                          {renderCardContentHTML(currentCard.backText, currentCard.backMedia, 'back')}
+                                        </div>
+                                      </div>
+
+                                      <div className="px-5 sm:px-7 pb-4 pt-2 flex flex-wrap items-center justify-between gap-2 z-10 shrink-0">
+                                        <span className={`text-xs sm:text-sm font-black ${backPalette.accentText} tabular-nums`}>
+                                          Card #{dealtHistory.length} of {totalDeckSize}
+                                        </span>
+
+                                        <div className="flex items-center gap-2.5" onClick={(e) => e.stopPropagation()}>
+                                          <button
+                                            type="button"
+                                            onClick={handleRequeueCurrent}
+                                            title="Put card back in deck to review later"
+                                            className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white font-black text-xs sm:text-sm flex items-center gap-1.5 border-b-4 border-orange-700 active:translate-y-0.5 shadow-md transition cursor-pointer whitespace-nowrap"
+                                          >
+                                            <RotateCw size={14} />
+                                            <span>Review Again</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={handleMarkMasteredAndNext}
+                                            title="Mark mastered, earn XP, and advance!"
+                                            className="px-4 sm:px-5 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white font-black text-xs sm:text-sm flex items-center gap-1.5 border-b-4 border-emerald-700 active:translate-y-0.5 shadow-md transition cursor-pointer whitespace-nowrap"
+                                          >
+                                            <Check size={15} strokeWidth={3} />
+                                            <span>Got It! (+{50 + flipStreak * 25} XP)</span>
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
                               </div>
-
-                              <button
-                                type="button"
-                                onClick={() => speakCard('back')}
-                                title="Speak Answer Aloud"
-                                className="w-11 h-11 rounded-xl bg-indigo-100/80 hover:bg-indigo-600 hover:text-white text-indigo-700 flex items-center justify-center transition cursor-pointer"
-                              >
-                                <Volume2 size={20} />
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="flex-1 min-h-0 w-full my-1.5 flex items-center justify-center overflow-hidden">
-                            {renderCardContentHTML(currentCard.backText, currentCard.backMedia, 'back')}
-                          </div>
-
-                          <div className="flex items-center justify-between pt-2.5 z-10 shrink-0 border-t border-indigo-100">
-                            <span className="text-xs sm:text-sm font-bold text-indigo-400 tabular-nums">
-                              #{dealtHistory.length} / {dealtHistory.length + undealtDeck.length}
-                            </span>
-
-                            <div onClick={(e) => e.stopPropagation()}>
-                              <button
-                                type="button"
-                                onClick={handleRequeueCurrent}
-                                title="Put card back in deck to review later"
-                                className="px-3.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/80 font-bold text-xs sm:text-sm flex items-center gap-1.5 transition cursor-pointer"
-                              >
-                                <RotateCw size={14} /> Review Again
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      )}
+                            );
+                          })()
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
+
+                {/* BOTTOM TACTILE ARCADE DEALER CONTROLS */}
+                <footer className="relative z-20 px-4 sm:px-8 pb-4 pt-2 flex items-center justify-center bg-gradient-to-t from-black/70 via-black/30 to-transparent shrink-0">
+                  <div className="flex items-center gap-2.5 sm:gap-3.5">
+                    <button
+                      type="button"
+                      onClick={handleShuffle}
+                      className="px-5 sm:px-7 py-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-white font-black text-sm sm:text-base border-2 border-b-4 border-white/30 active:translate-y-0.5 shadow-lg backdrop-blur-md transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                    >
+                      <Shuffle size={18} />
+                      <span>Shuffle</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleUndo}
+                      disabled={dealtHistory.length === 0}
+                      className="px-5 sm:px-7 py-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-white font-black text-sm sm:text-base border-2 border-b-4 border-white/30 active:translate-y-0.5 shadow-lg backdrop-blur-md transition disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                    >
+                      <Undo2 size={18} />
+                      <span>Undo</span>
+                    </button>
+
+                    {cardSides === 2 && (
+                      <button
+                        type="button"
+                        onClick={handleFlip}
+                        disabled={!currentCard || flipComplete}
+                        className="px-5 sm:px-7 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-black text-sm sm:text-base border-2 border-b-4 border-indigo-900 active:translate-y-0.5 shadow-lg transition disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                      >
+                        <RotateCw size={18} />
+                        <span>3D Flip</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleDealNext}
+                      disabled={undealtDeck.length === 0 || flipComplete}
+                      className="px-6 sm:px-9 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white font-black text-sm sm:text-base border-2 border-b-4 border-emerald-800 active:translate-y-0.5 shadow-xl transition disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                    >
+                      <span>Deal</span>
+                      <Layers size={18} />
+                    </button>
+                  </div>
+                </footer>
+              </>
+            );
+          })()}
+
+          {/* ========================================================= */}
+          {/* MODE 2 & MODE 3: MATCHING PAIRS & MEMORY GRID ARCADE      */}
+          {/* ========================================================= */}
+          {(playMode === 'match' || playMode === 'memory') && (() => {
+            const totalPairs = Math.max(1, boardTiles.length / 2);
+            const matchedPairs = boardTiles.filter((t) => t.matched).length / 2;
+            const matchProgressPct = Math.round((matchedPairs / totalPairs) * 100);
+            const accuracyPct = boardMoves > 0 ? Math.min(100, Math.round((matchedPairs / boardMoves) * 100)) : 100;
+            const earnedStars = accuracyPct >= 80 ? 3 : accuracyPct >= 55 ? 2 : 1;
+            const allCleared = boardTiles.length > 0 && boardTiles.every((t) => t.matched);
+
+            return (
+              <div className="relative z-10 flex-1 w-full max-w-[1680px] mx-auto px-3 sm:px-6 lg:px-10 pb-5 pt-1 flex flex-col justify-between min-h-0 gap-3">
+                {/* Arcade Scoreboard HUD + Live Progress Bar */}
+                <div className="bg-slate-950/80 backdrop-blur-md border-2 border-white/25 rounded-2xl px-4 py-2.5 text-white shadow-xl shrink-0 flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <span
+                        className={`px-3 py-1 rounded-xl text-white text-xs sm:text-sm font-black uppercase tracking-wider shadow-xs whitespace-nowrap inline-flex items-center gap-1.5 ${
+                          playMode === 'match'
+                            ? 'bg-gradient-to-r from-amber-500 to-orange-500'
+                            : 'bg-gradient-to-r from-violet-600 to-fuchsia-500'
+                        }`}
+                      >
+                        {playMode === 'match' ? <Zap size={14} /> : <Grid size={14} />}
+                        <span>{playMode === 'match' ? 'Matching Pairs' : 'Memory Grid'}</span>
+                      </span>
+
+                      <span className="px-3 py-1 rounded-xl bg-amber-500/20 border border-amber-300/50 text-amber-200 text-xs sm:text-sm font-black tabular-nums whitespace-nowrap inline-flex items-center gap-1">
+                        <Star size={14} className="text-amber-300 fill-amber-300" />
+                        <span>{boardScore} PTS</span>
+                      </span>
+
+                      <span className="text-xs sm:text-sm font-black text-emerald-300 tabular-nums whitespace-nowrap">
+                        Pairs: {matchedPairs} / {totalPairs}
+                      </span>
+
+                      {boardStreak >= 2 && (
+                        <span
+                          className={`px-3 py-1 rounded-full text-white text-xs font-black tabular-nums animate-bounce whitespace-nowrap inline-flex items-center gap-1 shadow-md ${
+                            boardStreak >= 3
+                              ? 'bg-gradient-to-r from-rose-500 via-orange-500 to-amber-500 border border-yellow-200'
+                              : 'bg-rose-500'
+                          }`}
+                        >
+                          <Flame size={13} className="fill-yellow-200 text-yellow-200" />
+                          <span>{boardStreak}x {boardStreak >= 3 ? 'FEVER!' : 'COMBO!'}</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2.5 py-1 rounded-xl bg-white/10 text-xs sm:text-sm font-bold text-sky-200 tabular-nums whitespace-nowrap">
+                        Moves: {boardMoves}
+                      </span>
+                      <span className="hidden sm:inline-block px-2.5 py-1 rounded-xl bg-white/10 text-xs sm:text-sm font-bold text-emerald-200 tabular-nums whitespace-nowrap">
+                        Acc: {accuracyPct}%
+                      </span>
+                      <span className="px-2.5 py-1 rounded-xl bg-white/10 text-xs sm:text-sm font-bold text-white/90 tabular-nums whitespace-nowrap">
+                        ⏱ {Math.floor(boardElapsedSec / 60)}:{String(boardElapsedSec % 60).padStart(2, '0')}
+                      </span>
+
+                      {playMode === 'match' && !allCleared && (
+                        <button
+                          type="button"
+                          onClick={handleUseHint}
+                          className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-sky-500 hover:from-cyan-400 hover:to-sky-400 border-b-2 border-sky-800 text-white text-xs font-black flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shadow-md"
+                        >
+                          <Lightbulb size={14} />
+                          <span>Hint</span>
+                        </button>
+                      )}
+
+                      {playMode === 'memory' && !allCleared && (
+                        <button
+                          type="button"
+                          onClick={handleMemoryQuickPeek}
+                          disabled={isMemoryPeeking}
+                          className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 border-b-2 border-orange-800 text-white text-xs font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60 whitespace-nowrap shadow-md"
+                        >
+                          <Eye size={14} />
+                          <span>{isMemoryPeeking ? 'Peeking...' : 'Quick Peek (2s)'}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => initBoardForMode(playMode, boardRound)}
+                        className="px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs font-black flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                      >
+                        <RefreshCw size={13} />
+                        <span>New Board</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Sleek Full-Width Animated Pairs Progress Bar */}
+                  <div className="w-full h-2.5 bg-white/10 rounded-full overflow-hidden border border-white/10">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        playMode === 'match'
+                          ? 'bg-gradient-to-r from-amber-400 via-orange-400 to-emerald-400'
+                          : 'bg-gradient-to-r from-violet-400 via-fuchsia-400 to-emerald-400'
+                      }`}
+                      style={{ width: `${matchProgressPct}%` }}
+                    />
+                  </div>
+                </div>
+
+                {/* Interactive Card Tiles Grid or 3-Star Arcade Victory Summary */}
+                {allCleared ? (
+                  <div className="flex-1 flex items-center justify-center min-h-0">
+                    <div className="max-w-xl w-full rounded-[2.5rem] bg-gradient-to-br from-slate-900/95 via-indigo-950/95 to-purple-950/95 border-4 border-b-[10px] border-amber-400 p-7 sm:p-9 text-center text-white shadow-[0_32px_90px_rgba(0,0,0,0.8)] backdrop-blur-md space-y-5 animate-deal-stage">
+                      <div className="flex items-center justify-center gap-2.5">
+                        {[1, 2, 3].map((starIdx) => (
+                          <Star
+                            key={starIdx}
+                            size={starIdx === 2 ? 52 : 38}
+                            className={`transition-all ${
+                              starIdx <= earnedStars
+                                ? 'text-amber-300 fill-amber-300 drop-shadow-[0_0_16px_rgba(251,191,36,0.9)] -translate-y-1'
+                                : 'text-white/20'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <div>
+                        <span className="inline-block px-3.5 py-1 rounded-full bg-amber-400/20 border border-amber-300/60 text-amber-200 text-xs font-black uppercase tracking-widest mb-2">
+                          {playMode === 'match' ? 'Matching Arena Cleared!' : 'Memory Board Cleared!'}
+                        </span>
+                        <h3 className="text-3xl sm:text-4xl font-black tracking-tight bg-gradient-to-r from-amber-200 via-white to-emerald-200 bg-clip-text text-transparent">
+                          All Pairs Matched!
+                        </h3>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white/10 rounded-2xl p-4 border border-white/15">
+                        <div>
+                          <div className="text-[11px] text-white/70 font-extrabold uppercase">Score</div>
+                          <div className="text-xl sm:text-2xl font-black text-amber-300 tabular-nums">{boardScore}</div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-white/70 font-extrabold uppercase">Accuracy</div>
+                          <div className="text-xl sm:text-2xl font-black text-emerald-300 tabular-nums">{accuracyPct}%</div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-white/70 font-extrabold uppercase">Best Streak</div>
+                          <div className="text-xl sm:text-2xl font-black text-rose-300 tabular-nums">{boardBestStreak}x</div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-white/70 font-extrabold uppercase">Time</div>
+                          <div className="text-xl sm:text-2xl font-black text-sky-300 tabular-nums">
+                            {Math.floor(boardElapsedSec / 60)}:{String(boardElapsedSec % 60).padStart(2, '0')}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => initBoardForMode(playMode, boardRound + 1)}
+                          className="px-7 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white font-black text-sm sm:text-base border-b-4 border-emerald-700 active:translate-y-0.5 shadow-xl transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                        >
+                          <Play size={18} className="fill-current" />
+                          <span>Play Next Round</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => switchPlayMode(playMode === 'match' ? 'memory' : 'match')}
+                          className="px-5 py-3 rounded-2xl bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 text-white font-black text-sm sm:text-base border-b-4 border-purple-800 active:translate-y-0.5 shadow-xl transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                        >
+                          {playMode === 'match' ? <Grid size={17} /> : <Zap size={17} />}
+                          <span>{playMode === 'match' ? 'Try Memory Grid' : 'Try Matching Pairs'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className={`flex-1 min-h-0 grid gap-3 sm:gap-4 ${
+                      boardTiles.length <= 6
+                        ? 'grid-cols-2 sm:grid-cols-3'
+                        : boardTiles.length <= 8
+                        ? 'grid-cols-2 sm:grid-cols-4'
+                        : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'
+                    }`}
+                  >
+                    {boardTiles.map((tile, tileIdx) => {
+                      const palette = CARD_PALETTES[tile.paletteIdx % CARD_PALETTES.length];
+                      const isSelected = selectedTileIds.includes(tile.uid);
+                      const isMismatch = mismatchTileIds.includes(tile.uid);
+                      const isHinted = hintTileIds.includes(tile.uid);
+                      const isFaceUp = playMode === 'match' || tile.matched || isSelected || isMemoryPeeking;
+                      const isPromptSide = tile.side === 'front';
+
+                      // Clear visual role distinction in Matching Pairs: Prompt (Indigo/Cyan) vs Match (Amber/Rose)
+                      const tileHeaderGrad = tile.matched
+                        ? 'bg-gradient-to-r from-emerald-500 to-teal-500'
+                        : isMismatch
+                        ? 'bg-gradient-to-r from-rose-500 to-red-600'
+                        : playMode === 'match'
+                        ? isPromptSide
+                          ? 'bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-500'
+                          : 'bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500'
+                        : palette.headerGrad;
+
+                      const tileBorderIdle =
+                        playMode === 'match'
+                          ? isPromptSide
+                            ? 'border-indigo-400 border-b-indigo-600 hover:-translate-y-1.5'
+                            : 'border-amber-400 border-b-orange-600 hover:-translate-y-1.5'
+                          : `${palette.borderClass} hover:-translate-y-1.5`;
+
+                      return (
+                        <div
+                          key={tile.uid}
+                          onClick={() => handleBoardTileClick(tile.uid)}
+                          className={`relative w-full h-full min-h-[125px] fc-perspective-stage cursor-pointer select-none ${
+                            isMismatch ? 'animate-mismatch-shake' : ''
+                          }`}
+                        >
+                          <div
+                            className={`relative w-full h-full rounded-3xl fc-flip-container transition-transform duration-500 ${
+                              playMode === 'memory' && !isFaceUp ? 'fc-flipped-true' : 'fc-flipped-false'
+                            }`}
+                          >
+                            {/* FACE-UP TACTILE 3D ARCADE TILE */}
+                            <div
+                              className={`absolute inset-0 rounded-3xl ${palette.surfaceBg} border-4 border-b-[8px] flex flex-col justify-between overflow-hidden fc-card-face-front transition-all active:translate-y-1 active:border-b-4 ${
+                                tile.matched
+                                  ? 'border-emerald-400 border-b-emerald-600 ring-4 ring-emerald-400/50 shadow-[0_14px_35px_rgba(16,185,129,0.45)] scale-[0.97] opacity-95'
+                                  : isMismatch
+                                  ? 'border-rose-500 border-b-rose-700 ring-4 ring-rose-500/70 bg-rose-50'
+                                  : isHinted
+                                  ? 'border-cyan-400 border-b-cyan-600 ring-4 ring-cyan-300 shadow-[0_0_32px_rgba(34,211,238,0.85)] -translate-y-1.5 scale-[1.03]'
+                                  : isSelected
+                                  ? 'border-amber-400 border-b-amber-600 ring-4 ring-amber-300 shadow-[0_18px_42px_rgba(245,158,11,0.65)] -translate-y-1.5 scale-[1.03]'
+                                  : `${tileBorderIdle} shadow-xl`
+                              }`}
+                            >
+                              {/* Colorful Role Header Ribbon */}
+                              <div
+                                className={`${tileHeaderGrad} px-3 py-1.5 flex items-center justify-between text-white text-[11px] font-black uppercase tracking-wider shrink-0`}
+                              >
+                                <span className="inline-flex items-center gap-1">
+                                  {isPromptSide ? <Sparkles size={11} /> : <Zap size={11} />}
+                                  <span>{isPromptSide ? 'Prompt' : 'Match'}</span>
+                                </span>
+                                {tile.matched ? (
+                                  <span className="inline-flex items-center gap-1 bg-white text-emerald-700 px-2 py-0.5 rounded-full text-[10px] font-black shadow-2xs">
+                                    <Star size={10} className="fill-amber-400 text-amber-500" /> Matched
+                                  </span>
+                                ) : isHinted ? (
+                                  <span className="inline-flex items-center gap-1 bg-cyan-300 text-slate-950 px-2 py-0.5 rounded-full text-[10px] font-black animate-pulse">
+                                    Hint!
+                                  </span>
+                                ) : isSelected ? (
+                                  <span className="inline-flex items-center gap-1 bg-amber-300 text-slate-950 px-2 py-0.5 rounded-full text-[10px] font-black">
+                                    Locked In
+                                  </span>
+                                ) : playMode === 'memory' ? (
+                                  <span className="text-white/85 tabular-nums text-[10px] font-black">
+                                    #{tileIdx + 1}
+                                  </span>
+                                ) : null}
+                              </div>
+
+                              {/* Tile Body */}
+                              <div className="flex-1 min-h-0 w-full p-2 flex items-center justify-center overflow-hidden">
+                                <div className={`w-full h-full rounded-2xl border-2 border-dashed ${palette.innerBorder} bg-white/95 flex items-center justify-center overflow-hidden shadow-inner`}>
+                                  {renderTileContentHTML(tile.text, tile.media, false)}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* ORNATE NUMBERED FACE-DOWN CARD BACK (FOR MEMORY GRID MODE) */}
+                            {playMode === 'memory' && (
+                              <div
+                                className={`absolute inset-0 rounded-3xl ${themeObj.deckCardBg} border-4 border-b-[8px] shadow-xl flex flex-col items-center justify-center p-3 fc-card-face-back hover:brightness-110 hover:-translate-y-1 transition-all`}
+                              >
+                                <div className="w-full h-full rounded-2xl border-2 border-white/45 flex flex-col items-center justify-center relative overflow-hidden bg-black/10">
+                                  {/* Large Classroom-Friendly Corner Card Number */}
+                                  <span className="absolute top-2 left-2.5 px-2.5 py-0.5 rounded-xl bg-slate-950/60 border border-white/40 text-white font-black text-xs sm:text-sm tabular-nums shadow-md">
+                                    #{tileIdx + 1}
+                                  </span>
+                                  <span className="absolute bottom-2 right-2.5 w-3 h-3 border-b-2 border-r-2 border-white/65" />
+                                  <span className="absolute top-2 right-2.5 w-3 h-3 border-t-2 border-r-2 border-white/65" />
+                                  <span className="absolute bottom-2 left-2.5 w-3 h-3 border-b-2 border-l-2 border-white/65" />
+
+                                  <div className="scale-75 sm:scale-90 opacity-95 drop-shadow-md">
+                                    {themeObj.emblemSvg}
+                                  </div>
+                                  <span className="mt-0.5 px-2.5 py-0.5 rounded-full bg-black/25 border border-white/25 text-[10px] sm:text-[11px] font-black uppercase tracking-widest text-white">
+                                    Flip Card #{tileIdx + 1}
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            </div>
-          </div>
-
-          {/* CLEAN BOTTOM DEALER CONTROLS */}
-          <footer className="relative z-20 px-4 sm:px-8 pb-5 pt-2 flex items-center justify-center bg-gradient-to-t from-black/60 via-black/25 to-transparent">
-            <div className="flex items-center gap-2.5 sm:gap-3.5">
-              <button
-                type="button"
-                onClick={handleShuffle}
-                className="px-5 sm:px-7 py-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-white font-semibold text-sm sm:text-base border border-white/35 shadow-lg backdrop-blur-md transition transform active:scale-95 flex items-center gap-2 cursor-pointer whitespace-nowrap"
-              >
-                <Shuffle size={18} />
-                <span>Shuffle</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleUndo}
-                disabled={dealtHistory.length === 0}
-                className="px-5 sm:px-7 py-2.5 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-white font-semibold text-sm sm:text-base border border-white/35 shadow-lg backdrop-blur-md transition transform active:scale-95 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 cursor-pointer whitespace-nowrap"
-              >
-                <Undo2 size={18} />
-                <span>Undo</span>
-              </button>
-
-              {cardSides === 2 && (
-                <button
-                  type="button"
-                  onClick={handleFlip}
-                  disabled={!currentCard}
-                  className="px-5 sm:px-7 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-sm sm:text-base border border-indigo-300/70 shadow-lg backdrop-blur-md transition transform active:scale-95 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 cursor-pointer whitespace-nowrap"
-                >
-                  <RotateCw size={18} />
-                  <span>Flip</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleDealNext}
-                disabled={undealtDeck.length === 0}
-                className="px-6 sm:px-9 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm sm:text-base border border-emerald-200/60 shadow-xl transition transform active:scale-95 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 cursor-pointer whitespace-nowrap"
-              >
-                <span>Deal</span>
-                <Layers size={18} />
-              </button>
-            </div>
-          </footer>
+            );
+          })()}
         </div>
       )}
 
@@ -2774,27 +3897,82 @@ export function FlashcardsMatch({
       )}
 
       {/* ========================================================= */}
-      {/* MODAL 6: SELECT GAME STAGE THEME & CARD BACK POPUP        */}
+      {/* MODAL 6: SELECT GAME STAGE THEME & PLAY MODE POPUP        */}
       {/* ========================================================= */}
       {showPlayThemeModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-200">
           <div className="bg-white dark:bg-slate-800 rounded-3xl max-w-3xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-6 my-8">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-700">
-              <div>
-                <h3 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white flex items-center gap-2">
-                  <Palette size={24} className="text-purple-600" />
-                  <span>Select Game Stage Theme &amp; Card Back</span>
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-                  Choose the animated stage scenery, card deck emblem, and sound vibe for this gameplay session
-                </p>
-              </div>
+              <h3 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white flex items-center gap-2">
+                <Palette size={24} className="text-purple-600" />
+                <span>Play Mode &amp; Theme</span>
+              </h3>
               <button
                 onClick={() => setShowPlayThemeModal(false)}
                 className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 flex items-center justify-center text-slate-600 dark:text-slate-300 cursor-pointer transition"
               >
                 <X size={18} />
               </button>
+            </div>
+
+            {/* 3 Interactive Arcade Play Modes Selector (Image-Led, Clean Titles) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {[
+                {
+                  id: 'flip' as FlashcardPlayMode,
+                  label: 'Classic Flip',
+                  image: classicFlipModeImg,
+                  grad: 'from-emerald-500 to-teal-500',
+                  borderActive: 'border-emerald-500 ring-emerald-500/25',
+                },
+                {
+                  id: 'match' as FlashcardPlayMode,
+                  label: 'Matching Pairs',
+                  image: matchingPairsModeImg,
+                  grad: 'from-amber-500 to-orange-500',
+                  borderActive: 'border-amber-500 ring-amber-500/25',
+                },
+                {
+                  id: 'memory' as FlashcardPlayMode,
+                  label: 'Memory Grid',
+                  image: memoryGridModeImg,
+                  grad: 'from-violet-600 to-fuchsia-500',
+                  borderActive: 'border-violet-500 ring-violet-500/25',
+                },
+              ].map((m) => {
+                const active = playMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setPlayMode(m.id)}
+                    className={`group rounded-2xl border-2 border-b-4 overflow-hidden text-left transition-all cursor-pointer flex flex-col bg-white dark:bg-slate-800 ${
+                      active
+                        ? `${m.borderActive} ring-4 shadow-lg -translate-y-0.5`
+                        : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className={`relative w-full aspect-[4/3] overflow-hidden bg-gradient-to-br ${m.grad}`}>
+                      <img
+                        src={m.image}
+                        alt={m.label}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                      {active && (
+                        <span className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-md border-2 border-white">
+                          <Check size={15} strokeWidth={3} />
+                        </span>
+                      )}
+                    </div>
+                    <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <span className="font-black text-sm sm:text-base text-slate-900 dark:text-white whitespace-nowrap truncate">
+                        {m.label}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
 
             {/* Themes Grid (5 Themes) */}
@@ -2891,7 +4069,7 @@ export function FlashcardsMatch({
               </button>
               <button
                 type="button"
-                onClick={() => handleStartPlay(shuffleBeforeDeal)}
+                onClick={() => handleStartPlay(shuffleBeforeDeal, playMode)}
                 className="px-7 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-600 hover:to-green-700 text-white font-extrabold text-sm sm:text-base shadow-lg shadow-emerald-500/30 transition transform active:scale-95 flex items-center gap-2 cursor-pointer"
               >
                 <Play size={18} className="fill-current" />

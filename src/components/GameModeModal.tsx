@@ -32,6 +32,9 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { CreateHomeworkModal } from './CreateHomeworkModal';
 
 import hamscanCardImg from '../assets/images/hamscan_classroom_banner_1796363160201.jpg';
+import classicFlipModeImg from '../assets/images/classic_flip_mode_1796449039950.jpg';
+import matchingPairsModeImg from '../assets/images/matching_pairs_mode_1796449042042.jpg';
+import memoryGridModeImg from '../assets/images/memory_grid_mode_1796449041525.jpg';
 
 const mosquitoSlapCardImg = '/images/mosquito-slap-card.jpg?v=3';
 const hamsterPaintballCardImg = '/images/hamster-paintball-card.jpg?v=3';
@@ -396,9 +399,34 @@ export function isVideoQuizData(gameData: any): boolean {
   return false;
 }
 
+export function isFlashcardsOnlyData(gameData: any): boolean {
+  if (!gameData) return false;
+  if (typeof gameData === 'string') {
+    const norm = gameData.toLowerCase().trim().replace(/[-_ ]+/g, '');
+    return norm === 'flashcardsmatch' || norm === 'flashmatch' || norm === 'flashcards';
+  }
+  const candidates = [gameData.originalGameType, gameData.gameType].filter(Boolean);
+  for (const rawCandidate of candidates) {
+    const normalized = String(rawCandidate).toLowerCase().trim().replace(/[-_ ]+/g, '');
+    if (normalized === 'flashcardsmatch' || normalized === 'flashmatch' || normalized === 'flashcards') {
+      return true;
+    }
+  }
+  if (
+    Array.isArray(gameData.cards) &&
+    gameData.cards.length > 0 &&
+    !(Array.isArray(gameData.customQuestions) && gameData.customQuestions.length > 0) &&
+    !(Array.isArray(gameData.questions) && gameData.questions.length > 0)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function hasSingleAnswerQuestions(gameData: any): boolean {
   if (!gameData || typeof gameData !== 'object') return false;
   if (isVideoQuizData(gameData)) return false;
+  if (isFlashcardsOnlyData(gameData)) return false;
   const rawQuestions =
     Array.isArray(gameData.customQuestions) && gameData.customQuestions.length > 0
       ? gameData.customQuestions
@@ -426,6 +454,7 @@ export function hasSingleAnswerQuestions(gameData: any): boolean {
 export function detectOriginalGameMode(gameData: any): PlayableGameMode {
   if (!gameData) return 'mystery-box';
   if (isVideoQuizData(gameData)) return 'hamster-pop-quiz';
+  if (isFlashcardsOnlyData(gameData)) return 'flashcards-match';
   if (hasSingleAnswerQuestions(gameData)) return 'mystery-box';
 
   const candidates = [gameData.gameType, gameData.originalGameType].filter(Boolean);
@@ -603,6 +632,8 @@ export function GameModeModal({
   const [studySelectedOption, setStudySelectedOption] = useState<number | null>(null);
   const [studyHistory, setStudyHistory] = useState<Record<number, { selected: number; isCorrect: boolean }>>({});
   const [isStudyMuted, setIsStudyMuted] = useState<boolean>(false);
+  // Flashcards 3-Mode Chooser (Classic Flip · Matching Pairs · Memory Grid — NO Quiz)
+  const [showFlashcardsModePicker, setShowFlashcardsModePicker] = useState<boolean>(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -616,6 +647,7 @@ export function GameModeModal({
       setStudyIndex(0);
       setStudySelectedOption(null);
       setStudyHistory({});
+      setShowFlashcardsModePicker(false);
     }
   }, [isOpen, gameData]);
 
@@ -675,20 +707,26 @@ export function GameModeModal({
   }, []);
 
   const isVideoQuizOnly = useMemo(() => isVideoQuizData(gameData), [gameData]);
+  const isFlashcardsOnly = useMemo(() => isFlashcardsOnlyData(gameData), [gameData]);
   const isSingleAnswerOnly = useMemo(() => hasSingleAnswerQuestions(gameData), [gameData]);
   const originalModeId = useMemo(
     () =>
       isVideoQuizOnly
         ? 'hamster-pop-quiz'
+        : isFlashcardsOnly
+        ? 'flashcards-match'
         : isSingleAnswerOnly
         ? 'mystery-box'
         : detectOriginalGameMode(gameData),
-    [gameData, isVideoQuizOnly, isSingleAnswerOnly]
+    [gameData, isVideoQuizOnly, isFlashcardsOnly, isSingleAnswerOnly]
   );
 
   const publishedOptions = useMemo(() => {
     if (isVideoQuizOnly) {
       return PLAYABLE_GAME_OPTIONS.filter((opt) => opt.id === 'hamster-pop-quiz');
+    }
+    if (isFlashcardsOnly) {
+      return PLAYABLE_GAME_OPTIONS.filter((opt) => opt.id === 'flashcards-match');
     }
     if (isSingleAnswerOnly) {
       return PLAYABLE_GAME_OPTIONS.filter((opt) => opt.id === 'mystery-box');
@@ -698,7 +736,7 @@ export function GameModeModal({
         opt.id !== 'hamster-pop-quiz' &&
         (opt.id === originalModeId || isGameModePublished(opt.id, livePublishedGames))
     );
-  }, [livePublishedGames, originalModeId, isVideoQuizOnly, isSingleAnswerOnly]);
+  }, [livePublishedGames, originalModeId, isVideoQuizOnly, isFlashcardsOnly, isSingleAnswerOnly]);
 
   const normalizedQuestions = useMemo(() => {
     if (!gameData) return [];
@@ -792,7 +830,7 @@ export function GameModeModal({
         q.mediaUrl ||
         q.gifUrl ||
         parsedPrompt.media ||
-        (Array.isArray(q.optionImages) ? q.optionImages[answerIndex] || q.optionImages[0] || '' : '');
+        '';
 
       return {
         id: q.id || idx + 1,
@@ -1020,12 +1058,23 @@ export function GameModeModal({
     }
   };
 
-  const handlePlayInterchangeable = (targetType: PlayableGameMode) => {
+  const handlePlayInterchangeable = (
+    targetType: PlayableGameMode,
+    flashcardSubMode?: 'flip' | 'match' | 'memory'
+  ) => {
     const effectiveTarget: PlayableGameMode = isVideoQuizOnly
       ? 'hamster-pop-quiz'
+      : isFlashcardsOnly
+      ? 'flashcards-match'
       : isSingleAnswerOnly
       ? 'mystery-box'
       : targetType;
+
+    // Clicking Flashcards opens the 3-mode chooser (Classic Flip, Matching Pairs, Memory Grid — NO Quiz)
+    if (effectiveTarget === 'flashcards-match' && !flashcardSubMode) {
+      setShowFlashcardsModePicker(true);
+      return;
+    }
     const supportsSingleAnswer =
       isVideoQuizOnly ||
       isSingleAnswerOnly ||
@@ -1052,12 +1101,19 @@ export function GameModeModal({
     const flashcardPairs = existingCards
       ? existingCards.map((c: any, idx: number) => {
           const q: any = finalQuestions[idx];
+          const hasExplicitCardSchema =
+            c &&
+            typeof c === 'object' &&
+            ('frontText' in c || 'backText' in c || 'frontMedia' in c || 'backMedia' in c);
+
           const parsedFront = splitEmbeddedMediaValue(c?.frontText ?? c?.front ?? c?.text ?? q?.text ?? '');
           const rawAnsOpt = q ? q.options?.[q.answerIndex] || q.options?.[0] || '' : '';
           const parsedBack = splitEmbeddedMediaValue(c?.backText ?? c?.back ?? c?.answer ?? '');
           const parsedQBack = splitEmbeddedMediaValue(rawAnsOpt);
 
-          const frontMedia = c?.frontMedia || c?.image || parsedFront.media || q?.image || '';
+          let frontMedia = hasExplicitCardSchema
+            ? c?.frontMedia || c?.image || parsedFront.media || ''
+            : c?.frontMedia || c?.image || parsedFront.media || q?.image || '';
           const backMedia =
             c?.backMedia ||
             parsedBack.media ||
@@ -1067,7 +1123,15 @@ export function GameModeModal({
               : '');
 
           const frontText = parsedFront.text;
-          let backText = parsedBack.text || (!backMedia ? parsedQBack.text : '');
+          let backText = hasExplicitCardSchema
+            ? parsedBack.text
+            : parsedBack.text || (!backMedia ? parsedQBack.text : '');
+
+          // Repair any previously polluted card where backMedia was copied into frontMedia
+          if (frontMedia && backMedia && frontMedia === backMedia && frontText && !backText) {
+            frontMedia = '';
+          }
+
           if (
             backMedia &&
             backText &&
@@ -1136,6 +1200,7 @@ export function GameModeModal({
       sentences: finalQuestions,
       cards: flashcardPairs,
       editMode: false,
+      ...(flashcardSubMode ? { initialPlayMode: flashcardSubMode } : {}),
     };
 
     onSelectMode(effectiveTarget, adaptedGame);
@@ -1923,55 +1988,139 @@ export function GameModeModal({
 
       {/* Main Full-Screen Stage: Occupies 100% of Remaining Viewport Width & Height with Zero Blank Holes */}
       {activeHubView === 'modes' ? (
-        <div className="flex-1 w-full h-full px-5 sm:px-8 lg:px-12 py-6 overflow-y-auto custom-scrollbar">
-          <div className="max-w-7xl mx-auto flex flex-col gap-8">
-            {/* 1. Built For This Game Highlight Section */}
-            {selectedCategory === 'all' && originalGameOption && (
-              <div className="flex flex-col gap-4">
-                <div className="flex items-center gap-2.5">
-                  <Gamepad2 size={22} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                    {t('modal.builtForGame')} ·{' '}
-                    <span data-no-translate="true">{originalGameOption.title}</span>
-                  </h2>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
-                  {renderGameCard(originalGameOption, true)}
-                </div>
+        showFlashcardsModePicker ? (
+          /* CLEAN IMAGE-LED 3-MODE FLASHCARDS CHOOSER (CLASSIC FLIP · MATCHING PAIRS · MEMORY GRID) */
+          <div className="flex-1 w-full h-full px-5 sm:px-8 lg:px-12 py-6 sm:py-8 overflow-y-auto custom-scrollbar bg-gradient-to-br from-indigo-950 via-purple-950 to-slate-950 text-white flex flex-col justify-center">
+            <div className="max-w-6xl w-full mx-auto flex flex-col gap-6 sm:gap-8">
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => setShowFlashcardsModePicker(false)}
+                  className="px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-extrabold text-sm flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft size={18} />
+                  <span>Back</span>
+                </button>
+                <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white truncate">
+                  <span data-no-translate="true">{gameTitle}</span>
+                </h2>
               </div>
-            )}
 
-            {/* 2. Categorized Playable Game Sections */}
-            {orderedCategorySections.map((cat) => {
-              if (selectedCategory !== 'all' && selectedCategory !== cat.id) return null;
-              const gamesInCategory = publishedOptions.filter((opt) => {
-                if (opt.category !== cat.id) return false;
-                if (selectedCategory === 'all' && originalGameOption && opt.id === originalGameOption.id) {
-                  return false;
-                }
-                return true;
-              });
-              if (gamesInCategory.length === 0) return null;
-              const CatIcon = cat.icon;
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-7">
+                {[
+                  {
+                    id: 'flip' as const,
+                    title: 'Classic Flip',
+                    image: classicFlipModeImg,
+                    fallbackGrad: 'from-emerald-500 via-teal-500 to-cyan-600',
+                    ringClass: 'border-emerald-300/80 shadow-[0_24px_60px_-14px_rgba(16,185,129,0.5)]',
+                    footerBg: 'bg-gradient-to-r from-emerald-600 to-teal-600',
+                    playBtn: 'bg-white text-emerald-700 group-hover:bg-emerald-50',
+                  },
+                  {
+                    id: 'match' as const,
+                    title: 'Matching Pairs',
+                    image: matchingPairsModeImg,
+                    fallbackGrad: 'from-amber-500 via-orange-500 to-rose-500',
+                    ringClass: 'border-amber-300/80 shadow-[0_24px_60px_-14px_rgba(245,158,11,0.5)]',
+                    footerBg: 'bg-gradient-to-r from-amber-500 to-orange-600',
+                    playBtn: 'bg-white text-orange-700 group-hover:bg-amber-50',
+                  },
+                  {
+                    id: 'memory' as const,
+                    title: 'Memory Grid',
+                    image: memoryGridModeImg,
+                    fallbackGrad: 'from-violet-600 via-purple-600 to-fuchsia-600',
+                    ringClass: 'border-violet-300/80 shadow-[0_24px_60px_-14px_rgba(139,92,246,0.5)]',
+                    footerBg: 'bg-gradient-to-r from-violet-600 to-fuchsia-600',
+                    playBtn: 'bg-white text-purple-700 group-hover:bg-purple-50',
+                  },
+                ].map((modeCard) => (
+                  <button
+                    key={modeCard.id}
+                    type="button"
+                    onClick={() => handlePlayInterchangeable('flashcards-match', modeCard.id)}
+                    className={`group relative rounded-[2rem] border-4 border-b-[10px] ${modeCard.ringClass} overflow-hidden text-left text-white flex flex-col hover:-translate-y-2 active:translate-y-0.5 transition-all duration-200 cursor-pointer bg-slate-900`}
+                  >
+                    <div className={`relative w-full aspect-[4/3] overflow-hidden bg-gradient-to-br ${modeCard.fallbackGrad}`}>
+                      <img
+                        src={modeCard.image}
+                        alt={modeCard.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                    </div>
 
-              return (
-                <div key={cat.id} className="flex flex-col gap-4">
-                  <div className="flex items-center gap-2.5">
-                    <CatIcon size={22} className={`${cat.accentText} shrink-0`} />
-                    <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                      {t(`home.cat.${cat.id}`, cat.title)}
-                    </h2>
+                    <div className={`w-full px-5 py-4 ${modeCard.footerBg} flex items-center justify-between gap-3`}>
+                      <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white truncate">
+                        {modeCard.title}
+                      </h3>
+                      <span
+                        className={`px-4 py-2 rounded-xl ${modeCard.playBtn} font-black text-sm flex items-center gap-1.5 shadow-md transition-colors whitespace-nowrap shrink-0`}
+                      >
+                        <Play size={16} className="fill-current" />
+                        <span>Play</span>
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 w-full h-full px-5 sm:px-8 lg:px-12 py-6 overflow-y-auto custom-scrollbar">
+            <div className="max-w-7xl mx-auto flex flex-col gap-8">
+              {/* 1. Built For This Game Highlight Section */}
+              {selectedCategory === 'all' && originalGameOption && (
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <Gamepad2 size={22} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
+                        {t('modal.builtForGame')} ·{' '}
+                        <span data-no-translate="true">{originalGameOption.title}</span>
+                      </h2>
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
-                    {gamesInCategory.map((option) =>
-                      renderGameCard(option, option.id === originalModeId)
-                    )}
+                    {renderGameCard(originalGameOption, true)}
                   </div>
                 </div>
-              );
-            })}
+              )}
+
+              {/* 2. Categorized Playable Game Sections (Hidden for Flashcards-only decks) */}
+              {!isFlashcardsOnly &&
+                orderedCategorySections.map((cat) => {
+                  if (selectedCategory !== 'all' && selectedCategory !== cat.id) return null;
+                  const gamesInCategory = publishedOptions.filter((opt) => {
+                    if (opt.category !== cat.id) return false;
+                    if (selectedCategory === 'all' && originalGameOption && opt.id === originalGameOption.id) {
+                      return false;
+                    }
+                    return true;
+                  });
+                  if (gamesInCategory.length === 0) return null;
+                  const CatIcon = cat.icon;
+
+                  return (
+                    <div key={cat.id} className="flex flex-col gap-4">
+                      <div className="flex items-center gap-2.5">
+                        <CatIcon size={22} className={`${cat.accentText} shrink-0`} />
+                        <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
+                          {t(`home.cat.${cat.id}`, cat.title)}
+                        </h2>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
+                        {gamesInCategory.map((option) =>
+                          renderGameCard(option, option.id === originalModeId)
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
           </div>
-        </div>
+        )
       ) : (
         /* Full-Screen Interactive Question Preview Grid (Baamboozle-inspired but full-bleed & balanced) */
         <div className="flex-1 w-full p-4 sm:p-6 lg:p-8 overflow-y-auto custom-scrollbar flex flex-col gap-5">

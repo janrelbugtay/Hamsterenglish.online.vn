@@ -287,15 +287,48 @@ export function adaptGamePayloadForTargetMode(
     };
   });
 
-  const flashcardPairs = normalizedPreview.map((nq, idx) => ({
-    id: nq.id || idx + 1,
-    front: nq.prompt || nq.image,
-    back: nq.answerText || nq.answerImage || 'Answer',
-    frontText: nq.prompt,
-    backText: nq.answerText,
-    frontMedia: nq.image,
-    backMedia: nq.answerImage,
-  }));
+  const existingCards =
+    Array.isArray(gameData?.cards) && gameData.cards.length > 0 ? gameData.cards : null;
+
+  const flashcardPairs = existingCards
+    ? existingCards.map((c: any, idx: number) => {
+        const nq = normalizedPreview[idx];
+        const frontText = typeof (c?.frontText ?? c?.front) === 'string' ? (c.frontText ?? c.front) : nq?.prompt || '';
+        let frontMedia = typeof (c?.frontMedia ?? c?.image) === 'string' ? (c.frontMedia ?? c.image) : '';
+        const backMedia = typeof c?.backMedia === 'string' ? c.backMedia : nq?.answerImage || '';
+        let backText = typeof (c?.backText ?? c?.back) === 'string' ? (c.backText ?? c.back) : (!backMedia ? nq?.answerText || '' : '');
+        if (frontMedia && backMedia && frontMedia === backMedia && frontText && !backText) {
+          frontMedia = '';
+        }
+        if (backMedia && (/^option\s+\d+$/i.test(backText.trim()) || backText.trim().toLowerCase() === 'answer')) {
+          backText = '';
+        }
+        return {
+          ...c,
+          id: c?.id || nq?.id || idx + 1,
+          front: frontText || frontMedia,
+          back: backText || backMedia || 'Answer',
+          frontText,
+          backText,
+          frontMedia,
+          backMedia,
+        };
+      })
+    : normalizedPreview.map((nq, idx) => {
+        const cleanBackText =
+          nq.answerImage && (/^option\s+\d+$/i.test((nq.answerText || '').trim()) || (nq.answerText || '').trim().toLowerCase() === 'answer')
+            ? ''
+            : nq.answerText;
+        return {
+          id: nq.id || idx + 1,
+          front: nq.prompt || nq.image,
+          back: cleanBackText || nq.answerImage || 'Answer',
+          frontText: nq.prompt,
+          backText: cleanBackText,
+          frontMedia: nq.image && nq.image !== nq.answerImage ? nq.image : '',
+          backMedia: nq.answerImage,
+        };
+      });
 
   return {
     ...gameData,
