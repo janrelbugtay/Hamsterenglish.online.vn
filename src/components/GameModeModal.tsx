@@ -33,7 +33,6 @@ import { CreateHomeworkModal } from './CreateHomeworkModal';
 
 import hamscanCardImg from '../assets/images/hamscan_classroom_banner_1796363160201.jpg';
 import classicFlipModeImg from '../assets/images/classic_flip_mode_1796449039950.jpg';
-import matchingPairsModeImg from '../assets/images/matching_pairs_mode_1796449042042.jpg';
 import memoryGridModeImg from '../assets/images/memory_grid_mode_1796449041525.jpg';
 
 const mosquitoSlapCardImg = '/images/mosquito-slap-card.jpg?v=3';
@@ -1060,7 +1059,7 @@ export function GameModeModal({
 
   const handlePlayInterchangeable = (
     targetType: PlayableGameMode,
-    flashcardSubMode?: 'flip' | 'match' | 'memory'
+    flashcardSubMode?: 'flip' | 'memory'
   ) => {
     const effectiveTarget: PlayableGameMode = isVideoQuizOnly
       ? 'hamster-pop-quiz'
@@ -1070,7 +1069,7 @@ export function GameModeModal({
       ? 'mystery-box'
       : targetType;
 
-    // Clicking Flashcards opens the 3-mode chooser (Classic Flip, Matching Pairs, Memory Grid — NO Quiz)
+    // Clicking Flashcards opens the 2-mode chooser (Classic Flip & Memory Grid)
     if (effectiveTarget === 'flashcards-match' && !flashcardSubMode) {
       setShowFlashcardsModePicker(true);
       return;
@@ -1989,9 +1988,9 @@ export function GameModeModal({
       {/* Main Full-Screen Stage: Occupies 100% of Remaining Viewport Width & Height with Zero Blank Holes */}
       {activeHubView === 'modes' ? (
         showFlashcardsModePicker ? (
-          /* CLEAN IMAGE-LED 3-MODE FLASHCARDS CHOOSER (CLASSIC FLIP · MATCHING PAIRS · MEMORY GRID) */
+          /* CLEAN IMAGE-LED 2-MODE FLASHCARDS CHOOSER (CLASSIC FLIP · MEMORY GRID) */
           <div className="flex-1 w-full h-full px-5 sm:px-8 lg:px-12 py-6 sm:py-8 overflow-y-auto custom-scrollbar bg-gradient-to-br from-indigo-950 via-purple-950 to-slate-950 text-white flex flex-col justify-center">
-            <div className="max-w-6xl w-full mx-auto flex flex-col gap-6 sm:gap-8">
+            <div className="max-w-4xl w-full mx-auto flex flex-col gap-6 sm:gap-8">
               <div className="flex items-center gap-4">
                 <button
                   type="button"
@@ -2006,7 +2005,7 @@ export function GameModeModal({
                 </h2>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-7">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-7 sm:gap-8">
                 {[
                   {
                     id: 'flip' as const,
@@ -2016,15 +2015,6 @@ export function GameModeModal({
                     ringClass: 'border-emerald-300/80 shadow-[0_24px_60px_-14px_rgba(16,185,129,0.5)]',
                     footerBg: 'bg-gradient-to-r from-emerald-600 to-teal-600',
                     playBtn: 'bg-white text-emerald-700 group-hover:bg-emerald-50',
-                  },
-                  {
-                    id: 'match' as const,
-                    title: 'Matching Pairs',
-                    image: matchingPairsModeImg,
-                    fallbackGrad: 'from-amber-500 via-orange-500 to-rose-500',
-                    ringClass: 'border-amber-300/80 shadow-[0_24px_60px_-14px_rgba(245,158,11,0.5)]',
-                    footerBg: 'bg-gradient-to-r from-amber-500 to-orange-600',
-                    playBtn: 'bg-white text-orange-700 group-hover:bg-amber-50',
                   },
                   {
                     id: 'memory' as const,
@@ -2051,7 +2041,7 @@ export function GameModeModal({
                       />
                     </div>
 
-                    <div className={`w-full px-5 py-4 ${modeCard.footerBg} flex items-center justify-between gap-3`}>
+                    <div className={`w-full px-6 py-4 ${modeCard.footerBg} flex items-center justify-between gap-3`}>
                       <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white truncate">
                         {modeCard.title}
                       </h3>

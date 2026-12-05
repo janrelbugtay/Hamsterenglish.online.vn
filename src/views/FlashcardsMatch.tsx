@@ -46,21 +46,97 @@ import {
   Star,
   Flame,
   Eye,
-  Lightbulb,
   Crown,
+  Users,
+  Clock,
+  SkipForward,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { collection, query, where, getDocs, doc, addDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { persistUserGameToCloudAndCache } from '../utils/platformCache';
+import {
+  MysteryBox3DLobby,
+  CuteHamsterAvatar,
+  BoxDifficultyMode,
+  ArenaThemeId,
+} from '../components/MysteryBox3DLobby';
 import classicFlipModeImg from '../assets/images/classic_flip_mode_1796449039950.jpg';
-import matchingPairsModeImg from '../assets/images/matching_pairs_mode_1796449042042.jpg';
 import memoryGridModeImg from '../assets/images/memory_grid_mode_1796449041525.jpg';
+import memoryGridBannerImg from '../assets/images/memory_grid_banner_1796450348511.jpg';
 
 /*************************************************************
  * 1. VIBRANT CARD COLOR PALETTES & THEMES DEFINITION
  *************************************************************/
-export type FlashcardPlayMode = 'flip' | 'match' | 'memory';
+export type FlashcardPlayMode = 'flip' | 'memory';
+
+const MEMORY_TEAM_THEMES = [
+  {
+    name: 'Sky',
+    grad: 'from-sky-500 to-blue-600',
+    activeBg: 'from-sky-500/95 via-blue-600/95 to-indigo-700/95',
+    ring: 'border-amber-300 ring-amber-300/60',
+    badge: 'bg-sky-500 text-white',
+    dot: 'bg-sky-400',
+  },
+  {
+    name: 'Rose',
+    grad: 'from-rose-500 to-pink-600',
+    activeBg: 'from-rose-500/95 via-pink-600/95 to-red-700/95',
+    ring: 'border-amber-300 ring-amber-300/60',
+    badge: 'bg-rose-500 text-white',
+    dot: 'bg-rose-400',
+  },
+  {
+    name: 'Emerald',
+    grad: 'from-emerald-500 to-teal-600',
+    activeBg: 'from-emerald-500/95 via-teal-600/95 to-green-700/95',
+    ring: 'border-amber-300 ring-amber-300/60',
+    badge: 'bg-emerald-500 text-white',
+    dot: 'bg-emerald-400',
+  },
+  {
+    name: 'Amber',
+    grad: 'from-amber-500 to-orange-600',
+    activeBg: 'from-amber-500/95 via-orange-600/95 to-amber-700/95',
+    ring: 'border-yellow-200 ring-yellow-300/60',
+    badge: 'bg-amber-500 text-slate-950',
+    dot: 'bg-amber-400',
+  },
+  {
+    name: 'Violet',
+    grad: 'from-violet-500 to-purple-600',
+    activeBg: 'from-violet-500/95 via-purple-600/95 to-fuchsia-700/95',
+    ring: 'border-amber-300 ring-amber-300/60',
+    badge: 'bg-violet-500 text-white',
+    dot: 'bg-violet-400',
+  },
+  {
+    name: 'Cyan',
+    grad: 'from-cyan-500 to-teal-600',
+    activeBg: 'from-cyan-500/95 via-teal-600/95 to-sky-700/95',
+    ring: 'border-amber-300 ring-amber-300/60',
+    badge: 'bg-cyan-500 text-slate-950',
+    dot: 'bg-cyan-400',
+  },
+  {
+    name: 'Fuchsia',
+    grad: 'from-fuchsia-500 to-pink-600',
+    activeBg: 'from-fuchsia-500/95 via-pink-600/95 to-purple-700/95',
+    ring: 'border-amber-300 ring-amber-300/60',
+    badge: 'bg-fuchsia-500 text-white',
+    dot: 'bg-fuchsia-400',
+  },
+  {
+    name: 'Lime',
+    grad: 'from-lime-500 to-emerald-600',
+    activeBg: 'from-lime-500/95 via-emerald-600/95 to-green-700/95',
+    ring: 'border-amber-300 ring-amber-300/60',
+    badge: 'bg-lime-500 text-slate-950',
+    dot: 'bg-lime-400',
+  },
+];
 
 export interface CardColorPalette {
   name: string;
@@ -568,7 +644,7 @@ export function FlashcardsMatch({
   const [cards, setCards] = useState<FlashcardItem[]>([BLANK_CARD('1')]);
 
   // Play / Dealer State
-  const [screen, setScreen] = useState<'setup' | 'play'>('setup');
+  const [screen, setScreen] = useState<'setup' | 'memory-lobby' | 'play'>('setup');
   const [playMode, setPlayMode] = useState<FlashcardPlayMode>('flip');
   const [undealtDeck, setUndealtDeck] = useState<FlashcardItem[]>([]);
   const [dealtHistory, setDealtHistory] = useState<FlashcardItem[]>([]);
@@ -578,12 +654,75 @@ export function FlashcardsMatch({
   const flipAnimTimeoutRef = useRef<number | null>(null);
   const [dealFrontFirst, setDealFrontFirst] = useState<boolean>(true);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [soundVolume, setSoundVolume] = useState<number>(75);
+  const soundEnabledRef = useRef<boolean>(true);
+  const soundVolumeRef = useRef<number>(75);
+  const [showVolumePopover, setShowVolumePopover] = useState<boolean>(false);
+  const volumePopoverRef = useRef<HTMLDivElement | null>(null);
   const [autoSpeak, setAutoSpeak] = useState<boolean>(false);
   const [fontSizeStep, setFontSizeStep] = useState<number>(0); // -2 to +2 around smart auto-fit
 
-  // Celebratory Match / Correct Answer Burst Overlay
+  // Celebratory Match / Confetti / Mismatch Effects State
   const [matchBurst, setMatchBurst] = useState<{ key: number; label: string } | null>(null);
   const matchBurstTimeoutRef = useRef<number | null>(null);
+  const [confettiBurst, setConfettiBurst] = useState<{ key: number; mode: 'match' | 'win' } | null>(null);
+  const confettiTimeoutRef = useRef<number | null>(null);
+  const [mismatchFlash, setMismatchFlash] = useState<boolean>(false);
+  const [justMatchedPairId, setJustMatchedPairId] = useState<string | null>(null);
+  const [teamScorePopup, setTeamScorePopup] = useState<{ key: number; teamIdx: number } | null>(null);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    soundVolumeRef.current = soundVolume;
+  }, [soundVolume]);
+
+  useEffect(() => {
+    if (!showVolumePopover) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (volumePopoverRef.current && !volumePopoverRef.current.contains(e.target as Node)) {
+        setShowVolumePopover(false);
+      }
+    };
+    window.addEventListener('mousedown', handleOutside);
+    return () => window.removeEventListener('mousedown', handleOutside);
+  }, [showVolumePopover]);
+
+  const handleChangeSoundVolume = (vol: number) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(vol)));
+    setSoundVolume(clamped);
+    soundVolumeRef.current = clamped;
+    if (clamped === 0) {
+      setSoundEnabled(false);
+      soundEnabledRef.current = false;
+    } else if (!soundEnabledRef.current) {
+      setSoundEnabled(true);
+      soundEnabledRef.current = true;
+    }
+  };
+
+  const handleToggleSoundMute = () => {
+    if (!soundEnabled || soundVolume === 0) {
+      const nextVol = soundVolume === 0 ? 75 : soundVolume;
+      setSoundVolume(nextVol);
+      soundVolumeRef.current = nextVol;
+      setSoundEnabled(true);
+      soundEnabledRef.current = true;
+    } else {
+      setSoundEnabled(false);
+      soundEnabledRef.current = false;
+    }
+  };
+
+  const triggerConfetti = (mode: 'match' | 'win') => {
+    if (confettiTimeoutRef.current) window.clearTimeout(confettiTimeoutRef.current);
+    setConfettiBurst((prev) => ({ key: (prev?.key || 0) + 1, mode }));
+    confettiTimeoutRef.current = window.setTimeout(() => {
+      setConfettiBurst(null);
+    }, mode === 'win' ? 3200 : 1400);
+  };
 
   // Classic Flip Arcade Mastery State
   const [masteredCardIds, setMasteredCardIds] = useState<string[]>([]);
@@ -592,7 +731,32 @@ export function FlashcardsMatch({
   const [flipBestStreak, setFlipBestStreak] = useState<number>(0);
   const [flipComplete, setFlipComplete] = useState<boolean>(false);
 
-  // Matching Pairs & Memory Grid Board State
+  // Memory Grid Lobby & Team Battle State
+  const [memoryNumTeams, setMemoryNumTeams] = useState<number>(2);
+  const [memoryQuestionLimit, setMemoryQuestionLimit] = useState<number>(6);
+  const [memoryGameTimeMinutes, setMemoryGameTimeMinutes] = useState<number>(0);
+  const [memoryRemainingSec, setMemoryRemainingSec] = useState<number | null>(null);
+  const [memoryTimeUp, setMemoryTimeUp] = useState<boolean>(false);
+  const [memoryTeamNames, setMemoryTeamNames] = useState<string[]>([
+    'Team 1',
+    'Team 2',
+    'Team 3',
+    'Team 4',
+    'Team 5',
+    'Team 6',
+    'Team 7',
+    'Team 8',
+  ]);
+  const [memoryTeamAvatars, setMemoryTeamAvatars] = useState<number[]>([1, 2, 3, 4, 5, 6, 7, 8]);
+  const [memoryTeamScores, setMemoryTeamScores] = useState<number[]>([0, 0, 0, 0, 0, 0, 0, 0]);
+  const [memoryTeamPairs, setMemoryTeamPairs] = useState<number[]>([0, 0, 0, 0, 0, 0, 0, 0]);
+  const [memoryActiveTeamIdx, setMemoryActiveTeamIdx] = useState<number>(0);
+  const [memoryBonusPoints, setMemoryBonusPoints] = useState<boolean>(true);
+  const [memoryWrongPenalty, setMemoryWrongPenalty] = useState<boolean>(false);
+  const [memoryLobbyDifficulty, setMemoryLobbyDifficulty] = useState<BoxDifficultyMode>('normal');
+  const [memoryLobbyTheme, setMemoryLobbyTheme] = useState<ArenaThemeId>('theme-royal');
+
+  // Memory Grid Board State
   const [boardTiles, setBoardTiles] = useState<
     {
       uid: string;
@@ -602,13 +766,12 @@ export function FlashcardsMatch({
       media?: string;
       paletteIdx: number;
       matched: boolean;
+      matchedByTeam?: number;
     }[]
   >([]);
   const [selectedTileIds, setSelectedTileIds] = useState<string[]>([]);
   const [mismatchTileIds, setMismatchTileIds] = useState<string[]>([]);
-  const [hintTileIds, setHintTileIds] = useState<string[]>([]);
   const [isMemoryPeeking, setIsMemoryPeeking] = useState<boolean>(false);
-  const [memoryPeekCount, setMemoryPeekCount] = useState<number>(0);
   const [boardRound, setBoardRound] = useState<number>(0);
   const [boardMoves, setBoardMoves] = useState<number>(0);
   const [boardScore, setBoardScore] = useState<number>(0);
@@ -616,7 +779,6 @@ export function FlashcardsMatch({
   const [boardBestStreak, setBoardBestStreak] = useState<number>(0);
   const [boardElapsedSec, setBoardElapsedSec] = useState<number>(0);
   const peekTimeoutRef = useRef<number | null>(null);
-  const hintTimeoutRef = useRef<number | null>(null);
 
   // Deck Card Dealer + Live Flip Animation State
   const [deckAnimState, setDeckAnimState] = useState<{
@@ -870,16 +1032,14 @@ export function FlashcardsMatch({
         setFlipComplete(false);
 
         const incomingPlayMode: FlashcardPlayMode =
-          initialGame.initialPlayMode === 'match' ||
-          initialGame.initialPlayMode === 'memory' ||
-          initialGame.initialPlayMode === 'flip'
-            ? initialGame.initialPlayMode
-            : 'flip';
+          initialGame.initialPlayMode === 'memory' ? 'memory' : 'flip';
         setPlayMode(incomingPlayMode);
-        if (incomingPlayMode === 'match' || incomingPlayMode === 'memory') {
-          initBoardForMode(incomingPlayMode, 0, validDeck);
+        setMemoryQuestionLimit(Math.max(1, validDeck.length));
+        if (incomingPlayMode === 'memory') {
+          setScreen('memory-lobby');
+        } else {
+          setScreen('play');
         }
-        setScreen('play');
       }
     }
   }, [initialGame]);
@@ -892,9 +1052,183 @@ export function FlashcardsMatch({
     });
   }, [user]);
 
-  // Realistic Multi-Layered Card Flipping, Dealing, Shuffling & Match Sound Engine
+  // Mystery Box Identical Web Audio Synthesizer (Volume-scaled 0-100%)
+  const playMysterySound = (
+    type: 'hover' | 'select' | 'coin_add' | 'box_open' | 'correct' | 'incorrect' | 'win' | 'jackpot'
+  ) => {
+    const volScale = soundEnabledRef.current ? Math.max(0, Math.min(1, soundVolumeRef.current / 100)) : 0;
+    if (volScale <= 0) return;
+    try {
+      if (!audioCtxRef.current) {
+        const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
+        if (AudioCtxClass) audioCtxRef.current = new AudioCtxClass();
+      }
+      const ctx = audioCtxRef.current;
+      if (!ctx) return;
+      if (ctx.state === 'suspended') ctx.resume();
+      const now = ctx.currentTime;
+
+      const playTone = (
+        freq: number,
+        oscType: OscillatorType,
+        startTime: number,
+        duration: number,
+        peakGain: number,
+        slideToFreq?: number
+      ) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = oscType;
+        osc.frequency.setValueAtTime(freq, startTime);
+        if (slideToFreq) {
+          osc.frequency.exponentialRampToValueAtTime(slideToFreq, startTime + duration);
+        }
+        const scaledPeak = Math.max(0.0005, peakGain * volScale);
+        gain.gain.setValueAtTime(0.0001, startTime);
+        gain.gain.linearRampToValueAtTime(scaledPeak, startTime + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(startTime);
+        osc.stop(startTime + duration + 0.02);
+      };
+
+      if (type === 'hover') {
+        playTone(620, 'sine', now, 0.04, 0.03, 760);
+      } else if (type === 'select') {
+        playTone(440, 'triangle', now, 0.09, 0.14, 720);
+        playTone(880, 'sine', now + 0.03, 0.08, 0.09);
+      } else if (type === 'coin_add') {
+        playTone(987.77, 'sine', now, 0.08, 0.18);
+        playTone(1318.51, 'sine', now + 0.075, 0.24, 0.2);
+      } else if (type === 'box_open') {
+        playTone(170, 'triangle', now, 0.12, 0.26, 65);
+        playTone(320, 'sine', now + 0.02, 0.09, 0.15, 580);
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+          playTone(f, 'triangle', now + 0.06 + i * 0.042, 0.16, 0.13);
+        });
+      } else if (type === 'correct') {
+        playTone(523.25, 'triangle', now, 0.15, 0.2);
+        playTone(659.25, 'triangle', now + 0.075, 0.16, 0.2);
+        playTone(783.99, 'triangle', now + 0.15, 0.2, 0.22);
+        playTone(1046.5, 'sine', now + 0.22, 0.45, 0.24);
+        playTone(523.25, 'sine', now + 0.22, 0.45, 0.14);
+        playTone(783.99, 'sine', now + 0.22, 0.45, 0.14);
+      } else if (type === 'incorrect') {
+        playTone(185, 'sawtooth', now, 0.18, 0.14, 155);
+        playTone(146.83, 'sawtooth', now + 0.17, 0.34, 0.15, 118);
+        playTone(233.08, 'triangle', now, 0.16, 0.1, 210);
+        playTone(196, 'triangle', now + 0.17, 0.3, 0.11, 165);
+      } else if (type === 'jackpot') {
+        const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98, 2093.0];
+        notes.forEach((f, i) => {
+          playTone(f, 'triangle', now + i * 0.055, 0.24, 0.16);
+          playTone(f * 1.5, 'sine', now + i * 0.055 + 0.02, 0.18, 0.07);
+        });
+      } else if (type === 'win') {
+        const fanfare = [
+          { f: 523.25, t: 0, d: 0.14 },
+          { f: 659.25, t: 0.13, d: 0.14 },
+          { f: 783.99, t: 0.26, d: 0.14 },
+          { f: 1046.5, t: 0.4, d: 0.48 },
+          { f: 783.99, t: 0.4, d: 0.48 },
+          { f: 523.25, t: 0.4, d: 0.48 },
+          { f: 1318.51, t: 0.52, d: 0.55 },
+        ];
+        fanfare.forEach((n) => {
+          playTone(n.f, 'triangle', now + n.t, n.d, 0.19);
+        });
+      }
+    } catch {}
+  };
+
+  // Bouncy Mystery Box Background Game-Show Synth Loop during active Memory Grid gameplay
+  const isMemoryBoardDone =
+    (boardTiles.length > 0 && boardTiles.every((t) => t.matched)) || memoryTimeUp;
+
+  useEffect(() => {
+    const shouldPlayBgm =
+      screen === 'play' &&
+      playMode === 'memory' &&
+      !isMemoryBoardDone &&
+      soundEnabled &&
+      soundVolume > 0;
+    if (!shouldPlayBgm) return;
+
+    let step = 0;
+    const bassLine = [130.81, 164.81, 196.0, 164.81, 146.83, 174.61, 196.0, 146.83];
+    const melody = [523.25, 0, 659.25, 587.33, 523.25, 0, 392.0, 440.0];
+
+    const interval = window.setInterval(() => {
+      const volScale = soundEnabledRef.current
+        ? Math.max(0, Math.min(1, soundVolumeRef.current / 100))
+        : 0;
+      if (volScale <= 0) return;
+      try {
+        if (!audioCtxRef.current) {
+          const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
+          if (AudioCtxClass) audioCtxRef.current = new AudioCtxClass();
+        }
+        const ctx = audioCtxRef.current;
+        if (!ctx || ctx.state !== 'running') return;
+
+        const now = ctx.currentTime;
+        const bassFreq = bassLine[step % bassLine.length];
+        const melFreq = melody[step % melody.length];
+
+        const bassOsc = ctx.createOscillator();
+        const bassGain = ctx.createGain();
+        bassOsc.type = 'triangle';
+        bassOsc.frequency.setValueAtTime(bassFreq, now);
+        bassGain.gain.setValueAtTime(0.0001, now);
+        bassGain.gain.linearRampToValueAtTime(Math.max(0.0005, 0.045 * volScale), now + 0.015);
+        bassGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+        bassOsc.connect(bassGain);
+        bassGain.connect(ctx.destination);
+        bassOsc.start(now);
+        bassOsc.stop(now + 0.26);
+
+        if (melFreq > 0) {
+          const melOsc = ctx.createOscillator();
+          const melGain = ctx.createGain();
+          melOsc.type = 'sine';
+          melOsc.frequency.setValueAtTime(melFreq, now);
+          melGain.gain.setValueAtTime(0.0001, now);
+          melGain.gain.linearRampToValueAtTime(Math.max(0.0005, 0.032 * volScale), now + 0.012);
+          melGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+          melOsc.connect(melGain);
+          melGain.connect(ctx.destination);
+          melOsc.start(now);
+          melOsc.stop(now + 0.2);
+        }
+
+        step++;
+      } catch {}
+    }, 340);
+
+    return () => window.clearInterval(interval);
+  }, [screen, playMode, isMemoryBoardDone, soundEnabled, soundVolume]);
+
+  // Realistic Multi-Layered Card Flipping, Dealing, Shuffling & Match Sound Engine (Volume-Scaled)
   const playSoundFx = (type: 'deal' | 'flip' | 'undo' | 'shuffle' | 'match' | 'wrong' | 'victory') => {
-    if (!soundEnabled) return;
+    const volScale = soundEnabledRef.current ? Math.max(0, Math.min(1, soundVolumeRef.current / 100)) : 0;
+    if (volScale <= 0) return;
+
+    if (type === 'match') {
+      playMysterySound('correct');
+      window.setTimeout(() => playMysterySound('coin_add'), 160);
+      return;
+    }
+    if (type === 'wrong') {
+      playMysterySound('incorrect');
+      return;
+    }
+    if (type === 'victory') {
+      playMysterySound('jackpot');
+      window.setTimeout(() => playMysterySound('win'), 260);
+      return;
+    }
+
     try {
       if (!audioCtxRef.current) {
         const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
@@ -937,7 +1271,7 @@ export function FlashcardsMatch({
 
         const gain = ctx.createGain();
         gain.gain.setValueAtTime(0.001, startTime);
-        gain.gain.linearRampToValueAtTime(peakGain, startTime + duration * 0.22);
+        gain.gain.linearRampToValueAtTime(Math.max(0.001, peakGain * volScale), startTime + duration * 0.22);
         gain.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
 
         src.connect(filter);
@@ -953,7 +1287,7 @@ export function FlashcardsMatch({
         snapOsc.type = 'triangle';
         snapOsc.frequency.setValueAtTime(1650, now);
         snapOsc.frequency.exponentialRampToValueAtTime(340, now + 0.032);
-        snapGain.gain.setValueAtTime(0.24, now);
+        snapGain.gain.setValueAtTime(0.24 * volScale, now);
         snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
         snapOsc.connect(snapGain);
         snapGain.connect(ctx.destination);
@@ -967,7 +1301,7 @@ export function FlashcardsMatch({
         landOsc.type = 'sine';
         landOsc.frequency.setValueAtTime(210, now + 0.11);
         landOsc.frequency.exponentialRampToValueAtTime(78, now + 0.19);
-        landGain.gain.setValueAtTime(0.18, now + 0.11);
+        landGain.gain.setValueAtTime(0.18 * volScale, now + 0.11);
         landGain.gain.exponentialRampToValueAtTime(0.001, now + 0.195);
         landOsc.connect(landGain);
         landGain.connect(ctx.destination);
@@ -979,7 +1313,7 @@ export function FlashcardsMatch({
         chimeOsc.type = 'sine';
         chimeOsc.frequency.setValueAtTime(587.33, now + 0.03);
         chimeOsc.frequency.exponentialRampToValueAtTime(880, now + 0.15);
-        chimeGain.gain.setValueAtTime(0.09, now + 0.03);
+        chimeGain.gain.setValueAtTime(0.09 * volScale, now + 0.03);
         chimeGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
         chimeOsc.connect(chimeGain);
         chimeGain.connect(ctx.destination);
@@ -994,7 +1328,7 @@ export function FlashcardsMatch({
         dealOsc.frequency.setValueAtTime(280, now);
         dealOsc.frequency.exponentialRampToValueAtTime(690, now + 0.085);
         dealOsc.frequency.exponentialRampToValueAtTime(195, now + 0.19);
-        dealGain.gain.setValueAtTime(0.24, now);
+        dealGain.gain.setValueAtTime(0.24 * volScale, now);
         dealGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
         dealOsc.connect(dealGain);
         dealGain.connect(ctx.destination);
@@ -1009,7 +1343,7 @@ export function FlashcardsMatch({
         osc.type = 'sine';
         osc.frequency.setValueAtTime(540, now);
         osc.frequency.exponentialRampToValueAtTime(230, now + 0.15);
-        gain.gain.setValueAtTime(0.16, now);
+        gain.gain.setValueAtTime(0.16 * volScale, now);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
         osc.connect(gain);
         gain.connect(ctx.destination);
@@ -1024,60 +1358,13 @@ export function FlashcardsMatch({
           osc.type = 'triangle';
           osc.frequency.setValueAtTime(320 + i * 58, t);
           osc.frequency.exponentialRampToValueAtTime(180 + i * 30, t + 0.038);
-          gain.gain.setValueAtTime(0.13, t);
+          gain.gain.setValueAtTime(0.13 * volScale, t);
           gain.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
           osc.connect(gain);
           gain.connect(ctx.destination);
           osc.start(t);
           osc.stop(t + 0.042);
         }
-      } else if (type === 'match') {
-        // Cheerful 3-note crystal arpeggio (C5 - E5 - G5 - C6)
-        const notes = [523.25, 659.25, 783.99, 1046.5];
-        notes.forEach((freq, i) => {
-          const t = now + i * 0.055;
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(freq, t);
-          gain.gain.setValueAtTime(0.18, t);
-          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start(t);
-          osc.stop(t + 0.23);
-        });
-      } else if (type === 'wrong') {
-        // Soft descending two-tone mismatch thud
-        const notes = [260, 185];
-        notes.forEach((freq, i) => {
-          const t = now + i * 0.085;
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = 'sawtooth';
-          osc.frequency.setValueAtTime(freq, t);
-          gain.gain.setValueAtTime(0.12, t);
-          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start(t);
-          osc.stop(t + 0.15);
-        });
-      } else if (type === 'victory') {
-        const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
-        notes.forEach((freq, i) => {
-          const t = now + i * 0.075;
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = 'triangle';
-          osc.frequency.setValueAtTime(freq, t);
-          gain.gain.setValueAtTime(0.22, t);
-          gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start(t);
-          osc.stop(t + 0.36);
-        });
       }
     } catch {}
   };
@@ -1128,25 +1415,37 @@ export function FlashcardsMatch({
   };
 
   const initBoardForMode = (
-    mode: 'match' | 'memory',
     roundIdx: number = 0,
-    sourceCardsOverride?: FlashcardItem[]
+    sourceCardsOverride?: FlashcardItem[],
+    questionLimitOverride?: number,
+    resetScores: boolean = true
   ) => {
     const valid = sourceCardsOverride || getValidDeckCards();
-    const pairs = buildPlayablePairs(valid);
-    if (pairs.length === 0) return;
+    const allPairs = buildPlayablePairs(valid);
+    if (allPairs.length === 0) return;
 
     if (peekTimeoutRef.current) window.clearTimeout(peekTimeoutRef.current);
-    if (hintTimeoutRef.current) window.clearTimeout(hintTimeoutRef.current);
     setIsMemoryPeeking(false);
-    setHintTileIds([]);
+    setJustMatchedPairId(null);
+    setMismatchFlash(false);
 
-    const pairsPerRound = 6; // Up to 6 pairs = 12 tiles on screen for crisp readability
-    const totalRounds = Math.max(1, Math.ceil(pairs.length / pairsPerRound));
+    const targetLimit = Math.min(
+      allPairs.length,
+      Math.max(1, questionLimitOverride ?? memoryQuestionLimit ?? allPairs.length)
+    );
+    const orderedPairs = [...allPairs];
+    for (let i = orderedPairs.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [orderedPairs[i], orderedPairs[j]] = [orderedPairs[j], orderedPairs[i]];
+    }
+    const activePool = orderedPairs.slice(0, targetLimit);
+
+    const pairsPerRound = 10; // Up to 10 pairs = 20 tiles on screen for crisp readability
+    const totalRounds = Math.max(1, Math.ceil(activePool.length / pairsPerRound));
     const safeRound = ((roundIdx % totalRounds) + totalRounds) % totalRounds;
-    let slice = pairs.slice(safeRound * pairsPerRound, (safeRound + 1) * pairsPerRound);
-    if (slice.length < 2 && pairs.length >= 2) {
-      slice = pairs.slice(0, Math.min(pairsPerRound, pairs.length));
+    let slice = activePool.slice(safeRound * pairsPerRound, (safeRound + 1) * pairsPerRound);
+    if (slice.length < 2 && activePool.length >= 2) {
+      slice = activePool.slice(0, Math.min(pairsPerRound, activePool.length));
     }
 
     const tiles: {
@@ -1157,6 +1456,7 @@ export function FlashcardsMatch({
       media?: string;
       paletteIdx: number;
       matched: boolean;
+      matchedByTeam?: number;
     }[] = [];
 
     slice.forEach((p) => {
@@ -1191,42 +1491,26 @@ export function FlashcardsMatch({
     setMismatchTileIds([]);
     setBoardRound(safeRound);
     setBoardMoves(0);
-    setMemoryPeekCount(0);
-    if (safeRound === 0) {
+    setMemoryTimeUp(false);
+    setMemoryRemainingSec(memoryGameTimeMinutes > 0 ? memoryGameTimeMinutes * 60 : null);
+    if (resetScores) {
       setBoardScore(0);
       setBoardStreak(0);
       setBoardBestStreak(0);
       setBoardElapsedSec(0);
+      setMemoryTeamScores([0, 0, 0, 0, 0, 0, 0, 0]);
+      setMemoryTeamPairs([0, 0, 0, 0, 0, 0, 0, 0]);
+      setMemoryActiveTeamIdx(0);
     }
-    playSoundFx('shuffle');
-  };
-
-  const handleUseHint = () => {
-    const unmatched = boardTiles.filter((t) => !t.matched);
-    if (unmatched.length < 2) return;
-    // Prefer matching the currently selected tile if one is selected
-    const anchor = selectedTileIds.length === 1
-      ? unmatched.find((t) => t.uid === selectedTileIds[0]) || unmatched[0]
-      : unmatched[0];
-    const partner = unmatched.find((t) => t.pairId === anchor.pairId && t.uid !== anchor.uid);
-    if (!partner) return;
-
-    if (hintTimeoutRef.current) window.clearTimeout(hintTimeoutRef.current);
-    setHintTileIds([anchor.uid, partner.uid]);
-    playSoundFx('deal');
-    triggerMatchBurst('💡 PAIR HINT!');
-    hintTimeoutRef.current = window.setTimeout(() => {
-      setHintTileIds([]);
-    }, 1900);
+    playMysterySound('select');
   };
 
   const handleMemoryQuickPeek = () => {
-    if (isMemoryPeeking || mismatchTileIds.length > 0) return;
+    if (isMemoryPeeking || mismatchTileIds.length > 0 || memoryTimeUp) return;
     const unmatchedCount = boardTiles.filter((t) => !t.matched).length;
     if (unmatchedCount === 0) return;
     if (peekTimeoutRef.current) window.clearTimeout(peekTimeoutRef.current);
     setIsMemoryPeeking(true);
-    setMemoryPeekCount((c) => c + 1);
     playSoundFx('deal');
     triggerMatchBurst('👀 QUICK PEEK (2s)!');
     peekTimeoutRef.current = window.setTimeout(() => {
@@ -1235,39 +1519,61 @@ export function FlashcardsMatch({
     }, 2000);
   };
 
-  const switchPlayMode = (nextMode: FlashcardPlayMode) => {
-    setPlayMode(nextMode);
-    if (nextMode === 'match' || nextMode === 'memory') {
-      initBoardForMode(nextMode, 0);
-    } else {
-      playSoundFx('deal');
-    }
-  };
-
-  // Live timer for Matching Pairs & Memory Grid
-  useEffect(() => {
-    if (screen !== 'play' || (playMode !== 'match' && playMode !== 'memory')) return;
-    const allMatched = boardTiles.length > 0 && boardTiles.every((t) => t.matched);
-    if (allMatched) return;
-    const timer = window.setInterval(() => {
-      setBoardElapsedSec((s) => s + 1);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [screen, playMode, boardTiles]);
-
-  const handleBoardTileClick = (tileUid: string) => {
-    if (mismatchTileIds.length > 0 || isMemoryPeeking) return;
-    const clicked = boardTiles.find((t) => t.uid === tileUid);
-    if (!clicked || clicked.matched) return;
-    if (selectedTileIds.includes(tileUid)) {
-      if (playMode === 'match') {
-        setSelectedTileIds([]);
-      }
+  const openMemoryLobby = () => {
+    const valid = getValidDeckCards();
+    if (valid.length === 0) {
+      showToast('Please add at least 1 card with text or media before playing!');
       return;
     }
+    setPlayMode('memory');
+    setMemoryQuestionLimit((prev) =>
+      prev <= 0 || prev > valid.length ? valid.length : prev
+    );
+    setScreen('memory-lobby');
+    playSoundFx('deal');
+  };
+
+  const switchPlayMode = (nextMode: FlashcardPlayMode) => {
+    if (nextMode === 'memory') {
+      openMemoryLobby();
+      return;
+    }
+    setPlayMode('flip');
+    setScreen('play');
+    playSoundFx('deal');
+  };
+
+  // Live Stopwatch / Countdown Timer for Memory Grid
+  useEffect(() => {
+    if (screen !== 'play' || playMode !== 'memory' || memoryTimeUp) return;
+    const allMatched = boardTiles.length > 0 && boardTiles.every((t) => t.matched);
+    if (allMatched) return;
+
+    const timer = window.setInterval(() => {
+      setBoardElapsedSec((s) => s + 1);
+      if (memoryGameTimeMinutes > 0) {
+        setMemoryRemainingSec((prev) => {
+          if (prev === null) return null;
+          if (prev <= 1) {
+            setMemoryTimeUp(true);
+            playSoundFx('victory');
+            return 0;
+          }
+          return prev - 1;
+        });
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [screen, playMode, boardTiles, memoryGameTimeMinutes, memoryTimeUp]);
+
+  const handleBoardTileClick = (tileUid: string) => {
+    if (mismatchTileIds.length > 0 || isMemoryPeeking || memoryTimeUp) return;
+    const clicked = boardTiles.find((t) => t.uid === tileUid);
+    if (!clicked || clicked.matched) return;
+    if (selectedTileIds.includes(tileUid)) return;
     if (selectedTileIds.length >= 2) return;
 
-    playSoundFx('flip');
+    playMysterySound('box_open');
     const nextSelected = [...selectedTileIds, tileUid];
     setSelectedTileIds(nextSelected);
 
@@ -1275,43 +1581,66 @@ export function FlashcardsMatch({
       setBoardMoves((m) => m + 1);
       const first = boardTiles.find((t) => t.uid === nextSelected[0]);
       const second = clicked;
+      const activeTeam = memoryActiveTeamIdx;
+      const activeTeamLabel =
+        memoryTeamNames[activeTeam] ||
+        (memoryNumTeams === 1 ? 'Player 1' : `Team ${activeTeam + 1}`);
 
       if (first && second && first.pairId === second.pairId && first.uid !== second.uid) {
-        // Match found!
+        // Match found! Strictly +1 point per correct match & active team keeps their turn
         const nextStreak = boardStreak + 1;
-        const pointsEarned = 100 + (nextStreak - 1) * 50;
         setBoardStreak(nextStreak);
         setBoardBestStreak((b) => Math.max(b, nextStreak));
-        setBoardScore((s) => s + pointsEarned);
-        setHintTileIds([]);
-        playSoundFx('match');
+        setBoardScore((s) => s + 1);
+        setMemoryTeamScores((prev) =>
+          prev.map((sc, idx) => (idx === activeTeam ? sc + 1 : sc))
+        );
+        setMemoryTeamPairs((prev) =>
+          prev.map((cnt, idx) => (idx === activeTeam ? cnt + 1 : cnt))
+        );
+
+        playMysterySound('correct');
+        window.setTimeout(() => playMysterySound('coin_add'), 150);
+        setJustMatchedPairId(first.pairId);
+        window.setTimeout(() => setJustMatchedPairId(null), 900);
+        setTeamScorePopup((prev) => ({ key: (prev?.key || 0) + 1, teamIdx: activeTeam }));
+        triggerConfetti('match');
         triggerMatchBurst(
-          nextStreak >= 3
-            ? `🔥 ${nextStreak}x FEVER! +${pointsEarned} PTS`
-            : nextStreak === 2
-            ? `⚡ 2x COMBO! +${pointsEarned} PTS`
-            : `✨ MATCH! +${pointsEarned} PTS`
+          memoryNumTeams >= 2
+            ? `${activeTeamLabel}  +1`
+            : '+1'
         );
 
         setBoardTiles((prev) => {
           const updated = prev.map((t) =>
-            t.pairId === first.pairId ? { ...t, matched: true } : t
+            t.pairId === first.pairId
+              ? { ...t, matched: true, matchedByTeam: activeTeam }
+              : t
           );
           if (updated.every((t) => t.matched)) {
-            setTimeout(() => playSoundFx('victory'), 260);
+            window.setTimeout(() => {
+              playMysterySound('jackpot');
+              triggerConfetti('win');
+              window.setTimeout(() => playMysterySound('win'), 280);
+            }, 320);
           }
           return updated;
         });
         setSelectedTileIds([]);
       } else {
-        // Mismatch
+        // Mismatch: red flash + shake + comedic buzzer, flip back and advance turn
         setBoardStreak(0);
         setMismatchTileIds(nextSelected);
-        playSoundFx('wrong');
-        setTimeout(() => {
+        setMismatchFlash(true);
+        playMysterySound('incorrect');
+        window.setTimeout(() => setMismatchFlash(false), 520);
+        window.setTimeout(() => {
           setSelectedTileIds([]);
           setMismatchTileIds([]);
-        }, playMode === 'memory' ? 760 : 520);
+          if (memoryNumTeams >= 2) {
+            setMemoryActiveTeamIdx((prev) => (prev + 1) % memoryNumTeams);
+          }
+        }, 850);
       }
     }
   };
@@ -1380,10 +1709,15 @@ export function FlashcardsMatch({
     setFlipBestStreak(0);
     setFlipComplete(false);
     setPlayMode(targetMode);
-    if (targetMode === 'match' || targetMode === 'memory') {
-      initBoardForMode(targetMode, 0, valid);
-    }
     setShowPlayThemeModal(false);
+
+    if (targetMode === 'memory') {
+      setMemoryQuestionLimit(valid.length);
+      setScreen('memory-lobby');
+      playSoundFx('deal');
+      return;
+    }
+
     setScreen('play');
     playSoundFx('shuffle');
     triggerDeckHamsterAnimation('shuffle', 'Ready to play! 🐾');
@@ -2290,6 +2624,48 @@ export function FlashcardsMatch({
           transform: rotateY(180deg) translateZ(1px);
           -webkit-transform: rotateY(180deg) translateZ(1px);
         }
+        @keyframes confettiFall {
+          0% {
+            transform: translate3d(0, -10vh, 0) rotate(0deg) scale(1);
+            opacity: 1;
+          }
+          80% {
+            opacity: 1;
+          }
+          100% {
+            transform: translate3d(var(--confetti-drift, 40px), 108vh, 0) rotate(760deg) scale(0.85);
+            opacity: 0;
+          }
+        }
+        .animate-confetti-fall {
+          animation: confettiFall var(--confetti-dur, 2.2s) cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+        }
+        @keyframes scorePopFloat {
+          0% {
+            opacity: 0;
+            transform: translate(-50%, 6px) scale(0.6);
+          }
+          30% {
+            opacity: 1;
+            transform: translate(-50%, -14px) scale(1.25);
+          }
+          100% {
+            opacity: 0;
+            transform: translate(-50%, -44px) scale(1);
+          }
+        }
+        .animate-score-pop {
+          animation: scorePopFloat 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        @keyframes cardMatchPop {
+          0% { transform: scale(1); }
+          35% { transform: scale(1.07); }
+          70% { transform: scale(0.97); }
+          100% { transform: scale(1); }
+        }
+        .animate-card-match-pop {
+          animation: cardMatchPop 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+        }
       `}</style>
 
       {/* Floating Toast Notification */}
@@ -2676,6 +3052,68 @@ export function FlashcardsMatch({
       )}
 
       {/* ========================================================= */}
+      {/* VIEW 1.5: MEMORY GRID LOBBY (TEAMS, QUESTIONS, GAME TIME) */}
+      {/* ========================================================= */}
+      {screen === 'memory-lobby' && (
+        <div className="fixed inset-0 z-50 w-screen h-screen overflow-y-auto">
+          <MysteryBox3DLobby
+            headerBannerSrc={memoryGridBannerImg}
+            headerBannerAlt="Memory Grid"
+            headerBannerFramed={true}
+            showModeAndTheme={false}
+            questionCount={Math.max(1, getValidDeckCards().length)}
+            selectedQuestionLimit={Math.min(
+              Math.max(1, getValidDeckCards().length),
+              Math.max(1, memoryQuestionLimit)
+            )}
+            onSelectQuestionLimit={(limit) => setMemoryQuestionLimit(limit)}
+            gameTimeMinutes={memoryGameTimeMinutes}
+            onSelectGameTime={(mins) => setMemoryGameTimeMinutes(mins)}
+            numPlayers={memoryNumTeams}
+            onSelectNumPlayers={(count) => setMemoryNumTeams(count)}
+            playerNames={memoryTeamNames}
+            onChangePlayerName={(idx, val) =>
+              setMemoryTeamNames((prev) => prev.map((name, i) => (i === idx ? val : name)))
+            }
+            teamAvatars={memoryTeamAvatars}
+            onChangeTeamAvatar={(teamIdx, avatarId) =>
+              setMemoryTeamAvatars((prev) => prev.map((a, i) => (i === teamIdx ? avatarId : a)))
+            }
+            onRandomizeTeamAvatars={() => {
+              const pool = Array.from({ length: 20 }, (_, i) => i + 1);
+              for (let i = pool.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [pool[i], pool[j]] = [pool[j], pool[i]];
+              }
+              setMemoryTeamAvatars(pool.slice(0, 8));
+            }}
+            difficulty={memoryLobbyDifficulty}
+            onSelectDifficulty={setMemoryLobbyDifficulty}
+            answerBonusPoints={memoryBonusPoints}
+            onToggleBonus={() => setMemoryBonusPoints((b) => !b)}
+            wrongAnswerPenalty={memoryWrongPenalty}
+            onTogglePenalty={() => setMemoryWrongPenalty((p) => !p)}
+            isMuted={!soundEnabled || soundVolume === 0}
+            onToggleMute={handleToggleSoundMute}
+            soundVolume={soundVolume}
+            onChangeSoundVolume={handleChangeSoundVolume}
+            selectedTheme={memoryLobbyTheme}
+            onSelectTheme={setMemoryLobbyTheme}
+            optionsSubtitle="Customize sound effects and audio volume"
+            onStartGame={() => {
+              setPlayMode('memory');
+              initBoardForMode(0, undefined, memoryQuestionLimit, true);
+              setScreen('play');
+            }}
+            onOpenStudy={() => handleStartPlay(false, 'flip')}
+            onBack={() => setScreen('setup')}
+            onOpenGameSwitcher={() => onViewChange('games')}
+            onOpenQuizEditor={() => setScreen('setup')}
+          />
+        </div>
+      )}
+
+      {/* ========================================================= */}
       {/* VIEW 2: FULL-SCREEN PLAY / MULTI-MODE STAGE VIEW          */}
       {/* ========================================================= */}
       {screen === 'play' && (
@@ -2683,13 +3121,60 @@ export function FlashcardsMatch({
           {/* Dynamic Illustrated Background Stage */}
           {themeObj.stageSvg}
 
+          {/* Celebratory Confetti Explosion Overlay */}
+          {confettiBurst && (
+            <div
+              key={confettiBurst.key}
+              className="pointer-events-none fixed inset-0 z-50 overflow-hidden"
+            >
+              {Array.from({ length: confettiBurst.mode === 'win' ? 68 : 34 }).map((_, i) => {
+                const colors = [
+                  '#fbbf24',
+                  '#34d399',
+                  '#38bdf8',
+                  '#f472b6',
+                  '#a78bfa',
+                  '#fb7185',
+                  '#facc15',
+                ];
+                const leftPct = (i * 19 + (i % 7) * 5) % 100;
+                const delay = (i % 10) * 0.045;
+                const dur = confettiBurst.mode === 'win' ? 1.8 + (i % 5) * 0.25 : 1.05 + (i % 4) * 0.14;
+                const drift = ((i % 2 === 0 ? 1 : -1) * (25 + (i % 5) * 20));
+                const size = 8 + (i % 4) * 3;
+                return (
+                  <span
+                    key={i}
+                    className="animate-confetti-fall absolute top-0 rounded-sm shadow-sm"
+                    style={
+                      {
+                        left: `${leftPct}%`,
+                        width: `${size}px`,
+                        height: `${i % 3 === 0 ? size : size * 0.55}px`,
+                        backgroundColor: colors[i % colors.length],
+                        animationDelay: `${delay}s`,
+                        '--confetti-dur': `${dur}s`,
+                        '--confetti-drift': `${drift}px`,
+                      } as React.CSSProperties
+                    }
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          {/* Mismatch Red Edge Flash Feedback */}
+          {mismatchFlash && (
+            <div className="pointer-events-none fixed inset-0 z-40 ring-[10px] ring-inset ring-rose-500/70 bg-rose-500/12 transition-opacity duration-300" />
+          )}
+
           {/* Celebratory Match / Correct Answer Star Burst Overlay */}
           {matchBurst && (
             <div
               key={matchBurst.key}
               className="pointer-events-none fixed inset-x-0 top-20 z-50 flex items-center justify-center"
             >
-              <div className="animate-match-burst px-6 py-2.5 rounded-full bg-gradient-to-r from-amber-400 via-emerald-500 to-teal-500 text-white font-black text-base sm:text-xl shadow-[0_16px_40px_rgba(16,185,129,0.6)] border-2 border-white flex items-center gap-2.5">
+              <div className="animate-match-burst px-6 py-2.5 rounded-full bg-gradient-to-r from-amber-400 via-emerald-500 to-teal-500 text-white font-black text-lg sm:text-2xl shadow-[0_16px_40px_rgba(16,185,129,0.65)] border-2 border-white flex items-center gap-2.5">
                 <Star size={22} className="text-yellow-200 fill-yellow-200 animate-spin" />
                 <span>{matchBurst.label}</span>
                 <Sparkles size={22} className="text-yellow-100" />
@@ -2697,36 +3182,33 @@ export function FlashcardsMatch({
             </div>
           )}
 
-          {/* TOP HUD BAR (Back to Setup + Deck Title | Mode Switcher | Controls + Theme + Sound + Fullscreen) */}
-          <header className="relative z-20 px-3 sm:px-6 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2.5">
-            {/* Left: Setup Button + High-Contrast Glass Title Pill */}
+          {/* TOP HUD BAR */}
+          <header className="relative z-30 px-3 sm:px-6 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2.5">
+            {/* Left: Back Button (and Title only in Classic Flip) */}
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
-                onClick={() => setScreen('setup')}
-                title="Return to Setup (Esc)"
+                onClick={() => {
+                  playMysterySound('select');
+                  setScreen(playMode === 'memory' ? 'memory-lobby' : 'setup');
+                }}
+                title={playMode === 'memory' ? 'Memory Grid Lobby' : 'Return to Setup (Esc)'}
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-white backdrop-blur-md border border-white/25 shadow-lg transition-colors cursor-pointer text-xs sm:text-sm font-bold whitespace-nowrap shrink-0"
               >
                 <ArrowLeft size={15} />
-                <span>Setup</span>
+                <span>{playMode === 'memory' ? 'Lobby' : 'Setup'}</span>
               </button>
 
-              <div className="hidden xl:flex items-center gap-2 min-w-0 px-3.5 py-1.5 rounded-xl bg-slate-900/70 backdrop-blur-md border border-white/20 text-white shadow-md">
-                <h2 className="font-extrabold text-sm sm:text-base leading-tight truncate max-w-[200px]">
-                  {topic || 'Flashcards'}
-                </h2>
-                {classLevel && (
-                  <>
-                    <span className="text-white/50 text-xs" aria-hidden="true">•</span>
-                    <span className="text-xs text-amber-300 font-bold truncate max-w-[110px]">
-                      {classLevel}
-                    </span>
-                  </>
-                )}
-              </div>
+              {playMode === 'flip' && (
+                <div className="hidden xl:flex items-center gap-2 min-w-0 px-3.5 py-1.5 rounded-xl bg-slate-900/70 backdrop-blur-md border border-white/20 text-white shadow-md">
+                  <h2 className="font-extrabold text-sm sm:text-base leading-tight truncate max-w-[200px]">
+                    {topic || 'Flashcards'}
+                  </h2>
+                </div>
+              )}
             </div>
 
-            {/* Center: Interactive 3-Mode Arcade Switcher (Classic Flip · Matching Pairs · Memory Grid) */}
+            {/* Center: Interactive 2-Mode Switcher (Classic Flip · Memory Grid) */}
             <div className="flex items-center bg-slate-950/85 backdrop-blur-md p-1 rounded-2xl border-2 border-white/25 shadow-xl gap-1 overflow-x-auto max-w-full">
               <button
                 type="button"
@@ -2742,18 +3224,6 @@ export function FlashcardsMatch({
               </button>
               <button
                 type="button"
-                onClick={() => switchPlayMode('match')}
-                className={`px-3.5 sm:px-4 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                  playMode === 'match'
-                    ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-[0_3px_0_#9a3412] scale-[1.02]'
-                    : 'text-white/80 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <Zap size={15} />
-                <span>Matching Pairs</span>
-              </button>
-              <button
-                type="button"
                 onClick={() => switchPlayMode('memory')}
                 className={`px-3.5 sm:px-4 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                   playMode === 'memory'
@@ -2766,8 +3236,24 @@ export function FlashcardsMatch({
               </button>
             </div>
 
-            {/* Right: Progress Count / Score, Front/Back Toggle, Auto-Speak, Theme, Audio & Fullscreen */}
+            {/* Right: Optional Countdown Timer (Memory Grid when set), Flip Controls, Theme, Volume Slider & Fullscreen */}
             <div className="flex items-center gap-2 flex-wrap justify-end">
+              {playMode === 'memory' && memoryGameTimeMinutes > 0 && memoryRemainingSec !== null && (
+                <span
+                  className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black tabular-nums whitespace-nowrap inline-flex items-center gap-1.5 border shadow-md backdrop-blur-md ${
+                    memoryRemainingSec <= 15 && !isMemoryBoardDone
+                      ? 'bg-rose-600 border-rose-300 text-white animate-pulse shadow-[0_0_20px_rgba(244,63,94,0.75)]'
+                      : 'bg-slate-900/85 border-amber-300/60 text-amber-300'
+                  }`}
+                >
+                  <Clock size={15} />
+                  <span>
+                    {Math.floor(Math.max(0, memoryRemainingSec) / 60)}:
+                    {String(Math.max(0, memoryRemainingSec) % 60).padStart(2, '0')}
+                  </span>
+                </span>
+              )}
+
               {playMode === 'flip' && (
                 <span className="px-3.5 py-1.5 rounded-xl bg-slate-900/80 backdrop-blur-md border border-white/25 text-white text-xs sm:text-sm font-extrabold tabular-nums whitespace-nowrap shadow-md">
                   Card {dealtHistory.length} / {dealtHistory.length + undealtDeck.length}
@@ -2849,14 +3335,68 @@ export function FlashcardsMatch({
                 </select>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setSoundEnabled((prev) => !prev)}
-                title={soundEnabled ? 'Mute Sound Effects' : 'Enable Sound Effects'}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-900/80 hover:bg-slate-800/90 text-white border border-white/25 flex items-center justify-center transition cursor-pointer shrink-0 shadow-md"
-              >
-                {soundEnabled ? <Volume2 size={17} className="text-amber-300" /> : <VolumeX size={17} className="text-rose-400" />}
-              </button>
+              {/* Mystery Box-Style Live Sound Volume Slider Popover */}
+              <div ref={volumePopoverRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowVolumePopover((prev) => !prev)}
+                  title={`Sound Volume (${!soundEnabled || soundVolume === 0 ? 'Muted' : `${soundVolume}%`})`}
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-900/80 hover:bg-slate-800/90 text-white border border-white/25 flex items-center justify-center transition cursor-pointer shrink-0 shadow-md"
+                >
+                  {!soundEnabled || soundVolume === 0 ? (
+                    <VolumeX size={17} className="text-rose-400" />
+                  ) : (
+                    <Volume2 size={17} className="text-amber-300" />
+                  )}
+                </button>
+
+                {showVolumePopover && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute right-0 top-12 z-[120] w-60 rounded-2xl p-3.5 bg-[#1e1238]/95 backdrop-blur-xl border-2 border-[#a78bfa]/60 shadow-[0_14px_35px_rgba(0,0,0,0.65)] flex flex-col gap-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black uppercase tracking-wider text-purple-100">
+                        Sound Volume
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-[#fbbf24] text-[#1e1303] text-[11px] font-black tabular-nums">
+                        {!soundEnabled || soundVolume === 0 ? 'MUTED' : `${soundVolume}%`}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={handleToggleSoundMute}
+                        className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 cursor-pointer border transition-all ${
+                          soundEnabled && soundVolume > 0
+                            ? 'bg-[#6d48b5] border-[#c4b5fd]/60 text-white'
+                            : 'bg-slate-700 border-slate-500 text-slate-300'
+                        }`}
+                        title={!soundEnabled || soundVolume === 0 ? 'Unmute' : 'Mute'}
+                      >
+                        {!soundEnabled || soundVolume === 0 ? (
+                          <VolumeX className="w-4 h-4" />
+                        ) : (
+                          <Volume2 className="w-4 h-4" />
+                        )}
+                      </button>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={!soundEnabled ? 0 : soundVolume}
+                        onChange={(e) => handleChangeSoundVolume(Number(e.target.value))}
+                        aria-label="In-game Sound Volume"
+                        className="flex-1 h-2.5 rounded-full appearance-none cursor-pointer accent-[#fbbf24]"
+                        style={{
+                          background: `linear-gradient(to right, #fbbf24 0%, #f59e0b ${!soundEnabled ? 0 : soundVolume}%, #43306b ${!soundEnabled ? 0 : soundVolume}%, #43306b 100%)`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
 
               <FullscreenButton
                 targetId="flashcard-game-container"
@@ -2961,14 +3501,6 @@ export function FlashcardsMatch({
                         >
                           <Shuffle size={18} />
                           <span>Play Again</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => switchPlayMode('match')}
-                          className="px-5 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white font-black text-sm sm:text-base border-b-4 border-orange-700 active:translate-y-0.5 shadow-xl transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
-                        >
-                          <Zap size={17} />
-                          <span>Matching Pairs</span>
                         </button>
                         <button
                           type="button"
@@ -3418,302 +3950,312 @@ export function FlashcardsMatch({
           })()}
 
           {/* ========================================================= */}
-          {/* MODE 2 & MODE 3: MATCHING PAIRS & MEMORY GRID ARCADE      */}
+          {/* MODE 2: CLEAN BIG-TEAM 1-POINT MEMORY GRID ARENA          */}
           {/* ========================================================= */}
-          {(playMode === 'match' || playMode === 'memory') && (() => {
-            const totalPairs = Math.max(1, boardTiles.length / 2);
-            const matchedPairs = boardTiles.filter((t) => t.matched).length / 2;
-            const matchProgressPct = Math.round((matchedPairs / totalPairs) * 100);
-            const accuracyPct = boardMoves > 0 ? Math.min(100, Math.round((matchedPairs / boardMoves) * 100)) : 100;
-            const earnedStars = accuracyPct >= 80 ? 3 : accuracyPct >= 55 ? 2 : 1;
+          {playMode === 'memory' && (() => {
             const allCleared = boardTiles.length > 0 && boardTiles.every((t) => t.matched);
+            const isGameFinished = allCleared || memoryTimeUp;
+
+            const rankedTeams = Array.from({ length: memoryNumTeams }, (_, idx) => ({
+              idx,
+              name: memoryTeamNames[idx] || (memoryNumTeams === 1 ? 'Player 1' : `Team ${idx + 1}`),
+              avatarId: memoryTeamAvatars[idx] || idx + 1,
+              score: memoryTeamScores[idx] || 0,
+              style: MEMORY_TEAM_THEMES[idx % MEMORY_TEAM_THEMES.length],
+            })).sort((a, b) => b.score - a.score);
+
+            const topScore = rankedTeams[0]?.score ?? 0;
+            const winningTeams = rankedTeams.filter((t) => t.score === topScore);
+            const isTie = memoryNumTeams >= 2 && winningTeams.length > 1;
+
+            const tileGridColsClass =
+              boardTiles.length <= 6
+                ? 'grid-cols-2 sm:grid-cols-3'
+                : boardTiles.length <= 8
+                ? 'grid-cols-2 sm:grid-cols-4'
+                : boardTiles.length <= 12
+                ? 'grid-cols-3 sm:grid-cols-4'
+                : boardTiles.length <= 16
+                ? 'grid-cols-4 sm:grid-cols-4'
+                : 'grid-cols-4 sm:grid-cols-5';
+
+            const teamGridColsClass =
+              memoryNumTeams === 1
+                ? 'grid-cols-1 max-w-sm mx-auto w-full'
+                : memoryNumTeams === 2
+                ? 'grid-cols-2 max-w-3xl mx-auto w-full'
+                : memoryNumTeams === 3
+                ? 'grid-cols-3 max-w-5xl mx-auto w-full'
+                : memoryNumTeams === 4
+                ? 'grid-cols-2 sm:grid-cols-4 w-full'
+                : 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 w-full';
 
             return (
-              <div className="relative z-10 flex-1 w-full max-w-[1680px] mx-auto px-3 sm:px-6 lg:px-10 pb-5 pt-1 flex flex-col justify-between min-h-0 gap-3">
-                {/* Arcade Scoreboard HUD + Live Progress Bar */}
-                <div className="bg-slate-950/80 backdrop-blur-md border-2 border-white/25 rounded-2xl px-4 py-2.5 text-white shadow-xl shrink-0 flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2.5">
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      <span
-                        className={`px-3 py-1 rounded-xl text-white text-xs sm:text-sm font-black uppercase tracking-wider shadow-xs whitespace-nowrap inline-flex items-center gap-1.5 ${
-                          playMode === 'match'
-                            ? 'bg-gradient-to-r from-amber-500 to-orange-500'
-                            : 'bg-gradient-to-r from-violet-600 to-fuchsia-500'
-                        }`}
-                      >
-                        {playMode === 'match' ? <Zap size={14} /> : <Grid size={14} />}
-                        <span>{playMode === 'match' ? 'Matching Pairs' : 'Memory Grid'}</span>
-                      </span>
-
-                      <span className="px-3 py-1 rounded-xl bg-amber-500/20 border border-amber-300/50 text-amber-200 text-xs sm:text-sm font-black tabular-nums whitespace-nowrap inline-flex items-center gap-1">
-                        <Star size={14} className="text-amber-300 fill-amber-300" />
-                        <span>{boardScore} PTS</span>
-                      </span>
-
-                      <span className="text-xs sm:text-sm font-black text-emerald-300 tabular-nums whitespace-nowrap">
-                        Pairs: {matchedPairs} / {totalPairs}
-                      </span>
-
-                      {boardStreak >= 2 && (
-                        <span
-                          className={`px-3 py-1 rounded-full text-white text-xs font-black tabular-nums animate-bounce whitespace-nowrap inline-flex items-center gap-1 shadow-md ${
-                            boardStreak >= 3
-                              ? 'bg-gradient-to-r from-rose-500 via-orange-500 to-amber-500 border border-yellow-200'
-                              : 'bg-rose-500'
+              <div className="relative z-10 flex-1 w-full max-w-[1720px] mx-auto px-3 sm:px-6 lg:px-10 pb-5 pt-1 flex flex-col justify-between min-h-0 gap-4">
+                {/* BIG & BOLD TEAM SCOREBOARD (1 POINT PER MATCH) */}
+                {!isGameFinished && (
+                  <div className={`grid gap-3 sm:gap-4 shrink-0 ${teamGridColsClass}`}>
+                    {Array.from({ length: memoryNumTeams }).map((_, idx) => {
+                      const tStyle = MEMORY_TEAM_THEMES[idx % MEMORY_TEAM_THEMES.length];
+                      const isTurn = memoryNumTeams === 1 || idx === memoryActiveTeamIdx;
+                      const tName =
+                        memoryTeamNames[idx] ||
+                        (memoryNumTeams === 1 ? 'Player 1' : `Team ${idx + 1}`);
+                      const tScore = memoryTeamScores[idx] || 0;
+                      const showPopup = teamScorePopup && teamScorePopup.teamIdx === idx;
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            if (memoryNumTeams >= 2) {
+                              playMysterySound('select');
+                              setMemoryActiveTeamIdx(idx);
+                            }
+                          }}
+                          className={`relative rounded-[1.5rem] px-4 sm:px-5 py-3 sm:py-3.5 flex items-center justify-between gap-3 text-left transition-all duration-300 cursor-pointer border-[3px] ${
+                            isTurn
+                              ? `bg-gradient-to-r ${tStyle.activeBg} border-amber-300 ring-4 ring-amber-300/50 shadow-[0_14px_34px_rgba(251,191,36,0.45)] -translate-y-0.5 scale-[1.02]`
+                              : 'bg-slate-950/75 border-white/20 hover:border-white/40 opacity-85 hover:opacity-100 shadow-lg'
                           }`}
                         >
-                          <Flame size={13} className="fill-yellow-200 text-yellow-200" />
-                          <span>{boardStreak}x {boardStreak >= 3 ? 'FEVER!' : 'COMBO!'}</span>
-                        </span>
-                      )}
-                    </div>
+                          {showPopup && (
+                            <span
+                              key={teamScorePopup.key}
+                              className="animate-score-pop pointer-events-none absolute -top-3 left-1/2 z-30 px-3 py-0.5 rounded-full bg-amber-300 text-slate-950 font-black text-base sm:text-lg shadow-[0_6px_18px_rgba(251,191,36,0.8)] border-2 border-white"
+                            >
+                              +1
+                            </span>
+                          )}
 
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-2.5 py-1 rounded-xl bg-white/10 text-xs sm:text-sm font-bold text-sky-200 tabular-nums whitespace-nowrap">
-                        Moves: {boardMoves}
-                      </span>
-                      <span className="hidden sm:inline-block px-2.5 py-1 rounded-xl bg-white/10 text-xs sm:text-sm font-bold text-emerald-200 tabular-nums whitespace-nowrap">
-                        Acc: {accuracyPct}%
-                      </span>
-                      <span className="px-2.5 py-1 rounded-xl bg-white/10 text-xs sm:text-sm font-bold text-white/90 tabular-nums whitespace-nowrap">
-                        ⏱ {Math.floor(boardElapsedSec / 60)}:{String(boardElapsedSec % 60).padStart(2, '0')}
-                      </span>
+                          <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
+                            <CuteHamsterAvatar
+                              avatarId={memoryTeamAvatars[idx] || idx + 1}
+                              className="w-13 h-13 sm:w-16 sm:h-16 shrink-0"
+                            />
+                            <span className="font-black text-base sm:text-xl lg:text-2xl text-white truncate drop-shadow-sm">
+                              {tName}
+                            </span>
+                          </div>
 
-                      {playMode === 'match' && !allCleared && (
-                        <button
-                          type="button"
-                          onClick={handleUseHint}
-                          className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-sky-500 hover:from-cyan-400 hover:to-sky-400 border-b-2 border-sky-800 text-white text-xs font-black flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shadow-md"
-                        >
-                          <Lightbulb size={14} />
-                          <span>Hint</span>
+                          <div
+                            className={`px-3.5 sm:px-4 py-1.5 rounded-2xl shrink-0 min-w-[3.2rem] sm:min-w-[3.8rem] flex items-center justify-center border-2 ${
+                              isTurn
+                                ? 'bg-black/25 border-amber-200/70 text-amber-200'
+                                : 'bg-white/10 border-white/15 text-amber-300'
+                            }`}
+                          >
+                            <span className="text-3xl sm:text-4xl font-black tabular-nums leading-none drop-shadow-md">
+                              {tScore}
+                            </span>
+                          </div>
                         </button>
-                      )}
+                      );
+                    })}
+                  </div>
+                )}
 
-                      {playMode === 'memory' && !allCleared && (
-                        <button
-                          type="button"
-                          onClick={handleMemoryQuickPeek}
-                          disabled={isMemoryPeeking}
-                          className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 border-b-2 border-orange-800 text-white text-xs font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60 whitespace-nowrap shadow-md"
-                        >
-                          <Eye size={14} />
-                          <span>{isMemoryPeeking ? 'Peeking...' : 'Quick Peek (2s)'}</span>
-                        </button>
-                      )}
-
+                {/* INTERACTIVE 3D MEMORY CARDS OR CLEAN VICTORY MODAL */}
+                {isGameFinished ? (
+                  <div className="flex-1 flex items-center justify-center min-h-0 py-2">
+                    <div className="relative max-w-xl w-full rounded-[2.25rem] bg-gradient-to-br from-[#130d2e]/95 via-[#1c1145]/95 to-[#2c1254]/95 border-4 border-b-[10px] border-amber-400 p-6 sm:p-7 text-center text-white shadow-[0_32px_90px_rgba(0,0,0,0.82)] backdrop-blur-md space-y-5 animate-deal-stage overflow-hidden">
+                      {/* Exit Button (Top-Right Corner) */}
                       <button
                         type="button"
-                        onClick={() => initBoardForMode(playMode, boardRound)}
-                        className="px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs font-black flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                        onClick={() => {
+                          playMysterySound('select');
+                          setScreen('memory-lobby');
+                        }}
+                        title="Exit to Lobby"
+                        aria-label="Exit"
+                        className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 hover:bg-rose-500 text-white border border-white/25 flex items-center justify-center transition cursor-pointer shadow-md"
                       >
-                        <RefreshCw size={13} />
-                        <span>New Board</span>
+                        <X size={20} strokeWidth={2.8} />
                       </button>
-                    </div>
-                  </div>
 
-                  {/* Sleek Full-Width Animated Pairs Progress Bar */}
-                  <div className="w-full h-2.5 bg-white/10 rounded-full overflow-hidden border border-white/10">
-                    <div
-                      className={`h-full rounded-full transition-all duration-500 ${
-                        playMode === 'match'
-                          ? 'bg-gradient-to-r from-amber-400 via-orange-400 to-emerald-400'
-                          : 'bg-gradient-to-r from-violet-400 via-fuchsia-400 to-emerald-400'
-                      }`}
-                      style={{ width: `${matchProgressPct}%` }}
-                    />
-                  </div>
-                </div>
-
-                {/* Interactive Card Tiles Grid or 3-Star Arcade Victory Summary */}
-                {allCleared ? (
-                  <div className="flex-1 flex items-center justify-center min-h-0">
-                    <div className="max-w-xl w-full rounded-[2.5rem] bg-gradient-to-br from-slate-900/95 via-indigo-950/95 to-purple-950/95 border-4 border-b-[10px] border-amber-400 p-7 sm:p-9 text-center text-white shadow-[0_32px_90px_rgba(0,0,0,0.8)] backdrop-blur-md space-y-5 animate-deal-stage">
-                      <div className="flex items-center justify-center gap-2.5">
-                        {[1, 2, 3].map((starIdx) => (
-                          <Star
-                            key={starIdx}
-                            size={starIdx === 2 ? 52 : 38}
-                            className={`transition-all ${
-                              starIdx <= earnedStars
-                                ? 'text-amber-300 fill-amber-300 drop-shadow-[0_0_16px_rgba(251,191,36,0.9)] -translate-y-1'
-                                : 'text-white/20'
-                            }`}
-                          />
-                        ))}
-                      </div>
-                      <div>
-                        <span className="inline-block px-3.5 py-1 rounded-full bg-amber-400/20 border border-amber-300/60 text-amber-200 text-xs font-black uppercase tracking-widest mb-2">
-                          {playMode === 'match' ? 'Matching Arena Cleared!' : 'Memory Board Cleared!'}
-                        </span>
-                        <h3 className="text-3xl sm:text-4xl font-black tracking-tight bg-gradient-to-r from-amber-200 via-white to-emerald-200 bg-clip-text text-transparent">
-                          All Pairs Matched!
+                      {/* Champion Header */}
+                      <div className="flex flex-col items-center gap-2.5 pt-1">
+                        <div className="flex items-center justify-center gap-3">
+                          {winningTeams.slice(0, 3).map((wt) => (
+                            <div
+                              key={wt.idx}
+                              className="p-1 rounded-full bg-gradient-to-b from-amber-300 to-orange-500 shadow-[0_0_28px_rgba(251,191,36,0.6)]"
+                            >
+                              <CuteHamsterAvatar
+                                avatarId={wt.avatarId}
+                                className="w-16 h-16 sm:w-20 sm:h-20"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                        <h3 className="text-3xl sm:text-4xl font-black tracking-tight bg-gradient-to-r from-amber-200 via-white to-emerald-200 bg-clip-text text-transparent flex items-center justify-center gap-2">
+                          <Crown size={30} className="text-amber-300 shrink-0" />
+                          <span>
+                            {memoryNumTeams === 1
+                              ? memoryTimeUp && !allCleared
+                                ? "Time's Up!"
+                                : 'Round Complete!'
+                              : isTie
+                              ? `Tie! ${winningTeams.map((w) => w.name).join(' & ')}`
+                              : `${winningTeams[0]?.name} Wins!`}
+                          </span>
                         </h3>
                       </div>
 
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-white/10 rounded-2xl p-4 border border-white/15">
-                        <div>
-                          <div className="text-[11px] text-white/70 font-extrabold uppercase">Score</div>
-                          <div className="text-xl sm:text-2xl font-black text-amber-300 tabular-nums">{boardScore}</div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-white/70 font-extrabold uppercase">Accuracy</div>
-                          <div className="text-xl sm:text-2xl font-black text-emerald-300 tabular-nums">{accuracyPct}%</div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-white/70 font-extrabold uppercase">Best Streak</div>
-                          <div className="text-xl sm:text-2xl font-black text-rose-300 tabular-nums">{boardBestStreak}x</div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-white/70 font-extrabold uppercase">Time</div>
-                          <div className="text-xl sm:text-2xl font-black text-sky-300 tabular-nums">
-                            {Math.floor(boardElapsedSec / 60)}:{String(boardElapsedSec % 60).padStart(2, '0')}
+                      {/* Clean Ranked Score Cards */}
+                      <div
+                        className={`grid gap-2.5 text-left ${
+                          rankedTeams.length === 1
+                            ? 'grid-cols-1 max-w-xs mx-auto'
+                            : 'grid-cols-1 sm:grid-cols-2'
+                        }`}
+                      >
+                        {rankedTeams.map((team, rankIdx) => (
+                          <div
+                            key={team.idx}
+                            className={`rounded-2xl px-4 py-2.5 border-2 flex items-center justify-between gap-3 ${
+                              rankIdx === 0
+                                ? 'bg-amber-400/20 border-amber-300/80 shadow-[0_6px_20px_rgba(251,191,36,0.2)]'
+                                : 'bg-white/10 border-white/15'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="w-7 h-7 rounded-xl bg-black/40 font-black text-xs flex items-center justify-center tabular-nums shrink-0 text-amber-200">
+                                #{rankIdx + 1}
+                              </span>
+                              <CuteHamsterAvatar avatarId={team.avatarId} className="w-11 h-11 shrink-0" />
+                              <span className="font-black text-base text-white truncate">
+                                {team.name}
+                              </span>
+                            </div>
+                            <span className="text-2xl sm:text-3xl font-black text-amber-300 tabular-nums shrink-0">
+                              {team.score}
+                            </span>
                           </div>
-                        </div>
+                        ))}
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                      {/* STRICTLY TWO PRIMARY ACTION BUTTONS: CONTINUE (KEEP SCORES) & RESTART (RESET TO 0) */}
+                      <div className="grid grid-cols-2 gap-3.5 pt-2">
                         <button
                           type="button"
-                          onClick={() => initBoardForMode(playMode, boardRound + 1)}
-                          className="px-7 py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white font-black text-sm sm:text-base border-b-4 border-emerald-700 active:translate-y-0.5 shadow-xl transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                          onClick={() => {
+                            playMysterySound('select');
+                            initBoardForMode(boardRound + 1, undefined, memoryQuestionLimit, false);
+                          }}
+                          title="Next round keeping current team scores"
+                          className="py-3.5 px-5 rounded-2xl bg-gradient-to-b from-emerald-400 via-emerald-500 to-teal-600 hover:brightness-110 text-white font-black text-base sm:text-lg border-2 border-emerald-200 border-b-[5px] border-b-emerald-800 active:translate-y-0.5 shadow-[0_12px_28px_rgba(16,185,129,0.45)] transition flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                         >
-                          <Play size={18} className="fill-current" />
-                          <span>Play Next Round</span>
+                          <Play size={20} className="fill-current" />
+                          <span>Continue</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => switchPlayMode(playMode === 'match' ? 'memory' : 'match')}
-                          className="px-5 py-3 rounded-2xl bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 text-white font-black text-sm sm:text-base border-b-4 border-purple-800 active:translate-y-0.5 shadow-xl transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                          onClick={() => {
+                            playMysterySound('select');
+                            initBoardForMode(0, undefined, memoryQuestionLimit, true);
+                          }}
+                          title="Reset all scores to 0 and restart"
+                          className="py-3.5 px-5 rounded-2xl bg-gradient-to-b from-amber-400 via-orange-500 to-rose-500 hover:brightness-110 text-white font-black text-base sm:text-lg border-2 border-amber-200 border-b-[5px] border-b-rose-800 active:translate-y-0.5 shadow-[0_12px_28px_rgba(245,158,11,0.45)] transition flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                         >
-                          {playMode === 'match' ? <Grid size={17} /> : <Zap size={17} />}
-                          <span>{playMode === 'match' ? 'Try Memory Grid' : 'Try Matching Pairs'}</span>
+                          <RefreshCw size={19} strokeWidth={2.8} />
+                          <span>Restart</span>
                         </button>
                       </div>
                     </div>
                   </div>
                 ) : (
-                  <div
-                    className={`flex-1 min-h-0 grid gap-3 sm:gap-4 ${
-                      boardTiles.length <= 6
-                        ? 'grid-cols-2 sm:grid-cols-3'
-                        : boardTiles.length <= 8
-                        ? 'grid-cols-2 sm:grid-cols-4'
-                        : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'
-                    }`}
-                  >
+                  <div className={`flex-1 min-h-0 grid gap-3.5 sm:gap-4 ${tileGridColsClass}`}>
                     {boardTiles.map((tile, tileIdx) => {
                       const palette = CARD_PALETTES[tile.paletteIdx % CARD_PALETTES.length];
                       const isSelected = selectedTileIds.includes(tile.uid);
                       const isMismatch = mismatchTileIds.includes(tile.uid);
-                      const isHinted = hintTileIds.includes(tile.uid);
-                      const isFaceUp = playMode === 'match' || tile.matched || isSelected || isMemoryPeeking;
-                      const isPromptSide = tile.side === 'front';
-
-                      // Clear visual role distinction in Matching Pairs: Prompt (Indigo/Cyan) vs Match (Amber/Rose)
-                      const tileHeaderGrad = tile.matched
-                        ? 'bg-gradient-to-r from-emerald-500 to-teal-500'
-                        : isMismatch
-                        ? 'bg-gradient-to-r from-rose-500 to-red-600'
-                        : playMode === 'match'
-                        ? isPromptSide
-                          ? 'bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-500'
-                          : 'bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500'
-                        : palette.headerGrad;
-
-                      const tileBorderIdle =
-                        playMode === 'match'
-                          ? isPromptSide
-                            ? 'border-indigo-400 border-b-indigo-600 hover:-translate-y-1.5'
-                            : 'border-amber-400 border-b-orange-600 hover:-translate-y-1.5'
-                          : `${palette.borderClass} hover:-translate-y-1.5`;
+                      const isFaceUp = tile.matched || isSelected || isMemoryPeeking;
+                      const isJustMatched = justMatchedPairId === tile.pairId;
+                      const matchedAvatarId =
+                        tile.matchedByTeam !== undefined
+                          ? memoryTeamAvatars[tile.matchedByTeam] || tile.matchedByTeam + 1
+                          : null;
 
                       return (
                         <div
                           key={tile.uid}
                           onClick={() => handleBoardTileClick(tile.uid)}
-                          className={`relative w-full h-full min-h-[125px] fc-perspective-stage cursor-pointer select-none ${
-                            isMismatch ? 'animate-mismatch-shake' : ''
+                          className={`relative w-full h-full min-h-[120px] fc-perspective-stage cursor-pointer select-none group ${
+                            isMismatch
+                              ? 'animate-mismatch-shake'
+                              : isJustMatched
+                              ? 'animate-card-match-pop'
+                              : ''
                           }`}
                         >
                           <div
-                            className={`relative w-full h-full rounded-3xl fc-flip-container transition-transform duration-500 ${
-                              playMode === 'memory' && !isFaceUp ? 'fc-flipped-true' : 'fc-flipped-false'
+                            className={`relative w-full h-full rounded-[1.75rem] fc-flip-container transition-transform duration-500 ${
+                              !isFaceUp ? 'fc-flipped-true' : 'fc-flipped-false'
                             }`}
                           >
-                            {/* FACE-UP TACTILE 3D ARCADE TILE */}
+                            {/* CLEAN FACE-UP CARD (NO UNNECESSARY HEADER WORDS) */}
                             <div
-                              className={`absolute inset-0 rounded-3xl ${palette.surfaceBg} border-4 border-b-[8px] flex flex-col justify-between overflow-hidden fc-card-face-front transition-all active:translate-y-1 active:border-b-4 ${
+                              className={`absolute inset-0 rounded-[1.75rem] bg-white border-4 border-b-[9px] flex items-center justify-center overflow-hidden fc-card-face-front transition-all p-2.5 sm:p-3 ${
                                 tile.matched
-                                  ? 'border-emerald-400 border-b-emerald-600 ring-4 ring-emerald-400/50 shadow-[0_14px_35px_rgba(16,185,129,0.45)] scale-[0.97] opacity-95'
+                                  ? 'border-emerald-400 border-b-emerald-600 ring-4 ring-emerald-400/45 shadow-[0_14px_34px_rgba(16,185,129,0.45)] bg-emerald-50/40'
                                   : isMismatch
-                                  ? 'border-rose-500 border-b-rose-700 ring-4 ring-rose-500/70 bg-rose-50'
-                                  : isHinted
-                                  ? 'border-cyan-400 border-b-cyan-600 ring-4 ring-cyan-300 shadow-[0_0_32px_rgba(34,211,238,0.85)] -translate-y-1.5 scale-[1.03]'
+                                  ? 'border-rose-500 border-b-rose-700 ring-4 ring-rose-500/75 bg-rose-50'
                                   : isSelected
-                                  ? 'border-amber-400 border-b-amber-600 ring-4 ring-amber-300 shadow-[0_18px_42px_rgba(245,158,11,0.65)] -translate-y-1.5 scale-[1.03]'
-                                  : `${tileBorderIdle} shadow-xl`
+                                  ? 'border-amber-400 border-b-amber-600 ring-4 ring-amber-300 shadow-[0_18px_42px_rgba(245,158,11,0.65)] scale-[1.02]'
+                                  : 'border-indigo-300 border-b-indigo-500 shadow-xl'
                               }`}
                             >
-                              {/* Colorful Role Header Ribbon */}
-                              <div
-                                className={`${tileHeaderGrad} px-3 py-1.5 flex items-center justify-between text-white text-[11px] font-black uppercase tracking-wider shrink-0`}
-                              >
-                                <span className="inline-flex items-center gap-1">
-                                  {isPromptSide ? <Sparkles size={11} /> : <Zap size={11} />}
-                                  <span>{isPromptSide ? 'Prompt' : 'Match'}</span>
-                                </span>
-                                {tile.matched ? (
-                                  <span className="inline-flex items-center gap-1 bg-white text-emerald-700 px-2 py-0.5 rounded-full text-[10px] font-black shadow-2xs">
-                                    <Star size={10} className="fill-amber-400 text-amber-500" /> Matched
-                                  </span>
-                                ) : isHinted ? (
-                                  <span className="inline-flex items-center gap-1 bg-cyan-300 text-slate-950 px-2 py-0.5 rounded-full text-[10px] font-black animate-pulse">
-                                    Hint!
-                                  </span>
-                                ) : isSelected ? (
-                                  <span className="inline-flex items-center gap-1 bg-amber-300 text-slate-950 px-2 py-0.5 rounded-full text-[10px] font-black">
-                                    Locked In
-                                  </span>
-                                ) : playMode === 'memory' ? (
-                                  <span className="text-white/85 tabular-nums text-[10px] font-black">
-                                    #{tileIdx + 1}
-                                  </span>
-                                ) : null}
-                              </div>
+                              {isJustMatched && (
+                                <div className="pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-amber-200/80 to-transparent z-30 animate-card-shine" />
+                              )}
 
-                              {/* Tile Body */}
-                              <div className="flex-1 min-h-0 w-full p-2 flex items-center justify-center overflow-hidden">
-                                <div className={`w-full h-full rounded-2xl border-2 border-dashed ${palette.innerBorder} bg-white/95 flex items-center justify-center overflow-hidden shadow-inner`}>
-                                  {renderTileContentHTML(tile.text, tile.media, false)}
+                              {tile.matched && (
+                                <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1">
+                                  {memoryNumTeams >= 2 && matchedAvatarId !== null ? (
+                                    <div className="relative">
+                                      <CuteHamsterAvatar
+                                        avatarId={matchedAvatarId}
+                                        className="w-8 h-8 sm:w-9 sm:h-9 shadow-md"
+                                      />
+                                      <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-500 border-2 border-white flex items-center justify-center">
+                                        <Check size={9} strokeWidth={4} className="text-white" />
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <span className="w-7 h-7 rounded-full bg-emerald-500 border-2 border-white shadow-md flex items-center justify-center">
+                                      <Check size={14} strokeWidth={3.5} className="text-white" />
+                                    </span>
+                                  )}
                                 </div>
+                              )}
+
+                              <div
+                                className={`w-full h-full rounded-[1.2rem] border-2 ${
+                                  tile.matched
+                                    ? 'border-emerald-200 bg-white/95'
+                                    : palette.innerBorder + ' bg-white'
+                                } flex items-center justify-center overflow-hidden`}
+                              >
+                                {renderTileContentHTML(tile.text, tile.media, false)}
                               </div>
                             </div>
 
-                            {/* ORNATE NUMBERED FACE-DOWN CARD BACK (FOR MEMORY GRID MODE) */}
-                            {playMode === 'memory' && (
-                              <div
-                                className={`absolute inset-0 rounded-3xl ${themeObj.deckCardBg} border-4 border-b-[8px] shadow-xl flex flex-col items-center justify-center p-3 fc-card-face-back hover:brightness-110 hover:-translate-y-1 transition-all`}
-                              >
-                                <div className="w-full h-full rounded-2xl border-2 border-white/45 flex flex-col items-center justify-center relative overflow-hidden bg-black/10">
-                                  {/* Large Classroom-Friendly Corner Card Number */}
-                                  <span className="absolute top-2 left-2.5 px-2.5 py-0.5 rounded-xl bg-slate-950/60 border border-white/40 text-white font-black text-xs sm:text-sm tabular-nums shadow-md">
-                                    #{tileIdx + 1}
-                                  </span>
-                                  <span className="absolute bottom-2 right-2.5 w-3 h-3 border-b-2 border-r-2 border-white/65" />
-                                  <span className="absolute top-2 right-2.5 w-3 h-3 border-t-2 border-r-2 border-white/65" />
-                                  <span className="absolute bottom-2 left-2.5 w-3 h-3 border-b-2 border-l-2 border-white/65" />
+                            {/* GLOSSY EMBOSSED FACE-DOWN NUMBERED CARD BACK */}
+                            <div className="absolute inset-0 rounded-[1.75rem] bg-gradient-to-br from-indigo-500 via-violet-700 to-purple-900 border-4 border-b-[9px] border-amber-300/95 border-b-amber-500/95 shadow-[0_14px_30px_rgba(30,27,75,0.58)] flex items-center justify-center p-2.5 fc-card-face-back group-hover:-translate-y-1.5 group-hover:brightness-110 group-hover:shadow-[0_20px_40px_rgba(139,92,246,0.6)] transition-all">
+                              <div className="w-full h-full rounded-[1.2rem] border-2 border-amber-200/65 bg-[radial-gradient(circle_at_28%_18%,rgba(255,255,255,0.28),transparent_58%)] flex flex-col items-center justify-center relative overflow-hidden">
+                                <span className="absolute top-2.5 left-2.5 w-2.5 h-2.5 rotate-45 bg-amber-300/80 rounded-[2px]" />
+                                <span className="absolute top-2.5 right-2.5 w-2.5 h-2.5 rotate-45 bg-amber-300/80 rounded-[2px]" />
+                                <span className="absolute bottom-2.5 left-2.5 w-2.5 h-2.5 rotate-45 bg-amber-300/80 rounded-[2px]" />
+                                <span className="absolute bottom-2.5 right-2.5 w-2.5 h-2.5 rotate-45 bg-amber-300/80 rounded-[2px]" />
 
-                                  <div className="scale-75 sm:scale-90 opacity-95 drop-shadow-md">
-                                    {themeObj.emblemSvg}
-                                  </div>
-                                  <span className="mt-0.5 px-2.5 py-0.5 rounded-full bg-black/25 border border-white/25 text-[10px] sm:text-[11px] font-black uppercase tracking-widest text-white">
-                                    Flip Card #{tileIdx + 1}
+                                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 border-[3px] border-white shadow-[0_6px_0_rgba(120,53,15,0.65),0_10px_24px_rgba(0,0,0,0.45)] flex items-center justify-center group-hover:scale-110 transition-transform">
+                                  <span className="text-3xl sm:text-4xl font-black text-slate-950 tabular-nums drop-shadow-[0_1px_0_rgba(255,255,255,0.75)]">
+                                    {tileIdx + 1}
                                   </span>
                                 </div>
                               </div>
-                            )}
+                            </div>
                           </div>
                         </div>
                       );
@@ -3915,8 +4457,8 @@ export function FlashcardsMatch({
               </button>
             </div>
 
-            {/* 3 Interactive Arcade Play Modes Selector (Image-Led, Clean Titles) */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {/* 2 Interactive Play Modes Selector (Classic Flip · Memory Grid) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {[
                 {
                   id: 'flip' as FlashcardPlayMode,
@@ -3924,13 +4466,6 @@ export function FlashcardsMatch({
                   image: classicFlipModeImg,
                   grad: 'from-emerald-500 to-teal-500',
                   borderActive: 'border-emerald-500 ring-emerald-500/25',
-                },
-                {
-                  id: 'match' as FlashcardPlayMode,
-                  label: 'Matching Pairs',
-                  image: matchingPairsModeImg,
-                  grad: 'from-amber-500 to-orange-500',
-                  borderActive: 'border-amber-500 ring-amber-500/25',
                 },
                 {
                   id: 'memory' as FlashcardPlayMode,

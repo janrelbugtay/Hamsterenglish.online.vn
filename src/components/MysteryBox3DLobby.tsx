@@ -61,6 +61,7 @@ export interface MysteryBox3DLobbyProps {
   onOpenQuizEditor: () => void;
   headerBannerSrc?: string;
   headerBannerAlt?: string;
+  headerBannerFramed?: boolean;
   modeHeaderTitle?: string;
   optionsSubtitle?: string;
   startButtonText?: string;
@@ -662,10 +663,26 @@ export function HamsterMascot() {
 export function GameLogo({
   src = '/images/mb3d/header-banner-cutout.png',
   alt = 'Mystery Box 3D - Explorer Hamster and Golden Question Chest',
+  framed = false,
 }: {
   src?: string;
   alt?: string;
+  framed?: boolean;
 }) {
+  if (framed) {
+    return (
+      <div className="relative z-30 w-[92%] sm:w-[86%] max-w-[540px] mx-auto mb-2.5 sm:mb-3 select-none pointer-events-none flex items-center justify-center">
+        <div className="w-full aspect-[16/9] max-h-[215px] sm:max-h-[245px] rounded-[28px] overflow-hidden border-[4px] border-white/95 shadow-[0_14px_34px_rgba(3,105,161,0.34)] bg-sky-400">
+          <img
+            src={src}
+            alt={alt}
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover block"
+          />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="relative z-30 w-[94%] sm:w-[90%] max-w-[1000px] mx-auto -mb-3 sm:-mb-4 select-none pointer-events-none flex items-end justify-center">
       <TransparentBannerImage src={src} alt={alt} />
@@ -1355,6 +1372,7 @@ export function MysteryBox3DLobby({
   onOpenQuizEditor,
   headerBannerSrc = '/images/mb3d/header-banner-cutout.png',
   headerBannerAlt = 'Mystery Box 3D - Explorer Hamster and Golden Question Chest',
+  headerBannerFramed = false,
   modeHeaderTitle = 'BOX MODE',
   optionsSubtitle = 'Choose your Mystery Box mode, bonus rules, and sound settings',
   showModeAndTheme = true,
@@ -1479,7 +1497,13 @@ export function MysteryBox3DLobby({
       {/* Main Centered Tropical Adventure Stage */}
       <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center pb-4 sm:pb-6 pt-1">
         {/* Hide the large top banner during Full-Screen Character Picker so the 20 hamsters fill the screen */}
-        {!isFullScreenPicker && <GameLogo src={headerBannerSrc} alt={headerBannerAlt} />}
+        {!isFullScreenPicker && (
+          <GameLogo
+            src={headerBannerSrc}
+            alt={headerBannerAlt}
+            framed={headerBannerFramed}
+          />
+        )}
 
         <MainGamePanel fullScreen={isFullScreenPicker}>
           {/* ================================================================
