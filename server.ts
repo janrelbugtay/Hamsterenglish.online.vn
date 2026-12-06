@@ -8565,6 +8565,144 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     });
   });
 
+  // =========================================================================
+  // FORM3D DIRECT 3D .GLB UPLOAD & CHARACTER LIBRARY PERSISTENCE
+  // =========================================================================
+  const FORM3D_GLB_DIR = path.resolve("./public/uploads/form3d-glb");
+  app.use("/uploads/form3d-glb", express.static(FORM3D_GLB_DIR));
+
+  const PUBLIC_MODELS_DIR = path.resolve("./public/models");
+  app.use(
+    "/models",
+    express.static(PUBLIC_MODELS_DIR, {
+      maxAge: "7d",
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith(".glb")) {
+          res.setHeader("Content-Type", "model/gltf-binary");
+        }
+      },
+    })
+  );
+
+  app.get("/api/form3d/glb-library", async (_req, res) => {
+    try {
+      const cache = await readPlatformCache();
+      const list = Array.isArray(cache.form3dGlbCharacters) ? cache.form3dGlbCharacters : [];
+      res.json({ ok: true, characters: list });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || "Failed to load GLB library" });
+    }
+  });
+
+  app.post("/api/form3d/upload-glb", upload.single("glb"), async (req, res) => {
+    try {
+      const fs = await import("fs/promises");
+      await fs.mkdir(FORM3D_GLB_DIR, { recursive: true });
+
+      const rawId = String(req.body?.id || `glb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`).replace(
+        /[^a-zA-Z0-9_-]/g,
+        "_"
+      );
+      const originalFileName = String(
+        req.file?.originalname || req.body?.fileName || `${rawId}.glb`
+      ).trim();
+      const extMatch = originalFileName.match(/\.(glb|gltf)$/i);
+      const ext = extMatch ? extMatch[0].toLowerCase() : ".glb";
+      const safeDiskFile = `${rawId}${ext}`;
+      const diskPath = path.join(FORM3D_GLB_DIR, safeDiskFile);
+
+      let binaryBuffer: Buffer | null = null;
+      if (req.file?.buffer && req.file.buffer.length > 0) {
+        binaryBuffer = req.file.buffer;
+      } else if (req.body?.glbBase64 && typeof req.body.glbBase64 === "string") {
+        const cleanB64 = req.body.glbBase64.replace(/^data:[^;]+;base64,/, "");
+        binaryBuffer = Buffer.from(cleanB64, "base64");
+      } else if (req.body?.glbUrl && typeof req.body.glbUrl === "string") {
+        const targetUrl = String(req.body.glbUrl).trim();
+        if (/^https?:\/\//i.test(targetUrl)) {
+          const remoteResp = await fetch(targetUrl);
+          if (!remoteResp.ok) {
+            return res.status(400).json({ ok: false, error: `Could not fetch GLB from URL (${remoteResp.status})` });
+          }
+          const arrBuf = await remoteResp.arrayBuffer();
+          binaryBuffer = Buffer.from(arrBuf);
+        }
+      }
+
+      if (!binaryBuffer || binaryBuffer.length === 0) {
+        return res.status(400).json({ ok: false, error: "No 3D .glb file data provided." });
+      }
+
+      await fs.writeFile(diskPath, binaryBuffer);
+
+      const cleanTitle =
+        String(req.body?.name || "")
+          .trim() ||
+        originalFileName.replace(/\.(glb|gltf)$/i, "").replace(/[_-]+/g, " ").trim() ||
+        "Uploaded 3D GLB Model";
+      const cleanGame = String(req.body?.game || "").trim() || "Uploaded";
+      const cleanSubtitle =
+        String(req.body?.subtitle || "").trim() ||
+        `Exact 3D .GLB File (${(binaryBuffer.length / 1024).toFixed(1)} KB)`;
+      const thumbnail = typeof req.body?.thumbnail === "string" ? req.body.thumbnail : "";
+
+      const characterEntry = {
+        id: rawId,
+        name: cleanTitle,
+        game: cleanGame,
+        subtitle: cleanSubtitle,
+        isGlbFile: true,
+        fileName: originalFileName,
+        fileSize: binaryBuffer.length,
+        glbUrl: `/uploads/form3d-glb/${safeDiskFile}`,
+        thumbnail,
+        savedAt: Date.now(),
+      };
+
+      const cache = await readPlatformCache();
+      if (!Array.isArray(cache.form3dGlbCharacters)) {
+        cache.form3dGlbCharacters = [];
+      }
+      cache.form3dGlbCharacters = cache.form3dGlbCharacters.filter(
+        (item: any) => item && item.id !== rawId && String(item.name || "").toLowerCase() !== cleanTitle.toLowerCase()
+      );
+      cache.form3dGlbCharacters.unshift(characterEntry);
+      cache.form3dGlbCharacters = cache.form3dGlbCharacters.slice(0, 60);
+      await writePlatformCache(cache);
+
+      return res.json({
+        ok: true,
+        character: characterEntry,
+      });
+    } catch (err: any) {
+      console.error("Failed to upload GLB file:", err);
+      return res.status(500).json({
+        ok: false,
+        error: err?.message || "Failed to upload and save 3D GLB file.",
+      });
+    }
+  });
+
+  app.delete("/api/form3d/glb-library/:id", async (req, res) => {
+    try {
+      const targetId = String(req.params.id || "").trim();
+      const cache = await readPlatformCache();
+      if (Array.isArray(cache.form3dGlbCharacters)) {
+        const existing = cache.form3dGlbCharacters.find((c: any) => c && c.id === targetId);
+        cache.form3dGlbCharacters = cache.form3dGlbCharacters.filter((c: any) => c && c.id !== targetId);
+        await writePlatformCache(cache);
+        if (existing?.glbUrl) {
+          const fs = await import("fs/promises");
+          const fileBase = path.basename(String(existing.glbUrl));
+          await fs.unlink(path.join(FORM3D_GLB_DIR, fileBase)).catch(() => {});
+        }
+      }
+      return res.json({ ok: true });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to delete GLB character" });
+    }
+  });
+
   // Vite middleware for development (non-blocking port bind so port 3000 opens immediately)
   if (process.env.NODE_ENV !== "production") {
     const disableHmr = process.env.DISABLE_HMR === "true";

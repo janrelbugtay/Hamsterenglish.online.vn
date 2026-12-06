@@ -398,8 +398,23 @@ export function isVideoQuizData(gameData: any): boolean {
   return false;
 }
 
+export function isUniversalGamePayload(gameData: any): boolean {
+  if (!gameData || typeof gameData !== 'object') return false;
+  if (gameData.isUniversalGame === true) return true;
+  if (Array.isArray(gameData.universalItems) && gameData.universalItems.length > 0) return true;
+  const candidates = [gameData.originalGameType, gameData.gameType].filter(Boolean);
+  for (const rawCandidate of candidates) {
+    const normalized = String(rawCandidate).toLowerCase().trim().replace(/[-_ ]+/g, '');
+    if (normalized === 'universalcreator' || normalized === 'universalgame' || normalized === 'universal') {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isFlashcardsOnlyData(gameData: any): boolean {
   if (!gameData) return false;
+  if (isUniversalGamePayload(gameData)) return false;
   if (typeof gameData === 'string') {
     const norm = gameData.toLowerCase().trim().replace(/[-_ ]+/g, '');
     return norm === 'flashcardsmatch' || norm === 'flashmatch' || norm === 'flashcards';
@@ -422,10 +437,49 @@ export function isFlashcardsOnlyData(gameData: any): boolean {
   return false;
 }
 
+const EXPLICIT_NON_MYSTERY_BOX_MODES = new Set([
+  'bubblepop',
+  'rollercoasterquiz',
+  'coasterquiz',
+  'hamsterpaintball',
+  'paintball',
+  'slapandchop',
+  'slapchop',
+  'mosquitoslap',
+  'sharkattack',
+  'sharkstairs',
+  'sumo',
+  'sumotags',
+  'sumoshowdown',
+  'yoga',
+  'yogaquiz',
+  'bubbleisland',
+  'bubblesentencepro',
+  'tictactoe',
+  'tictactoebattle',
+  'familyfeud',
+]);
+
+function isExplicitNonMysteryBoxGameType(gameData: any): boolean {
+  if (!gameData || typeof gameData !== 'object') return false;
+  const candidates = [gameData.originalGameType, gameData.gameType].filter(Boolean);
+  for (const rawCandidate of candidates) {
+    const normalized = String(rawCandidate).toLowerCase().trim().replace(/[-_ ]+/g, '');
+    if (EXPLICIT_NON_MYSTERY_BOX_MODES.has(normalized)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function hasSingleAnswerQuestions(gameData: any): boolean {
   if (!gameData || typeof gameData !== 'object') return false;
   if (isVideoQuizData(gameData)) return false;
+  if (isUniversalGamePayload(gameData)) return false;
   if (isFlashcardsOnlyData(gameData)) return false;
+  // Never hijack games explicitly created in a dedicated mode (e.g. Mosquito Slap, Bubble Pop, Sumo)
+  // into Mystery-Box-only even if one question has fewer than 2 filled options.
+  if (isExplicitNonMysteryBoxGameType(gameData)) return false;
   const rawQuestions =
     Array.isArray(gameData.customQuestions) && gameData.customQuestions.length > 0
       ? gameData.customQuestions
@@ -439,11 +493,15 @@ export function hasSingleAnswerQuestions(gameData: any): boolean {
     if (!q || typeof q !== 'object') return false;
     const opts = Array.isArray(q.options)
       ? q.options
-          .map((o: any) => (typeof o === 'string' ? o : o?.text || ''))
+          .map((o: any) =>
+            typeof o === 'string' ? o : o?.text || o?.image || o?.imageUrl || o?.media || ''
+          )
           .filter((s: string) => s.trim() !== '')
       : Array.isArray(q.answers)
       ? q.answers
-          .map((a: any) => (typeof a === 'string' ? a : a?.text || ''))
+          .map((a: any) =>
+            typeof a === 'string' ? a : a?.text || a?.image || a?.imageUrl || a?.media || ''
+          )
           .filter((s: string) => s.trim() !== '')
       : [];
     return opts.length <= 1;
@@ -454,11 +512,11 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
   if (!gameData) return 'mystery-box';
   if (isVideoQuizData(gameData)) return 'hamster-pop-quiz';
   if (isFlashcardsOnlyData(gameData)) return 'flashcards-match';
-  if (hasSingleAnswerQuestions(gameData)) return 'mystery-box';
 
-  const candidates = [gameData.gameType, gameData.originalGameType].filter(Boolean);
+  const candidates = [gameData.originalGameType, gameData.gameType].filter(Boolean);
   for (const rawCandidate of candidates) {
     const normalized = String(rawCandidate).toLowerCase().trim().replace(/[-_ ]+/g, '');
+    if (normalized === 'universalcreator' || normalized === 'universalgame') return 'mystery-box';
     if (normalized === 'bubblepop') return 'bubble-pop';
     if (normalized === 'rollercoasterquiz' || normalized === 'coasterquiz') return 'roller-coaster-quiz';
     if (normalized === 'hamsterpaintball' || normalized === 'paintball') return 'hamster-paintball';
@@ -473,6 +531,8 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
     if (normalized === 'familyfeud') return 'family-feud';
     if (normalized === 'hamsterpopquiz' || normalized === 'hamsterpop' || normalized === 'videoquiz') return 'hamster-pop-quiz';
   }
+
+  if (hasSingleAnswerQuestions(gameData)) return 'mystery-box';
 
   if (gameData.videoUrl) return 'hamster-pop-quiz';
   if (Array.isArray(gameData.cards) && gameData.cards.length > 0 && !gameData.customQuestions?.length) {
@@ -629,9 +689,10 @@ export function GameModeModal({
   const [isStudyModeOpen, setIsStudyModeOpen] = useState<boolean>(false);
   const [studyIndex, setStudyIndex] = useState<number>(0);
   const [studySelectedOption, setStudySelectedOption] = useState<number | null>(null);
+  const [studyPlacedIndices, setStudyPlacedIndices] = useState<number[]>([]);
   const [studyHistory, setStudyHistory] = useState<Record<number, { selected: number; isCorrect: boolean }>>({});
   const [isStudyMuted, setIsStudyMuted] = useState<boolean>(false);
-  // Flashcards 3-Mode Chooser (Classic Flip · Matching Pairs · Memory Grid — NO Quiz)
+  // Flashcards 2-Mode Chooser (Classic Flip · Memory Grid)
   const [showFlashcardsModePicker, setShowFlashcardsModePicker] = useState<boolean>(false);
 
   useEffect(() => {
@@ -645,6 +706,7 @@ export function GameModeModal({
       setIsStudyModeOpen(false);
       setStudyIndex(0);
       setStudySelectedOption(null);
+      setStudyPlacedIndices([]);
       setStudyHistory({});
       setShowFlashcardsModePicker(false);
     }
@@ -737,7 +799,7 @@ export function GameModeModal({
     );
   }, [livePublishedGames, originalModeId, isVideoQuizOnly, isFlashcardsOnly, isSingleAnswerOnly]);
 
-  const normalizedQuestions = useMemo(() => {
+  const normalizedQuestions = useMemo<any[]>(() => {
     if (!gameData) return [];
     const rawQuestions =
       (Array.isArray(gameData.customQuestions) && gameData.customQuestions.length > 0
@@ -836,6 +898,7 @@ export function GameModeModal({
         text,
         question: text,
         options: cleanOptions,
+        rawOptions: options,
         answerIndex,
         correct: answerIndex,
         correctAnswerText: cleanOptions[answerIndex] || cleanOptions[0] || '',
@@ -845,6 +908,13 @@ export function GameModeModal({
         imageUrl: image,
         ...(typeof q.timeTrigger === 'number' ? { timeTrigger: q.timeTrigger } : {}),
         ...(q.type ? { type: q.type } : {}),
+        ...(q.questionFormat ? { questionFormat: q.questionFormat } : {}),
+        ...(q.anagramWord ? { anagramWord: q.anagramWord } : {}),
+        ...(Array.isArray(q.scrambledLetters) ? { scrambledLetters: q.scrambledLetters } : {}),
+        ...(q.targetSentence ? { targetSentence: q.targetSentence } : {}),
+        ...(Array.isArray(q.scrambledWords) ? { scrambledWords: q.scrambledWords } : {}),
+        ...(q.blankWord ? { blankWord: q.blankWord } : {}),
+        ...(q.fullSentence ? { fullSentence: q.fullSentence } : {}),
         ...(q.xp ? { xp: q.xp } : {}),
         ...(q.explanation ? { explanation: q.explanation } : {}),
         ...(q.word ? { word: q.word } : {}),
@@ -1082,16 +1152,24 @@ export function GameModeModal({
       effectiveTarget === 'flashcards-match' ||
       effectiveTarget === 'family-feud';
     const finalQuestions: any[] = normalizedQuestions.map((q: any) => {
-      if (supportsSingleAnswer) return q;
-      if (Array.isArray(q.options) && q.options.length === 1) {
+      const baseOptions =
+        effectiveTarget === 'slap-and-chop' && Array.isArray(q.rawOptions) && q.rawOptions.length > 0
+          ? q.rawOptions
+          : q.options;
+      const baseQ =
+        baseOptions !== q.options
+          ? { ...q, options: baseOptions }
+          : q;
+      if (supportsSingleAnswer) return baseQ;
+      if (Array.isArray(baseQ.options) && baseQ.options.length === 1) {
         return {
-          ...q,
-          options: [q.options[0], 'No'],
+          ...baseQ,
+          options: [baseQ.options[0], 'No'],
           answerIndex: 0,
           correct: 0,
         };
       }
-      return q;
+      return baseQ;
     });
 
     const existingCards =
@@ -1336,15 +1414,59 @@ export function GameModeModal({
           </div>
         )}
 
-        {/* Question Prompt & Optional Multiple Choice List */}
+        {/* Question Prompt & Optional Multiple Choice / Anagram / Arrange Words Preview */}
         <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
           <div className="space-y-3">
+            {q.questionFormat && (
+              <div className="inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-black uppercase tracking-wider bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border border-indigo-500/25">
+                {q.questionFormat === 'multiple-choice'
+                  ? 'Multiple Choice'
+                  : q.questionFormat === 'true-false'
+                  ? 'True or False'
+                  : q.questionFormat === 'fill-blank'
+                  ? 'Fill in the Blanks'
+                  : q.questionFormat === 'anagram'
+                  ? 'Anagram'
+                  : q.questionFormat === 'arrange-words'
+                  ? 'Arrange the Words'
+                  : q.questionFormat === 'flashcard'
+                  ? 'Flashcard'
+                  : 'Single Answer'}
+              </div>
+            )}
+
             <h4
               className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white leading-snug"
               data-no-translate="true"
             >
               {q.text}
             </h4>
+
+            {q.questionFormat === 'anagram' && Array.isArray(q.scrambledLetters) && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {q.scrambledLetters.map((letter: string, lIdx: number) => (
+                  <span
+                    key={`${letter}_${lIdx}`}
+                    className="w-7 h-8 rounded-lg bg-purple-500/15 border border-purple-500/40 text-purple-800 dark:text-purple-200 font-black text-xs flex items-center justify-center"
+                  >
+                    {letter}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {q.questionFormat === 'arrange-words' && Array.isArray(q.scrambledWords) && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {q.scrambledWords.map((word: string, wIdx: number) => (
+                  <span
+                    key={`${word}_${wIdx}`}
+                    className="px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-500/40 text-cyan-800 dark:text-cyan-200 font-extrabold text-xs"
+                  >
+                    {word}
+                  </span>
+                ))}
+              </div>
+            )}
 
             {questionDisplayFormat === 'multiple-choice' &&
               Array.isArray(q.options) &&
@@ -1579,6 +1701,7 @@ export function GameModeModal({
 
             const handleStudyRetry = () => {
               setStudySelectedOption(null);
+              setStudyPlacedIndices([]);
               setStudyHistory((prev) => {
                 const next = { ...prev };
                 delete next[studyIndex];
@@ -1590,6 +1713,7 @@ export function GameModeModal({
               if (studyIndex < normalizedQuestions.length - 1) {
                 const nextIdx = studyIndex + 1;
                 setStudyIndex(nextIdx);
+                setStudyPlacedIndices([]);
                 setStudySelectedOption(studyHistory[nextIdx]?.selected ?? null);
               } else {
                 setIsStudyModeOpen(false);
@@ -1600,8 +1724,54 @@ export function GameModeModal({
               if (studyIndex > 0) {
                 const prevIdx = studyIndex - 1;
                 setStudyIndex(prevIdx);
+                setStudyPlacedIndices([]);
                 setStudySelectedOption(studyHistory[prevIdx]?.selected ?? null);
               }
+            };
+
+            const isAnagramStudy =
+              currentStudyQ?.questionFormat === 'anagram' &&
+              Array.isArray(currentStudyQ?.scrambledLetters) &&
+              currentStudyQ.scrambledLetters.length > 0;
+            const isArrangeStudy =
+              currentStudyQ?.questionFormat === 'arrange-words' &&
+              Array.isArray(currentStudyQ?.scrambledWords) &&
+              currentStudyQ.scrambledWords.length > 0;
+            const builderSourceTokens: string[] = isAnagramStudy
+              ? currentStudyQ.scrambledLetters
+              : isArrangeStudy
+              ? currentStudyQ.scrambledWords
+              : [];
+
+            const handleToggleBuilderTile = (tileIdx: number) => {
+              if (studySelectedOption !== null) return;
+              setStudyPlacedIndices((prev) => {
+                const next = prev.includes(tileIdx)
+                  ? prev.filter((i) => i !== tileIdx)
+                  : [...prev, tileIdx];
+
+                if (next.length === builderSourceTokens.length && builderSourceTokens.length > 0) {
+                  const builtStr = next
+                    .map((idx) => builderSourceTokens[idx])
+                    .join(isAnagramStudy ? '' : ' ')
+                    .trim();
+                  const targetStr = (
+                    isAnagramStudy
+                      ? (currentStudyQ.anagramWord || currentStudyQ.correctAnswerText || '').replace(/\s+/g, '')
+                      : currentStudyQ.targetSentence || currentStudyQ.correctAnswerText || ''
+                  ).trim();
+                  const isMatch = builtStr.toLowerCase() === targetStr.toLowerCase();
+                  const chosenOpt = isMatch
+                    ? currentStudyQ.answerIndex
+                    : (currentStudyQ.answerIndex + 1) % Math.max(2, currentStudyQ.options.length);
+                  setStudySelectedOption(chosenOpt);
+                  setStudyHistory((h) => ({
+                    ...h,
+                    [studyIndex]: { selected: chosenOpt, isCorrect: isMatch },
+                  }));
+                }
+                return next;
+              });
             };
 
             return (
@@ -1673,7 +1843,7 @@ export function GameModeModal({
                         Question {studyIndex + 1}
                       </span>
 
-                      <div className="w-full flex flex-col items-center mb-8 max-w-4xl">
+                      <div className="w-full flex flex-col items-center mb-6 max-w-4xl">
                         {currentStudyQ.image && (
                           <div className="mb-4 max-h-56 sm:max-h-72 w-full flex items-center justify-center">
                             <img
@@ -1693,6 +1863,59 @@ export function GameModeModal({
                           </h2>
                         )}
                       </div>
+
+                      {/* Interactive Anagram / Arrange-the-Words Tile Builder */}
+                      {(isAnagramStudy || isArrangeStudy) && (
+                        <div className="w-full max-w-3xl mb-6 bg-white/10 border border-white/20 rounded-3xl p-5 flex flex-col items-center gap-4">
+                          <div className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
+                            {isAnagramStudy
+                              ? '🔤 Click letter tiles in order to spell the word:'
+                              : '🧩 Click word tiles in order to build the sentence:'}
+                          </div>
+
+                          {/* Answer Slot Strip */}
+                          <div className="min-h-14 w-full rounded-2xl bg-slate-950/60 border-2 border-dashed border-white/25 p-3 flex flex-wrap items-center justify-center gap-2">
+                            {studyPlacedIndices.length === 0 ? (
+                              <span className="text-white/40 text-sm font-bold">
+                                Tap tiles below...
+                              </span>
+                            ) : (
+                              studyPlacedIndices.map((tileIdx, orderIdx) => (
+                                <button
+                                  key={`placed_${tileIdx}_${orderIdx}`}
+                                  type="button"
+                                  onClick={() => handleToggleBuilderTile(tileIdx)}
+                                  className="px-3.5 py-2 rounded-xl bg-amber-400 text-slate-950 font-black text-base sm:text-lg shadow-md cursor-pointer hover:bg-amber-300 transition-transform active:scale-95"
+                                >
+                                  {builderSourceTokens[tileIdx]}
+                                </button>
+                              ))
+                            )}
+                          </div>
+
+                          {/* Available Scrambled Tiles */}
+                          <div className="flex flex-wrap items-center justify-center gap-2">
+                            {builderSourceTokens.map((token, tileIdx) => {
+                              const isUsed = studyPlacedIndices.includes(tileIdx);
+                              return (
+                                <button
+                                  key={`pool_${token}_${tileIdx}`}
+                                  type="button"
+                                  disabled={isUsed || studySelectedOption !== null}
+                                  onClick={() => handleToggleBuilderTile(tileIdx)}
+                                  className={`px-4 py-2.5 rounded-xl font-black text-base sm:text-lg border-2 border-b-4 transition-all cursor-pointer ${
+                                    isUsed
+                                      ? 'opacity-20 bg-white/5 border-white/10 text-white scale-95'
+                                      : 'bg-white text-slate-900 border-indigo-300 hover:-translate-y-0.5 active:translate-y-0 shadow-md'
+                                  }`}
+                                >
+                                  {token}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
                       {!isCurrentSingleAnswer && (
                         <>

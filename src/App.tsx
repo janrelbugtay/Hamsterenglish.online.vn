@@ -39,6 +39,7 @@ import SquidGamePicker from "./views/SquidGamePicker";
 import { SleepingHamster } from "./views/SleepingHamster";
 import { HamScan } from "./views/HamScan";
 import { MySlides } from "./views/MySlides";
+import { UniversalGameCreator } from "./views/UniversalGameCreator";
 import { useAuth } from "./contexts/AuthContext";
 import { useLanguage } from "./contexts/LanguageContext";
 import { doc, onSnapshot } from "firebase/firestore";
@@ -62,6 +63,7 @@ import { GoogleAuthModal } from "./components/GoogleAuthModal";
 import { verifyMultiplayerRoomCode } from "./utils/roomCodeValidator";
 import { hasTabLaunchUrlParams, resolveLaunchedGameFromUrl } from "./utils/gameTabLauncher";
 import { GameModeModal } from "./components/GameModeModal";
+import { CharacterLibrary3D } from "./components/CharacterLibrary3D";
 
 export default function App() {
   // Synchronously detect direct student homework links (?hwPin=... or #homework-...)
@@ -820,13 +822,8 @@ export default function App() {
         );
       case "ai-3d-character-studio":
         return isAdmin ? (
-          <div className="w-full h-full flex flex-col bg-[#0b0c10]">
-            <iframe
-              src="/form3d-studio.html?v=20261130_fastdrop"
-              title="FORM3D – AI 3D Character Studio"
-              className="w-full flex-1 border-0 bg-[#0b0c10]"
-              allow="clipboard-read; clipboard-write"
-            />
+          <div className="w-full h-full flex flex-col bg-[#0d0e11]">
+            <CharacterLibrary3D />
           </div>
         ) : (
           <Home
@@ -886,6 +883,8 @@ export default function App() {
         return <SleepingHamster onViewChange={handleViewChange} />;
       case "hamscan":
         return <HamScan onViewChange={handleViewChange} initialGame={selectedGame} />;
+      case "universal-creator":
+        return <UniversalGameCreator onViewChange={handleViewChange} initialGame={selectedGame} />;
       case "dashboard":
         return <UserDashboard />;
       case "public-dashboard":
@@ -926,7 +925,7 @@ export default function App() {
   };
 
   const isGame = [
-    "mystery-box", "bubble-pop", "roller-coaster-quiz", "hamster-paintball", "slap-and-chop", "shark-attack", "yoga-quiz", "bubble-sentence-pro",
+    "universal-creator", "mystery-box", "bubble-pop", "roller-coaster-quiz", "hamster-paintball", "slap-and-chop", "shark-attack", "yoga-quiz", "bubble-sentence-pro",
     "family-feud", "sumo", "hamster-pop-quiz", "student-race",
     "squid-game-picker", "letter-lock", "tic-tac-toe", "neon-chain",
     "flashcards-match", "phonemic-master", "sleeping-hamster", "hamscan"

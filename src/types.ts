@@ -32,7 +32,8 @@ export type ViewState =
   | "sleeping-hamster"
   | "hamscan"
   | "my-slides"
-  | "ai-3d-character-studio";
+  | "ai-3d-character-studio"
+  | "universal-creator";
 
 export type GameCategoryId =
   | "classroom-tools"

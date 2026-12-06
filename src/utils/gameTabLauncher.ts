@@ -31,8 +31,23 @@ export function isVideoQuizGame(game: any): boolean {
   return false;
 }
 
+export function isUniversalGameData(game: any): boolean {
+  if (!game || typeof game !== 'object') return false;
+  if (game.isUniversalGame === true) return true;
+  if (Array.isArray(game.universalItems) && game.universalItems.length > 0) return true;
+  const candidates = [game.originalGameType, game.gameType].filter(Boolean);
+  for (const raw of candidates) {
+    const clean = String(raw).toLowerCase().trim().replace(/[-_ ]+/g, '');
+    if (clean === 'universalcreator' || clean === 'universalgame' || clean === 'universal') {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isFlashcardsGame(game: any): boolean {
   if (!game) return false;
+  if (isUniversalGameData(game)) return false;
   if (typeof game === 'string') {
     const clean = game.toLowerCase().trim().replace(/[-_ ]+/g, '');
     return clean === 'flashcardsmatch' || clean === 'flashmatch' || clean === 'flashcards';
@@ -55,6 +70,7 @@ export function isFlashcardsGame(game: any): boolean {
 export function isInterchangeableGame(game: any): boolean {
   if (!game) return false;
   if (isVideoQuizGame(game)) return false;
+  if (isUniversalGameData(game)) return true;
 
   const gameType = typeof game === 'string' ? game : (game.gameType || '');
   const normalized = gameType.toLowerCase().trim().replace(/[-_ ]+/g, '');
@@ -80,6 +96,7 @@ export function isInterchangeableGame(game: any): boolean {
 
   if (
     [
+      'universalcreator',
       'bubblepop',
       'rollercoasterquiz',
       'hamsterpaintball',
@@ -177,9 +194,46 @@ export function hasTabLaunchUrlParams(): boolean {
   }
 }
 
+const EXPLICIT_NON_MYSTERY_BOX_MODES = new Set([
+  'bubblepop',
+  'rollercoasterquiz',
+  'coasterquiz',
+  'hamsterpaintball',
+  'paintball',
+  'slapandchop',
+  'slapchop',
+  'mosquitoslap',
+  'sharkattack',
+  'sharkstairs',
+  'sumo',
+  'sumotags',
+  'sumoshowdown',
+  'yoga',
+  'yogaquiz',
+  'bubbleisland',
+  'bubblesentencepro',
+  'tictactoe',
+  'tictactoebattle',
+  'familyfeud',
+]);
+
+function isExplicitNonMysteryBoxGame(gameData: any): boolean {
+  if (!gameData || typeof gameData !== 'object') return false;
+  const candidates = [gameData.originalGameType, gameData.gameType].filter(Boolean);
+  for (const raw of candidates) {
+    const clean = String(raw).toLowerCase().trim().replace(/[-_ ]+/g, '');
+    if (EXPLICIT_NON_MYSTERY_BOX_MODES.has(clean)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function gameHasSingleAnswerQuestions(gameData: any): boolean {
   if (!gameData || typeof gameData !== 'object') return false;
   if (isVideoQuizGame(gameData)) return false;
+  if (isUniversalGameData(gameData)) return false;
+  if (isExplicitNonMysteryBoxGame(gameData)) return false;
   const rawQuestions =
     Array.isArray(gameData.customQuestions) && gameData.customQuestions.length > 0
       ? gameData.customQuestions
@@ -193,11 +247,15 @@ function gameHasSingleAnswerQuestions(gameData: any): boolean {
     if (!q || typeof q !== 'object') return false;
     const opts = Array.isArray(q.options)
       ? q.options
-          .map((o: any) => (typeof o === 'string' ? o : o?.text || ''))
+          .map((o: any) =>
+            typeof o === 'string' ? o : o?.text || o?.image || o?.imageUrl || o?.media || ''
+          )
           .filter((s: string) => s.trim() !== '')
       : Array.isArray(q.answers)
       ? q.answers
-          .map((a: any) => (typeof a === 'string' ? a : a?.text || ''))
+          .map((a: any) =>
+            typeof a === 'string' ? a : a?.text || a?.image || a?.imageUrl || a?.media || ''
+          )
           .filter((s: string) => s.trim() !== '')
       : [];
     return opts.length <= 1;
@@ -213,11 +271,15 @@ export function openGameInNewTab(game: any, targetMode?: string): void {
     ? 'hamster-pop-quiz'
     : isFlashcardsGame(game)
     ? 'flashcards-match'
-    : gameHasSingleAnswerQuestions(game)
+    : !targetMode && gameHasSingleAnswerQuestions(game)
     ? 'mystery-box'
-    : targetMode || game.gameType || 'mystery-box';
+    : targetMode || (game.gameType === 'universal-creator' ? 'mystery-box' : game.gameType) || 'mystery-box';
+  const originalGameType =
+    game.originalGameType ||
+    (game.gameType && game.gameType !== 'universal-creator' ? game.gameType : resolvedMode);
   const gameToLaunch = {
     ...game,
+    originalGameType,
     gameType: resolvedMode,
     editMode: false,
   };
@@ -444,15 +506,19 @@ export function resolveLaunchedGameFromUrl(): Promise<{
 
       const isVideoGame = isVideoQuizGame(loadedGame);
       const isFlashcards = isFlashcardsGame(loadedGame);
+      const rawCandidateMode = loadedMode || loadedGame.gameType || 'mystery-box';
+      const safeCandidateMode =
+        rawCandidateMode === 'universal-creator' ? 'mystery-box' : rawCandidateMode;
       const finalMode = isVideoGame
         ? 'hamster-pop-quiz'
         : isFlashcards
         ? 'flashcards-match'
-        : gameHasSingleAnswerQuestions(loadedGame)
+        : !playModeParam && gameHasSingleAnswerQuestions(loadedGame)
         ? 'mystery-box'
-        : loadedMode || loadedGame.gameType || 'mystery-box';
+        : safeCandidateMode;
       const normalizedGame = {
         ...loadedGame,
+        originalGameType: loadedGame.originalGameType || loadedGame.gameType || finalMode,
         gameType: finalMode,
         editMode: false,
       };

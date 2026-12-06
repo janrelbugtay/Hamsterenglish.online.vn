@@ -27,145 +27,43 @@ import {
   SUMO_CHARACTER_OPTIONS,
   SUMO_CAMERA_OPTIONS,
   SumoCharacterType,
-  SumoCameraMode
+  SumoCameraMode,
+  FightingAttackEvent,
 } from "../components/SumoStadiumEnvironment";
+import { preloadSumoModels } from "../components/Sumo3DCharacter";
 import { SumoRoyaleMultiplayer } from "../components/SumoRoyaleMultiplayer";
+import {
+  announceTekkenVoice,
+  playFightingSFX,
+  setFightingAudioMuted,
+  setFightingAudioVolume,
+} from "../utils/fightingAudio";
 
-let sharedAudioCtx: AudioContext | null = null;
 let soundMutedGlobal = false;
 
-const playSFX = (type: 'push' | 'stun' | 'win' | 'taiko' | 'clack' | 'freeze' | 'combo' | 'heavy' | 'shield') => {
+const playSFX = (type: 'push' | 'stun' | 'win' | 'taiko' | 'clack' | 'freeze' | 'combo' | 'heavy' | 'shield' | 'slash' | 'kick' | 'ko') => {
   if (soundMutedGlobal) return;
-  try {
-    const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioContextClass) return;
-    
-    if (!sharedAudioCtx) {
-      sharedAudioCtx = new AudioContextClass();
-    }
-    const ctx = sharedAudioCtx;
-    
-    if (ctx.state === 'suspended') {
-      ctx.resume();
-    }
-
-    if (type === 'push' || type === 'taiko') {
-      // Deep resonant Taiko bass drum boom + impact
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(140, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(38, ctx.currentTime + 0.3);
-      gain.gain.setValueAtTime(0.35, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.3);
-
-      // Noise punch for tactile sumo impact
-      const bufferSize = Math.floor(ctx.sampleRate * 0.08);
-      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.015));
-      }
-      const noise = ctx.createBufferSource();
-      noise.buffer = buffer;
-      const noiseFilter = ctx.createBiquadFilter();
-      noiseFilter.type = 'lowpass';
-      noiseFilter.frequency.setValueAtTime(320, ctx.currentTime);
-      const noiseGain = ctx.createGain();
-      noiseGain.gain.setValueAtTime(0.2, ctx.currentTime);
-      noiseGain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.08);
-      noise.connect(noiseFilter);
-      noiseFilter.connect(noiseGain);
-      noiseGain.connect(ctx.destination);
-      noise.start();
-    } else if (type === 'heavy') {
-      // Double-layered Yokozuna heavy push thunder boom
-      [180, 95].forEach((startFreq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = i === 0 ? 'triangle' : 'sine';
-        osc.frequency.setValueAtTime(startFreq, ctx.currentTime);
-        osc.frequency.exponentialRampToValueAtTime(28, ctx.currentTime + 0.42);
-        gain.gain.setValueAtTime(0.38, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.42);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.42);
-      });
-    } else if (type === 'combo') {
-      // Rising power-up chime
-      [440, 587.33, 880].forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.06);
-        gain.gain.setValueAtTime(0.22, ctx.currentTime + idx * 0.06);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.06 + 0.22);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(ctx.currentTime + idx * 0.06);
-        osc.stop(ctx.currentTime + idx * 0.06 + 0.22);
-      });
-    } else if (type === 'shield') {
-      // Metallic Mawashi shield deflection clank
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(920, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(480, ctx.currentTime + 0.22);
-      gain.gain.setValueAtTime(0.28, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.22);
-    } else if (type === 'clack') {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(800, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(350, ctx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.3, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.08);
-    } else if (type === 'stun') {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(380, ctx.currentTime);
-      osc.frequency.linearRampToValueAtTime(110, ctx.currentTime + 0.28);
-      gain.gain.setValueAtTime(0.25, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.28);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.28);
-    } else if (type === 'win') {
-      const notes = [523.25, 659.25, 783.99, 1046.50];
-      notes.forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.12);
-        gain.gain.setValueAtTime(0.28, ctx.currentTime + idx * 0.12);
-        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + idx * 0.12 + 0.5);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(ctx.currentTime + idx * 0.12);
-        osc.stop(ctx.currentTime + idx * 0.12 + 0.5);
-      });
-    }
-  } catch (e) {
-    console.error("Audio playback failed", e);
+  if (type === 'slash' || type === 'kick' || type === 'ko' || type === 'stun' || type === 'freeze' || type === 'win' || type === 'clack') {
+    playFightingSFX(type);
+    return;
   }
+  if (type === 'taiko') {
+    playFightingSFX('round_start');
+    return;
+  }
+  if (type === 'combo') {
+    playFightingSFX('combo2_finisher');
+    return;
+  }
+  if (type === 'heavy') {
+    playFightingSFX('combo3_super');
+    return;
+  }
+  if (type === 'push') {
+    playFightingSFX('slash');
+    return;
+  }
+  playFightingSFX('clack');
 };
 
 import { doc, getDoc, updateDoc, addDoc, collection, query, where, getDocs, deleteDoc } from "firebase/firestore";
@@ -223,9 +121,13 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   );
   const [showModeModal, setShowModeModal] = useState(false);
   const [showCharacterModal, setShowCharacterModal] = useState(false);
-  const [leftCharacter, setLeftCharacter] = useState<SumoCharacterType>('rikishi');
-  const [rightCharacter, setRightCharacter] = useState<SumoCharacterType>('panda');
+  const [leftCharacter, setLeftCharacter] = useState<SumoCharacterType>('warrior_mouse');
+  const [rightCharacter, setRightCharacter] = useState<SumoCharacterType>('fighter');
   const [cameraMode, setCameraMode] = useState<SumoCameraMode>('dynamic');
+
+  useEffect(() => {
+    preloadSumoModels();
+  }, []);
   const [fontSizeScale, setFontSizeScale] = useState<'small' | 'medium' | 'large'>('medium');
   const [showFontSizePopup, setShowFontSizePopup] = useState(false);
 
@@ -364,7 +266,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const questionsDB = allQuestionsDB.slice(0, effectiveQuestionLimit);
 
   const [timerMinutes, setTimerMinutes] = useState<number>(0);
-  const [playerNames, setPlayerNames] = useState<string[]>(['Team 1', 'Team 2']);
+  const [playerNames, setPlayerNames] = useState<string[]>(['Warrior Mouse', 'Fighter']);
   const [teamAvatars, setTeamAvatars] = useState<number[]>([1, 2]);
   const [lobbyDifficulty, setLobbyDifficulty] = useState<BoxDifficultyMode>('medium');
   const [answerBonusPoints, setAnswerBonusPoints] = useState<boolean>(true);
@@ -373,9 +275,9 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const [selectedTheme, setSelectedTheme] = useState<ArenaThemeId>('theme-sky');
 
   const blueDisplayName =
-    playerNames[0] && playerNames[0].trim() ? playerNames[0].trim() : 'Team 1';
+    playerNames[0] && playerNames[0].trim() ? playerNames[0].trim() : 'Warrior Mouse';
   const redDisplayName =
-    playerNames[1] && playerNames[1].trim() ? playerNames[1].trim() : 'Team 2';
+    playerNames[1] && playerNames[1].trim() ? playerNames[1].trim() : 'Fighter';
 
   const [questionMode, setQuestionMode] = useState<'single' | 'split'>('single');
   const [showStartBattleModal, setShowStartBattleModal] = useState(true);
@@ -435,10 +337,16 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     return generateQuestionObj(q);
   };
 
+  const MAX_HP = 100;
   const [leftTeam, setLeftTeam] = useState<any>({ score: 0, wins: 0, qIndex: 0, q: null, stunned: false, pushing: false, mistakes: 0, frozen: false, streak: 0, shield: false });
   const [rightTeam, setRightTeam] = useState<any>({ score: 0, wins: 0, qIndex: 0, q: null, stunned: false, pushing: false, mistakes: 0, frozen: false, streak: 0, shield: false });
+  const [leftHp, setLeftHp] = useState<number>(MAX_HP);
+  const [rightHp, setRightHp] = useState<number>(MAX_HP);
+  const [attackEvent, setAttackEvent] = useState<FightingAttackEvent | null>(null);
+  const attackIdRef = useRef<number>(1);
+  const committedHpRef = useRef<{ left: number; right: number }>({ left: MAX_HP, right: MAX_HP });
   const [battlePos, setBattlePos] = useState(50);
-  const [pushStep, setPushStep] = useState(0); // Net pushes from center: +4 = Blue wins, -4 = Red wins
+  const [pushStep, setPushStep] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
   const [winner, setWinner] = useState<string | null>(null);
@@ -446,6 +354,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const [isRumbling, setIsRumbling] = useState(false);
   const [soundMuted, setSoundMuted] = useState(false);
   const [powerCallout, setPowerCallout] = useState<string | null>(null);
+  const [roundBanner, setRoundBanner] = useState<string | null>(null);
   const powerCalloutTimerRef = useRef<any>(null);
 
   const triggerPowerCallout = useCallback((msg: string) => {
@@ -458,13 +367,18 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
   useEffect(() => {
     soundMutedGlobal = soundMuted;
+    setFightingAudioMuted(soundMuted);
   }, [soundMuted]);
 
-  const matchOverRef = useRef(false);
-  const stateRef = useRef({ screen, leftTeam, rightTeam, battlePos, pushStep });
   useEffect(() => {
-    stateRef.current = { screen, leftTeam, rightTeam, battlePos, pushStep };
-  }, [screen, leftTeam, rightTeam, battlePos, pushStep]);
+    setFightingAudioVolume(soundVolume);
+  }, [soundVolume]);
+
+  const matchOverRef = useRef(false);
+  const stateRef = useRef({ screen, leftTeam, rightTeam, battlePos, pushStep, leftHp, rightHp });
+  useEffect(() => {
+    stateRef.current = { screen, leftTeam, rightTeam, battlePos, pushStep, leftHp, rightHp };
+  }, [screen, leftTeam, rightTeam, battlePos, pushStep, leftHp, rightHp]);
 
   // Live In-Game Timer: counts down when timerMinutes > 0, otherwise tracks live elapsed match time
   useEffect(() => {
@@ -477,11 +391,13 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             if (!matchOverRef.current) {
               matchOverRef.current = true;
               const st = stateRef.current;
+              const curLeftHp = committedHpRef.current.left;
+              const curRightHp = committedHpRef.current.right;
               let timeWinner: string = 'Draw';
-              if (st.pushStep > 0) {
+              if (curLeftHp > curRightHp) {
                 timeWinner = 'Blue Team';
                 setLeftTeam((p: any) => ({ ...p, wins: p.wins + 1, pushing: false }));
-              } else if (st.pushStep < 0) {
+              } else if (curRightHp > curLeftHp) {
                 timeWinner = 'Red Team';
                 setRightTeam((p: any) => ({ ...p, wins: p.wins + 1, pushing: false }));
               } else if (st.leftTeam.score > st.rightTeam.score) {
@@ -492,8 +408,13 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 setRightTeam((p: any) => ({ ...p, wins: p.wins + 1, pushing: false }));
               }
               setWinner(timeWinner);
-              playSFX('win');
-              setTimeout(() => setScreen('end'), 2800);
+              playFightingSFX('win');
+              announceTekkenVoice('Time over!', 'round');
+              if (timeWinner !== 'Draw') {
+                const winName = timeWinner === 'Blue Team' ? blueDisplayName : redDisplayName;
+                setTimeout(() => announceTekkenVoice(`${winName} wins!`, 'win'), 950);
+              }
+              setTimeout(() => setScreen('end'), 2900);
             }
             return 0;
           }
@@ -536,6 +457,10 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
        const qSource = activeMode === 'split' ? shuffledRight : questionsDB;
        return { ...prev, score: 0, qIndex: nextIndex, q: generateQuestionFromList(qSource, nextIndex), stunned: false, pushing: false, mistakes: 0, frozen: false, streak: 0, shield: false };
     });
+    setLeftHp(MAX_HP);
+    setRightHp(MAX_HP);
+    committedHpRef.current = { left: MAX_HP, right: MAX_HP };
+    setAttackEvent(null);
     setPushStep(0);
     setBattlePos(50);
     setElapsedSeconds(0);
@@ -545,8 +470,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     matchOverRef.current = false;
     setShowStartBattleModal(false);
     setScreen('playing');
-    playSFX('taiko');
-    setTimeout(() => playSFX('clack'), 220);
+    playFightingSFX('round_start');
+    const roundNumber = (leftTeam.wins || 0) + (rightTeam.wins || 0) + 1;
+    setRoundBanner(`ROUND ${roundNumber}`);
+    announceTekkenVoice(`Round ${roundNumber}... Fight!`, 'round');
+    setTimeout(() => setRoundBanner('FIGHT!'), 750);
+    setTimeout(() => setRoundBanner(null), 1550);
   };
 
   const handleAnswer = useCallback((teamStr: string, selectedIndex: number) => {
@@ -556,12 +485,25 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     const isLeft = teamStr === 'left';
     const teamState = isLeft ? state.leftTeam : state.rightTeam;
     const setTeamState = isLeft ? setLeftTeam : setRightTeam;
-    const teamLabel = isLeft ? 'BLUE' : 'RED';
+    const attackerName = isLeft ? blueDisplayName.toUpperCase() : redDisplayName.toUpperCase();
 
     if (teamState.stunned || teamState.pushing || teamState.frozen) return;
 
     if (selectedIndex === teamState.q.correctIndex) {
       const nextStreak = (teamState.streak || 0) + 1;
+      const damage = nextStreak >= 3 ? 30 : nextStreak === 2 ? 25 : 20;
+      const isCrit = nextStreak >= 2;
+      const move: 'Attack' | 'Kick' = nextStreak % 2 === 0 ? 'Kick' : 'Attack';
+
+      const prevDefenderHp = isLeft ? committedHpRef.current.right : committedHpRef.current.left;
+      const nextDefenderHp = Math.max(0, prevDefenderHp - damage);
+      const targetDefeated = nextDefenderHp <= 0;
+
+      if (isLeft) {
+        committedHpRef.current.right = nextDefenderHp;
+      } else {
+        committedHpRef.current.left = nextDefenderHp;
+      }
 
       setTeamState((prev: any) => ({
         ...prev,
@@ -570,51 +512,69 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         mistakes: 0,
         streak: nextStreak
       }));
-      setIsRumbling(true);
-      setTimeout(() => setIsRumbling(false), 260);
 
-      // Exact 4-Push Sumo Ring-Out Mechanics: each correct answer pushes 1 step; 4 net pushes wins!
-      const nextStep = isLeft ? state.pushStep + 1 : state.pushStep - 1;
-      const nextPos = 50 + nextStep * 9; // ±1 -> 59/41, ±2 -> 68/32, ±3 -> 77/23, ±4 -> Ring-Out!
-      let matchOver = false;
+      // Trigger 3D run-forward -> single/2x/3x multi-hit strike -> return choreography
+      const nextAttackId = attackIdRef.current++;
+      setAttackEvent({
+        id: nextAttackId,
+        attacker: isLeft ? 'left' : 'right',
+        move,
+        damage,
+        comboCount: nextStreak,
+        isCrit,
+        targetDefeated,
+      });
 
-      if (nextStep >= 4) {
-         matchOverRef.current = true;
-         matchOver = true;
-         setPushStep(4);
-         setBattlePos(86);
-         setWinner('Blue Team');
-         setLeftTeam((prev: any) => ({ ...prev, wins: prev.wins + 1, pushing: false }));
-         setRightTeam((prev: any) => ({ ...prev, pushing: false }));
-         playSFX('win');
-         setTimeout(() => setScreen('end'), 3200);
-      } else if (nextStep <= -4) {
-         matchOverRef.current = true;
-         matchOver = true;
-         setPushStep(-4);
-         setBattlePos(14);
-         setWinner('Red Team');
-         setRightTeam((prev: any) => ({ ...prev, wins: prev.wins + 1, pushing: false }));
-         setLeftTeam((prev: any) => ({ ...prev, pushing: false }));
-         playSFX('win');
-         setTimeout(() => setScreen('end'), 3200);
-      } else {
-         setPushStep(nextStep);
-         setBattlePos(nextPos);
-         if (Math.abs(nextStep) === 3) {
-           playSFX('heavy');
-           triggerPowerCallout(`🔥 ${teamLabel} 1 MORE PUSH FOR RING-OUT!`);
-         } else if (nextStreak >= 2) {
-           playSFX('combo');
-           triggerPowerCallout(`⚡ ${teamLabel} PUSH ${Math.abs(nextStep)}/4!`);
-         } else {
-           playSFX('push');
-         }
+      if (targetDefeated) {
+        matchOverRef.current = true;
       }
 
-      if (!matchOver) {
+      // Sync health bar drop & Tekken announcer voice directly to the finisher impact frame
+      const impactDelayMs = nextStreak >= 3 ? 950 : nextStreak === 2 ? 780 : 520;
+      const unlockDelayMs = nextStreak >= 3 ? 1150 : nextStreak === 2 ? 960 : 700;
+
+      setTimeout(() => {
+        setIsRumbling(true);
+        setTimeout(() => setIsRumbling(false), nextStreak >= 2 ? 360 : 260);
+
+        if (isLeft) {
+          setRightHp(nextDefenderHp);
+        } else {
+          setLeftHp(nextDefenderHp);
+        }
+
+        if (targetDefeated) {
+          setWinner(isLeft ? 'Blue Team' : 'Red Team');
+          const winnerNameSpoken = isLeft ? blueDisplayName : redDisplayName;
+          announceTekkenVoice('K. O.!', 'ko');
+          setTimeout(() => announceTekkenVoice(`${winnerNameSpoken} wins!`, 'win'), 950);
+          if (isLeft) {
+            setLeftTeam((prev: any) => ({ ...prev, wins: prev.wins + 1, pushing: false }));
+            setRightTeam((prev: any) => ({ ...prev, pushing: false }));
+          } else {
+            setRightTeam((prev: any) => ({ ...prev, wins: prev.wins + 1, pushing: false }));
+            setLeftTeam((prev: any) => ({ ...prev, pushing: false }));
+          }
+          setTimeout(() => setScreen('end'), 3300);
+        } else {
+          if (nextStreak >= 4) {
+            announceTekkenVoice('Unstoppable! Ultra Combo!', 'super');
+            triggerPowerCallout(`${attackerName} ${nextStreak}x ULTRA COMBO! (-${damage} HP)`);
+          } else if (nextStreak === 3) {
+            announceTekkenVoice('Excellent! Super Combo!', 'super');
+            triggerPowerCallout(`${attackerName} 3x SUPER COMBO! (-${damage} HP)`);
+          } else if (nextStreak === 2) {
+            announceTekkenVoice('Great! Double Combo!', 'combo');
+            triggerPowerCallout(`${attackerName} 2x DOUBLE COMBO! (-${damage} HP)`);
+          } else if (nextDefenderHp <= 25) {
+            announceTekkenVoice('Final blow!', 'danger');
+            triggerPowerCallout(`${attackerName} FINISH THEM!`);
+          }
+        }
+      }, impactDelayMs);
+
+      if (!targetDefeated) {
         if (questionModeRef.current === 'split') {
-          // SPLIT QUESTION MODE: Only the answering team advances to their own next question in their independent randomized order!
           setTimeout(() => {
             const nextIndex = teamState.qIndex + 1;
             const qList = isLeft ? leftQuestionsRef.current : rightQuestionsRef.current;
@@ -624,9 +584,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               qIndex: nextIndex,
               q: generateQuestionFromList(qList, nextIndex)
             }));
-          }, 350);
+          }, unlockDelayMs);
         } else {
-          // SINGLE QUESTION MODE: Both teams advance together to the next question in the middle!
           setTimeout(() => {
             const nextIndex = teamState.qIndex + 1;
             const newQ = generateQuestion(nextIndex);
@@ -642,11 +601,11 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                qIndex: nextIndex,
                q: newQ
             }));
-          }, 400);
+          }, unlockDelayMs);
         }
       }
     } else {
-      // Wrong answer stuns/freezes the player who missed — only a correct answer from a player pushes the other player!
+      // Wrong answer stuns/freezes the player who missed — only a correct answer attacks the opponent!
       setTeamState((prev: any) => {
          const nextMistakes = prev.mistakes + 1;
          if (nextMistakes >= 2) {
@@ -660,7 +619,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
          return { ...prev, stunned: true, mistakes: nextMistakes, streak: 0 };
       });
     }
-  }, [triggerPowerCallout]);
+  }, [triggerPowerCallout, blueDisplayName, redDisplayName]);
 
   const getBlueKeyHints = (count: number): string[] => {
     if (count === 2) return ['A', 'D'];
@@ -1016,20 +975,18 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             });
           }}
           teamAvatars={teamAvatars}
-          teamsSubtitle="Click any fighter or team name to choose from Blue Sumo Wrestler, Panda Sumo Fighter, Kitsune & Starlight Knight!"
+          teamsSubtitle="Click any fighter or team name to pick between Warrior Mouse and Fighter!"
           customCharacterOptions={SUMO_CHARACTER_OPTIONS.map((opt, i) => {
             const swatchMap: Record<string, string[]> = {
-              rikishi: ['#f6b692', '#1c1815', '#1d4ed8', '#eab308'],
-              panda: ['#ffffff', '#2e241f', '#dc2626', '#eab308'],
-              kitsune: ['#fde4d8', '#e2e8f0', '#3730a3', '#f59e0b'],
-              knight: ['#fbd1b7', '#facc15', '#1d4ed8', '#94a3b8'],
+              warrior_mouse: ['#ef4444', '#1e293b', '#f8fafc', '#94a3b8'],
+              fighter: ['#f59e0b', '#dc2626', '#78350f', '#fde68a'],
             };
             return {
               id: i + 1,
               name: opt.name,
               subtitle: opt.title,
-              badge: 'BUILT-IN PRESET',
-              swatches: swatchMap[opt.id] || ['#f6b692', '#1d4ed8', '#eab308'],
+              badge: '3D FIGHTER',
+              swatches: swatchMap[opt.id] || ['#ef4444', '#f59e0b', '#1e293b'],
               renderAvatar: (teamIdx: number) => (
                 <SumoCharacter
                   team={teamIdx === 0 ? 'left' : 'right'}
@@ -1054,7 +1011,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             }
           }}
           onRandomizeTeamAvatars={() => {
-            const pool = [1, 2, 3, 4].sort(() => Math.random() - 0.5);
+            const pool = [1, 2].sort(() => Math.random() - 0.5);
             const a0 = pool[0] ?? 1;
             const a1 = pool[1] ?? 2;
             setTeamAvatars([a0, a1]);
@@ -1224,11 +1181,14 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         </div>
 
         <div className="bg-white p-10 md:p-16 rounded-[2.5rem] text-center shadow-2xl border-8 border-yellow-400">
-          <h2 className={`text-5xl md:text-7xl font-black mb-4 uppercase italic ${winner === 'Draw' ? 'text-amber-500' : winner === 'Blue Team' ? 'text-blue-600' : 'text-red-600'}`}>
+          <div className="inline-block px-4 py-1 rounded-md bg-amber-400 text-slate-950 font-black text-xs sm:text-sm uppercase tracking-widest mb-3">
+            {winner === 'Draw' ? 'TIME UP' : 'K.O. KNOCKOUT'}
+          </div>
+          <h2 className={`text-5xl md:text-7xl font-black mb-3 uppercase italic ${winner === 'Draw' ? 'text-amber-500' : winner === 'Blue Team' ? 'text-blue-600' : 'text-red-600'}`}>
             {winnerLabel}
           </h2>
-          <p className="text-2xl font-black text-slate-800 mb-10 uppercase tracking-widest">
-            {winner === 'Draw' ? 'Time Up — Even Battle!' : 'Wins the Match!'}
+          <p className="text-xl sm:text-2xl font-black text-slate-800 mb-8 uppercase tracking-widest">
+            {winner === 'Draw' ? 'Time Up — Even Fight!' : 'Defeated Opponent & Wins!'}
           </p>
           <div className="flex flex-col md:flex-row gap-4 justify-center">
             <button onClick={() => startGame(true)} className="bg-yellow-400 hover:bg-yellow-300 text-slate-900 text-2xl font-black px-8 py-5 rounded-full shadow-[0_6px_0_#ca8a04] active:translate-y-1 active:shadow-[0_0px_0_#ca8a04] transition-all">
@@ -1268,184 +1228,259 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     const currentQImage = leftTeam.q?.image || rightTeam.q?.image;
 
     return (
-      <div id="game-container" className="w-full min-h-full flex-1 select-none overflow-hidden font-sans relative flex flex-col">
+      <div id="game-container" className="w-full h-screen max-h-screen select-none overflow-hidden font-sans relative flex flex-col">
         <SumoStadiumEnvironment 
           battlePos={battlePos} 
           winner={winner} 
           isRumbling={isRumbling}
         >
-          {/* TOP ROW: Back icon on top left, Blue & Red team banners in the middle, 3 icons on top right */}
-          <div className="w-full flex items-center justify-between shrink-0 z-50 relative gap-2 sm:gap-4 px-1 sm:px-2 mb-1 sm:mb-2">
-            {/* TOP LEFT: Back Icon */}
-            <button 
-              onClick={() => onViewChange("home")}
-              className="p-2 sm:p-2.5 rounded-full bg-white/90 hover:bg-white text-slate-700 shadow-md border border-amber-900/15 transition-all cursor-pointer hover:scale-105 active:scale-95"
-              title="Exit to Games"
-            >
-              <ArrowLeft size={22} className="stroke-[2.5]" />
-            </button>
+          {/* TOP FIGHTING ARENA HUD: Tekken-Inspired Dual Slanted Health Bars, Center Timer, Fighter Portraits & Utility Controls */}
+          <div className="w-full flex flex-col gap-1.5 shrink-0 z-50 relative px-1 sm:px-2">
+            {/* Compact Corner Controls Strip */}
+            <div className="w-full flex items-center justify-between gap-2">
+              <button 
+                onClick={() => onViewChange("home")}
+                className="p-1.5 sm:p-2 rounded-lg bg-slate-950/80 hover:bg-slate-900 text-white shadow-md border border-white/20 transition-all cursor-pointer hover:scale-105 active:scale-95"
+                title="Exit to Games"
+              >
+                <ArrowLeft size={18} className="stroke-[2.5]" />
+              </button>
 
-            {/* TOP MIDDLE: Blue Team Banner, Live In-Game Timer, and Red Team Banner */}
-            <div className="flex items-center gap-2 sm:gap-3 md:gap-4">
-              {/* Blue Team Banner */}
-              <div className="bg-[#0055fe] rounded-2xl md:rounded-3xl px-2.5 sm:px-4 md:px-5 py-1 sm:py-1.5 flex items-center gap-1.5 sm:gap-2.5 shadow-lg shadow-blue-500/25 border-b-4 border-[#0038b3]">
+              <div className="relative flex items-center gap-1.5 bg-slate-950/80 px-2 py-1 rounded-lg shadow-md border border-white/20 text-white">
                 <button
                   onClick={() => setShowCharacterModal(true)}
-                  className="bg-white/95 hover:bg-white rounded-full p-0.5 shadow-sm flex items-center justify-center transition-all hover:scale-105 cursor-pointer"
-                  title="Change Blue Team Sumo Character"
+                  className="px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] flex items-center gap-1.5 transition-all cursor-pointer"
+                  title="Choose Fighters"
+                >
+                  <Users size={14} />
+                  <span className="hidden sm:inline">Fighters</span>
+                </button>
+
+                {/* FONT SIZE SELECTOR */}
+                <div className="relative">
+                  <button
+                    onClick={() => setShowFontSizePopup((prev) => !prev)}
+                    className={`px-2 py-1 rounded-md font-black text-[11px] flex items-center gap-1 transition-all cursor-pointer ${
+                      showFontSizePopup
+                        ? 'bg-indigo-500 text-white'
+                        : 'bg-white/15 hover:bg-white/25 text-white'
+                    }`}
+                    title="Adjust Question & Option Font Size"
+                  >
+                    <Type size={14} />
+                    <span className="hidden md:inline capitalize">{fontSizeScale}</span>
+                  </button>
+
+                  {showFontSizePopup && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-40"
+                        onClick={() => setShowFontSizePopup(false)}
+                      />
+                      <div className="absolute right-0 mt-2 w-48 bg-white rounded-2xl shadow-2xl border-2 border-slate-200 p-2 z-50 animate-in fade-in zoom-in-95 duration-150">
+                        <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 px-2.5 py-1">
+                          Font Size
+                        </div>
+                        {([
+                          { id: 'small', label: 'Small', badge: 'A' },
+                          { id: 'medium', label: 'Medium', badge: 'A+' },
+                          { id: 'large', label: 'Large', badge: 'A++' },
+                        ] as const).map((item) => {
+                          const active = fontSizeScale === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              onClick={() => {
+                                setFontSizeScale(item.id);
+                                setShowFontSizePopup(false);
+                              }}
+                              className={`w-full flex items-center justify-between px-3 py-2 rounded-xl font-black text-xs sm:text-sm transition-all cursor-pointer mb-1 last:mb-0 ${
+                                active
+                                  ? 'bg-indigo-600 text-white shadow-sm'
+                                  : 'text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              <span>{item.label}</span>
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-xs font-black ${
+                                  active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                                }`}
+                              >
+                                {item.badge}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <FullscreenButton 
+                  targetId="game-container" 
+                  className="!p-1.5 !rounded-md !bg-white/15 hover:!bg-white/25 !text-white !border-0 !shadow-none cursor-pointer" 
+                />
+                <button
+                  onClick={() => setSoundMuted(!soundMuted)}
+                  className="p-1.5 rounded-md hover:bg-white/15 text-white transition-all cursor-pointer"
+                  title={soundMuted ? "Unmute Sound" : "Mute Sound"}
+                >
+                  {soundMuted ? <VolumeX size={17} className="text-rose-400" /> : <Volume2 size={17} className="text-emerald-400" />}
+                </button>
+                <button
+                  onClick={() => setShowModeModal(true)}
+                  className="p-1.5 rounded-md hover:bg-white/15 text-white transition-all cursor-pointer"
+                  title="Switch Mode"
+                >
+                  <Shuffle size={17} />
+                </button>
+              </div>
+            </div>
+
+            {/* TEKKEN-STYLE DUAL HEALTH BAR FIGHTING HUD */}
+            <div className="w-full max-w-[1320px] mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4 px-1 sm:px-2">
+              {/* LEFT FIGHTER HEALTH BAR (Drains toward center) */}
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                <button
+                  onClick={() => setShowCharacterModal(true)}
+                  className="shrink-0 w-11 h-11 sm:w-14 sm:h-14 rounded-lg bg-gradient-to-br from-blue-600 to-slate-950 border-2 border-amber-300 shadow-lg flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer"
+                  title="Change Left Fighter"
                 >
                   <SumoCharacter team="left" character={leftCharacter} size="icon" />
                 </button>
-                <span className="font-black italic text-xs sm:text-sm md:text-lg lg:text-xl text-white uppercase tracking-wider select-none">
-                  {blueDisplayName}
-                </span>
-                <div className="bg-white text-blue-700 font-black text-xs sm:text-sm md:text-base px-2 py-0.5 sm:px-3 sm:py-0.5 rounded-full shadow-sm tracking-wide">
-                  {leftTeam.wins} WINS
-                </div>
-                {(leftTeam.streak || 0) >= 2 && (
-                  <div className="bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-[11px] sm:text-xs px-2 py-0.5 rounded-full shadow-sm border border-white animate-pulse">
-                    🔥 {leftTeam.streak}x
+
+                <div className="flex-1 min-w-0 flex flex-col gap-1">
+                  {/* Name, HP & Round Win Orbs */}
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-black italic text-xs sm:text-sm md:text-base text-white uppercase tracking-wider truncate drop-shadow-[0_2px_2px_rgba(0,0,0,0.9)]">
+                        {blueDisplayName}
+                      </span>
+                      <span className="text-[11px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-slate-950/85 text-amber-300 border border-amber-400/50">
+                        {leftHp} HP
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0" title={`${leftTeam.wins} Round Wins`}>
+                      {[0, 1, 2].map((orb) => (
+                        <span
+                          key={`l-orb-${orb}`}
+                          className={`w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full border ${
+                            orb < leftTeam.wins
+                              ? 'bg-amber-400 border-white shadow-[0_0_8px_#facc15]'
+                              : 'bg-slate-950/80 border-white/40'
+                          }`}
+                        />
+                      ))}
+                    </div>
                   </div>
-                )}
+
+                  {/* Slanted Health Bar Track */}
+                  <div className="relative h-5 sm:h-6 md:h-7 w-full bg-slate-950/90 border-2 border-amber-300/90 -skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(0,0,0,0.45)]">
+                    {/* Delayed Damage Trail Bar */}
+                    <div
+                      className="absolute inset-y-0 right-0 bg-gradient-to-l from-red-500 via-orange-500 to-rose-600 transition-all duration-700 ease-out"
+                      style={{ width: `${Math.max(0, Math.min(100, leftHp))}%` }}
+                    />
+                    {/* Crisp Instant Remaining HP Bar */}
+                    <div
+                      className={`absolute inset-y-0 right-0 transition-all duration-200 ease-out ${
+                        leftHp <= 30
+                          ? 'bg-gradient-to-l from-rose-500 via-red-500 to-orange-500'
+                          : 'bg-gradient-to-l from-amber-300 via-yellow-400 to-emerald-400'
+                      }`}
+                      style={{ width: `${Math.max(0, Math.min(100, leftHp))}%` }}
+                    />
+                    {/* Glossy top highlight */}
+                    <div className="absolute inset-x-0 top-0 h-1.5 bg-white/30 pointer-events-none" />
+                  </div>
+                </div>
               </div>
 
-              {/* LIVE IN-GAME TIMER PILL */}
+              {/* CENTER BOLD ARCADE TIMER */}
               {(() => {
                 const isCountdown = timerMinutes > 0 && remainingSeconds !== null;
                 const displaySecs = isCountdown ? remainingSeconds! : elapsedSeconds;
                 const isUrgent = isCountdown && displaySecs <= 15;
                 return (
                   <div
-                    className={`rounded-2xl md:rounded-3xl px-3 sm:px-4 py-1.5 sm:py-2 flex items-center gap-1.5 shadow-lg border-2 font-black tabular-nums text-xs sm:text-sm md:text-base tracking-wider ${
+                    className={`px-3 sm:px-4 py-1 sm:py-1.5 rounded-xl border-2 shadow-xl flex flex-col items-center justify-center min-w-[68px] sm:min-w-[84px] ${
                       isUrgent
-                        ? 'bg-red-600 text-white border-white animate-pulse shadow-red-500/40'
-                        : 'bg-white/95 text-slate-900 border-amber-400 shadow-amber-900/15'
+                        ? 'bg-red-600 text-white border-amber-300'
+                        : 'bg-slate-950/90 text-white border-amber-400'
                     }`}
-                    title={isCountdown ? 'Match Countdown Timer' : 'Elapsed Match Time'}
+                    title={isCountdown ? 'Match Countdown Timer' : 'Elapsed Fight Time'}
                   >
-                    <Clock size={16} className={isUrgent ? 'text-white' : 'text-amber-600'} />
-                    <span>{formatTimer(displaySecs)}</span>
+                    <span className="text-[8px] sm:text-[9px] font-black uppercase tracking-widest text-amber-300 leading-none">
+                      {isCountdown ? 'TIME' : 'FIGHT'}
+                    </span>
+                    <span className="font-black tabular-nums text-base sm:text-xl md:text-2xl leading-tight tracking-tight">
+                      {formatTimer(displaySecs)}
+                    </span>
                   </div>
                 );
               })()}
 
-              {/* Red Team Banner */}
-              <div className="bg-[#cc0000] rounded-2xl md:rounded-3xl px-2.5 sm:px-4 md:px-5 py-1 sm:py-1.5 flex items-center gap-1.5 sm:gap-2.5 shadow-lg shadow-red-500/25 border-b-4 border-[#990000]">
-                {(rightTeam.streak || 0) >= 2 && (
-                  <div className="bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-[11px] sm:text-xs px-2 py-0.5 rounded-full shadow-sm border border-white animate-pulse">
-                    🔥 {rightTeam.streak}x
+              {/* RIGHT FIGHTER HEALTH BAR (Drains toward center) */}
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                <div className="flex-1 min-w-0 flex flex-col gap-1">
+                  {/* Round Win Orbs, HP & Name */}
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <div className="flex items-center gap-1 shrink-0" title={`${rightTeam.wins} Round Wins`}>
+                      {[0, 1, 2].map((orb) => (
+                        <span
+                          key={`r-orb-${orb}`}
+                          className={`w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full border ${
+                            orb < rightTeam.wins
+                              ? 'bg-amber-400 border-white shadow-[0_0_8px_#facc15]'
+                              : 'bg-slate-950/80 border-white/40'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-[11px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-slate-950/85 text-amber-300 border border-amber-400/50">
+                        {rightHp} HP
+                      </span>
+                      <span className="font-black italic text-xs sm:text-sm md:text-base text-white uppercase tracking-wider truncate drop-shadow-[0_2px_2px_rgba(0,0,0,0.9)]">
+                        {redDisplayName}
+                      </span>
+                    </div>
                   </div>
-                )}
-                <div className="bg-white text-red-700 font-black text-xs sm:text-sm md:text-base px-2 py-0.5 sm:px-3 sm:py-0.5 rounded-full shadow-sm tracking-wide">
-                  {rightTeam.wins} WINS
+
+                  {/* Slanted Health Bar Track */}
+                  <div className="relative h-5 sm:h-6 md:h-7 w-full bg-slate-950/90 border-2 border-amber-300/90 skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(0,0,0,0.45)]">
+                    {/* Delayed Damage Trail Bar */}
+                    <div
+                      className="absolute inset-y-0 left-0 bg-gradient-to-r from-red-500 via-orange-500 to-rose-600 transition-all duration-700 ease-out"
+                      style={{ width: `${Math.max(0, Math.min(100, rightHp))}%` }}
+                    />
+                    {/* Crisp Instant Remaining HP Bar */}
+                    <div
+                      className={`absolute inset-y-0 left-0 transition-all duration-200 ease-out ${
+                        rightHp <= 30
+                          ? 'bg-gradient-to-r from-rose-500 via-red-500 to-orange-500'
+                          : 'bg-gradient-to-r from-amber-300 via-yellow-400 to-emerald-400'
+                      }`}
+                      style={{ width: `${Math.max(0, Math.min(100, rightHp))}%` }}
+                    />
+                    {/* Glossy top highlight */}
+                    <div className="absolute inset-x-0 top-0 h-1.5 bg-white/30 pointer-events-none" />
+                  </div>
                 </div>
-                <span className="font-black italic text-xs sm:text-sm md:text-lg lg:text-xl text-white uppercase tracking-wider select-none">
-                  {redDisplayName}
-                </span>
+
                 <button
                   onClick={() => setShowCharacterModal(true)}
-                  className="bg-white/95 hover:bg-white rounded-full p-0.5 shadow-sm flex items-center justify-center transition-all hover:scale-105 cursor-pointer"
-                  title="Change Red Team Sumo Character"
+                  className="shrink-0 w-11 h-11 sm:w-14 sm:h-14 rounded-lg bg-gradient-to-br from-red-600 to-slate-950 border-2 border-amber-300 shadow-lg flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer"
+                  title="Change Right Fighter"
                 >
                   <SumoCharacter team="right" character={rightCharacter} size="icon" />
                 </button>
               </div>
             </div>
-
-            {/* TOP RIGHT: Five Controls (Choose Fighters, Font Size Pop-Up, Fullscreen, Sound, Shuffle) */}
-            <div className="relative flex items-center gap-1.5 sm:gap-2 bg-white/90 backdrop-blur-md px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-full shadow-md border border-amber-900/15">
-              <button
-                onClick={() => setShowCharacterModal(true)}
-                className="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full bg-amber-100 hover:bg-amber-200 text-amber-900 font-black text-[11px] sm:text-xs flex items-center gap-1.5 transition-all cursor-pointer"
-                title="Choose Sumo Characters"
-              >
-                <Users size={15} className="text-amber-700" />
-                <span className="hidden sm:inline">Characters</span>
-              </button>
-
-              {/* FONT SIZE ICON + POP-UP SELECTOR (SMALL / MEDIUM / LARGE) */}
-              <div className="relative">
-                <button
-                  onClick={() => setShowFontSizePopup((prev) => !prev)}
-                  className={`px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full font-black text-[11px] sm:text-xs flex items-center gap-1 transition-all cursor-pointer ${
-                    showFontSizePopup
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'bg-indigo-100 hover:bg-indigo-200 text-indigo-900'
-                  }`}
-                  title="Adjust Question & Option Font Size (Small, Medium, Large)"
-                >
-                  <Type size={15} />
-                  <span className="hidden md:inline capitalize">{fontSizeScale}</span>
-                </button>
-
-                {showFontSizePopup && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-40"
-                      onClick={() => setShowFontSizePopup(false)}
-                    />
-                    <div className="absolute right-0 mt-2 w-48 bg-white rounded-2xl shadow-2xl border-2 border-slate-200 p-2 z-50 animate-in fade-in zoom-in-95 duration-150">
-                      <div className="text-[10px] font-black uppercase tracking-wider text-slate-400 px-2.5 py-1">
-                        Font Size
-                      </div>
-                      {([
-                        { id: 'small', label: 'Small', badge: 'A' },
-                        { id: 'medium', label: 'Medium', badge: 'A+' },
-                        { id: 'large', label: 'Large', badge: 'A++' },
-                      ] as const).map((item) => {
-                        const active = fontSizeScale === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            onClick={() => {
-                              setFontSizeScale(item.id);
-                              setShowFontSizePopup(false);
-                            }}
-                            className={`w-full flex items-center justify-between px-3 py-2 rounded-xl font-black text-xs sm:text-sm transition-all cursor-pointer mb-1 last:mb-0 ${
-                              active
-                                ? 'bg-indigo-600 text-white shadow-sm'
-                                : 'text-slate-700 hover:bg-slate-100'
-                            }`}
-                          >
-                            <span>{item.label}</span>
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-xs font-black ${
-                                active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {item.badge}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <FullscreenButton 
-                targetId="game-container" 
-                className="!p-1.5 sm:!p-2 !rounded-full !bg-blue-100 hover:!bg-blue-200 !text-blue-700 !border-0 !shadow-none cursor-pointer" 
-              />
-              <button
-                onClick={() => setSoundMuted(!soundMuted)}
-                className="p-1.5 sm:p-2 rounded-full hover:bg-slate-100 text-slate-700 transition-all cursor-pointer"
-                title={soundMuted ? "Unmute Sound" : "Mute Sound"}
-              >
-                {soundMuted ? <VolumeX size={20} className="text-red-500" /> : <Volume2 size={20} className="text-emerald-600" />}
-              </button>
-              <button
-                onClick={() => setShowModeModal(true)}
-                className="p-1.5 sm:p-2 rounded-full hover:bg-slate-100 text-slate-700 transition-all cursor-pointer"
-                title="Switch Mode"
-              >
-                <Shuffle size={20} />
-              </button>
-            </div>
           </div>
 
-          {/* STATIONARY CLOSE-UP CIRCULAR SUMO DOHYO ARENA & HEROIC FIGHTERS */}
-          <div className="flex-1 w-full max-w-[1440px] mx-auto flex items-end justify-center pb-1 sm:pb-2 relative min-h-0 overflow-visible">
+          {/* 3D TROPICAL BEACH FIGHTING ARENA: BIGGER WARRIOR MOUSE vs FIGHTER */}
+          <div className="flex-1 w-full max-w-[1440px] mx-auto flex items-center justify-center -mt-2 -mb-1 relative min-h-0 overflow-visible">
             <CircularSumoArena
               battlePos={battlePos}
               winner={winner}
@@ -1462,16 +1497,37 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               rightName={redDisplayName}
               leftStreak={leftTeam.streak || 0}
               rightStreak={rightTeam.streak || 0}
+              leftHp={leftHp}
+              rightHp={rightHp}
+              attackEvent={attackEvent}
               leftShield={false}
               rightShield={false}
               powerCallout={powerCallout}
             />
+
+            {/* Tekken-Style Round Start / FIGHT! Announcement Overlay */}
+            {roundBanner && !winner && (
+              <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-none animate-in fade-in zoom-in-75 duration-150">
+                <div
+                  className={`font-black italic uppercase tracking-tight leading-none drop-shadow-[0_6px_0_rgba(15,23,42,0.95)] ${
+                    roundBanner === 'FIGHT!'
+                      ? 'text-6xl sm:text-8xl text-amber-300'
+                      : 'text-5xl sm:text-7xl text-white'
+                  }`}
+                  style={{
+                    WebkitTextStroke: roundBanner === 'FIGHT!' ? '3.5px #991b1b' : '3px #0f172a',
+                  }}
+                >
+                  {roundBanner}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* DEDICATED NON-OVERLAPPING QUESTION ROW (ABOVE ANSWER CONTAINERS) */}
           {questionMode === 'single' && (
             <div className="w-full max-w-5xl mx-auto my-1 sm:my-1.5 px-3 sm:px-4 text-center z-30 shrink-0 pointer-events-none">
-              <div className="bg-white/95 backdrop-blur-md rounded-2xl sm:rounded-3xl py-2 sm:py-2.5 md:py-3 px-5 sm:px-8 shadow-xl border-2 border-amber-900/15 flex flex-col items-center justify-center gap-1.5">
+              <div className="bg-white/95 rounded-2xl sm:rounded-3xl py-2 sm:py-2.5 md:py-3 px-5 sm:px-8 shadow-xl border-2 border-amber-900/15 flex flex-col items-center justify-center gap-1.5">
                 {(() => {
                   const parsedQ = parseOptionContent(currentQText);
                   const qImg = currentQImage || parsedQ.imageUrl;

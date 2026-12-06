@@ -1428,6 +1428,87 @@
       border-radius: var(--radius-lg);
       color: var(--text-muted);
     }
+    .library-fs-type-tag.glb-file {
+      color: #bef264;
+      border-color: rgba(163, 230, 53, 0.55);
+      background: rgba(18, 28, 12, 0.88);
+    }
+
+    /* Direct 3D .GLB Upload & Save Patch */
+    .glb-upload-patch {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 9px;
+      margin-bottom: 6px;
+      background: linear-gradient(145deg, rgba(6, 182, 212, 0.12), rgba(139, 92, 246, 0.12));
+      border: 1px solid rgba(6, 182, 212, 0.42);
+      border-radius: var(--radius-md);
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .glb-upload-patch.dragover {
+      border-color: #bef264;
+      background: rgba(163, 230, 53, 0.18);
+    }
+    .glb-patch-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #67e8f9;
+    }
+    .glb-patch-badge {
+      font-size: 9px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(163, 230, 53, 0.18);
+      border: 1px solid rgba(163, 230, 53, 0.45);
+      color: #bef264;
+    }
+    .glb-patch-input {
+      width: 100%;
+      background: rgba(11, 12, 16, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: var(--radius-sm);
+      color: var(--text);
+      padding: 6px 8px;
+      font-size: 11px;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+    .glb-patch-input:focus {
+      border-color: var(--accent-cyan);
+    }
+    .glb-patch-input::placeholder {
+      color: var(--text-dim);
+    }
+    .glb-patch-row {
+      display: flex;
+      gap: 5px;
+      align-items: center;
+    }
+    .glb-patch-status {
+      font-size: 10px;
+      line-height: 1.35;
+      color: #bef264;
+      background: rgba(163, 230, 53, 0.12);
+      border: 1px solid rgba(163, 230, 53, 0.35);
+      border-radius: 5px;
+      padding: 4px 6px;
+    }
+    .library-fs-glb-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 24px;
+      background: rgba(6, 182, 212, 0.08);
+      border-bottom: 1px solid rgba(6, 182, 212, 0.25);
+      flex-wrap: wrap;
+    }
   </style>
 
   <script type="importmap">
@@ -1451,6 +1532,7 @@
         <input id="project-name-input" class="project-name-input" type="text" value="Untitled Character" aria-label="Project name" />
         <button id="btn-new" class="btn">New</button>
         <button id="btn-save" class="btn">Save</button>
+        <button id="btn-header-upload-glb" class="btn btn-cyan" title="Browse computer to upload & save a 3D .GLB file directly to Character Library">Upload .GLB</button>
       </div>
 
       <div class="header-center" style="display:flex;align-items:center;gap:10px;">
@@ -1881,6 +1963,13 @@
         <button id="btn-close-library-fullscreen" class="btn btn-primary">Back to 3D Studio ✕</button>
       </div>
     </div>
+    <div class="library-fs-glb-bar">
+      <span style="font-size:11px;font-weight:800;color:#67e8f9;text-transform:uppercase;letter-spacing:0.05em;">Direct 3D .GLB Upload:</span>
+      <input id="fs-glb-name-input" type="text" class="library-fs-search" style="width:180px;" placeholder="Character name (optional)" />
+      <input id="fs-glb-url-input" type="text" class="library-fs-search" style="width:270px;" placeholder="Paste .glb URL or click Browse Computer..." />
+      <button id="btn-fs-browse-glb" class="btn btn-xs btn-cyan">Browse Computer (.GLB)</button>
+      <button id="btn-fs-upload-save-glb" class="btn btn-xs btn-primary">Upload &amp; Save GLB to Library</button>
+    </div>
     <div class="library-fs-body">
       <div id="library-fullscreen-grid" class="library-fs-grid"></div>
     </div>
@@ -1892,8 +1981,71 @@
     import * as THREE from 'three';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
     import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
     import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    // =========================================================================
+    // INDEXEDDB BINARY STORAGE FOR EXACT 3D .GLB FILES IN CHARACTER LIBRARY
+    // =========================================================================
+    const Form3DGlbStorage = {
+      dbName: 'form3d_glb_binaries_v1',
+      storeName: 'glb_files',
+      _open() {
+        return new Promise((resolve, reject) => {
+          if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB unavailable'));
+          const req = indexedDB.open(this.dbName, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(this.storeName)) {
+              db.createObjectStore(this.storeName);
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      },
+      async saveGlbBuffer(id, arrayBuffer) {
+        if (!id || !arrayBuffer) return false;
+        try {
+          const db = await this._open();
+          return await new Promise((resolve) => {
+            const tx = db.transaction(this.storeName, 'readwrite');
+            tx.objectStore(this.storeName).put(arrayBuffer.slice(0), id);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          });
+        } catch {
+          return false;
+        }
+      },
+      async getGlbBuffer(id) {
+        if (!id) return null;
+        try {
+          const db = await this._open();
+          return await new Promise((resolve) => {
+            const tx = db.transaction(this.storeName, 'readonly');
+            const req = tx.objectStore(this.storeName).get(id);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => resolve(null);
+          });
+        } catch {
+          return null;
+        }
+      },
+      async deleteGlbBuffer(id) {
+        if (!id) return;
+        try {
+          const db = await this._open();
+          await new Promise((resolve) => {
+            const tx = db.transaction(this.storeName, 'readwrite');
+            tx.objectStore(this.storeName).delete(id);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          });
+        } catch {}
+      },
+    };
 
     // =========================================================================
     // CURATED EXAMPLE PROMPTS & BUILT-IN ANIME CHARACTER LIBRARY
@@ -1907,121 +2059,49 @@
       knight: 'Chibi anime starlight paladin knight with spiky golden hair, sparkling sapphire eyes, royal blue-and-silver fantasy armor with shoulder pauldrons, flowing cape, golden crown band, and glowing energy sword.',
     };
 
+    // Private procedural fallback blueprint (used only if user triggers text-to-3D generation)
+    const DEFAULT_SUMO_BLUEPRINT = {
+      title: 'Custom 3D Character',
+      variantLabel: 'Classic Chibi',
+      artSummary: 'Chubby chibi sumo character with hachimaki headband and mawashi belt.',
+      species: 'human_rikishi',
+      hasAnkleTape: false,
+      hasHeadband: true,
+      headbandColor: '#1d4ed8',
+      palette: {
+        skin: '#f6b692', skinShadow: '#d98a63', hair: '#1c1815', hairHighlight: '#5c432c',
+        primaryOutfit: '#1d4ed8', secondaryOutfit: '#1e40af', accent: '#eab308',
+        eyeColor: '#3b2214', eyeSecondary: '#784426', blushColor: '#f4837d', outlineColor: '#1b1626'
+      },
+      proportions: { headScale: 1.03, headWidth: 1.03, headHeight: 0.99, cheekFullness: 0.36, torsoWidth: 1.02, torsoHeight: 0.96, bellyRoundness: 0.32, armLength: 1.0, armThickness: 0.92, legLength: 1.0, legThickness: 0.96, footScale: 0.98 },
+      surfaceDetail: { subdivisionLevel: 3, reliefDepth: 1.1, muscleDefinition: 0.95, clothFolds: 1.05, textureProjectionMode: 'hybrid' },
+      facePaint: { eyeStyle: 'determined_sumo', eyeSize: 1.08, eyeSpacing: 1.0, eyebrowStyle: 'thick_sumo', mouthStyle: 'confident_grin', blushStyle: 'soft_pink', faceMarkings: 'none' },
+      hairSculpt: { style: 'chonmage_topknot', bangCount: 5, spikeLength: 0.7, backVolume: 0.95, hasAhoge: false },
+      outfitPattern: { type: 'sumo_mawashi', emblemShape: 'circle_gold', beltDetail: true, tasselCount: 0, hasCape: false, hasCollar: false, hasWristWraps: false, hasShoes: false },
+      customParts: [],
+      partOverrides: {}
+    };
+
     const LIBRARY_PRESETS = [
       {
-        name: 'Blue Sumo Wrestler',
-        subtitle: 'Warm skin, royal blue headband & mawashi with gold boss medallions',
-        prompt: EXAMPLE_PROMPTS.sumo,
-        blueprint: {
-          title: 'Blue Sumo Wrestler',
-          variantLabel: 'Classic Chibi',
-          artSummary: 'Chubby chibi sumo rikishi with warm peach human skin, sculpted black chonmage topknot with gold clasp, royal blue hachimaki headband with large domed gold boss medallion, bare muscular chibi torso, royal blue mawashi belt with gold piping & front domed gold medallion, raised fighting fists, and wide sumo stance.',
-          species: 'human_rikishi',
-          hasAnkleTape: false,
-          hasHeadband: true,
-          headbandColor: '#1d4ed8',
-          palette: {
-            skin: '#f6b692', skinShadow: '#d98a63', hair: '#1c1815', hairHighlight: '#5c432c',
-            primaryOutfit: '#1d4ed8', secondaryOutfit: '#1e40af', accent: '#eab308',
-            eyeColor: '#3b2214', eyeSecondary: '#784426', blushColor: '#f4837d', outlineColor: '#1b1626'
-          },
-          proportions: { headScale: 1.03, headWidth: 1.03, headHeight: 0.99, cheekFullness: 0.36, torsoWidth: 1.02, torsoHeight: 0.96, bellyRoundness: 0.32, armLength: 1.0, armThickness: 0.92, legLength: 1.0, legThickness: 0.96, footScale: 0.98 },
-          surfaceDetail: { subdivisionLevel: 3, reliefDepth: 1.1, muscleDefinition: 0.95, clothFolds: 1.05, textureProjectionMode: 'hybrid' },
-          facePaint: { eyeStyle: 'determined_sumo', eyeSize: 1.08, eyeSpacing: 1.0, eyebrowStyle: 'thick_sumo', mouthStyle: 'confident_grin', blushStyle: 'soft_pink', faceMarkings: 'none' },
-          hairSculpt: { style: 'chonmage_topknot', bangCount: 5, spikeLength: 0.7, backVolume: 0.95, hasAhoge: false },
-          outfitPattern: { type: 'sumo_mawashi', emblemShape: 'circle_gold', beltDetail: true, tasselCount: 0, hasCape: false, hasCollar: false, hasWristWraps: false, hasShoes: false },
-          customParts: [
-            { id: 'hb1', label: 'Royal Blue Hachimaki Headband', partGroup: 'headgear', bone: 'head', geometryType: 'headband_wrap', position: [0, 0.255, 0], rotation: [0, 0, 0], scale: [1.0, 1.0, 1.0], colorHex: '#1d4ed8', materialType: 'toon_matte', mirrorX: false, visible: true },
-            { id: 'hb2', label: 'Headband Front Gold Medallion', partGroup: 'headgear', bone: 'head', geometryType: 'sphere', position: [0, 0.255, 0.50], rotation: [0, 0, 0], scale: [0.10, 0.10, 0.05], colorHex: '#eab308', materialType: 'metallic_accent', mirrorX: false, visible: true },
-            { id: 'hb3', label: 'Headband Back Ribbon Tails', partGroup: 'headgear', bone: 'head', geometryType: 'ribbon_tail', position: [0.09, 0.22, -0.49], rotation: [0.22, 0.28, -0.2], scale: [0.82, 0.85, 0.82], colorHex: '#1d4ed8', materialType: 'toon_matte', mirrorX: true, visible: true }
-          ],
-          partOverrides: {}
-        }
+        id: 'glb_sumo_hamster_blue',
+        name: 'Silver Sumo Hamster',
+        subtitle: 'Crimson mawashi & hachimaki • Blue Corner 3D .GLB',
+        isGlbFile: true,
+        glbUrl: '/models/sumo-hamster-blue.glb',
+        fileName: 'sumo-hamster-blue.glb',
+        prompt: 'Cute 3D PBR silver sumo hamster with crimson and gold mawashi belt, red-and-white braided hachimaki headband, and black chonmage topknot.',
       },
       {
-        name: 'Panda Sumo Fighter',
-        subtitle: 'White panda body, dark brown ears & limbs, crimson headband & mawashi',
-        prompt: EXAMPLE_PROMPTS.panda,
-        blueprint: {
-          title: 'Panda Sumo Fighter',
-          variantLabel: 'Classic Chibi',
-          artSummary: 'Cute cel-shaded 3D panda warrior with creamy white body, rich dark brown ears, eye patches, and limbs, blue-gray eyes, crimson martial arts headband with rear knot and ribbons, and crimson mawashi waist belt with golden ornaments.',
-          species: 'panda',
-          hasAnkleTape: true,
-          hasHeadband: true,
-          headbandColor: '#dc2626',
-          palette: {
-            skin: '#f8fafc', skinShadow: '#e2e8f0', hair: '#2e241f', hairHighlight: '#4a3b32',
-            primaryOutfit: '#dc2626', secondaryOutfit: '#2e241f', accent: '#fbbf24',
-            eyeColor: '#2b4c6f', eyeSecondary: '#7dd3fc', blushColor: '#fb7185', outlineColor: '#1b1626'
-          },
-          proportions: { headScale: 1.01, headWidth: 1.04, headHeight: 0.96, cheekFullness: 0.36, torsoWidth: 1.02, torsoHeight: 0.95, bellyRoundness: 0.32, armLength: 1.0, armThickness: 0.95, legLength: 0.98, legThickness: 0.98, footScale: 1.0 },
-          surfaceDetail: { subdivisionLevel: 3, reliefDepth: 1.15, muscleDefinition: 0.95, clothFolds: 1.08, textureProjectionMode: 'hybrid' },
-          facePaint: { eyeStyle: 'chibi_glossy', eyeSize: 1.08, eyeSpacing: 1.0, eyebrowStyle: 'thick_sumo', mouthStyle: 'confident_grin', blushStyle: 'soft_pink', faceMarkings: 'panda_patches' },
-          hairSculpt: { style: 'bald_smooth', bangCount: 3, spikeLength: 0.5, backVolume: 0.8, hasAhoge: false },
-          outfitPattern: { type: 'sumo_mawashi', emblemShape: 'circle_gold', beltDetail: true, tasselCount: 0, hasCape: false, hasCollar: false, hasWristWraps: false, hasShoes: false },
-          customParts: [
-            { id: 'hb1', label: 'Crimson Hachimaki Headband', partGroup: 'headgear', bone: 'head', geometryType: 'headband_wrap', position: [0, 0.258, 0], rotation: [0, 0, 0], scale: [1.0, 1.0, 1.0], colorHex: '#dc2626', materialType: 'toon_matte', mirrorX: false, visible: true },
-            { id: 'hb2', label: 'Headband Gold Emblem', partGroup: 'headgear', bone: 'head', geometryType: 'sphere', position: [0, 0.258, 0.50], rotation: [0, 0, 0], scale: [0.10, 0.10, 0.05], colorHex: '#fbbf24', materialType: 'metallic_accent', mirrorX: false, visible: true },
-            { id: 'hb3', label: 'Headband Ribbon Tails', partGroup: 'headgear', bone: 'head', geometryType: 'ribbon_tail', position: [0.06, 0.23, -0.49], rotation: [0.14, 0.16, -0.14], scale: [0.85, 0.88, 0.85], colorHex: '#dc2626', materialType: 'toon_matte', mirrorX: true, visible: true }
-          ],
-          partOverrides: {}
-        }
-      },
-      {
-        name: 'Kitsune Spirit Mage',
-        subtitle: 'Twin fox ears, silver hair, indigo kimono',
-        prompt: EXAMPLE_PROMPTS.kitsune,
-        blueprint: {
-          title: 'Kitsune Spirit Mage',
-          variantLabel: 'Classic Chibi',
-          artSummary: 'Cel-shaded anime kitsune with silver-cyan hair, twin fox ears, indigo kimono robe, fluffy tail, and star staff.',
-          species: 'kitsune',
-          palette: {
-            skin: '#ffe6d4', skinShadow: '#e8b99e', hair: '#e2e8f0', hairHighlight: '#38bdf8',
-            primaryOutfit: '#3730a3', secondaryOutfit: '#f8fafc', accent: '#fbbf24',
-            eyeColor: '#06b6d4', eyeSecondary: '#a5f3fc', blushColor: '#f472b6', outlineColor: '#1b1626'
-          },
-          proportions: { headScale: 1.04, headWidth: 1.01, headHeight: 1.0, cheekFullness: 0.26, torsoWidth: 0.90, torsoHeight: 1.02, bellyRoundness: 0.14, armLength: 1.0, armThickness: 0.84, legLength: 1.04, legThickness: 0.88, footScale: 0.94 },
-          facePaint: { eyeStyle: 'anime_sparkle', eyeSize: 1.12, eyeSpacing: 0.98, eyebrowStyle: 'arched_cute', mouthStyle: 'cat_smile', blushStyle: 'anime_hatch', faceMarkings: 'star_mark' },
-          hairSculpt: { style: 'long_flowing', bangCount: 7, spikeLength: 1.0, backVolume: 1.25, hasAhoge: true },
-          outfitPattern: { type: 'kimono_robe', emblemShape: 'star', beltDetail: true, tasselCount: 3, hasCape: false, hasCollar: true, hasWristWraps: false, hasShoes: true },
-          customParts: [
-            { id: 'ear1', label: 'Fox Ears', partGroup: 'headgear', bone: 'head', geometryType: 'animal_ear', position: [0.32, 0.43, 0.04], rotation: [0.05, 0, -0.32], scale: [0.92, 1.1, 0.92], colorHex: '#f1f5f9', materialType: 'toon_matte', mirrorX: true, visible: true },
-            { id: 'tail1', label: 'Fluffy Fox Tail', partGroup: 'accessory', bone: 'hips', geometryType: 'tail_curved', position: [0, -0.05, -0.34], rotation: [0.2, 0, 0], scale: [1.05, 1.05, 1.05], colorHex: '#f8fafc', materialType: 'toon_matte', mirrorX: false, visible: true },
-            { id: 'stf1', label: 'Starlight Staff', partGroup: 'weapon', bone: 'rightArm', geometryType: 'staff_orb', position: [0, -0.48, 0.14], rotation: [-0.45, 0, 0], scale: [0.95, 0.95, 0.95], colorHex: '#fbbf24', materialType: 'emissive_glow', mirrorX: false, visible: true }
-          ],
-          partOverrides: {}
-        }
-      },
-      {
-        name: 'Starlight Knight',
-        subtitle: 'Spiky gold hair, armor, cape & blade',
-        prompt: EXAMPLE_PROMPTS.knight,
-        blueprint: {
-          title: 'Starlight Knight',
-          variantLabel: 'Heroic Stylized',
-          artSummary: 'Shonen chibi knight in cobalt-and-silver armor with golden pauldrons, crimson cape, spiky hair, and energy blade.',
-          species: 'human_anime',
-          palette: {
-            skin: '#ffdfc4', skinShadow: '#e2ac84', hair: '#facc15', hairHighlight: '#fef08a',
-            primaryOutfit: '#1d4ed8', secondaryOutfit: '#e2e8f0', accent: '#f59e0b',
-            eyeColor: '#2563eb', eyeSecondary: '#93c5fd', blushColor: '#fb7185', outlineColor: '#161424'
-          },
-          proportions: { headScale: 1.02, headWidth: 1.0, headHeight: 1.01, cheekFullness: 0.24, torsoWidth: 0.96, torsoHeight: 1.05, bellyRoundness: 0.14, armLength: 1.04, armThickness: 0.88, legLength: 1.06, legThickness: 0.92, footScale: 0.98 },
-          facePaint: { eyeStyle: 'fierce_shonen', eyeSize: 1.06, eyeSpacing: 1.0, eyebrowStyle: 'confident', mouthStyle: 'smirk', blushStyle: 'soft_pink', faceMarkings: 'none' },
-          hairSculpt: { style: 'spiky_shonen', bangCount: 6, spikeLength: 1.24, backVolume: 1.05, hasAhoge: true },
-          outfitPattern: { type: 'fantasy_armor', emblemShape: 'lightning', beltDetail: true, tasselCount: 0, hasCape: true, hasCollar: true, hasWristWraps: true, hasShoes: true },
-          customParts: [
-            { id: 'cr1', label: 'Hero Crown', partGroup: 'headgear', bone: 'head', geometryType: 'crown_band', position: [0, 0.50, 0.04], rotation: [-0.08, 0, 0], scale: [0.85, 0.85, 0.85], colorHex: '#f59e0b', materialType: 'metallic_accent', mirrorX: false, visible: true },
-            { id: 'pl1', label: 'Shoulder Pauldrons', partGroup: 'outfit', bone: 'torso', geometryType: 'shoulder_pauldron', position: [0.40, 0.26, 0], rotation: [0, 0, -0.25], scale: [0.92, 0.92, 0.92], colorHex: '#e2e8f0', materialType: 'metallic_accent', mirrorX: true, visible: true },
-            { id: 'sw1', label: 'Starlight Blade', partGroup: 'weapon', bone: 'rightArm', geometryType: 'sword_blade', position: [0, -0.48, 0.15], rotation: [-0.55, 0, 0], scale: [1.0, 1.0, 1.0], colorHex: '#38bdf8', materialType: 'emissive_glow', mirrorX: false, visible: true }
-          ],
-          partOverrides: {}
-        }
+        id: 'glb_sumo_hamster_red',
+        name: 'Golden Sumo Hamster',
+        subtitle: 'Navy mawashi & white headband • Red Corner 3D .GLB',
+        isGlbFile: true,
+        glbUrl: '/models/sumo-hamster-red.glb',
+        fileName: 'sumo-hamster-red.glb',
+        prompt: 'Cute 3D PBR golden orange sumo hamster with navy blue mawashi belt, white braided hachimaki headband, and black chonmage topknot.',
       }
     ];
-    const DEFAULT_SUMO_BLUEPRINT = LIBRARY_PRESETS[0].blueprint;
 
     function clampClientNum(val, min, max, fallback) {
       const n = Number(val);
@@ -3133,6 +3213,10 @@
         this.disposeCharacter();
         this.hasCharacter = false;
         this.activeBlueprint = null;
+        this.isExternalGlb = false;
+        this.externalGlbBuffer = null;
+        this.externalGlbFileName = '';
+        this.externalGlbMeta = null;
         this.selectedPartGroup = null;
         this.contactShadow.material.opacity = 0;
       }
@@ -3151,6 +3235,14 @@
         this.shadingMode = mode;
         if (this.activeBlueprint) {
           this.buildFromBlueprint(this.activeBlueprint, false);
+        } else if (this.isExternalGlb && this.characterRoot) {
+          const isWire = mode === 'wireframe';
+          this.characterRoot.traverse((obj) => {
+            if (obj.isMesh && obj.material) {
+              if (Array.isArray(obj.material)) obj.material.forEach((m) => (m.wireframe = isWire));
+              else obj.material.wireframe = isWire;
+            }
+          });
         }
       }
 
@@ -3663,6 +3755,10 @@
         this.disposeCharacter();
         const bp = normalizeClientBlueprint(rawBp);
         this.activeBlueprint = deepClone(bp);
+        this.isExternalGlb = false;
+        this.externalGlbBuffer = null;
+        this.externalGlbFileName = '';
+        this.externalGlbMeta = null;
         this.hasCharacter = true;
 
         const pal = bp.palette || {};
@@ -5798,42 +5894,94 @@
         }
       }
 
-      loadExternalGLB(arrayBuffer, fileName) {
-        const loader = new GLTFLoader();
-        loader.parse(arrayBuffer, '', (gltf) => {
-          this.disposeCharacter();
-          const model = gltf.scene;
-          const box = new THREE.Box3().setFromObject(model);
-          const size = new THREE.Vector3();
-          const center = new THREE.Vector3();
-          box.getSize(size);
-          box.getCenter(center);
-          const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-          const scale = 2.0 / maxDim;
-          model.scale.setScalar(scale);
-          model.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
-          model.traverse((obj) => {
-            if (obj.isMesh) {
-              obj.castShadow = !this.isSoftwareGl;
-              obj.receiveShadow = !this.isSoftwareGl;
-              obj.userData.partGroup = 'outfit';
-              this.selectableMeshes.push(obj);
-            }
-          });
-          this.characterRoot = model;
-          this.hasCharacter = true;
-          this.activeBlueprint = null;
-          this.scene.add(model);
-          this.contactShadow.material.opacity = 0.55;
-          if (gltf.animations && gltf.animations.length > 0) {
-            this.mixer = new THREE.AnimationMixer(model);
-            this.exportableClips = gltf.animations;
-            this.activeAction = this.mixer.clipAction(gltf.animations[0]);
-            this.activeAction.play();
+      loadExternalGLB(arrayBuffer, fileName = 'character.glb', meta = null) {
+        return new Promise((resolve, reject) => {
+          if (!arrayBuffer || !(arrayBuffer.byteLength > 0)) {
+            showToast('Empty or invalid 3D .GLB file.', true);
+            return reject(new Error('Empty GLB buffer'));
           }
-          showToast(`Imported ${fileName} successfully`);
-        }, (err) => {
-          showToast('Failed to parse GLB/GLTF file: ' + (err?.message || 'Invalid file'), true);
+          const preservedBuffer = arrayBuffer.slice(0);
+          const loader = new GLTFLoader();
+          try {
+            if (!this._dracoLoader) {
+              const draco = new DRACOLoader();
+              draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+              this._dracoLoader = draco;
+            }
+            loader.setDRACOLoader(this._dracoLoader);
+          } catch {}
+
+          loader.parse(
+            arrayBuffer.slice(0),
+            '',
+            (gltf) => {
+              this.disposeCharacter();
+              const model = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+              if (!model) {
+                showToast('GLB file contained no 3D scene.', true);
+                return reject(new Error('No 3D scene in GLB'));
+              }
+              model.updateMatrixWorld(true);
+              const box = new THREE.Box3().setFromObject(model);
+              const size = new THREE.Vector3();
+              const center = new THREE.Vector3();
+              box.getSize(size);
+              box.getCenter(center);
+              const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+              const scale = 2.0 / maxDim;
+              model.scale.setScalar(scale);
+              model.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+
+              let meshCount = 0;
+              model.traverse((obj) => {
+                if (obj.isMesh) {
+                  meshCount++;
+                  obj.frustumCulled = false;
+                  obj.castShadow = !this.isSoftwareGl;
+                  obj.receiveShadow = !this.isSoftwareGl;
+                  obj.userData.partGroup = 'outfit';
+                  this.selectableMeshes.push(obj);
+                }
+              });
+
+              this.characterRoot = model;
+              this.hasCharacter = true;
+              this.activeBlueprint = null;
+              this.isExternalGlb = true;
+              this.externalGlbBuffer = preservedBuffer;
+              this.externalGlbFileName = fileName || 'character.glb';
+              this.externalGlbMeta = meta || null;
+              this.scene.add(model);
+              this.contactShadow.material.opacity = 0.55;
+
+              this.clipMap = {};
+              this.exportableClips = [];
+              if (gltf.animations && gltf.animations.length > 0) {
+                this.mixer = new THREE.AnimationMixer(model);
+                this.exportableClips = gltf.animations;
+                gltf.animations.forEach((clip, idx) => {
+                  const key = clip.name || `clip_${idx}`;
+                  this.clipMap[key] = clip;
+                  if (idx === 0) this.clipMap.idle = clip;
+                });
+                this.activeAction = this.mixer.clipAction(gltf.animations[0]);
+                this.activeAction.play();
+              }
+
+              this.renderer.render(this.scene, this.camera);
+              resolve({
+                ok: true,
+                fileName: this.externalGlbFileName,
+                byteLength: preservedBuffer.byteLength,
+                meshCount,
+                clipCount: (gltf.animations || []).length,
+              });
+            },
+            (err) => {
+              showToast('Failed to parse GLB/GLTF file: ' + (err?.message || 'Invalid file'), true);
+              reject(err || new Error('Failed to parse GLB'));
+            }
+          );
         });
       }
 
@@ -5842,6 +5990,22 @@
           showToast('Generate or import a 3D character first before exporting.', true);
           return;
         }
+        // If an exact external .GLB is active, download the exact binary .GLB directly
+        if (this.isExternalGlb && this.externalGlbBuffer && this.externalGlbBuffer.byteLength > 0) {
+          const blob = new Blob([this.externalGlbBuffer], { type: 'model/gltf-binary' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          const cleanBase = (fileName || this.externalGlbFileName || 'form3d-character')
+            .replace(/\.(glb|gltf)$/i, '')
+            .replace(/[^a-z0-9_-]/gi, '_');
+          a.download = `${cleanBase}.glb`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 2000);
+          showToast(`Exported exact 3D .GLB file (${(this.externalGlbBuffer.byteLength / 1024).toFixed(1)} KB)!`);
+          return;
+        }
+
         const prevSelected = this.selectedPartGroup;
         this.selectPartGroup(null);
         const prevVis = this.outlineMeshes.map((o) => o.visible);
@@ -5992,6 +6156,10 @@
         this.activeLeftNav = 'model';
         this.generatedImages = [];
         this.activeGeneratedImageId = null;
+        this.activeExternalGlbItem = null;
+        this.pendingGlbSourceText = '';
+        this.pendingGlbNameText = '';
+        this.lastUploadedGlbNotice = '';
 
         this.viewport = new Form3DViewport(
           document.getElementById('viewport-canvas-mount'),
@@ -6005,6 +6173,7 @@
         this.checkStatus();
         this.bootstrapInitialCharacter();
         this.renderLeftDrawer();
+        this.syncServerGlbLibrary();
       }
 
       loadGeneratedImages() {
@@ -6186,36 +6355,25 @@
         this.renderLeftDrawer();
       }
 
-      bootstrapInitialCharacter() {
-        const defaultPrompt = EXAMPLE_PROMPTS.sumo;
+      async bootstrapInitialCharacter() {
+        const defaultPreset = LIBRARY_PRESETS[0];
         const promptEl = document.getElementById('character-prompt-input');
         if (promptEl && !promptEl.value.trim()) {
-          promptEl.value = defaultPrompt;
+          promptEl.value = defaultPreset.prompt;
         }
-        const initialVariants = this.buildClientFallbackVariants(defaultPrompt);
-        this.variants = initialVariants;
+        const nameInput = document.getElementById('project-name-input');
+        if (nameInput) {
+          nameInput.value = defaultPreset.name;
+        }
+        this.variants = [];
         this.activeVariantIndex = 0;
-        this.pushHistory(initialVariants[0], `Initialized 3D Model (${initialVariants[0].title})`);
-        this.applyBlueprintToStudio(initialVariants[0], false);
-        this.renderVariantBar();
-
-        const initialImgUrl = this.captureClean3DCharacterImage(initialVariants[0]);
-        const entry = {
-          id: 'img_init_sumo',
-          title: initialVariants[0].title || 'Blue Sumo Wrestler',
-          prompt: defaultPrompt,
-          model: 'Nano Banana 2.1',
-          imageDataUrl: initialImgUrl,
-          imageBase64: initialImgUrl,
-          blueprint: deepClone(initialVariants[0]),
-          createdAt: Date.now(),
-        };
-        this.saveGeneratedImageEntry(entry);
-        this.renderStage1PreviewCard(initialImgUrl, 'Nano Banana 2.1', 'front', initialVariants[0]);
-        this.setLeftNav('model', false);
+        this.setLeftNav('library', false);
+        await this.loadSavedGlbCharacter(defaultPreset, { silent: true });
+        this.renderLeftDrawer();
       }
 
       getActiveBlueprint() {
+        if (this.viewport?.isExternalGlb) return null;
         return this.historyIndex >= 0 ? this.historyStack[this.historyIndex] : null;
       }
 
@@ -6651,6 +6809,7 @@
       }
 
       applyBlueprintToStudio(rawBp, playReveal = true) {
+        this.activeExternalGlbItem = null;
         const bp = normalizeClientBlueprint(rawBp);
         this.viewport.buildFromBlueprint(bp, playReveal);
         document.getElementById('viewport-empty-state').classList.add('hidden');
@@ -6839,40 +6998,17 @@
           if (/\b(black|obsidian)\b/.test(outfitClause)) return '#18181b';
           return fallback;
         };
-        if (/\bpanda\b/.test(p)) {
-          const base = deepClone(LIBRARY_PRESETS[1].blueprint);
-          const col = findColor('#dc2626');
-          base.palette.primaryOutfit = col;
-          base.headbandColor = col;
-          base.customParts.forEach((cp) => { if (cp.id !== 'hb2') cp.colorHex = col; });
-          const v2 = deepClone(base); v2.variantLabel = 'Dynamic Brawler'; v2.facePaint.mouthStyle = 'battle_shout'; v2.proportions.torsoWidth = 1.05;
-          const v3 = deepClone(base); v3.variantLabel = 'Kawaii Chibi'; v3.proportions.headScale = 1.07;
-          return [base, v2, v3];
-        }
-        if (/\b(kitsune|fox|mage)\b/.test(p)) {
-          const base = deepClone(LIBRARY_PRESETS[2].blueprint);
-          const v2 = deepClone(base); v2.variantLabel = 'Dynamic Mystic'; v2.outfitPattern.hasCape = true;
-          const v3 = deepClone(base); v3.variantLabel = 'Kawaii Chibi'; v3.proportions.headScale = 1.07;
-          return [base, v2, v3];
-        }
-        if (/\b(knight|paladin|warrior|armor|sword)\b/.test(p) && !/\b(sumo|somu|rikishi|mawashi)\b/.test(p)) {
-          const base = deepClone(LIBRARY_PRESETS[3].blueprint);
-          const v2 = deepClone(base); v2.variantLabel = 'Battle Ready'; v2.facePaint.mouthStyle = 'battle_shout';
-          const v3 = deepClone(base); v3.variantLabel = 'Chibi Champion'; v3.proportions.headScale = 1.06;
-          return [base, v2, v3];
-        }
-        const base = deepClone(LIBRARY_PRESETS[0].blueprint);
+        const base = deepClone(DEFAULT_SUMO_BLUEPRINT);
         const col = findColor('#1d4ed8');
         base.palette.primaryOutfit = col;
         base.headbandColor = col;
-        base.customParts.forEach((cp) => { if (cp.id !== 'hb2') cp.colorHex = col; });
         const v2 = deepClone(base);
-        v2.variantLabel = 'Dynamic Rikishi';
+        v2.variantLabel = 'Dynamic Brawler';
         v2.proportions.torsoWidth = 1.05;
         v2.proportions.bellyRoundness = 0.36;
         v2.facePaint.mouthStyle = 'confident_grin';
         const v3 = deepClone(base);
-        v3.variantLabel = 'Kawaii Yokozuna';
+        v3.variantLabel = 'Kawaii Chibi';
         v3.proportions.headScale = 1.07;
         v3.facePaint.eyeStyle = 'chibi_glossy';
         return [base, v2, v3];
@@ -7468,6 +7604,247 @@
         }
       }
 
+      async syncServerGlbLibrary() {
+        try {
+          const resp = await fetch('/api/form3d/glb-library');
+          const data = await resp.json();
+          if (data?.ok && Array.isArray(data.characters) && data.characters.length > 0) {
+            const local = this.loadSavedCharacters();
+            let changed = false;
+            for (const serverChar of data.characters) {
+              if (!serverChar || !serverChar.id) continue;
+              const existsIdx = local.findIndex(
+                (item) => item && (item.id === serverChar.id || (item.isGlbFile && item.name?.toLowerCase() === serverChar.name?.toLowerCase()))
+              );
+              if (existsIdx === -1) {
+                local.unshift(serverChar);
+                changed = true;
+              } else if (!local[existsIdx].glbUrl && serverChar.glbUrl) {
+                local[existsIdx].glbUrl = serverChar.glbUrl;
+                local[existsIdx].isGlbFile = true;
+                changed = true;
+              }
+            }
+            if (changed) {
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(local.slice(0, 48)));
+              this.renderLeftDrawer();
+              this.renderCharacterLibraryFullscreen();
+            }
+          }
+        } catch {}
+      }
+
+      async saveActiveExternalGlbToLibrary(customName = '', customSubtitle = '') {
+        if (!this.viewport?.isExternalGlb || !this.viewport?.externalGlbBuffer) {
+          showToast('No active 3D .GLB file in viewport to save.', true);
+          return null;
+        }
+        const arrayBuffer = this.viewport.externalGlbBuffer;
+        const fileName = this.viewport.externalGlbFileName || 'character.glb';
+        const defaultName = fileName.replace(/\.(glb|gltf)$/i, '').replace(/[_-]+/g, ' ').trim() || 'Uploaded 3D GLB';
+        const name = (customName || document.getElementById('project-name-input')?.value || defaultName).trim() || defaultName;
+        const kb = (arrayBuffer.byteLength / 1024).toFixed(1);
+        const subtitle = (customSubtitle || `Exact 3D .GLB File • ${fileName} (${kb} KB)`).trim();
+
+        const saved = this.loadSavedCharacters();
+        const existing = saved.find((item) => item && item.name?.toLowerCase() === name.toLowerCase() && item.isGlbFile);
+        const id = existing?.id || `glb_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+        document.getElementById('project-name-input').value = name;
+        const thumbnail = this.pendingSaveSnapshotUrl || this.captureViewportThumbnailDataUrl(null);
+
+        // 1. Save exact binary ArrayBuffer to client IndexedDB
+        await Form3DGlbStorage.saveGlbBuffer(id, arrayBuffer);
+
+        // 2. Upload exact binary .glb file to server (/api/form3d/upload-glb) for permanent disk & library storage
+        let glbUrl = existing?.glbUrl || '';
+        try {
+          const formData = new FormData();
+          const blob = new Blob([arrayBuffer], { type: 'model/gltf-binary' });
+          formData.append('glb', blob, fileName);
+          formData.append('id', id);
+          formData.append('name', name);
+          formData.append('subtitle', subtitle);
+          formData.append('fileName', fileName);
+          formData.append('thumbnail', thumbnail || '');
+          const resp = await fetch('/api/form3d/upload-glb', {
+            method: 'POST',
+            body: formData,
+          });
+          const data = await resp.json();
+          if (data?.ok && data?.character?.glbUrl) {
+            glbUrl = data.character.glbUrl;
+          }
+        } catch {}
+
+        const entry = {
+          id,
+          name,
+          subtitle,
+          isGlbFile: true,
+          fileName,
+          fileSize: arrayBuffer.byteLength,
+          glbUrl,
+          thumbnail,
+          savedAt: Date.now(),
+        };
+
+        const filtered = saved.filter(
+          (item) => item && item.id !== id && item.name?.toLowerCase() !== name.toLowerCase()
+        );
+        filtered.unshift(entry);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered.slice(0, 48)));
+
+        this.activeExternalGlbItem = entry;
+        this.viewport.externalGlbMeta = entry;
+        this.lastUploadedGlbNotice = `✓ Saved "${name}" (${fileName}) to Character Library`;
+        this.renderLeftDrawer();
+        this.renderCharacterLibraryFullscreen();
+        return entry;
+      }
+
+      async uploadAndSaveGlbDirectly({ file = null, url = '', customName = '' } = {}) {
+        try {
+          let arrayBuffer = null;
+          let fileName = 'character.glb';
+
+          if (file) {
+            fileName = file.name || 'character.glb';
+            if (!/\.(glb|gltf)$/i.test(fileName)) {
+              showToast('Please select a valid .glb or .gltf 3D file.', true);
+              return null;
+            }
+            arrayBuffer = await file.arrayBuffer();
+            this.pendingGlbSourceText = fileName;
+          } else if (url && String(url).trim()) {
+            const cleanUrl = String(url).trim();
+            this.pendingGlbSourceText = cleanUrl;
+            const urlFilePart = cleanUrl.split('?')[0].split('/').pop() || 'character.glb';
+            fileName = /\.(glb|gltf)$/i.test(urlFilePart) ? urlFilePart : `${urlFilePart}.glb`;
+
+            // Try direct browser fetch first; if CORS blocks it, use server proxy via /api/form3d/upload-glb
+            try {
+              const resp = await fetch(cleanUrl);
+              if (resp.ok) {
+                arrayBuffer = await resp.arrayBuffer();
+              }
+            } catch {}
+
+            if (!arrayBuffer) {
+              const proxyResp = await fetch('/api/form3d/upload-glb', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  glbUrl: cleanUrl,
+                  name: customName || fileName.replace(/\.(glb|gltf)$/i, ''),
+                  fileName,
+                }),
+              });
+              const proxyData = await proxyResp.json();
+              if (!proxyResp.ok || !proxyData?.ok || !proxyData?.character?.glbUrl) {
+                showToast(proxyData?.error || 'Could not load .GLB from that URL.', true);
+                return null;
+              }
+              const savedFromUrl = await fetch(proxyData.character.glbUrl);
+              arrayBuffer = await savedFromUrl.arrayBuffer();
+            }
+          } else if (this.viewport?.isExternalGlb && this.viewport?.externalGlbBuffer) {
+            // Re-save currently loaded external GLB with the custom name
+            const savedEntry = await this.saveActiveExternalGlbToLibrary(customName);
+            if (savedEntry) {
+              showToast(`Saved exact 3D .GLB "${savedEntry.name}" to Character Library!`);
+            }
+            return savedEntry;
+          } else {
+            // Open computer file browser
+            document.getElementById('glb-import-input')?.click();
+            return null;
+          }
+
+          if (!arrayBuffer || !(arrayBuffer.byteLength > 0)) {
+            showToast('Could not read 3D .GLB file data.', true);
+            return null;
+          }
+
+          const derivedName =
+            (customName || '').trim() ||
+            fileName.replace(/\.(glb|gltf)$/i, '').replace(/[_-]+/g, ' ').trim() ||
+            'Uploaded 3D GLB';
+          this.pendingGlbNameText = derivedName;
+
+          await this.viewport.loadExternalGLB(arrayBuffer, fileName);
+
+          document.getElementById('viewport-empty-state')?.classList.add('hidden');
+          document.getElementById('anim-timeline-dock')?.classList.add('visible');
+          document.getElementById('quick-proportions-card').style.display = 'none';
+          document.getElementById('project-name-input').value = derivedName;
+
+          const savedEntry = await this.saveActiveExternalGlbToLibrary(derivedName);
+          if (savedEntry) {
+            showToast(`Uploaded & saved exact 3D .GLB "${savedEntry.name}" to Character Library!`);
+          }
+          return savedEntry;
+        } catch (err) {
+          showToast('Failed to upload GLB file: ' + (err?.message || err), true);
+          return null;
+        }
+      }
+
+      async loadSavedGlbCharacter(savedItem, options = {}) {
+        if (!savedItem) return;
+        try {
+          let buf = await Form3DGlbStorage.getGlbBuffer(savedItem.id);
+          if (!buf && savedItem.glbUrl) {
+            const resp = await fetch(savedItem.glbUrl);
+            if (resp.ok) {
+              buf = await resp.arrayBuffer();
+              await Form3DGlbStorage.saveGlbBuffer(savedItem.id, buf);
+            }
+          }
+          if (!buf || !(buf.byteLength > 0)) {
+            if (!options.silent) {
+              showToast(`Could not find stored binary for "${savedItem.name}". Please re-upload the .GLB file.`, true);
+            }
+            return;
+          }
+          const fileName = savedItem.fileName || `${savedItem.name || 'character'}.glb`;
+          await this.viewport.loadExternalGLB(buf, fileName, savedItem);
+          this.activeExternalGlbItem = savedItem;
+          this.pendingGlbSourceText = fileName;
+          this.pendingGlbNameText = savedItem.name || '';
+
+          document.getElementById('viewport-empty-state')?.classList.add('hidden');
+          document.getElementById('anim-timeline-dock')?.classList.add('visible');
+          document.getElementById('quick-proportions-card').style.display = 'none';
+          document.getElementById('project-name-input').value = savedItem.name || 'Uploaded 3D GLB';
+          if (savedItem.prompt) {
+            const pEl = document.getElementById('character-prompt-input');
+            if (pEl) pEl.value = savedItem.prompt;
+          }
+
+          // Cache fresh studio PBR thumbnail from the live viewport for Library & Stage 1 Preview
+          const freshSnap = this.captureViewportThumbnailDataUrl(null);
+          if (freshSnap && freshSnap.startsWith('data:image/')) {
+            if (!this.presetThumbCache) this.presetThumbCache = {};
+            if (savedItem.id) this.presetThumbCache[savedItem.id] = freshSnap;
+            this.referenceImageBase64 = freshSnap;
+            this.renderStage1PreviewCard(freshSnap, '3D .GLB Model', 'front', null);
+          } else if (savedItem.thumbnail) {
+            this.referenceImageBase64 = savedItem.thumbnail;
+          }
+
+          this.closeCharacterLibraryFullscreen();
+          this.renderLeftDrawer();
+          if (!options.silent) {
+            showToast(`Loaded exact 3D .GLB "${savedItem.name}" from Character Library!`);
+          }
+        } catch (err) {
+          if (!options.silent) {
+            showToast('Failed to load saved .GLB character: ' + (err?.message || err), true);
+          }
+        }
+      }
+
       captureViewportThumbnailDataUrl(bp) {
         try {
           if (this.viewport && this.viewport.renderer && this.viewport.scene && this.viewport.camera) {
@@ -7482,9 +7859,10 @@
       }
 
       handleSaveCharacter() {
+        const isGlb = Boolean(this.viewport?.isExternalGlb && this.viewport?.externalGlbBuffer);
         const bp = this.getActiveBlueprint();
-        if (!bp) {
-          showToast('Generate a 3D character first before saving.', true);
+        if (!isGlb && !bp) {
+          showToast('Generate or upload a 3D character first before saving.', true);
           return;
         }
         const modal = document.getElementById('save-character-modal');
@@ -7494,20 +7872,35 @@
         const swatchesEl = document.getElementById('save-char-swatches');
         const metaLine = document.getElementById('save-char-meta-line');
 
-        const currentName = document.getElementById('project-name-input').value.trim() || bp.title || 'Custom 3D Character';
-        nameInput.value = currentName;
-        subInput.value = bp.subtitle || bp.variantLabel || 'Custom 15-bone rigged 3D character';
+        if (isGlb) {
+          const glbFileName = this.viewport.externalGlbFileName || 'character.glb';
+          const defaultGlbName = glbFileName.replace(/\.(glb|gltf)$/i, '').replace(/[_-]+/g, ' ').trim();
+          const currentName = document.getElementById('project-name-input').value.trim() || defaultGlbName || 'Uploaded 3D GLB';
+          const kb = ((this.viewport.externalGlbBuffer?.byteLength || 0) / 1024).toFixed(1);
+          nameInput.value = currentName;
+          subInput.value = `Exact 3D .GLB File • ${glbFileName} (${kb} KB)`;
 
-        const snapUrl = this.captureViewportThumbnailDataUrl(bp);
-        this.pendingSaveSnapshotUrl = snapUrl;
-        thumbImg.src = snapUrl;
+          const snapUrl = this.captureViewportThumbnailDataUrl(null);
+          this.pendingSaveSnapshotUrl = snapUrl;
+          thumbImg.src = snapUrl;
+          swatchesEl.innerHTML = `<span class="glb-patch-badge">EXACT 3D .GLB BINARY</span>`;
+          metaLine.textContent = `${glbFileName} (${kb} KB) · Saves Exact 3D .GLB File to Library`;
+        } else {
+          const currentName = document.getElementById('project-name-input').value.trim() || bp.title || 'Custom 3D Character';
+          nameInput.value = currentName;
+          subInput.value = bp.subtitle || bp.variantLabel || 'Custom 15-bone rigged 3D character';
 
-        const pal = bp.palette || {};
-        const colors = [pal.skin, pal.hair, pal.primaryOutfit || pal.outfitPrimary, pal.secondaryOutfit || pal.outfitSecondary, pal.accent].filter(Boolean);
-        swatchesEl.innerHTML = colors
-          .map((c) => `<span class="save-modal-swatch" style="background:${c};" title="${c}"></span>`)
-          .join('');
-        metaLine.textContent = `${bp.species || 'humanoid'} · ${bp.outfitPattern?.type || bp.outfit?.type || 'rigged'} · 15-Bone Rig`;
+          const snapUrl = this.captureViewportThumbnailDataUrl(bp);
+          this.pendingSaveSnapshotUrl = snapUrl;
+          thumbImg.src = snapUrl;
+
+          const pal = bp.palette || {};
+          const colors = [pal.skin, pal.hair, pal.primaryOutfit || pal.outfitPrimary, pal.secondaryOutfit || pal.outfitSecondary, pal.accent].filter(Boolean);
+          swatchesEl.innerHTML = colors
+            .map((c) => `<span class="save-modal-swatch" style="background:${c};" title="${c}"></span>`)
+            .join('');
+          metaLine.textContent = `${bp.species || 'humanoid'} · ${bp.outfitPattern?.type || bp.outfit?.type || 'rigged'} · 15-Bone Rig`;
+        }
 
         modal.classList.add('open');
         setTimeout(() => {
@@ -7516,11 +7909,24 @@
         }, 40);
       }
 
-      confirmSaveCharacterFromModal() {
-        const bp = this.getActiveBlueprint();
-        if (!bp) return;
+      async confirmSaveCharacterFromModal() {
+        const isGlb = Boolean(this.viewport?.isExternalGlb && this.viewport?.externalGlbBuffer);
         const nameInput = document.getElementById('save-char-name-input');
         const subInput = document.getElementById('save-char-sub-input');
+
+        if (isGlb) {
+          const name = nameInput.value.trim() || document.getElementById('project-name-input').value.trim() || 'Uploaded 3D GLB';
+          const subtitle = subInput.value.trim();
+          document.getElementById('save-character-modal').classList.remove('open');
+          const savedEntry = await this.saveActiveExternalGlbToLibrary(name, subtitle);
+          if (savedEntry) {
+            showToast(`Saved exact 3D .GLB "${savedEntry.name}" to Character Library!`);
+          }
+          return;
+        }
+
+        const bp = this.getActiveBlueprint();
+        if (!bp) return;
         const name = nameInput.value.trim() || document.getElementById('project-name-input').value.trim() || bp.title || 'Saved Character';
         const subtitle = subInput.value.trim() || bp.variantLabel || 'Custom 3D Character';
 
@@ -7546,7 +7952,7 @@
           saved.splice(existingIdx, 1);
         }
         saved.unshift(entry);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(saved.slice(0, 36)));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(saved.slice(0, 48)));
 
         document.getElementById('save-character-modal').classList.remove('open');
         this.renderLeftDrawer();
@@ -7567,38 +7973,105 @@
         document.getElementById('character-library-fullscreen').classList.remove('open');
       }
 
-      getPresetThumbnailDataUrl(preset, idx) {
+      renderGlbPresetThumbnailAsync(preset) {
+        const key = preset.id || preset.glbUrl;
         if (!this.presetThumbCache) this.presetThumbCache = {};
-        if (this.presetThumbCache[idx]) return this.presetThumbCache[idx];
-        try {
-          if (this.viewport && this.viewport.renderer && this.viewport.scene && this.viewport.camera) {
-            const prevBp = this.viewport.activeBlueprint ? deepClone(this.viewport.activeBlueprint) : null;
-            const prevHasChar = this.viewport.hasCharacter;
-            const prevRefImg = this.viewport.referenceImageElement;
+        if (this.presetThumbCache[key]) return Promise.resolve(this.presetThumbCache[key]);
+        if (!this._glbThumbInflight) this._glbThumbInflight = {};
+        if (this._glbThumbInflight[key]) return this._glbThumbInflight[key];
 
-            // Temporarily clear projected reference image so preset uses its pure 3D procedural textures
-            this.viewport.referenceImageElement = null;
-            this.viewport.buildFromBlueprint(preset.blueprint, false);
-            this.viewport.renderer.render(this.viewport.scene, this.viewport.camera);
-            const dataUrl = this.viewport.renderer.domElement.toDataURL('image/png');
-
-            // Restore active 3D character in viewport
-            this.viewport.referenceImageElement = prevRefImg;
-            if (prevBp && prevHasChar) {
-              this.viewport.buildFromBlueprint(prevBp, false);
-              this.viewport.renderer.render(this.viewport.scene, this.viewport.camera);
+        const task = (async () => {
+          try {
+            let buf = await Form3DGlbStorage.getGlbBuffer(preset.id);
+            if (!buf && preset.glbUrl) {
+              const resp = await fetch(preset.glbUrl);
+              if (resp.ok) {
+                buf = await resp.arrayBuffer();
+                await Form3DGlbStorage.saveGlbBuffer(preset.id, buf);
+              }
             }
+            if (!buf) return '';
+
+            const loader = new GLTFLoader();
+            const gltf = await new Promise((resolve, reject) => {
+              loader.parse(buf.slice(0), '', resolve, reject);
+            });
+            const model = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+            if (!model) return '';
+
+            model.updateMatrixWorld(true);
+            const box = new THREE.Box3().setFromObject(model);
+            const size = new THREE.Vector3();
+            const center = new THREE.Vector3();
+            box.getSize(size);
+            box.getCenter(center);
+            const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+            const scale = 2.0 / maxDim;
+            model.scale.setScalar(scale);
+            model.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+
+            const snapRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+            snapRenderer.setSize(320, 320);
+            snapRenderer.setPixelRatio(1);
+            snapRenderer.outputColorSpace = THREE.SRGBColorSpace;
+            snapRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+            snapRenderer.toneMappingExposure = 1.08;
+
+            const snapScene = new THREE.Scene();
+            const pmrem = new THREE.PMREMGenerator(snapRenderer);
+            const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+            pmrem.dispose();
+            snapScene.environment = envRT.texture;
+            snapScene.environmentIntensity = 0.85;
+
+            const hemi = new THREE.HemisphereLight('#fffaf2', '#6b5344', 1.0);
+            snapScene.add(hemi);
+            const keyL = new THREE.DirectionalLight('#fff8ee', 1.85);
+            keyL.position.set(3.0, 5.0, 4.8);
+            snapScene.add(keyL);
+            const rimL = new THREE.DirectionalLight('#dceeff', 0.65);
+            rimL.position.set(-3.2, 2.8, -2.0);
+            snapScene.add(rimL);
+
+            snapScene.add(model);
+
+            const cam = new THREE.PerspectiveCamera(32, 1, 0.1, 40);
+            cam.position.set(0, 1.05, 4.15);
+            cam.lookAt(0, 1.0, 0);
+
+            snapRenderer.render(snapScene, cam);
+            const dataUrl = snapRenderer.domElement.toDataURL('image/png');
+
+            envRT.dispose();
+            snapRenderer.dispose();
 
             if (dataUrl && dataUrl.startsWith('data:image/')) {
-              this.presetThumbCache[idx] = dataUrl;
+              this.presetThumbCache[key] = dataUrl;
+              const imgEl = document.querySelector(`[data-glb-thumb-key="${key}"]`);
+              if (imgEl) {
+                imgEl.src = dataUrl;
+                imgEl.style.opacity = '1';
+              }
               return dataUrl;
             }
-          }
-        } catch {
-          // Fallback to synthesized portrait below
+          } catch {}
+          return '';
+        })();
+
+        this._glbThumbInflight[key] = task;
+        return task;
+      }
+
+      getPresetThumbnailDataUrl(preset, idx) {
+        if (!this.presetThumbCache) this.presetThumbCache = {};
+        const key = preset.id || idx;
+        if (this.presetThumbCache[key]) return this.presetThumbCache[key];
+        if (preset.isGlbFile) {
+          this.renderGlbPresetThumbnailAsync(preset);
+          return '';
         }
-        const url = this.synthesizeLocalReferenceSheetDataUrl(preset.blueprint, 'front');
-        this.presetThumbCache[idx] = url;
+        const url = this.buildClientStage1ConceptSheetDataUrl(preset.blueprint || DEFAULT_SUMO_BLUEPRINT, 'front', 'Studio 3D Render');
+        this.presetThumbCache[key] = url;
         return url;
       }
 
@@ -7615,14 +8088,21 @@
         const items = [];
         if (filter === 'all' || filter === 'saved') {
           saved.forEach((s) => {
+            const isGlb = Boolean(s.isGlbFile || s.glbUrl || (!s.blueprint && s.fileName));
             items.push({
               kind: 'saved',
               id: s.id,
               name: s.name || 'Saved Character',
-              subtitle: s.subtitle || s.blueprint?.variantLabel || 'Custom Saved 3D Character',
+              subtitle: s.subtitle || (isGlb ? `Exact 3D .GLB File (${s.fileName || 'model.glb'})` : s.blueprint?.variantLabel || 'Custom Saved 3D Character'),
               prompt: s.prompt || '',
-              blueprint: s.blueprint,
-              thumbnail: s.thumbnail || this.synthesizeLocalReferenceSheetDataUrl(s.blueprint || DEFAULT_SUMO_BLUEPRINT, 'front'),
+              isGlbFile: isGlb,
+              fileName: s.fileName || '',
+              fileSize: s.fileSize || 0,
+              glbUrl: s.glbUrl || '',
+              blueprint: s.blueprint || null,
+              thumbnail:
+                s.thumbnail ||
+                this.buildClientStage1ConceptSheetDataUrl(s.blueprint || DEFAULT_SUMO_BLUEPRINT, 'front', 'Studio 3D Render'),
               savedAt: s.savedAt,
             });
           });
@@ -7631,11 +8111,15 @@
           LIBRARY_PRESETS.forEach((p, idx) => {
             items.push({
               kind: 'preset',
+              id: p.id || `preset_${idx}`,
               presetIdx: idx,
               name: p.name,
               subtitle: p.subtitle,
               prompt: p.prompt,
-              blueprint: p.blueprint,
+              isGlbFile: Boolean(p.isGlbFile),
+              glbUrl: p.glbUrl || '',
+              fileName: p.fileName || '',
+              blueprint: p.blueprint || null,
               thumbnail: this.getPresetThumbnailDataUrl(p, idx),
             });
           });
@@ -7646,6 +8130,7 @@
           return (
             item.name.toLowerCase().includes(query) ||
             (item.subtitle && item.subtitle.toLowerCase().includes(query)) ||
+            (item.fileName && item.fileName.toLowerCase().includes(query)) ||
             (item.prompt && item.prompt.toLowerCase().includes(query))
           );
         });
@@ -7658,7 +8143,7 @@
           grid.innerHTML = `
             <div class="library-fs-empty">
               <div style="font-size:15px;font-weight:800;color:var(--text);margin-bottom:6px;">No characters match this view</div>
-              <div style="font-size:12px;margin-bottom:14px;">Click "+ Save Current Character" in the top bar to save your active 3D character with a custom name.</div>
+              <div style="font-size:12px;margin-bottom:14px;">Use the Direct 3D .GLB Upload bar above or click "+ Save Current Character" to save to the Character Library.</div>
               <button id="btn-empty-save-now" class="btn btn-cyan">+ Save Current Character to Library</button>
             </div>
           `;
@@ -7676,13 +8161,18 @@
             const timeLabel = item.savedAt
               ? new Date(item.savedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
               : 'Built-In Rig';
+            const tagClass = item.isGlbFile ? 'glb-file' : item.kind === 'saved' ? 'saved' : '';
+            const tagLabel = item.isGlbFile ? '3D .GLB File' : item.kind === 'saved' ? 'Saved Character' : 'Built-In Preset';
+            const metaRight = item.isGlbFile
+              ? `Exact .GLB · ${timeLabel}`
+              : `15-Bone · ${timeLabel}`;
             return `
               <div class="library-fs-card ${isActive ? 'active-char' : ''}" data-lib-card-idx="${i}">
                 <div class="library-fs-thumb-wrap">
-                  <span class="library-fs-type-tag ${item.kind === 'saved' ? 'saved' : ''}">
-                    ${item.kind === 'saved' ? 'Saved Character' : 'Built-In Preset'}
+                  <span class="library-fs-type-tag ${tagClass}">
+                    ${tagLabel}
                   </span>
-                  <img class="library-fs-thumb" src="${item.thumbnail}" alt="${item.name}" />
+                  <img class="library-fs-thumb" data-glb-thumb-key="${item.id || ''}" src="${item.thumbnail || ''}" alt="${item.name}" style="${item.thumbnail ? '' : 'opacity:0.2;'}" />
                 </div>
                 <div class="library-fs-card-body">
                   <div class="library-fs-card-title">
@@ -7691,9 +8181,13 @@
                   <div class="library-fs-card-sub">${item.subtitle}</div>
                   <div class="library-fs-card-meta">
                     <div class="library-fs-card-swatches">
-                      ${colors.map((c) => `<span class="library-fs-card-swatch" style="background:${c};"></span>`).join('')}
+                      ${
+                        item.isGlbFile
+                          ? `<span class="glb-patch-badge">${item.fileName || 'Direct .GLB'}</span>`
+                          : colors.map((c) => `<span class="library-fs-card-swatch" style="background:${c};"></span>`).join('')
+                      }
                     </div>
-                    <span>15-Bone · ${timeLabel}</span>
+                    <span>${metaRight}</span>
                   </div>
                   <div class="library-fs-card-actions">
                     <button class="btn btn-xs btn-primary" style="flex:1;" data-lib-load="${i}">Load in 3D Studio</button>
@@ -7709,8 +8203,13 @@
           })
           .join('');
 
-        const loadItem = (item) => {
-          if (!item || !item.blueprint) return;
+        const loadItem = async (item) => {
+          if (!item) return;
+          if (item.isGlbFile) {
+            await this.loadSavedGlbCharacter(item);
+            return;
+          }
+          if (!item.blueprint) return;
           if (item.prompt) document.getElementById('character-prompt-input').value = item.prompt;
           const bpClone = normalizeClientBlueprint(item.blueprint);
           bpClone.title = item.name;
@@ -7736,15 +8235,130 @@
         });
 
         grid.querySelectorAll('[data-lib-delete]').forEach((delBtn) => {
-          delBtn.addEventListener('click', (e) => {
+          delBtn.addEventListener('click', async (e) => {
             e.stopPropagation();
             const id = delBtn.dataset.libDelete;
             const updated = this.loadSavedCharacters().filter((s) => s.id !== id);
             localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+            await Form3DGlbStorage.deleteGlbBuffer(id);
+            fetch(`/api/form3d/glb-library/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+            if (this.activeExternalGlbItem?.id === id) {
+              this.activeExternalGlbItem = null;
+            }
             this.renderLeftDrawer();
             this.renderCharacterLibraryFullscreen();
             showToast('Removed character from Character Library.');
           });
+        });
+      }
+
+      buildGlbUploadPatchHtml() {
+        const srcVal = (this.pendingGlbSourceText || '').replace(/"/g, '&quot;');
+        const nameVal = (this.pendingGlbNameText || '').replace(/"/g, '&quot;');
+        const statusHtml = this.lastUploadedGlbNotice
+          ? `<div class="glb-patch-status">${this.lastUploadedGlbNotice}</div>`
+          : '';
+        return `
+          <div class="glb-upload-patch" id="drawer-glb-upload-patch" title="Upload or drop a 3D .GLB file to save the exact 3D model in Character Library">
+            <div class="glb-patch-header">
+              <span>Upload &amp; Save 3D .GLB</span>
+              <span class="glb-patch-badge">.GLB / .GLTF</span>
+            </div>
+            <input
+              id="drawer-glb-source-input"
+              type="text"
+              class="glb-patch-input"
+              value="${srcVal}"
+              placeholder="Type/paste .glb URL or click Browse..."
+            />
+            <input
+              id="drawer-glb-name-input"
+              type="text"
+              class="glb-patch-input"
+              value="${nameVal}"
+              placeholder="Character Library Name (auto from file)"
+            />
+            <div class="glb-patch-row">
+              <button type="button" id="btn-drawer-browse-glb" class="btn btn-xs" style="flex:1;justify-content:center;">
+                Browse Computer
+              </button>
+              <button type="button" id="btn-drawer-upload-save-glb" class="btn btn-xs btn-cyan" style="flex:1.15;justify-content:center;font-weight:700;">
+                Upload &amp; Save GLB
+              </button>
+            </div>
+            ${statusHtml}
+          </div>
+        `;
+      }
+
+      bindDrawerGlbPatchEvents(drawer) {
+        const patchEl = drawer.querySelector('#drawer-glb-upload-patch');
+        const srcInput = drawer.querySelector('#drawer-glb-source-input');
+        const nameInput = drawer.querySelector('#drawer-glb-name-input');
+        const browseBtn = drawer.querySelector('#btn-drawer-browse-glb');
+        const saveBtn = drawer.querySelector('#btn-drawer-upload-save-glb');
+
+        if (!patchEl) return;
+
+        srcInput?.addEventListener('input', () => {
+          this.pendingGlbSourceText = srcInput.value;
+        });
+        nameInput?.addEventListener('input', () => {
+          this.pendingGlbNameText = nameInput.value;
+        });
+
+        const triggerUploadOrBrowse = async () => {
+          const typedUrl = (srcInput?.value || '').trim();
+          const typedName = (nameInput?.value || '').trim();
+          if (typedUrl && (/^https?:\/\//i.test(typedUrl) || typedUrl.startsWith('/'))) {
+            await this.uploadAndSaveGlbDirectly({ url: typedUrl, customName: typedName });
+          } else if (this.viewport?.isExternalGlb && this.viewport?.externalGlbBuffer) {
+            await this.uploadAndSaveGlbDirectly({ customName: typedName });
+          } else {
+            document.getElementById('glb-import-input')?.click();
+          }
+        };
+
+        browseBtn?.addEventListener('click', () => {
+          document.getElementById('glb-import-input')?.click();
+        });
+        saveBtn?.addEventListener('click', () => {
+          triggerUploadOrBrowse();
+        });
+        srcInput?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            triggerUploadOrBrowse();
+          }
+        });
+        nameInput?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            triggerUploadOrBrowse();
+          }
+        });
+
+        patchEl.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          patchEl.classList.add('dragover');
+        });
+        patchEl.addEventListener('dragleave', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          patchEl.classList.remove('dragover');
+        });
+        patchEl.addEventListener('drop', async (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          patchEl.classList.remove('dragover');
+          const file = Array.from(e.dataTransfer?.files || []).find((f) => /\.(glb|gltf)$/i.test(f.name || ''));
+          if (file) {
+            const typedName = (nameInput?.value || '').trim();
+            await this.uploadAndSaveGlbDirectly({ file, customName: typedName });
+          } else {
+            showToast('Please drop a .glb or .gltf 3D file.', true);
+          }
         });
       }
 
@@ -7789,25 +8403,43 @@
             });
           });
         } else if (this.activeLeftNav === 'model') {
-          const variantsHtml = (this.variants || [])
-            .map(
-              (v, idx) => `
-              <button class="preset-card" data-drawer-var="${idx}" style="${
-                idx === this.activeVariantIndex
-                  ? 'border-color:rgba(168,85,247,0.75);background:rgba(168,85,247,0.14);'
-                  : ''
-              }">
-                <div class="preset-card-title">${v.variantLabel || `V${idx + 1}`} • ${v.title || '3D Character'}</div>
-                <div class="preset-card-sub">${v.species || 'Humanoid'} • 15-Bone Rigged 3D Model</div>
+          const isGlbActive = Boolean(this.viewport?.isExternalGlb);
+          const activeGlbCardHtml = isGlbActive
+            ? `
+              <button class="preset-card" id="btn-active-glb-card" style="border-color:rgba(163,230,53,0.85);background:rgba(163,230,53,0.14);">
+                <div class="preset-card-title">3D .GLB • ${
+                  this.activeExternalGlbItem?.name ||
+                  document.getElementById('project-name-input')?.value ||
+                  this.viewport.externalGlbFileName
+                }</div>
+                <div class="preset-card-sub">Exact 3D .GLB File (${this.viewport.externalGlbFileName}) • Saved in Character Library</div>
               </button>
             `
-            )
-            .join('');
+            : '';
+
+          const variantsHtml = isGlbActive
+            ? ''
+            : (this.variants || [])
+                .map(
+                  (v, idx) => `
+                  <button class="preset-card" data-drawer-var="${idx}" style="${
+                    !isGlbActive && idx === this.activeVariantIndex
+                      ? 'border-color:rgba(168,85,247,0.75);background:rgba(168,85,247,0.14);'
+                      : ''
+                  }">
+                    <div class="preset-card-title">${v.variantLabel || `V${idx + 1}`} • ${v.title || '3D Character'}</div>
+                    <div class="preset-card-sub">${v.species || 'Humanoid'} • 15-Bone Rigged 3D Model</div>
+                  </button>
+                `
+                )
+                .join('');
 
           drawer.innerHTML = `
+            ${this.buildGlbUploadPatchHtml()}
             <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--accent-purple);padding:2px 4px 4px;">
               Active 3D Model
             </div>
+            ${activeGlbCardHtml}
             ${variantsHtml}
             <button id="btn-drawer-save-to-lib" class="btn btn-cyan" style="width:100%;margin-top:4px;">
               + Save 3D Model to Library
@@ -7816,6 +8448,8 @@
               View Generated Image
             </button>
           `;
+
+          this.bindDrawerGlbPatchEvents(drawer);
 
           drawer.querySelectorAll('[data-drawer-var]').forEach((btn) => {
             btn.addEventListener('click', () => {
@@ -7841,33 +8475,56 @@
             </button>
           `;
           const savedHtml = saved
-            .map(
-              (item) => `
-              <button class="preset-card" data-saved-id="${item.id}">
-                <div class="preset-card-title">${item.name}</div>
-                <div class="preset-card-sub">${item.subtitle || item.blueprint?.variantLabel || 'Saved Character'}</div>
-              </button>
-            `
-            )
+            .map((item) => {
+              const isGlb = Boolean(item.isGlbFile || item.glbUrl || (!item.blueprint && item.fileName));
+              const isCurr =
+                isGlb && this.activeExternalGlbItem && this.activeExternalGlbItem.id === item.id && this.viewport?.isExternalGlb;
+              return `
+                <button class="preset-card" data-saved-id="${item.id}" style="${
+                  isCurr ? 'border-color:rgba(163,230,53,0.85);background:rgba(163,230,53,0.14);' : ''
+                }">
+                  <div class="preset-card-title">${isGlb ? '📦 ' : ''}${item.name}</div>
+                  <div class="preset-card-sub">${
+                    item.subtitle || (isGlb ? `Exact 3D .GLB File (${item.fileName || 'model.glb'})` : item.blueprint?.variantLabel || 'Saved Character')
+                  }</div>
+                </button>
+              `;
+            })
             .join('');
-          const presetsHtml = LIBRARY_PRESETS.map(
-            (p, idx) => `
-              <button class="preset-card" data-lib="${idx}">
-                <div class="preset-card-title">${p.name}</div>
+          const presetsHtml = LIBRARY_PRESETS.map((p, idx) => {
+            const isCurr =
+              Boolean(p.isGlbFile) &&
+              this.activeExternalGlbItem &&
+              this.activeExternalGlbItem.id === p.id &&
+              this.viewport?.isExternalGlb;
+            return `
+              <button class="preset-card" data-lib="${idx}" style="${
+                isCurr ? 'border-color:rgba(163,230,53,0.85);background:rgba(163,230,53,0.14);' : ''
+              }">
+                <div class="preset-card-title">${p.isGlbFile ? '📦 ' : ''}${p.name}</div>
                 <div class="preset-card-sub">${p.subtitle}</div>
               </button>
-            `
-          ).join('');
+            `;
+          }).join('');
 
-          drawer.innerHTML = openBtnHtml + savedHtml + presetsHtml;
+          drawer.innerHTML = this.buildGlbUploadPatchHtml() + openBtnHtml + savedHtml + presetsHtml;
+
+          this.bindDrawerGlbPatchEvents(drawer);
 
           drawer.querySelector('#btn-open-fullscreen-lib')?.addEventListener('click', () => {
             this.openCharacterLibraryFullscreen('all');
           });
           drawer.querySelectorAll('[data-saved-id]').forEach((el) => {
-            el.addEventListener('click', () => {
+            el.addEventListener('click', async () => {
               const found = saved.find((s) => s.id === el.dataset.savedId);
-              if (found?.blueprint) {
+              if (!found) return;
+              const isGlb = Boolean(found.isGlbFile || found.glbUrl || (!found.blueprint && found.fileName));
+              if (isGlb) {
+                await this.loadSavedGlbCharacter(found);
+                this.setLeftNav('model', false);
+                return;
+              }
+              if (found.blueprint) {
                 if (found.prompt) document.getElementById('character-prompt-input').value = found.prompt;
                 const bpClone = normalizeClientBlueprint(found.blueprint);
                 bpClone.title = found.name;
@@ -7881,8 +8538,14 @@
             });
           });
           drawer.querySelectorAll('[data-lib]').forEach((el) => {
-            el.addEventListener('click', () => {
+            el.addEventListener('click', async () => {
               const p = LIBRARY_PRESETS[Number(el.dataset.lib)];
+              if (!p) return;
+              if (p.isGlbFile) {
+                await this.loadSavedGlbCharacter(p);
+                this.renderLeftDrawer();
+                return;
+              }
               document.getElementById('character-prompt-input').value = p.prompt;
               this.variants = [deepClone(p.blueprint)];
               this.activeVariantIndex = 0;
@@ -8150,6 +8813,9 @@
         // Header actions
         document.getElementById('btn-new').addEventListener('click', () => this.handleNewProject());
         document.getElementById('btn-save').addEventListener('click', () => this.handleSaveCharacter());
+        document.getElementById('btn-header-upload-glb')?.addEventListener('click', () => {
+          document.getElementById('glb-import-input')?.click();
+        });
 
         // Save Character Modal events
         const saveModal = document.getElementById('save-character-modal');
@@ -8183,6 +8849,31 @@
             document.querySelectorAll('[data-lib-filter]').forEach((b) => b.classList.toggle('active', b === tabBtn));
             this.renderCharacterLibraryFullscreen();
           });
+        });
+        document.getElementById('btn-fs-browse-glb')?.addEventListener('click', () => {
+          document.getElementById('glb-import-input')?.click();
+        });
+        const triggerFsGlbUpload = async () => {
+          const fsUrl = (document.getElementById('fs-glb-url-input')?.value || '').trim();
+          const fsName = (document.getElementById('fs-glb-name-input')?.value || '').trim();
+          if (fsUrl && (/^https?:\/\//i.test(fsUrl) || fsUrl.startsWith('/'))) {
+            await this.uploadAndSaveGlbDirectly({ url: fsUrl, customName: fsName });
+          } else {
+            document.getElementById('glb-import-input')?.click();
+          }
+        };
+        document.getElementById('btn-fs-upload-save-glb')?.addEventListener('click', triggerFsGlbUpload);
+        document.getElementById('fs-glb-url-input')?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            triggerFsGlbUpload();
+          }
+        });
+        document.getElementById('fs-glb-name-input')?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            triggerFsGlbUpload();
+          }
         });
         const triggerExport = () => {
           const name = document.getElementById('project-name-input').value.trim();
@@ -8340,8 +9031,18 @@
         window.addEventListener('drop', async (e) => {
           e.preventDefault();
           if (multiRefsDz) multiRefsDz.classList.remove('dragover');
-          if (!e.target.closest?.('#image-refs-dropzone') && e.dataTransfer?.files?.length) {
-            await this.addReferenceImageFiles(e.dataTransfer.files);
+          const droppedFiles = Array.from(e.dataTransfer?.files || []);
+          const glbFile = droppedFiles.find((f) => /\.(glb|gltf)$/i.test(f.name || ''));
+          if (glbFile) {
+            const customName =
+              (document.getElementById('drawer-glb-name-input')?.value ||
+                document.getElementById('fs-glb-name-input')?.value ||
+                '').trim();
+            await this.uploadAndSaveGlbDirectly({ file: glbFile, customName });
+            return;
+          }
+          if (!e.target.closest?.('#image-refs-dropzone') && droppedFiles.length) {
+            await this.addReferenceImageFiles(droppedFiles);
           }
         });
 
@@ -8409,16 +9110,18 @@
           }
         });
 
-        // GLB Import
+        // GLB Import & Direct Save to Character Library
         const glbInput = document.getElementById('glb-import-input');
         glbInput.addEventListener('change', async () => {
           const f = glbInput.files?.[0];
           if (!f) return;
-          const buf = await f.arrayBuffer();
-          this.viewport.loadExternalGLB(buf, f.name);
-          document.getElementById('viewport-empty-state').classList.add('hidden');
-          document.getElementById('anim-timeline-dock').classList.add('visible');
-          document.getElementById('project-name-input').value = f.name.replace(/\.(glb|gltf)$/i, '');
+          const customName =
+            (document.getElementById('drawer-glb-name-input')?.value ||
+              document.getElementById('fs-glb-name-input')?.value ||
+              '').trim();
+          const fsUrlEl = document.getElementById('fs-glb-url-input');
+          if (fsUrlEl) fsUrlEl.value = f.name;
+          await this.uploadAndSaveGlbDirectly({ file: f, customName });
           glbInput.value = '';
         });
 

@@ -30,6 +30,7 @@ import {
   SUMO_CHARACTER_OPTIONS,
   SumoCharacterType
 } from './SumoStadiumEnvironment';
+import { preloadSumoModels } from './Sumo3DCharacter';
 import { parseOptionContent } from '../utils/mediaAndPresets';
 import { db, isFirestoreQuotaExhausted } from '../lib/firebase';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
@@ -157,49 +158,49 @@ const DOJO_TEAM_PRESETS: Array<{
   borderClass: string;
 }> = [
   {
-    id: 'team-rikishi',
-    name: 'Thunder Rikishi',
-    character: 'rikishi',
+    id: 'team-silver-1',
+    name: 'Blue Corner Hamsters',
+    character: 'hamster_blue',
     colorHex: '#2563EB',
     bgClass: 'from-blue-600 to-indigo-700',
     borderClass: 'border-blue-300'
   },
   {
-    id: 'team-panda',
-    name: 'Bamboo Pandas',
-    character: 'panda',
-    colorHex: '#059669',
-    bgClass: 'from-emerald-600 to-teal-700',
-    borderClass: 'border-emerald-300'
-  },
-  {
-    id: 'team-shiba',
-    name: 'Golden Shibas',
-    character: 'shiba',
-    colorHex: '#D97706',
-    bgClass: 'from-amber-500 to-orange-600',
-    borderClass: 'border-amber-300'
-  },
-  {
-    id: 'team-tiger',
-    name: 'Crimson Tigers',
-    character: 'tiger',
+    id: 'team-golden-1',
+    name: 'Red Corner Hamsters',
+    character: 'hamster_red',
     colorHex: '#DC2626',
     bgClass: 'from-rose-600 to-red-700',
     borderClass: 'border-rose-300'
   },
   {
-    id: 'team-bear',
-    name: 'Iron Bears',
-    character: 'bear',
+    id: 'team-silver-2',
+    name: 'Thunder Hamsters',
+    character: 'hamster_blue',
+    colorHex: '#059669',
+    bgClass: 'from-emerald-600 to-teal-700',
+    borderClass: 'border-emerald-300'
+  },
+  {
+    id: 'team-golden-2',
+    name: 'Golden Yokozunas',
+    character: 'hamster_red',
+    colorHex: '#D97706',
+    bgClass: 'from-amber-500 to-orange-600',
+    borderClass: 'border-amber-300'
+  },
+  {
+    id: 'team-silver-3',
+    name: 'Iron Hamsters',
+    character: 'hamster_blue',
     colorHex: '#7C3AED',
     bgClass: 'from-violet-600 to-purple-700',
     borderClass: 'border-violet-300'
   },
   {
-    id: 'team-hamster',
+    id: 'team-golden-3',
     name: 'Sakura Hamsters',
-    character: 'hamster',
+    character: 'hamster_red',
     colorHex: '#DB2777',
     bgClass: 'from-pink-600 to-rose-600',
     borderClass: 'border-pink-300'
@@ -496,7 +497,11 @@ export function SumoRoyaleMultiplayer({
       return '';
     }
   });
-  const [studentCharacter, setStudentCharacter] = useState<SumoCharacterType>('rikishi');
+  const [studentCharacter, setStudentCharacter] = useState<SumoCharacterType>('hamster_blue');
+
+  useEffect(() => {
+    preloadSumoModels();
+  }, []);
   const [studentRoomInput, setStudentRoomInput] = useState<string>(
     initialRoomCode ? initialRoomCode.toUpperCase() : ''
   );
@@ -2220,7 +2225,7 @@ export function SumoRoyaleMultiplayer({
                 <label className="block text-xs font-black uppercase tracking-wider text-slate-500 mb-2">
                   Pick Your Sumo Fighter
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-3">
                   {SUMO_CHARACTER_OPTIONS.map((opt) => {
                     const selected = studentCharacter === opt.id;
                     return (
@@ -2320,7 +2325,7 @@ export function SumoRoyaleMultiplayer({
             <p className="text-xs font-bold text-slate-500 mb-3">
               Switch your Sumo Fighter while waiting for the host:
             </p>
-            <div className="grid grid-cols-3 gap-2 w-full">
+            <div className="grid grid-cols-2 gap-2.5 w-full">
               {SUMO_CHARACTER_OPTIONS.map((opt) => {
                 const active = studentCharacter === opt.id;
                 return (
@@ -2419,7 +2424,7 @@ export function SumoRoyaleMultiplayer({
                         </div>
                         <SumoCharacter
                           team="right"
-                          character={bRight?.character || 'panda'}
+                          character={bRight?.character || 'hamster_red'}
                           size="card"
                         />
                         <div className="mt-1.5">
@@ -2474,7 +2479,7 @@ export function SumoRoyaleMultiplayer({
                 <div className="p-4 rounded-3xl bg-slate-900/80 border-4 border-red-400 shadow-[0_10px_30px_rgba(239,68,68,0.5)] rotate-2">
                   <SumoCharacter
                     team="right"
-                    character={rightFighter?.character || 'panda'}
+                    character={rightFighter?.character || 'hamster_red'}
                     compact
                   />
                 </div>
@@ -2609,7 +2614,7 @@ export function SumoRoyaleMultiplayer({
                     <div className="bg-white/95 rounded-full p-0.5 shadow-xs">
                       <SumoCharacter
                         team="left"
-                        character={arenaLeft?.character || 'rikishi'}
+                        character={arenaLeft?.character || 'hamster_blue'}
                         size="icon"
                       />
                     </div>
@@ -2654,7 +2659,7 @@ export function SumoRoyaleMultiplayer({
                     <div className="bg-white/95 rounded-full p-0.5 shadow-xs">
                       <SumoCharacter
                         team="right"
-                        character={arenaRight?.character || 'panda'}
+                        character={arenaRight?.character || 'hamster_red'}
                         size="icon"
                       />
                     </div>
@@ -2722,8 +2727,8 @@ export function SumoRoyaleMultiplayer({
                           rightPushing={bRightPushing}
                           leftStunned={bLeftIsMe && studentStunned}
                           rightStunned={!bLeftIsMe && studentStunned}
-                          leftCharacter={bLeft?.character || 'rikishi'}
-                          rightCharacter={bRight?.character || 'panda'}
+                          leftCharacter={bLeft?.character || 'hamster_blue'}
+                          rightCharacter={bRight?.character || 'hamster_red'}
                           leftName={bLeft?.name || 'Blue Team'}
                           rightName={bRight?.name || 'Red Team'}
                           leftStreak={bLeft?.streak || 0}
@@ -2747,8 +2752,8 @@ export function SumoRoyaleMultiplayer({
                   rightPushing={isRightPushingNow}
                   leftStunned={amILeft && studentStunned}
                   rightStunned={!amILeft && studentStunned}
-                  leftCharacter={arenaLeft?.character || 'rikishi'}
-                  rightCharacter={arenaRight?.character || 'panda'}
+                  leftCharacter={arenaLeft?.character || 'hamster_blue'}
+                  rightCharacter={arenaRight?.character || 'hamster_red'}
                   leftName={arenaLeft?.name || 'Blue Team'}
                   rightName={arenaRight?.name || 'Red Team'}
                   leftStreak={arenaLeft?.streak || 0}
@@ -2959,8 +2964,8 @@ export function SumoRoyaleMultiplayer({
                           isRumbling={false}
                           leftPushing={false}
                           rightPushing={false}
-                          leftCharacter={bLeft?.character || 'rikishi'}
-                          rightCharacter={bRight?.character || 'panda'}
+                          leftCharacter={bLeft?.character || 'hamster_blue'}
+                          rightCharacter={bRight?.character || 'hamster_red'}
                           leftName={bLeft?.name || 'Blue Fighter'}
                           rightName={bRight?.name || 'Red Fighter'}
                           compact
@@ -2977,8 +2982,8 @@ export function SumoRoyaleMultiplayer({
                   isRumbling={false}
                   leftPushing={false}
                   rightPushing={false}
-                  leftCharacter={leftFighter?.character || 'rikishi'}
-                  rightCharacter={rightFighter?.character || 'panda'}
+                  leftCharacter={leftFighter?.character || 'hamster_blue'}
+                  rightCharacter={rightFighter?.character || 'hamster_red'}
                   leftName={leftFighter?.name || 'Blue Fighter'}
                   rightName={rightFighter?.name || 'Red Fighter'}
                   compact

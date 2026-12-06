@@ -1,0 +1,1664 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import {
+  SumoCharacterType,
+  SumoFighterKey,
+  NormalizedFighterInstance,
+  resolveSumoFighterKey,
+  loadFighterGlbAsset,
+  buildNormalizedFighterInstance,
+  playNormalizedFighterClip,
+  detectSoftwareWebGL,
+} from './Sumo3DCharacter';
+import { playFighterBattleCry, playFightingSFX } from '../utils/fightingAudio';
+
+export interface FightingAttackEvent {
+  id: number;
+  attacker: 'left' | 'right';
+  move: 'Attack' | 'Kick';
+  damage: number;
+  comboCount?: number;
+  isCrit?: boolean;
+  targetDefeated?: boolean;
+}
+
+export interface FightingArena3DProps {
+  leftCharacter?: SumoCharacterType;
+  rightCharacter?: SumoCharacterType;
+  attackEvent?: FightingAttackEvent | null;
+  leftStunned?: boolean;
+  rightStunned?: boolean;
+  leftFrozen?: boolean;
+  rightFrozen?: boolean;
+  leftHp?: number;
+  rightHp?: number;
+  leftStreak?: number;
+  rightStreak?: number;
+  winner?: string | null;
+  leftName?: string;
+  rightName?: string;
+  compact?: boolean;
+  mini?: boolean;
+}
+
+interface FloatingHitPopup {
+  id: string;
+  side: 'left' | 'right';
+  text: string;
+  sublabel?: string;
+  comboTier: number;
+  isKO: boolean;
+}
+
+interface SparkParticle {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+  spin: number;
+}
+
+interface DustParticle {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+  baseScale: number;
+}
+
+interface ActiveAttackSequence {
+  event: FightingAttackEvent;
+  comboTier: 1 | 2 | 3;
+  elapsed: number;
+  startX: number;
+  strikeX: number;
+  homeX: number;
+  hit1Fired: boolean;
+  hit2Fired: boolean;
+  hit3Fired: boolean;
+  lastDustTime: number;
+  runEnd: number;
+  strikeEnd: number;
+  returnEnd: number;
+}
+
+// Closer home stance & larger fighter scale for bold Tekken-style proportions
+const LEFT_HOME_X = -2.22;
+const RIGHT_HOME_X = 2.22;
+const FIGHTER_TARGET_HEIGHT = 3.42;
+
+function easeOutCubic(t: number): number {
+  const u = Math.max(0, Math.min(1, t));
+  return 1 - Math.pow(1 - u, 3);
+}
+
+function easeInOutQuad(t: number): number {
+  const u = Math.max(0, Math.min(1, t));
+  return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+}
+
+function createContactShadowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(64, 64, 12, 64, 64, 60);
+    grad.addColorStop(0, 'rgba(54, 34, 16, 0.58)');
+    grad.addColorStop(0.55, 'rgba(54, 34, 16, 0.28)');
+    grad.addColorStop(1, 'rgba(54, 34, 16, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+  }
+  return new THREE.CanvasTexture(canvas);
+}
+
+function createSlashArcTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 256, 256);
+    ctx.save();
+    ctx.translate(128, 128);
+    const grad = ctx.createRadialGradient(0, 0, 44, 0, 0, 124);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    grad.addColorStop(0.42, 'rgba(255, 244, 195, 0.62)');
+    grad.addColorStop(0.74, 'rgba(255, 255, 255, 1)');
+    grad.addColorStop(0.9, 'rgba(255, 185, 70, 0.85)');
+    grad.addColorStop(1, 'rgba(255, 100, 30, 0)');
+
+    ctx.beginPath();
+    ctx.arc(0, 0, 122, -Math.PI * 0.72, Math.PI * 0.46, false);
+    ctx.arc(-15, 6, 84, Math.PI * 0.46, -Math.PI * 0.72, true);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.restore();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createAuraRingTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 256, 256);
+    const grad = ctx.createRadialGradient(128, 128, 42, 128, 128, 122);
+    grad.addColorStop(0, 'rgba(255,255,255,0)');
+    grad.addColorStop(0.55, 'rgba(255,215,90,0.22)');
+    grad.addColorStop(0.78, 'rgba(255,255,255,0.95)');
+    grad.addColorStop(0.92, 'rgba(255,140,40,0.65)');
+    grad.addColorStop(1, 'rgba(255,120,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createLightningBoltGeometry(seed: number): THREE.BufferGeometry {
+  const points: THREE.Vector3[] = [];
+  const segs = 7;
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const jitterX = i === 0 || i === segs ? 0 : Math.sin(seed * 7.3 + i * 3.9) * 0.34;
+    const jitterZ = i === 0 || i === segs ? 0 : Math.cos(seed * 5.1 + i * 4.7) * 0.24;
+    points.push(new THREE.Vector3(jitterX, t * 2.55, jitterZ));
+  }
+  const curve = new THREE.CatmullRomCurve3(points);
+  return new THREE.TubeGeometry(curve, 14, 0.042, 5, false);
+}
+
+export const FightingArena3D: React.FC<FightingArena3DProps> = ({
+  leftCharacter = 'warrior_mouse',
+  rightCharacter = 'fighter',
+  attackEvent = null,
+  leftStunned = false,
+  rightStunned = false,
+  leftFrozen = false,
+  rightFrozen = false,
+  leftHp = 100,
+  rightHp = 100,
+  leftStreak = 0,
+  rightStreak = 0,
+  winner = null,
+  leftName = 'Warrior Mouse',
+  rightName = 'Fighter',
+  compact = false,
+  mini = false,
+}) => {
+  const leftKey: SumoFighterKey = resolveSumoFighterKey(leftCharacter, 'left');
+  const rightKey: SumoFighterKey = resolveSumoFighterKey(rightCharacter, 'right');
+
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const [modelsLoaded, setModelsLoaded] = useState(false);
+  const [popups, setPopups] = useState<FloatingHitPopup[]>([]);
+  const [impactBurst, setImpactBurst] = useState<{
+    tier: 2 | 3 | 4;
+    label: string;
+    key: number;
+  } | null>(null);
+
+  const propsRef = useRef({
+    leftStunned,
+    rightStunned,
+    leftFrozen,
+    rightFrozen,
+    leftHp,
+    rightHp,
+    winner,
+    leftName,
+    rightName,
+  });
+
+  useEffect(() => {
+    propsRef.current = {
+      leftStunned,
+      rightStunned,
+      leftFrozen,
+      rightFrozen,
+      leftHp,
+      rightHp,
+      winner,
+      leftName,
+      rightName,
+    };
+  }, [
+    leftStunned,
+    rightStunned,
+    leftFrozen,
+    rightFrozen,
+    leftHp,
+    rightHp,
+    winner,
+    leftName,
+    rightName,
+  ]);
+
+  const pendingAttackRef = useRef<FightingAttackEvent | null>(null);
+  const lastProcessedAttackIdRef = useRef<number>(-1);
+
+  useEffect(() => {
+    if (attackEvent && attackEvent.id !== lastProcessedAttackIdRef.current) {
+      pendingAttackRef.current = attackEvent;
+    }
+  }, [attackEvent]);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    setModelsLoaded(false);
+    const isSoftwareGl = detectSoftwareWebGL();
+    const w = Math.max(240, container.clientWidth || 960);
+    const h = Math.max(180, container.clientHeight || 480);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(32, w / h, 0.1, 60);
+    // Low, closer heroic Tekken camera framing bigger fighters grounded on the beach sand
+    const baseCamPos = new THREE.Vector3(0, 2.08, 7.12);
+    const baseLookAt = new THREE.Vector3(0, 1.72, 0);
+    const curCamPos = baseCamPos.clone();
+    const curLookAt = baseLookAt.clone();
+    const targetCamPos = baseCamPos.clone();
+    const targetLookAt = baseLookAt.clone();
+    camera.position.copy(baseCamPos);
+    camera.lookAt(baseLookAt);
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        alpha: true,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      return;
+    }
+
+    renderer.setSize(w, h);
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.14;
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    let frameId = 0;
+    let disposed = false;
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+
+    // =========================================================================
+    // LIGHTING + ROOM ENVIRONMENT IBL (Tropical Sunlight + Crisp Ocean Rim)
+    // =========================================================================
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmrem.fromScene(roomEnv, 0.04);
+    roomEnv.dispose();
+    pmrem.dispose();
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.94;
+
+    const hemiLight = new THREE.HemisphereLight('#e0f4ff', '#d4a373', 1.1);
+    hemiLight.position.set(0, 10, 0);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight('#fff7e6', 2.25);
+    sunLight.position.set(4.5, 9.6, 6.2);
+    sunLight.castShadow = !isSoftwareGl;
+    if (!isSoftwareGl) {
+      sunLight.shadow.mapSize.set(2048, 2048);
+      sunLight.shadow.camera.near = 1;
+      sunLight.shadow.camera.far = 26;
+      sunLight.shadow.camera.left = -6.0;
+      sunLight.shadow.camera.right = 6.0;
+      sunLight.shadow.camera.top = 5.4;
+      sunLight.shadow.camera.bottom = -2.2;
+      sunLight.shadow.bias = -0.0004;
+      sunLight.shadow.normalBias = 0.025;
+    }
+    scene.add(sunLight);
+
+    const rimLight = new THREE.DirectionalLight('#7dd3fc', 0.92);
+    rimLight.position.set(-5.2, 4.2, -4.5);
+    scene.add(rimLight);
+
+    // =========================================================================
+    // TRANSPARENT SHADOW CATCHER + CONTACT SHADOWS (Zero Rectangular Seam!)
+    // =========================================================================
+    const disposables: {
+      geometries: THREE.BufferGeometry[];
+      materials: THREE.Material[];
+      textures: THREE.Texture[];
+    } = { geometries: [], materials: [], textures: [] };
+
+    const shadowPlaneGeo = new THREE.PlaneGeometry(18, 9);
+    const shadowPlaneMat = new THREE.ShadowMaterial({
+      opacity: 0.3,
+      transparent: true,
+    });
+    disposables.geometries.push(shadowPlaneGeo);
+    disposables.materials.push(shadowPlaneMat);
+
+    const shadowFloor = new THREE.Mesh(shadowPlaneGeo, shadowPlaneMat);
+    shadowFloor.rotation.x = -Math.PI / 2;
+    shadowFloor.position.set(0, 0.0, 0);
+    shadowFloor.receiveShadow = true;
+    scene.add(shadowFloor);
+
+    const contactTex = createContactShadowTexture();
+    disposables.textures.push(contactTex);
+
+    const createFootShadow = (initX: number) => {
+      const geo = new THREE.PlaneGeometry(2.75, 1.65);
+      const mat = new THREE.MeshBasicMaterial({
+        map: contactTex,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.85,
+      });
+      disposables.geometries.push(geo);
+      disposables.materials.push(mat);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(initX, 0.015, 0);
+      scene.add(mesh);
+      return mesh;
+    };
+
+    const leftShadow = createFootShadow(LEFT_HOME_X);
+    const rightShadow = createFootShadow(RIGHT_HOME_X);
+
+    // =========================================================================
+    // POOLED 3D COMBAT & COMBO SPECIAL VFX (Zero Runtime Allocations)
+    // =========================================================================
+    const vfxGroup = new THREE.Group();
+    scene.add(vfxGroup);
+
+    const slashTex = createSlashArcTexture();
+    const auraTex = createAuraRingTexture();
+    disposables.textures.push(slashTex, auraTex);
+
+    // Primary Slash Ribbon
+    const slashGeo = new THREE.PlaneGeometry(3.6, 3.6);
+    const slashMat = new THREE.MeshBasicMaterial({
+      map: slashTex,
+      color: new THREE.Color('#ffaa22'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const slashMesh = new THREE.Mesh(slashGeo, slashMat);
+    slashMesh.visible = false;
+    vfxGroup.add(slashMesh);
+
+    // Secondary X-Cross Slash Ribbon (for 2x / 3x+ combos!)
+    const crossSlashGeo = new THREE.PlaneGeometry(3.5, 3.5);
+    const crossSlashMat = new THREE.MeshBasicMaterial({
+      map: slashTex,
+      color: new THREE.Color('#38bdf8'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const crossSlashMesh = new THREE.Mesh(crossSlashGeo, crossSlashMat);
+    crossSlashMesh.visible = false;
+    vfxGroup.add(crossSlashMesh);
+
+    // White-Hot Inner Core Slash
+    const slashCoreGeo = new THREE.PlaneGeometry(2.8, 2.8);
+    const slashCoreMat = new THREE.MeshBasicMaterial({
+      map: slashTex,
+      color: new THREE.Color('#ffffff'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const slashCoreMesh = new THREE.Mesh(slashCoreGeo, slashCoreMat);
+    slashCoreMesh.visible = false;
+    vfxGroup.add(slashCoreMesh);
+
+    // Impact Vertical Shockwave Ring
+    const shockGeo = new THREE.RingGeometry(0.5, 0.85, 40);
+    const shockMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#fde047'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const shockRing = new THREE.Mesh(shockGeo, shockMat);
+    shockRing.visible = false;
+    vfxGroup.add(shockRing);
+
+    // Ground Impact Shockwave Ring
+    const groundRingGeo = new THREE.RingGeometry(0.55, 0.92, 40);
+    const groundRingMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#fb923c'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const groundRing = new THREE.Mesh(groundRingGeo, groundRingMat);
+    groundRing.rotation.x = -Math.PI / 2;
+    groundRing.visible = false;
+    vfxGroup.add(groundRing);
+
+    // Expanding 3D Plasma Energy Dome (for 2x/3x+ Combo Finishers & K.O.)
+    const domeGeo = new THREE.SphereGeometry(0.9, 20, 16);
+    const domeMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#f97316'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      wireframe: false,
+      depthWrite: false,
+    });
+    const energyDome = new THREE.Mesh(domeGeo, domeMat);
+    energyDome.visible = false;
+    vfxGroup.add(energyDome);
+
+    // Bright Impact Flash Core
+    const flashGeo = new THREE.SphereGeometry(0.62, 14, 14);
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#fffbeb'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const flashMesh = new THREE.Mesh(flashGeo, flashMat);
+    flashMesh.visible = false;
+    vfxGroup.add(flashMesh);
+
+    // Attacker Blazing Combo Foot Aura Ring
+    const auraGeo = new THREE.PlaneGeometry(3.2, 3.2);
+    const auraMat = new THREE.MeshBasicMaterial({
+      map: auraTex,
+      color: new THREE.Color('#facc15'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const attackerAuraMesh = new THREE.Mesh(auraGeo, auraMat);
+    attackerAuraMesh.rotation.x = -Math.PI / 2;
+    attackerAuraMesh.position.y = 0.05;
+    attackerAuraMesh.visible = false;
+    vfxGroup.add(attackerAuraMesh);
+
+    // 6 Jagged 3D Electric Lightning Bolts for 2x/3x+ Combo & K.O. Impacts
+    const lightningGroup = new THREE.Group();
+    lightningGroup.visible = false;
+    vfxGroup.add(lightningGroup);
+    const lightningMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#7dd3fc'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    disposables.materials.push(lightningMat);
+    const lightningMeshes: THREE.Mesh[] = [];
+    for (let i = 0; i < 6; i++) {
+      const boltGeo = createLightningBoltGeometry(i + 1.4);
+      disposables.geometries.push(boltGeo);
+      const boltMesh = new THREE.Mesh(boltGeo, lightningMat);
+      boltMesh.rotation.z = (i / 6) * Math.PI * 2;
+      boltMesh.rotation.x = (i % 2 === 0 ? 1 : -1) * 0.35;
+      lightningGroup.add(boltMesh);
+      lightningMeshes.push(boltMesh);
+    }
+
+    disposables.geometries.push(
+      slashGeo,
+      crossSlashGeo,
+      slashCoreGeo,
+      shockGeo,
+      groundRingGeo,
+      domeGeo,
+      flashGeo,
+      auraGeo
+    );
+    disposables.materials.push(
+      slashMat,
+      crossSlashMat,
+      slashCoreMat,
+      shockMat,
+      groundRingMat,
+      domeMat,
+      flashMat,
+      auraMat
+    );
+
+    // 42 High-Velocity Glowing Spark Shards
+    const sparkGeo = new THREE.OctahedronGeometry(0.11, 0);
+    disposables.geometries.push(sparkGeo);
+    const sparks: SparkParticle[] = [];
+    for (let i = 0; i < 42; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color:
+          i % 4 === 0
+            ? '#ffffff'
+            : i % 4 === 1
+              ? '#fde047'
+              : i % 4 === 2
+                ? '#f97316'
+                : '#38bdf8',
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      disposables.materials.push(mat);
+      const mesh = new THREE.Mesh(sparkGeo, mat);
+      mesh.visible = false;
+      vfxGroup.add(mesh);
+      sparks.push({
+        mesh,
+        vel: new THREE.Vector3(),
+        life: 0,
+        maxLife: 0.48,
+        spin: (i % 2 === 0 ? 1 : -1) * (5 + (i % 6)),
+      });
+    }
+
+    // 22 Beach Sand Dust Puffs
+    const dustGeo = new THREE.DodecahedronGeometry(0.2, 1);
+    disposables.geometries.push(dustGeo);
+    const dusts: DustParticle[] = [];
+    for (let i = 0; i < 22; i++) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: '#e7cfa8',
+        roughness: 1,
+        metalness: 0,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      disposables.materials.push(mat);
+      const mesh = new THREE.Mesh(dustGeo, mat);
+      mesh.visible = false;
+      vfxGroup.add(mesh);
+      dusts.push({
+        mesh,
+        vel: new THREE.Vector3(),
+        life: 0,
+        maxLife: 0.5,
+        baseScale: 0.75 + (i % 4) * 0.24,
+      });
+    }
+
+    // Pre-allocated animation state variables
+    let dustCursor = 0;
+    let slashTimer = 0;
+    let slashDuration = 0.36;
+    let slashDirection = 1;
+    let slashMoveType: 'Attack' | 'Kick' = 'Attack';
+    let slashShowCross = false;
+    let slashShowDome = false;
+    let lightningTimer = 0;
+
+    let shakeTime = 0;
+    let shakeIntensity = 0;
+    let hitStopRemaining = 0;
+    let zoomPulse = 0;
+    let zoomFocusX = 0;
+
+    let leftHurtTimer = 0;
+    let rightHurtTimer = 0;
+    let leftRecoilX = 0;
+    let rightRecoilX = 0;
+    let leftDefeated = false;
+    let rightDefeated = false;
+    let activeAttack: ActiveAttackSequence | null = null;
+
+    const spawnDustPuff = (x: number, y: number, z: number, vx: number, vy: number, scale = 1) => {
+      const d = dusts[dustCursor % dusts.length];
+      dustCursor++;
+      d.life = d.maxLife;
+      d.baseScale = scale;
+      d.mesh.position.set(x, y, z);
+      d.mesh.scale.setScalar(0.4 * scale);
+      d.mesh.visible = true;
+      d.vel.set(vx, vy, (Math.random() - 0.5) * 1.1);
+    };
+
+    const triggerImpactVFX = (
+      impactX: number,
+      dir: 1 | -1,
+      move: 'Attack' | 'Kick',
+      comboTier: 1 | 2 | 3,
+      isFinisher: boolean,
+      isKO: boolean,
+      attackerKey: SumoFighterKey
+    ) => {
+      const impactY = move === 'Kick' ? 1.55 : 1.85;
+      const impactZ = 0.35;
+
+      const isMega = isKO || (comboTier >= 3 && isFinisher);
+      const isDouble = comboTier === 2 && isFinisher;
+
+      slashDuration = isMega ? 0.54 : isDouble ? 0.44 : 0.34;
+      slashTimer = slashDuration;
+      slashDirection = dir;
+      slashMoveType = move;
+      slashShowCross = isMega || isDouble;
+      slashShowDome = isMega || isDouble;
+
+      const primaryColor = isKO
+        ? '#ef4444'
+        : isMega
+          ? '#f97316'
+          : isDouble
+            ? '#facc15'
+            : attackerKey === 'warrior_mouse'
+              ? '#fb7185'
+              : '#fbbf24';
+      const secondaryColor = isKO
+        ? '#fde047'
+        : isMega
+          ? '#38bdf8'
+          : isDouble
+            ? '#fb923c'
+            : '#7dd3fc';
+
+      slashMat.color.set(primaryColor);
+      crossSlashMat.color.set(secondaryColor);
+      shockMat.color.set(secondaryColor);
+      groundRingMat.color.set(primaryColor);
+      domeMat.color.set(isMega ? '#38bdf8' : primaryColor);
+      lightningMat.color.set(isKO ? '#fef08a' : isMega ? '#38bdf8' : '#fde047');
+
+      slashMesh.position.set(impactX, impactY, impactZ);
+      crossSlashMesh.position.set(impactX, impactY, impactZ + 0.03);
+      slashCoreMesh.position.set(impactX, impactY, impactZ + 0.06);
+      slashMesh.visible = true;
+      crossSlashMesh.visible = slashShowCross;
+      slashCoreMesh.visible = true;
+
+      shockRing.position.set(impactX, impactY, impactZ + 0.08);
+      shockRing.scale.setScalar(0.45);
+      shockRing.visible = true;
+
+      groundRing.position.set(impactX + dir * 0.2, 0.08, 0);
+      groundRing.scale.setScalar(0.5);
+      groundRing.visible = true;
+
+      energyDome.position.set(impactX, impactY, impactZ);
+      energyDome.scale.setScalar(0.4);
+      energyDome.visible = slashShowDome;
+
+      flashMesh.position.set(impactX, impactY, impactZ + 0.1);
+      flashMesh.scale.setScalar(isMega ? 1.85 : isDouble ? 1.45 : 1.05);
+      flashMesh.visible = true;
+
+      if (isMega || isDouble) {
+        lightningGroup.position.set(impactX, impactY - 0.1, impactZ + 0.05);
+        lightningGroup.rotation.z = Math.random() * Math.PI * 2;
+        lightningGroup.visible = true;
+        lightningTimer = isMega ? 0.44 : 0.3;
+      }
+
+      const sparkCount = isMega ? 42 : isDouble ? 34 : 22;
+      for (let i = 0; i < sparks.length; i++) {
+        const sp = sparks[i];
+        if (i >= sparkCount) {
+          sp.life = 0;
+          sp.mesh.visible = false;
+          continue;
+        }
+        const spreadAngle = (Math.random() - 0.5) * Math.PI * 1.35;
+        const elev = (Math.random() - 0.2) * 4.6;
+        const speed = (isMega ? 9.5 : isDouble ? 7.8 : 5.8) + Math.random() * 4.8;
+        sp.maxLife = (isMega ? 0.65 : isDouble ? 0.52 : 0.4) + Math.random() * 0.2;
+        sp.life = sp.maxLife;
+        sp.mesh.position.set(
+          impactX + (Math.random() - 0.5) * 0.3,
+          impactY + (Math.random() - 0.5) * 0.3,
+          impactZ + (Math.random() - 0.5) * 0.25
+        );
+        sp.vel.set(
+          dir * Math.cos(spreadAngle) * speed,
+          elev + 2.6,
+          Math.sin(spreadAngle) * speed * 0.72
+        );
+        sp.mesh.scale.set(0.75, 2.5, 0.75);
+        sp.mesh.visible = true;
+      }
+
+      const dustCount = isMega ? 9 : isDouble ? 7 : 5;
+      for (let i = 0; i < dustCount; i++) {
+        spawnDustPuff(
+          impactX + dir * (0.2 + Math.random() * 0.55),
+          0.22,
+          (Math.random() - 0.5) * 0.65,
+          dir * (2.2 + Math.random() * 2.8),
+          1.4 + Math.random() * 1.8,
+          isMega ? 1.7 : 1.25
+        );
+      }
+
+      shakeTime = isMega ? 0.52 : isDouble ? 0.36 : 0.24;
+      shakeIntensity = isMega ? 0.38 : isDouble ? 0.24 : 0.13;
+      hitStopRemaining = isKO ? 0.1 : isMega ? 0.085 : isDouble ? 0.055 : 0.032;
+      zoomPulse = isMega ? 1.32 : isDouble ? 0.88 : 0.45;
+      zoomFocusX = impactX * 0.48;
+    };
+
+    const pushHitPopup = (
+      idSuffix: string,
+      targetSide: 'left' | 'right',
+      text: string,
+      sublabel: string | undefined,
+      comboTier: number,
+      isKO: boolean
+    ) => {
+      const popup: FloatingHitPopup = {
+        id: `${Date.now()}-${idSuffix}-${Math.random().toString(36).slice(2, 6)}`,
+        side: targetSide,
+        text,
+        sublabel,
+        comboTier,
+        isKO,
+      };
+      setPopups((prev) => [...prev.slice(-4), popup]);
+      window.setTimeout(() => {
+        setPopups((prev) => prev.filter((p) => p.id !== popup.id));
+      }, isKO ? 2000 : comboTier >= 2 ? 1250 : 950);
+    };
+
+    const triggerComboBannerOverlay = (tier: 2 | 3 | 4, label: string) => {
+      const key = Date.now() + Math.floor(Math.random() * 1000);
+      setImpactBurst({ tier, label, key });
+      window.setTimeout(() => {
+        setImpactBurst((cur) => (cur && cur.key === key ? null : cur));
+      }, tier === 4 ? 1200 : 750);
+    };
+
+    const resizeObserver = new ResizeObserver(() => {
+      if (!container || disposed) return;
+      const nw = Math.max(180, container.clientWidth);
+      const nh = Math.max(140, container.clientHeight);
+      camera.aspect = nw / nh;
+      camera.updateProjectionMatrix();
+      renderer.setSize(nw, nh);
+    });
+    resizeObserver.observe(container);
+
+    let leftInst: NormalizedFighterInstance | null = null;
+    let rightInst: NormalizedFighterInstance | null = null;
+
+    const clock = new THREE.Clock();
+
+    const afterDraw = (cb: () => void) => {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      if (!gl || !gl.fenceSync) {
+        frameId = window.setTimeout(cb, 55);
+        return;
+      }
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (disposed) return;
+        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 6);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 55);
+        }
+      };
+      frameId = window.setTimeout(poll, 6);
+    };
+
+    const tick = () => {
+      if (disposed) return;
+      const rawDt = Math.min(0.05, clock.getDelta());
+      const elapsed = clock.getElapsedTime();
+
+      let dt = rawDt;
+      if (hitStopRemaining > 0) {
+        hitStopRemaining = Math.max(0, hitStopRemaining - rawDt);
+        dt = rawDt * 0.12;
+      }
+
+      const p = propsRef.current;
+      const leftWon = Boolean(
+        p.winner && (p.winner === 'Blue Team' || p.winner === p.leftName)
+      );
+      const rightWon = Boolean(
+        p.winner && (p.winner === 'Red Team' || p.winner === p.rightName)
+      );
+
+      if (p.leftHp > 0 && !rightWon) leftDefeated = false;
+      if (p.rightHp > 0 && !leftWon) rightDefeated = false;
+      if (rightWon) leftDefeated = true;
+      if (leftWon) rightDefeated = true;
+
+      // Consume pending attack event and configure single / 2x / 3x+ multi-hit timings
+      if (pendingAttackRef.current && leftInst && rightInst) {
+        const nextEv = pendingAttackRef.current;
+        pendingAttackRef.current = null;
+        lastProcessedAttackIdRef.current = nextEv.id;
+
+        const isLeftAttacker = nextEv.attacker === 'left';
+        const attackerInst = isLeftAttacker ? leftInst : rightInst;
+        const attackerHomeX = isLeftAttacker ? LEFT_HOME_X : RIGHT_HOME_X;
+        const defenderHomeX = isLeftAttacker ? RIGHT_HOME_X : LEFT_HOME_X;
+        const dir: 1 | -1 = isLeftAttacker ? 1 : -1;
+
+        const rawCombo = nextEv.comboCount ?? (nextEv.isCrit ? 2 : 1);
+        const comboTier: 1 | 2 | 3 = rawCombo >= 3 ? 3 : rawCombo === 2 ? 2 : 1;
+
+        const runEnd = comboTier === 3 ? 0.3 : 0.34;
+        const strikeEnd = comboTier === 3 ? 1.24 : comboTier === 2 ? 1.06 : 0.86;
+        const returnEnd = strikeEnd + 0.36;
+
+        activeAttack = {
+          event: nextEv,
+          comboTier,
+          elapsed: 0,
+          startX: attackerInst.root.position.x,
+          strikeX: defenderHomeX - dir * 1.48,
+          homeX: attackerHomeX,
+          hit1Fired: false,
+          hit2Fired: false,
+          hit3Fired: false,
+          lastDustTime: 0,
+          runEnd,
+          strikeEnd,
+          returnEnd,
+        };
+
+        playFightingSFX('dash');
+      }
+
+      const smoothFast = 1 - Math.exp(-14 * dt);
+      const smoothMed = 1 - Math.exp(-9 * dt);
+
+      if (leftInst && rightInst) {
+        let leftTargetX = leftWon ? -1.05 : leftDefeated ? LEFT_HOME_X - 0.72 : LEFT_HOME_X;
+        let rightTargetX = rightWon ? 1.05 : rightDefeated ? RIGHT_HOME_X + 0.72 : RIGHT_HOME_X;
+        let leftTargetY = leftDefeated ? 0.36 : 0;
+        let rightTargetY = rightDefeated ? 0.36 : 0;
+        let leftTargetYaw = leftWon ? 0.22 : Math.PI * 0.48;
+        let rightTargetYaw = rightWon ? -0.22 : -Math.PI * 0.48;
+        let leftTargetRotZ = leftDefeated ? 1.48 : 0;
+        let rightTargetRotZ = rightDefeated ? -1.48 : 0;
+
+        let leftDesiredClip = leftDefeated
+          ? 'Hurt'
+          : leftWon
+            ? 'Victory'
+            : p.leftStunned
+              ? 'Hurt'
+              : 'Idle';
+        let rightDesiredClip = rightDefeated
+          ? 'Hurt'
+          : rightWon
+            ? 'Victory'
+            : p.rightStunned
+              ? 'Hurt'
+              : 'Idle';
+
+        let leftClipOptions: {
+          fadeDuration?: number;
+          loopOnce?: boolean;
+          timeScale?: number;
+          forceRestart?: boolean;
+        } = { fadeDuration: 0.14, loopOnce: leftDefeated, timeScale: 1 };
+        let rightClipOptions: {
+          fadeDuration?: number;
+          loopOnce?: boolean;
+          timeScale?: number;
+          forceRestart?: boolean;
+        } = { fadeDuration: 0.14, loopOnce: rightDefeated, timeScale: 1 };
+
+        // Hide combo aura unless attacker is mid-combo
+        attackerAuraMesh.visible = false;
+
+        // =====================================================================
+        // MULTI-HIT RUN-FORWARD -> COMBO STRIKE -> RUN-BACK CHOREOGRAPHY
+        // =====================================================================
+        if (activeAttack) {
+          activeAttack.elapsed += dt;
+          const t = activeAttack.elapsed;
+          const isLeft = activeAttack.event.attacker === 'left';
+          const dir: 1 | -1 = isLeft ? 1 : -1;
+          const attackerKey = isLeft ? leftKey : rightKey;
+          const defenderKey = isLeft ? rightKey : leftKey;
+          const defenderHomeX = isLeft ? RIGHT_HOME_X : LEFT_HOME_X;
+          const defenderSide: 'left' | 'right' = isLeft ? 'right' : 'left';
+          const comboCount = activeAttack.event.comboCount ?? activeAttack.comboTier;
+
+          // Glow combo energy ring under attacker during 2x / 3x+ combos
+          if (activeAttack.comboTier >= 2 && t < activeAttack.strikeEnd) {
+            const attackerCurX = isLeft ? leftInst.root.position.x : rightInst.root.position.x;
+            attackerAuraMesh.visible = true;
+            attackerAuraMesh.position.set(attackerCurX, 0.06, 0);
+            attackerAuraMesh.rotation.z = elapsed * (activeAttack.comboTier >= 3 ? 6.5 : 4.2);
+            const pulse = 1 + Math.sin(elapsed * 18) * 0.12;
+            attackerAuraMesh.scale.setScalar((activeAttack.comboTier >= 3 ? 1.25 : 1.0) * pulse);
+            auraMat.color.set(activeAttack.comboTier >= 3 ? '#38bdf8' : '#facc15');
+            auraMat.opacity = 0.85;
+          }
+
+          if (t < activeAttack.runEnd) {
+            // PHASE 1: Sprint forward toward opponent
+            const u = easeInOutQuad(t / activeAttack.runEnd);
+            const curX = activeAttack.startX + (activeAttack.strikeX - activeAttack.startX) * u;
+            const hopY = Math.sin(u * Math.PI * 3) * 0.08;
+
+            if (isLeft) {
+              leftTargetX = curX;
+              leftTargetY = Math.max(0, hopY);
+              leftTargetYaw = Math.PI * 0.48;
+              leftDesiredClip = 'Run';
+              leftClipOptions = { fadeDuration: 0.08, timeScale: 1.7 };
+            } else {
+              rightTargetX = curX;
+              rightTargetY = Math.max(0, hopY);
+              rightTargetYaw = -Math.PI * 0.48;
+              rightDesiredClip = 'Run';
+              rightClipOptions = { fadeDuration: 0.08, timeScale: 1.7 };
+            }
+
+            if (t - activeAttack.lastDustTime >= 0.06) {
+              activeAttack.lastDustTime = t;
+              spawnDustPuff(
+                curX - dir * 0.42,
+                0.18,
+                (Math.random() - 0.5) * 0.4,
+                -dir * (1.5 + Math.random() * 1.1),
+                0.9 + Math.random() * 0.6,
+                activeAttack.comboTier >= 2 ? 1.25 : 0.95
+              );
+            }
+          } else if (t < activeAttack.strikeEnd) {
+            // PHASE 2: Single / 2x Double Combo / 3x+ Super Combo Strike Sequence
+            const strikeTime = t - activeAttack.runEnd;
+            const impactX = defenderHomeX - dir * 0.42;
+
+            let moveClip: 'Attack' | 'Kick' = activeAttack.event.move;
+            let forceRestartClip = false;
+            let lunge = 0.25;
+            let hopY = 0.08;
+
+            if (activeAttack.comboTier === 1) {
+              const u = strikeTime / (activeAttack.strikeEnd - activeAttack.runEnd);
+              lunge = Math.sin(Math.min(1, u * 1.45) * Math.PI) * 0.36;
+              hopY = moveClip === 'Kick' ? Math.sin(Math.min(1, u * 1.3) * Math.PI) * 0.36 : 0.1;
+
+              if (!activeAttack.hit1Fired && strikeTime >= 0.18) {
+                activeAttack.hit1Fired = true;
+                const isKO = Boolean(activeAttack.event.targetDefeated);
+                playFighterBattleCry(attackerKey, isKO ? 'heavy' : 'attack');
+                playFightingSFX(isKO ? 'ko' : moveClip === 'Kick' ? 'kick' : 'slash');
+                window.setTimeout(() => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'), 60);
+
+                triggerImpactVFX(impactX, dir, moveClip, 1, true, isKO, attackerKey);
+                pushHitPopup(
+                  'single',
+                  defenderSide,
+                  isKO ? 'K.O.!' : `-${activeAttack.event.damage}`,
+                  isKO ? `${moveClip.toUpperCase()} FINISH!` : moveClip.toUpperCase(),
+                  1,
+                  isKO
+                );
+                if (isKO) triggerComboBannerOverlay(4, 'K.O.!');
+
+                if (isLeft) {
+                  rightHurtTimer = isKO ? 2.6 : 0.45;
+                  rightRecoilX = isKO ? 0.85 : 0.6;
+                  if (isKO) rightDefeated = true;
+                } else {
+                  leftHurtTimer = isKO ? 2.6 : 0.45;
+                  leftRecoilX = isKO ? -0.85 : -0.6;
+                  if (isKO) leftDefeated = true;
+                }
+              }
+            } else if (activeAttack.comboTier === 2) {
+              // 2x DOUBLE COMBO: Fast Attack -> Heavy Kick Finisher!
+              const inSecondHit = strikeTime >= 0.28;
+              moveClip = inSecondHit ? 'Kick' : 'Attack';
+              lunge = inSecondHit ? 0.44 : 0.26;
+              hopY = inSecondHit ? 0.36 : 0.08;
+
+              if (!activeAttack.hit1Fired && strikeTime >= 0.14) {
+                activeAttack.hit1Fired = true;
+                playFighterBattleCry(attackerKey, 'attack');
+                playFightingSFX('combo2_hit1');
+                triggerImpactVFX(impactX, dir, 'Attack', 1, false, false, attackerKey);
+                pushHitPopup('c2-1', defenderSide, 'HIT 1!', 'DOUBLE COMBO', 2, false);
+                if (isLeft) {
+                  rightHurtTimer = 0.28;
+                  rightRecoilX = 0.34;
+                } else {
+                  leftHurtTimer = 0.28;
+                  leftRecoilX = -0.34;
+                }
+              }
+
+              if (!activeAttack.hit2Fired && strikeTime >= 0.44) {
+                activeAttack.hit2Fired = true;
+                forceRestartClip = true;
+                const isKO = Boolean(activeAttack.event.targetDefeated);
+                playFighterBattleCry(attackerKey, 'heavy');
+                playFightingSFX(isKO ? 'ko' : 'combo2_finisher');
+                window.setTimeout(() => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'), 55);
+
+                triggerImpactVFX(impactX, dir, 'Kick', 2, true, isKO, attackerKey);
+                pushHitPopup(
+                  'c2-2',
+                  defenderSide,
+                  isKO ? 'K.O.!' : `-${activeAttack.event.damage}`,
+                  isKO ? '2x COMBO K.O.!' : '2x DOUBLE COMBO!',
+                  2,
+                  isKO
+                );
+                triggerComboBannerOverlay(isKO ? 4 : 2, isKO ? 'K.O.!' : '2x DOUBLE COMBO!');
+
+                if (isLeft) {
+                  rightHurtTimer = isKO ? 2.6 : 0.56;
+                  rightRecoilX = isKO ? 0.92 : 0.78;
+                  if (isKO) rightDefeated = true;
+                } else {
+                  leftHurtTimer = isKO ? 2.6 : 0.56;
+                  leftRecoilX = isKO ? -0.92 : -0.78;
+                  if (isKO) leftDefeated = true;
+                }
+              }
+            } else {
+              // 3x+ SUPER / ULTRA COMBO: Attack -> Kick -> Explosive Super Finisher!
+              const stage = strikeTime < 0.26 ? 1 : strikeTime < 0.52 ? 2 : 3;
+              moveClip = stage === 2 ? 'Kick' : 'Attack';
+              lunge = stage === 3 ? 0.54 : 0.3;
+              hopY = stage === 2 ? 0.34 : stage === 3 ? 0.28 : 0.08;
+
+              if (!activeAttack.hit1Fired && strikeTime >= 0.12) {
+                activeAttack.hit1Fired = true;
+                playFighterBattleCry(attackerKey, 'attack');
+                playFightingSFX('combo2_hit1');
+                triggerImpactVFX(impactX, dir, 'Attack', 1, false, false, attackerKey);
+                pushHitPopup('c3-1', defenderSide, '1 HIT!', undefined, 2, false);
+                if (isLeft) {
+                  rightHurtTimer = 0.24;
+                  rightRecoilX = 0.28;
+                } else {
+                  leftHurtTimer = 0.24;
+                  leftRecoilX = -0.28;
+                }
+              }
+
+              if (!activeAttack.hit2Fired && strikeTime >= 0.36) {
+                activeAttack.hit2Fired = true;
+                playFightingSFX('kick');
+                triggerImpactVFX(impactX, dir, 'Kick', 2, false, false, attackerKey);
+                pushHitPopup('c3-2', defenderSide, '2 HITS!', undefined, 2, false);
+                if (isLeft) {
+                  rightHurtTimer = 0.28;
+                  rightRecoilX = 0.44;
+                } else {
+                  leftHurtTimer = 0.28;
+                  leftRecoilX = -0.44;
+                }
+              }
+
+              if (!activeAttack.hit3Fired && strikeTime >= 0.64) {
+                activeAttack.hit3Fired = true;
+                forceRestartClip = true;
+                const isKO = Boolean(activeAttack.event.targetDefeated);
+                const superTitle = comboCount >= 4 ? `${comboCount}x ULTRA COMBO!` : '3x SUPER COMBO!';
+                playFighterBattleCry(attackerKey, 'heavy');
+                playFightingSFX(isKO ? 'ko' : 'combo3_super');
+                window.setTimeout(() => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'), 55);
+
+                triggerImpactVFX(impactX, dir, 'Attack', 3, true, isKO, attackerKey);
+                pushHitPopup(
+                  'c3-3',
+                  defenderSide,
+                  isKO ? 'K.O.!' : `-${activeAttack.event.damage}`,
+                  isKO ? `${superTitle} K.O.!` : superTitle,
+                  3,
+                  isKO
+                );
+                triggerComboBannerOverlay(isKO ? 4 : 3, isKO ? 'K.O.!' : superTitle);
+
+                if (isLeft) {
+                  rightHurtTimer = isKO ? 2.8 : 0.65;
+                  rightRecoilX = isKO ? 1.05 : 0.92;
+                  if (isKO) rightDefeated = true;
+                } else {
+                  leftHurtTimer = isKO ? 2.8 : 0.65;
+                  leftRecoilX = isKO ? -1.05 : -0.92;
+                  if (isKO) leftDefeated = true;
+                }
+              }
+            }
+
+            const strikePosX = activeAttack.strikeX + dir * lunge;
+            if (isLeft) {
+              leftTargetX = strikePosX;
+              leftTargetY = Math.max(0, hopY);
+              leftTargetYaw = Math.PI * 0.48;
+              leftDesiredClip = moveClip;
+              leftClipOptions = {
+                fadeDuration: 0.06,
+                loopOnce: true,
+                timeScale: activeAttack.comboTier >= 2 ? 1.5 : 1.32,
+                forceRestart: forceRestartClip,
+              };
+            } else {
+              rightTargetX = strikePosX;
+              rightTargetY = Math.max(0, hopY);
+              rightTargetYaw = -Math.PI * 0.48;
+              rightDesiredClip = moveClip;
+              rightClipOptions = {
+                fadeDuration: 0.06,
+                loopOnce: true,
+                timeScale: activeAttack.comboTier >= 2 ? 1.5 : 1.32,
+                forceRestart: forceRestartClip,
+              };
+            }
+          } else if (t < activeAttack.returnEnd) {
+            // PHASE 3: Turn & sprint back to home stance (unless K.O. finished the match)
+            if (activeAttack.event.targetDefeated) {
+              activeAttack = null;
+            } else {
+              const u = easeInOutQuad(
+                (t - activeAttack.strikeEnd) / (activeAttack.returnEnd - activeAttack.strikeEnd)
+              );
+              const curX = activeAttack.strikeX + (activeAttack.homeX - activeAttack.strikeX) * u;
+              const hopY = Math.sin(u * Math.PI * 3) * 0.06;
+
+              if (isLeft) {
+                leftTargetX = curX;
+                leftTargetY = Math.max(0, hopY);
+                leftTargetYaw = u < 0.85 ? -Math.PI * 0.48 : Math.PI * 0.48;
+                leftDesiredClip = 'Run';
+                leftClipOptions = { fadeDuration: 0.08, timeScale: 1.6 };
+              } else {
+                rightTargetX = curX;
+                rightTargetY = Math.max(0, hopY);
+                rightTargetYaw = u < 0.85 ? Math.PI * 0.48 : -Math.PI * 0.48;
+                rightDesiredClip = 'Run';
+                rightClipOptions = { fadeDuration: 0.08, timeScale: 1.6 };
+              }
+
+              if (t - activeAttack.lastDustTime >= 0.075) {
+                activeAttack.lastDustTime = t;
+                spawnDustPuff(
+                  curX + dir * 0.35,
+                  0.18,
+                  (Math.random() - 0.5) * 0.35,
+                  dir * (1.2 + Math.random() * 0.8),
+                  0.7 + Math.random() * 0.45,
+                  0.85
+                );
+              }
+            }
+          } else {
+            activeAttack = null;
+          }
+        }
+
+        // Defender Recoil & Hurt reaction
+        if (leftHurtTimer > 0) {
+          leftHurtTimer = Math.max(0, leftHurtTimer - dt);
+          if (!leftDefeated) {
+            leftDesiredClip = 'Hurt';
+            leftClipOptions = { fadeDuration: 0.05, loopOnce: false, timeScale: 1.3 };
+          }
+        }
+        if (rightHurtTimer > 0) {
+          rightHurtTimer = Math.max(0, rightHurtTimer - dt);
+          if (!rightDefeated) {
+            rightDesiredClip = 'Hurt';
+            rightClipOptions = { fadeDuration: 0.05, loopOnce: false, timeScale: 1.3 };
+          }
+        }
+
+        if (!leftDefeated) leftRecoilX *= Math.exp(-7.5 * dt);
+        if (!rightDefeated) rightRecoilX *= Math.exp(-7.5 * dt);
+
+        leftTargetX += leftDefeated ? 0 : leftRecoilX;
+        rightTargetX += rightDefeated ? 0 : rightRecoilX;
+
+        playNormalizedFighterClip(leftInst, leftDesiredClip, leftClipOptions);
+        playNormalizedFighterClip(rightInst, rightDesiredClip, rightClipOptions);
+
+        leftInst.mixer?.update(p.leftFrozen ? 0 : dt);
+        rightInst.mixer?.update(p.rightFrozen ? 0 : dt);
+
+        const leftIsMovingFast =
+          activeAttack && activeAttack.event.attacker === 'left' && activeAttack.elapsed < activeAttack.returnEnd;
+        const rightIsMovingFast =
+          activeAttack && activeAttack.event.attacker === 'right' && activeAttack.elapsed < activeAttack.returnEnd;
+
+        leftInst.root.position.x +=
+          (leftTargetX - leftInst.root.position.x) * (leftIsMovingFast ? 0.6 : smoothFast);
+        leftInst.root.position.y += (leftTargetY - leftInst.root.position.y) * smoothFast;
+        leftInst.root.rotation.y += (leftTargetYaw - leftInst.root.rotation.y) * smoothFast;
+        leftInst.root.rotation.z += (leftTargetRotZ - leftInst.root.rotation.z) * smoothMed;
+
+        rightInst.root.position.x +=
+          (rightTargetX - rightInst.root.position.x) * (rightIsMovingFast ? 0.6 : smoothFast);
+        rightInst.root.position.y += (rightTargetY - rightInst.root.position.y) * smoothFast;
+        rightInst.root.rotation.y += (rightTargetYaw - rightInst.root.rotation.y) * smoothFast;
+        rightInst.root.rotation.z += (rightTargetRotZ - rightInst.root.rotation.z) * smoothMed;
+
+        leftInst.iceMesh.visible = p.leftFrozen && !leftDefeated;
+        rightInst.iceMesh.visible = p.rightFrozen && !rightDefeated;
+
+        leftInst.stunGroup.visible = p.leftStunned && !p.leftFrozen && !leftDefeated;
+        if (leftInst.stunGroup.visible) {
+          leftInst.stunGroup.rotation.y = elapsed * 5.2;
+          leftInst.stunGroup.position.y =
+            leftInst.normalizedHeight + 0.22 + Math.sin(elapsed * 6.5) * 0.06;
+        }
+        rightInst.stunGroup.visible = p.rightStunned && !p.rightFrozen && !rightDefeated;
+        if (rightInst.stunGroup.visible) {
+          rightInst.stunGroup.rotation.y = elapsed * 5.2;
+          rightInst.stunGroup.position.y =
+            rightInst.normalizedHeight + 0.22 + Math.sin(elapsed * 6.5) * 0.06;
+        }
+
+        // Dynamic foot contact shadows
+        leftShadow.position.x = leftInst.root.position.x;
+        const leftShadowScale = Math.max(0.62, 1 - leftInst.root.position.y * 0.35);
+        leftShadow.scale.set(
+          leftDefeated ? 1.5 : leftShadowScale,
+          leftDefeated ? 0.95 : leftShadowScale,
+          1
+        );
+
+        rightShadow.position.x = rightInst.root.position.x;
+        const rightShadowScale = Math.max(0.62, 1 - rightInst.root.position.y * 0.35);
+        rightShadow.scale.set(
+          rightDefeated ? 1.5 : rightShadowScale,
+          rightDefeated ? 0.95 : rightShadowScale,
+          1
+        );
+      }
+
+      // =======================================================================
+      // UPDATE 3D SPECIAL VFX (Cross-Slashes, Energy Dome, Lightning, Sparks)
+      // =======================================================================
+      if (slashTimer > 0) {
+        slashTimer = Math.max(0, slashTimer - rawDt);
+        const progress = 1 - slashTimer / slashDuration;
+        const ease = easeOutCubic(progress);
+        const fade = Math.max(0, 1 - Math.pow(progress, 1.5));
+
+        const scale = 0.72 + ease * 1.55;
+        slashMesh.scale.set(slashDirection * scale, scale, 1);
+        slashCoreMesh.scale.set(slashDirection * scale * 0.9, scale * 0.9, 1);
+
+        const baseRoll = slashMoveType === 'Kick' ? 0.12 : -0.62;
+        const sweepRot = baseRoll + slashDirection * (progress * 1.65);
+        slashMesh.rotation.set(slashMoveType === 'Kick' ? 0.42 : 0.12, 0, sweepRot);
+        slashCoreMesh.rotation.copy(slashMesh.rotation);
+
+        slashMat.opacity = fade * 0.98;
+        slashCoreMat.opacity = Math.max(0, 1 - progress * 2.0) * 0.95;
+
+        if (slashShowCross) {
+          crossSlashMesh.scale.set(-slashDirection * scale * 1.08, scale * 1.08, 1);
+          crossSlashMesh.rotation.set(-0.18, 0, -sweepRot + 0.65);
+          crossSlashMat.opacity = fade * 0.92;
+        }
+
+        const ringScale = 0.5 + ease * 2.95;
+        shockRing.scale.setScalar(ringScale);
+        shockMat.opacity = fade * 0.88;
+
+        groundRing.scale.setScalar(0.6 + ease * 3.3);
+        groundRingMat.opacity = fade * 0.78;
+
+        if (slashShowDome) {
+          energyDome.scale.setScalar(0.55 + ease * 2.35);
+          domeMat.opacity = Math.max(0, 1 - progress * 1.65) * 0.42;
+        }
+
+        const flashFade = Math.max(0, 1 - progress * 3.2);
+        flashMesh.scale.setScalar(0.7 + (1 - flashFade) * 1.45);
+        flashMat.opacity = flashFade * 0.98;
+
+        if (slashTimer <= 0) {
+          slashMesh.visible = false;
+          crossSlashMesh.visible = false;
+          slashCoreMesh.visible = false;
+          shockRing.visible = false;
+          groundRing.visible = false;
+          energyDome.visible = false;
+          flashMesh.visible = false;
+        }
+      }
+
+      if (lightningTimer > 0) {
+        lightningTimer = Math.max(0, lightningTimer - rawDt);
+        lightningGroup.rotation.z += rawDt * 18;
+        const flicker = Math.sin(elapsed * 95) > -0.25 ? 1 : 0.35;
+        const scale = 0.8 + (1 - lightningTimer / 0.44) * 0.85;
+        lightningGroup.scale.setScalar(scale);
+        lightningMat.opacity = Math.min(1, (lightningTimer / 0.32) * flicker);
+        if (lightningTimer <= 0) {
+          lightningGroup.visible = false;
+        }
+      }
+
+      for (let i = 0; i < sparks.length; i++) {
+        const sp = sparks[i];
+        if (sp.life <= 0) continue;
+        sp.life -= rawDt;
+        if (sp.life <= 0) {
+          sp.mesh.visible = false;
+          continue;
+        }
+        sp.vel.y -= 14.5 * rawDt;
+        sp.mesh.position.addScaledVector(sp.vel, rawDt);
+        sp.mesh.rotation.z += sp.spin * rawDt;
+        sp.mesh.rotation.x += sp.spin * 0.7 * rawDt;
+        const ratio = sp.life / sp.maxLife;
+        (sp.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, ratio * 1.4);
+        sp.mesh.scale.set(0.65 * ratio, 2.2 * ratio + 0.4, 0.65 * ratio);
+      }
+
+      for (let i = 0; i < dusts.length; i++) {
+        const d = dusts[i];
+        if (d.life <= 0) continue;
+        d.life -= rawDt;
+        if (d.life <= 0) {
+          d.mesh.visible = false;
+          continue;
+        }
+        d.vel.multiplyScalar(Math.exp(-4.0 * rawDt));
+        d.vel.y += 0.5 * rawDt;
+        d.mesh.position.addScaledVector(d.vel, rawDt);
+        const progress = 1 - d.life / d.maxLife;
+        const sc = (0.48 + progress * 1.7) * d.baseScale;
+        d.mesh.scale.setScalar(sc);
+        (d.mesh.material as THREE.MeshStandardMaterial).opacity = (1 - progress) * 0.62;
+      }
+
+      // =======================================================================
+      // DYNAMIC FIGHTING CAMERA (Heroic Zoom Punch + Damped Impact Shake)
+      // =======================================================================
+      zoomPulse *= Math.exp(-5.2 * rawDt);
+      targetCamPos.set(
+        zoomFocusX * zoomPulse * 0.34,
+        baseCamPos.y - zoomPulse * 0.16,
+        baseCamPos.z - zoomPulse * 0.92
+      );
+      targetLookAt.set(zoomFocusX * zoomPulse * 0.42, baseLookAt.y, 0);
+
+      curCamPos.lerp(targetCamPos, 1 - Math.exp(-10 * rawDt));
+      curLookAt.lerp(targetLookAt, 1 - Math.exp(-10 * rawDt));
+
+      let sx = 0;
+      let sy = 0;
+      if (shakeTime > 0) {
+        shakeTime = Math.max(0, shakeTime - rawDt);
+        const mag = shakeIntensity * (shakeTime / 0.38);
+        sx = (Math.random() - 0.5) * 2 * mag;
+        sy = (Math.random() - 0.5) * 2 * mag;
+      }
+
+      camera.position.set(curCamPos.x + sx, curCamPos.y + sy, curCamPos.z);
+      camera.lookAt(curLookAt.x + sx * 0.3, curLookAt.y + sy * 0.3, curLookAt.z);
+
+      renderer.render(scene, camera);
+
+      if (isSoftwareGl) {
+        afterDraw(tick);
+      } else {
+        frameId = requestAnimationFrame(tick);
+      }
+    };
+
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+    Promise.all([loadFighterGlbAsset(leftKey), loadFighterGlbAsset(rightKey)])
+      .then(([leftAsset, rightAsset]) => {
+        if (disposed) return;
+        const builtLeft = buildNormalizedFighterInstance(
+          leftAsset,
+          maxAniso,
+          isSoftwareGl,
+          FIGHTER_TARGET_HEIGHT
+        );
+        const builtRight = buildNormalizedFighterInstance(
+          rightAsset,
+          maxAniso,
+          isSoftwareGl,
+          FIGHTER_TARGET_HEIGHT
+        );
+
+        builtLeft.root.position.set(LEFT_HOME_X, 0, 0);
+        builtLeft.root.rotation.y = Math.PI * 0.48;
+
+        builtRight.root.position.set(RIGHT_HOME_X, 0, 0);
+        builtRight.root.rotation.y = -Math.PI * 0.48;
+
+        leftInst = builtLeft;
+        rightInst = builtRight;
+
+        scene.add(builtLeft.root);
+        scene.add(builtRight.root);
+        setModelsLoaded(true);
+        tick();
+      })
+      .catch((err) => {
+        console.error('Failed to load 3D fighting arena fighters:', err);
+      });
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      resizeObserver.disconnect();
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+
+      [leftInst, rightInst].forEach((inst) => {
+        if (!inst) return;
+        inst.mixer?.stopAllAction();
+        inst.disposables.geometries.forEach((g) => g.dispose());
+        inst.disposables.materials.forEach((m) => m.dispose());
+      });
+
+      disposables.geometries.forEach((g) => g.dispose());
+      disposables.materials.forEach((m) => m.dispose());
+      disposables.textures.forEach((t) => t.dispose());
+      envRT.dispose();
+      renderer.dispose();
+    };
+  }, [leftKey, rightKey]);
+
+  return (
+    <div
+      className={`w-full max-w-[1440px] mx-auto relative flex items-center justify-center overflow-visible z-10 ${
+        mini
+          ? 'h-[155px] sm:h-[185px] md:h-[210px]'
+          : compact
+            ? 'h-[240px] sm:h-[285px] md:h-[325px]'
+            : 'h-[310px] sm:h-[380px] md:h-[435px] lg:h-[490px] xl:h-[535px] max-h-full'
+      }`}
+    >
+      {/* Unified 3D Fighting Arena Canvas */}
+      <div ref={mountRef} className="w-full h-full relative z-10" />
+
+      {/* Dramatic Arcade Radial Speed-Lines Burst on 2x / 3x+ Combos & K.O. */}
+      {impactBurst && (
+        <div
+          key={impactBurst.key}
+          className="absolute inset-0 z-20 pointer-events-none overflow-hidden flex items-center justify-center animate-in fade-in zoom-in-95 duration-150"
+        >
+          <svg
+            viewBox="0 0 1200 500"
+            preserveAspectRatio="none"
+            className="w-full h-full opacity-55"
+          >
+            {Array.from({ length: 24 }).map((_, i) => {
+              const angle = (i / 24) * Math.PI * 2;
+              const x1 = 600 + Math.cos(angle) * 260;
+              const y1 = 250 + Math.sin(angle) * 120;
+              const x2 = 600 + Math.cos(angle) * 760;
+              const y2 = 250 + Math.sin(angle) * 420;
+              return (
+                <line
+                  key={`ray-${i}`}
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  stroke={
+                    impactBurst.tier === 4
+                      ? '#ef4444'
+                      : impactBurst.tier === 3
+                        ? '#38bdf8'
+                        : '#facc15'
+                  }
+                  strokeWidth={i % 2 === 0 ? 5 : 2.5}
+                  strokeLinecap="round"
+                />
+              );
+            })}
+          </svg>
+        </div>
+      )}
+
+      {/* Initial Loading Indicator */}
+      {!modelsLoaded && (
+        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 pointer-events-none">
+          <div className="w-10 h-10 rounded-full border-4 border-amber-300/40 border-t-amber-400 animate-spin" />
+          <span className="text-xs font-black uppercase tracking-widest text-slate-900 bg-white/90 px-3 py-1 rounded-lg shadow">
+            Loading 3D Fighters...
+          </span>
+        </div>
+      )}
+
+      {/* Streak Combo Badges above Left/Right Fighters */}
+      {!winner && !mini && (
+        <>
+          {leftStreak >= 2 && (
+            <div className="absolute top-[8%] left-[18%] sm:left-[23%] z-30 pointer-events-none">
+              <span
+                className={`px-3 py-1 rounded-md font-black text-[11px] sm:text-xs shadow-lg border-2 border-white tabular-nums tracking-wider uppercase ${
+                  leftStreak >= 3
+                    ? 'bg-gradient-to-r from-cyan-400 via-blue-500 to-fuchsia-600 text-white'
+                    : 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950'
+                }`}
+              >
+                {leftStreak}x COMBO
+              </span>
+            </div>
+          )}
+          {rightStreak >= 2 && (
+            <div className="absolute top-[8%] right-[18%] sm:right-[23%] z-30 pointer-events-none">
+              <span
+                className={`px-3 py-1 rounded-md font-black text-[11px] sm:text-xs shadow-lg border-2 border-white tabular-nums tracking-wider uppercase ${
+                  rightStreak >= 3
+                    ? 'bg-gradient-to-r from-cyan-400 via-blue-500 to-fuchsia-600 text-white'
+                    : 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950'
+                }`}
+              >
+                {rightStreak}x COMBO
+              </span>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Frozen Status Badges */}
+      {!winner && leftFrozen && !mini && (
+        <div className="absolute top-[46%] left-[24%] -translate-x-1/2 z-30 pointer-events-none">
+          <span className="px-3 py-1 rounded-lg bg-cyan-950/95 border-2 border-cyan-300 text-cyan-200 font-black text-xs tracking-wider uppercase shadow-xl">
+            FROZEN
+          </span>
+        </div>
+      )}
+      {!winner && rightFrozen && !mini && (
+        <div className="absolute top-[46%] right-[24%] translate-x-1/2 z-30 pointer-events-none">
+          <span className="px-3 py-1 rounded-lg bg-cyan-950/95 border-2 border-cyan-300 text-cyan-200 font-black text-xs tracking-wider uppercase shadow-xl">
+            FROZEN
+          </span>
+        </div>
+      )}
+
+      {/* Floating Arcade Damage, Combo & K.O. Popups */}
+      {popups.map((popup) => (
+        <div
+          key={popup.id}
+          className={`absolute z-40 pointer-events-none flex flex-col items-center animate-in fade-in zoom-in-75 duration-150 ${
+            popup.isKO
+              ? 'top-[14%] left-1/2 -translate-x-1/2'
+              : popup.side === 'left'
+                ? 'top-[14%] left-[27%] -translate-x-1/2'
+                : 'top-[14%] right-[27%] translate-x-1/2'
+          }`}
+        >
+          <div
+            className={`font-black italic tracking-tight tabular-nums leading-none drop-shadow-[0_5px_0_rgba(15,23,42,0.95)] ${
+              popup.isKO
+                ? 'text-6xl sm:text-8xl text-amber-300'
+                : popup.comboTier >= 3
+                  ? 'text-4xl sm:text-6xl text-cyan-300'
+                  : popup.comboTier === 2
+                    ? 'text-4xl sm:text-5xl text-amber-300'
+                    : 'text-3xl sm:text-4xl text-white'
+            }`}
+            style={{
+              WebkitTextStroke: popup.isKO ? '3.5px #991b1b' : '2.5px #0f172a',
+            }}
+          >
+            {popup.text}
+          </div>
+          {popup.sublabel && (
+            <span
+              className={`mt-1 px-3 py-0.5 rounded font-black text-[10px] sm:text-xs uppercase tracking-widest border-2 shadow-xl whitespace-nowrap ${
+                popup.isKO
+                  ? 'bg-red-600 text-white border-amber-300'
+                  : popup.comboTier >= 3
+                    ? 'bg-gradient-to-r from-blue-600 via-indigo-600 to-fuchsia-600 text-white border-cyan-300'
+                    : popup.comboTier === 2
+                      ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-white border-amber-200'
+                      : 'bg-slate-950/90 text-amber-300 border-amber-400/60'
+              }`}
+            >
+              {popup.sublabel}
+            </span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+};

@@ -5243,6 +5243,7 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
           topic: quiz.topic || "",
           className: quiz.classLevel || "",
           gameType: "slap-and-chop",
+          originalGameType: "slap-and-chop",
           customQuestions: quiz.questions,
           userId: user?.uid || 'local-user',
           creatorName: user?.displayName || user?.email?.split('@')[0] || "Teacher",
@@ -9508,11 +9509,31 @@ function QuizEditor({
           }
           return parsedOpt.text || rawOpt;
         });
+
+        // Compact away blank option slots when 2+ options are filled, keeping answerIndex aligned
+        const nonEmptyEntries = formattedOptions
+          .map((opt, idx) => ({ opt, idx }))
+          .filter(({ opt }) => typeof opt === 'string' && opt.trim() !== '');
+
+        let finalOptions = formattedOptions;
+        let finalAnswerIndex = q.answerIndex;
+        if (nonEmptyEntries.length >= 2) {
+          finalOptions = nonEmptyEntries.map((e) => e.opt);
+          const mappedIdx = nonEmptyEntries.findIndex((e) => e.idx === q.answerIndex);
+          finalAnswerIndex = mappedIdx >= 0 ? mappedIdx : 0;
+        } else if (nonEmptyEntries.length === 1) {
+          finalOptions = [nonEmptyEntries[0].opt, 'No'];
+          finalAnswerIndex = 0;
+        } else {
+          finalOptions = ['Yes', 'No'];
+          finalAnswerIndex = 0;
+        }
+
         const nextQ: Question = {
           id: q.id,
           text: cleanQText,
-          options: formattedOptions,
-          answerIndex: q.answerIndex,
+          options: finalOptions,
+          answerIndex: finalAnswerIndex,
         };
         if (cleanQImg) {
           nextQ.image = cleanQImg;
