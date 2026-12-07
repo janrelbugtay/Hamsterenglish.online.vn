@@ -47,17 +47,33 @@ export const GAME_GLB_CHARACTERS: GlbLibraryCharacter[] = [
     builtIn: true,
   },
   {
+    id: 'ronaldo',
+    name: 'Ronaldo',
+    game: 'Characters',
+    glbUrl: '/models/ronaldo.glb?v=12anims',
+    fileName: 'ronaldo.glb',
+    builtIn: true,
+  },
+  {
+    id: 'messi',
+    name: 'Messi GOAT',
+    game: 'Characters',
+    glbUrl: '/models/messi-goat.glb?v=12anims',
+    fileName: 'messi-goat.glb',
+    builtIn: true,
+  },
+  {
     id: 'sumo_hamster_blue',
-    name: 'Silver Sumo Hamster',
-    game: 'Sumo Showdown',
+    name: 'Silver Arena Hamster',
+    game: 'Hamster Combat',
     glbUrl: '/models/sumo-hamster-blue.glb',
     fileName: 'sumo-hamster-blue.glb',
     builtIn: true,
   },
   {
     id: 'sumo_hamster_red',
-    name: 'Golden Sumo Hamster',
-    game: 'Sumo Showdown',
+    name: 'Golden Arena Hamster',
+    game: 'Hamster Combat',
     glbUrl: '/models/sumo-hamster-red.glb',
     fileName: 'sumo-hamster-red.glb',
     builtIn: true,
@@ -270,11 +286,12 @@ function requestGlbThumbnail(glbUrl: string): Promise<string> {
 interface GlbViewerModalProps {
   character: GlbLibraryCharacter;
   onClose: () => void;
+  onDelete?: (character: GlbLibraryCharacter) => void;
 }
 
 const PLAYBACK_SPEEDS = [0.5, 1, 1.5, 2] as const;
 
-const GlbViewerModal: React.FC<GlbViewerModalProps> = ({ character, onClose }) => {
+const GlbViewerModal: React.FC<GlbViewerModalProps> = ({ character, onClose, onDelete }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -589,6 +606,20 @@ const GlbViewerModal: React.FC<GlbViewerModalProps> = ({ character, onClose }) =
               <Download className="w-3.5 h-3.5" />
               Download .GLB
             </a>
+            {onDelete && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDelete(character);
+                  onClose();
+                }}
+                aria-label={`Delete ${character.name}`}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 hover:text-rose-200 flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -743,7 +774,7 @@ const CharacterCard: React.FC<CharacterCardProps> = ({ character, onInspect, onD
             >
               Download .GLB
             </a>
-            {!character.builtIn && onDelete && (
+            {onDelete && (
               <button
                 type="button"
                 onClick={() => {
@@ -753,7 +784,7 @@ const CharacterCard: React.FC<CharacterCardProps> = ({ character, onInspect, onD
                 className="w-full px-3 py-2 text-left text-xs text-rose-400 hover:bg-rose-500/15 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                Delete
+                Delete Character
               </button>
             )}
           </div>
@@ -792,8 +823,21 @@ const CharacterCard: React.FC<CharacterCardProps> = ({ character, onInspect, onD
 // ============================================================================
 // MAIN CHARACTER LIBRARY VIEW
 // ============================================================================
+const DELETED_BUILTIN_GLB_STORAGE_KEY = 'hamster_deleted_builtin_glb_ids';
+
 export const CharacterLibrary3D: React.FC = () => {
   const [uploadedChars, setUploadedChars] = useState<GlbLibraryCharacter[]>([]);
+  const [deletedBuiltInIds, setDeletedBuiltInIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem(DELETED_BUILTIN_GLB_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.map(String);
+      }
+    } catch {}
+    return [];
+  });
   const [selectedGame, setSelectedGame] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeViewer, setActiveViewer] = useState<GlbLibraryCharacter | null>(null);
@@ -803,7 +847,7 @@ export const CharacterLibrary3D: React.FC = () => {
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadUrl, setUploadUrl] = useState<string>('');
   const [uploadName, setUploadName] = useState<string>('');
-  const [uploadGame, setUploadGame] = useState<string>('Sumo Showdown');
+  const [uploadGame, setUploadGame] = useState<string>('Hamster Combat');
   const [uploading, setUploading] = useState<boolean>(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -813,21 +857,32 @@ export const CharacterLibrary3D: React.FC = () => {
       const resp = await fetch('/api/form3d/glb-library');
       if (!resp.ok) return;
       const data = await resp.json();
-      if (data?.ok && Array.isArray(data.characters)) {
-        const mapped: GlbLibraryCharacter[] = data.characters
-          .filter((c: any) => c && c.glbUrl)
-          .map((c: any) => ({
-            id: String(c.id),
-            name: String(c.name || 'Uploaded 3D Model'),
-            game: String(c.game || 'Uploaded'),
-            glbUrl: String(c.glbUrl),
-            fileName: String(c.fileName || 'model.glb'),
-            fileSize: typeof c.fileSize === 'number' ? c.fileSize : undefined,
-            builtIn: false,
-            thumbnail: typeof c.thumbnail === 'string' && c.thumbnail ? c.thumbnail : undefined,
-            savedAt: typeof c.savedAt === 'number' ? c.savedAt : undefined,
-          }));
-        setUploadedChars(mapped);
+      if (data?.ok) {
+        if (Array.isArray(data.deletedIds)) {
+          setDeletedBuiltInIds((prev) => {
+            const combined = Array.from(new Set([...prev, ...data.deletedIds.map(String)]));
+            try {
+              localStorage.setItem(DELETED_BUILTIN_GLB_STORAGE_KEY, JSON.stringify(combined));
+            } catch {}
+            return combined;
+          });
+        }
+        if (Array.isArray(data.characters)) {
+          const mapped: GlbLibraryCharacter[] = data.characters
+            .filter((c: any) => c && c.glbUrl && c.id !== 'soccer_player' && !String(c.glbUrl).includes('soccer-player'))
+            .map((c: any) => ({
+              id: String(c.id),
+              name: String(c.name || 'Uploaded 3D Model'),
+              game: String(c.game || 'Uploaded'),
+              glbUrl: String(c.glbUrl),
+              fileName: String(c.fileName || 'model.glb'),
+              fileSize: typeof c.fileSize === 'number' ? c.fileSize : undefined,
+              builtIn: false,
+              thumbnail: typeof c.thumbnail === 'string' && c.thumbnail ? c.thumbnail : undefined,
+              savedAt: typeof c.savedAt === 'number' ? c.savedAt : undefined,
+            }));
+          setUploadedChars(mapped);
+        }
       }
     } catch {
       // Keep built-in game GLBs visible even if offline
@@ -839,9 +894,11 @@ export const CharacterLibrary3D: React.FC = () => {
   }, [fetchUploadedLibrary]);
 
   const allCharacters = useMemo(() => {
-    const merged = [...GAME_GLB_CHARACTERS, ...uploadedChars];
-    return merged;
-  }, [uploadedChars]);
+    const deletedSet = new Set(deletedBuiltInIds);
+    const activeBuiltIn = GAME_GLB_CHARACTERS.filter((c) => !deletedSet.has(c.id));
+    const activeUploaded = uploadedChars.filter((c) => !deletedSet.has(c.id));
+    return [...activeBuiltIn, ...activeUploaded];
+  }, [uploadedChars, deletedBuiltInIds]);
 
   const gameFilters = useMemo(() => {
     const names = new Set<string>(['All']);
@@ -864,9 +921,15 @@ export const CharacterLibrary3D: React.FC = () => {
     });
   }, [allCharacters, selectedGame, searchQuery]);
 
-  const handleDeleteUploaded = async (char: GlbLibraryCharacter) => {
-    if (char.builtIn) return;
+  const handleDeleteCharacter = async (char: GlbLibraryCharacter) => {
     setUploadedChars((prev) => prev.filter((c) => c.id !== char.id));
+    setDeletedBuiltInIds((prev) => {
+      const next = prev.includes(char.id) ? prev : [...prev, char.id];
+      try {
+        localStorage.setItem(DELETED_BUILTIN_GLB_STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
     try {
       await fetch(`/api/form3d/glb-library/${encodeURIComponent(char.id)}`, {
         method: 'DELETE',
@@ -1005,7 +1068,7 @@ export const CharacterLibrary3D: React.FC = () => {
                 key={char.id}
                 character={char}
                 onInspect={setActiveViewer}
-                onDelete={handleDeleteUploaded}
+                onDelete={handleDeleteCharacter}
               />
             ))}
           </div>
@@ -1017,6 +1080,7 @@ export const CharacterLibrary3D: React.FC = () => {
         <GlbViewerModal
           character={activeViewer}
           onClose={() => setActiveViewer(null)}
+          onDelete={handleDeleteCharacter}
         />
       )}
 
@@ -1094,7 +1158,7 @@ export const CharacterLibrary3D: React.FC = () => {
                   type="text"
                   value={uploadName}
                   onChange={(e) => setUploadName(e.target.value)}
-                  placeholder="Sumo Hamster"
+                  placeholder="Warrior Hamster"
                   className="w-full px-3 py-2 text-xs rounded-lg bg-[#101115] border border-white/10 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
                 />
               </div>
@@ -1105,7 +1169,7 @@ export const CharacterLibrary3D: React.FC = () => {
                   type="text"
                   value={uploadGame}
                   onChange={(e) => setUploadGame(e.target.value)}
-                  placeholder="Sumo Showdown"
+                  placeholder="Hamster Combat"
                   className="w-full px-3 py-2 text-xs rounded-lg bg-[#101115] border border-white/10 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-white/30"
                 />
               </div>

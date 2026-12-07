@@ -763,7 +763,7 @@ export function SumoRoyaleMultiplayer({
       if (role !== 'host') return;
       const roomPayload: SumoRoyaleRoomState = {
         roomCode,
-        title: gameTitle || 'Sumo Royale: Dojo Showdown',
+        title: gameTitle || 'Hamster Combat Royale',
         matchType,
         startingEnergy,
         questionOrder,
@@ -2166,10 +2166,10 @@ export function SumoRoyaleMultiplayer({
                 </div>
                 <div>
                   <div className="text-[11px] font-black uppercase tracking-widest text-amber-200">
-                    Imperial Dojo Showdown
+                    3D Fighting Arena
                   </div>
                   <h1 className="text-xl sm:text-2xl font-black tracking-tight">
-                    Sumo Royale
+                    Hamster Combat Royale
                   </h1>
                 </div>
               </div>
@@ -2191,7 +2191,7 @@ export function SumoRoyaleMultiplayer({
 
               <div>
                 <label className="block text-xs font-black uppercase tracking-wider text-slate-500 mb-1.5">
-                  Dojo Game ID (6 Digits)
+                  Arena Room ID (6 Digits)
                 </label>
                 <input
                   type="text"
@@ -2209,7 +2209,7 @@ export function SumoRoyaleMultiplayer({
 
               <div>
                 <label className="block text-xs font-black uppercase tracking-wider text-slate-500 mb-1.5">
-                  Your Sumo Nickname
+                  Your Fighter Nickname
                 </label>
                 <input
                   type="text"
@@ -2223,7 +2223,7 @@ export function SumoRoyaleMultiplayer({
 
               <div>
                 <label className="block text-xs font-black uppercase tracking-wider text-slate-500 mb-2">
-                  Pick Your Sumo Fighter
+                  Pick Your Fighter
                 </label>
                 <div className="grid grid-cols-2 gap-3">
                   {SUMO_CHARACTER_OPTIONS.map((opt) => {
@@ -2323,7 +2323,7 @@ export function SumoRoyaleMultiplayer({
             </div>
 
             <p className="text-xs font-bold text-slate-500 mb-3">
-              Switch your Sumo Fighter while waiting for the host:
+              Switch your Fighter while waiting for the host:
             </p>
             <div className="grid grid-cols-2 gap-2.5 w-full">
               {SUMO_CHARACTER_OPTIONS.map((opt) => {
@@ -2767,7 +2767,7 @@ export function SumoRoyaleMultiplayer({
               {/* Live Push / Stun Floating Callout */}
               {studentLastFeedback === 'correct' && !studentPowerCallout && (
                 <div className="absolute top-2 z-40 px-5 py-1.5 rounded-full bg-emerald-500 text-white font-black text-xs sm:text-sm uppercase tracking-wider shadow-xl border-2 border-white animate-bounce">
-                  💥 SUMO PUSH! Keep Answering!
+                  💥 DIRECT HIT! Keep Answering!
                 </div>
               )}
               {studentLastFeedback === 'wrong' && (
@@ -3145,10 +3145,10 @@ export function SumoRoyaleMultiplayer({
               <div className="text-center min-w-0">
                 <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-amber-400 text-slate-950 font-black text-[10px] sm:text-xs uppercase tracking-widest mb-1 shadow">
                   <Swords className="w-3.5 h-3.5" />
-                  <span>Sumo Royale • 1-Min Live Dohyo Arena</span>
+                  <span>Hamster Combat Royale • 1-Min Live Arena</span>
                 </div>
                 <h1 className="text-xl sm:text-3xl font-black tracking-tight text-white truncate drop-shadow">
-                  {gameTitle || 'Sumo Royale'}
+                  {gameTitle || 'Hamster Combat Royale'}
                 </h1>
               </div>
 
@@ -3163,10 +3163,10 @@ export function SumoRoyaleMultiplayer({
             <div className="mt-3 pt-3 border-t border-white/15 flex items-center justify-center gap-6">
               <div className="flex items-center gap-2">
                 <div className="scale-75 -my-4">
-                  <SumoCharacter team="left" character="rikishi" size="card" />
+                  <SumoCharacter team="left" character="warrior_mouse" size="card" />
                 </div>
                 <span className="text-xs font-black uppercase tracking-wider text-amber-200 hidden sm:inline">
-                  Yokozuna Taro
+                  Warrior Mouse
                 </span>
               </div>
 
@@ -3176,10 +3176,10 @@ export function SumoRoyaleMultiplayer({
 
               <div className="flex items-center gap-2">
                 <span className="text-xs font-black uppercase tracking-wider text-amber-200 hidden sm:inline">
-                  Bao Panda
+                  Fighter
                 </span>
                 <div className="scale-75 -my-4">
-                  <SumoCharacter team="right" character="panda" size="card" />
+                  <SumoCharacter team="right" character="fighter" size="card" />
                 </div>
               </div>
             </div>
@@ -3198,19 +3198,19 @@ export function SumoRoyaleMultiplayer({
                     </span>
                   </div>
                   <h3 className="text-lg font-black text-slate-900">
-                    {matchType === 'solo' ? 'Solo 1v1 Showdown' : 'Dojo Team Squads'}
+                    {matchType === 'solo' ? 'Solo 1v1 Combat' : 'Combat Team Squads'}
                   </h3>
                   <p className="text-xs font-semibold text-slate-500 mt-0.5">
                     {matchType === 'solo'
-                      ? 'Every student battles in a 1-minute live Dohyo tug-of-war arena.'
-                      : 'Students are grouped into balanced Sumo squads pushing together.'}
+                      ? 'Every student battles in a 1-minute live 3D beach fighting arena.'
+                      : 'Students are grouped into balanced combat squads fighting together.'}
                   </p>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
                   {([
                     { id: 'solo', label: 'Solo (1v1)', icon: Swords },
-                    { id: 'teams', label: 'Dojo Teams', icon: Users }
+                    { id: 'teams', label: 'Combat Teams', icon: Users }
                   ] as const).map((item) => {
                     const Icon = item.icon;
                     const active = matchType === item.id;
@@ -3438,7 +3438,7 @@ export function SumoRoyaleMultiplayer({
               type="button"
               onClick={() => setPhase('SETTINGS')}
               className="p-2.5 rounded-xl bg-black/30 hover:bg-black/45 border border-white/20 text-white cursor-pointer"
-              title="Sumo Royale Settings"
+              title="Hamster Combat Settings"
             >
               <Settings className="w-5 h-5" />
             </button>
@@ -3468,10 +3468,10 @@ export function SumoRoyaleMultiplayer({
               type="button"
               onClick={handleAddBot}
               className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border-2 border-amber-300/40 text-white font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition shadow"
-              title="Add an AI Dojo Bot fighter to the tournament"
+              title="Add an AI Bot fighter to the tournament"
             >
               <Bot className="w-4 h-4 text-amber-300" />
-              <span>+ Add Dojo Bot</span>
+              <span>+ Add AI Fighter</span>
             </button>
 
             {matchType === 'teams' && players.length >= 2 && (
@@ -3488,12 +3488,12 @@ export function SumoRoyaleMultiplayer({
 
           <div className="text-center">
             <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-amber-300 drop-shadow-[0_4px_0_rgba(0,0,0,0.45)]">
-              Sumo Royale
+              Hamster Combat Royale
             </h1>
             <div className="text-xs font-black uppercase tracking-widest text-amber-100/90">
               {matchType === 'solo'
-                ? `Solo 1v1 Live Dohyo • 1:00 Matches • ${startingEnergy}⚡ Energy`
-                : `Dojo Squads Live Dohyo • 1:00 Matches • ${startingEnergy}⚡ Energy`}
+                ? `Solo 1v1 Live Arena • 1:00 Matches • ${startingEnergy}⚡ Energy`
+                : `Combat Squads Live Arena • 1:00 Matches • ${startingEnergy}⚡ Energy`}
             </div>
           </div>
 
@@ -3522,10 +3522,10 @@ export function SumoRoyaleMultiplayer({
             <div className="h-64 flex flex-col items-center justify-center text-center bg-black/30 backdrop-blur-xs rounded-3xl border-2 border-dashed border-amber-400/40 p-6">
               <QrCode className="w-12 h-12 text-amber-300 mb-2" />
               <div className="text-xl sm:text-2xl font-black text-white">
-                Waiting for Sumo Fighters to Enter the Dojo...
+                Waiting for Fighters to Enter the Arena...
               </div>
               <p className="text-xs sm:text-sm font-bold text-amber-200/80 mt-1">
-                Scan the QR code, share the join link, or click &ldquo;+ Add Dojo Bot&rdquo; to practice!
+                Scan the QR code, share the join link, or click &ldquo;+ Add AI Fighter&rdquo; to practice!
               </p>
             </div>
           ) : matchType === 'solo' ? (
@@ -3631,7 +3631,7 @@ export function SumoRoyaleMultiplayer({
               onClick={(e) => e.stopPropagation()}
             >
               <div className="text-xs font-black uppercase tracking-widest text-rose-600 mb-1">
-                Scan to Enter Sumo Royale
+                Scan to Enter Hamster Combat
               </div>
               <div className="text-4xl font-black text-slate-900 mb-4 tabular-nums">
                 ID: {roomCode}
@@ -4003,14 +4003,14 @@ export function SumoRoyaleMultiplayer({
       <div className="max-w-4xl w-full bg-[#fffdf7] text-slate-900 rounded-[2.5rem] p-6 sm:p-10 shadow-2xl border-4 border-amber-400 text-center">
         <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-100 text-amber-800 font-black text-xs uppercase tracking-widest mb-2">
           <Trophy className="w-4 h-4 text-amber-600" />
-          <span>Sumo Royale: Dojo Showdown</span>
+          <span>Hamster Combat Royale</span>
         </div>
 
         <h1 className="text-3xl sm:text-5xl font-black text-slate-900 uppercase tracking-tight mb-2">
           {grandChampion ? `🏆 ${grandChampion.name}` : 'Tournament Complete'}
         </h1>
         <p className="text-sm sm:text-base font-bold text-slate-500 mb-6">
-          Grand Yokozuna Champion of the Dojo!
+          Grand Champion of the Arena!
         </p>
 
         {grandChampion && (
@@ -4088,7 +4088,7 @@ export function SumoRoyaleMultiplayer({
             }}
             className="px-6 py-4 rounded-2xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-black text-base uppercase tracking-wider cursor-pointer transition"
           >
-            Back to Sumo Menu
+            Back to Combat Menu
           </button>
         </div>
       </div>

@@ -511,7 +511,7 @@ export function PublicDashboard({
     { id: "bubble-sentence-pro", title: "Bubble Island", color: "text-sky-600", icon: "/images/bubble-island-card.jpg?v=3" },
     { id: "yoga-quiz", title: "Yoga Quiz", color: "text-emerald-600", icon: "/images/yoga-quiz-card.jpg?v=3" },
     { id: "family-feud", title: "Family Feud", color: "text-yellow-600", icon: "/images/family-feud-card.jpg?v=3" },
-    { id: "sumo", title: "Sumo Tags", color: "text-red-600", icon: "/images/sumo-tags-card.jpg?v=3" },
+    { id: "sumo", title: "Hamster Combat", color: "text-red-600", icon: "/images/hamster-combat-card.jpg?v=4" },
     { id: "hamster-pop-quiz", title: "Video Quiz", color: "text-pink-600", icon: "/images/video-quiz-card-v3.jpg?v=3" },
     { id: "squid-game-picker", title: "Name Picker", color: "text-rose-600", icon: "/images/name-picker-card-v3.png?v=3" },
     { id: "neon-chain", title: "Neon Chain", color: "text-cyan-600", icon: "/images/neon-chain-card.jpg?v=3" },
@@ -526,7 +526,7 @@ export function PublicDashboard({
     if (clean === "bubblepop") return "bubble-pop";
     if (clean === "mysterybox") return "mystery-box";
     if (clean === "sharkattack") return "shark-attack";
-    if (clean === "sumo" || clean === "sumotags") return "sumo";
+    if (clean === "sumo" || clean === "sumotags" || clean === "hamstercombat") return "sumo";
     if (clean === "yoga" || clean === "yogaquiz") return "yoga-quiz";
     if (clean === "bubbleisland" || clean === "bubblesentencepro") return "bubble-sentence-pro";
     if (clean === "familyfeud") return "family-feud";
@@ -579,13 +579,13 @@ export function PublicDashboard({
       return false;
     }
 
-    if (['bubblepop', 'rollercoasterquiz', 'hamsterpaintball', 'slapandchop', 'sharkattack', 'sumo', 'sumotags', 'yoga', 'yogaquiz', 'mysterybox', 'tictactoe', 'flashcardsmatch', 'familyfeud'].includes(normalized)) {
+    if (['bubblepop', 'rollercoasterquiz', 'hamsterpaintball', 'slapandchop', 'sharkattack', 'sumo', 'sumotags', 'hamstercombat', 'yoga', 'yogaquiz', 'mysterybox', 'tictactoe', 'flashcardsmatch', 'familyfeud'].includes(normalized)) {
       return true;
     }
 
     if (typeof game === 'object') {
       const title = (game.topic || game.name || game.title || '').toLowerCase();
-      if (title.includes('paintball') || title.includes('bubble pop') || title.includes('slap') || title.includes('shark') || title.includes('sumo') || title.includes('yoga') || title.includes('mystery box') || title.includes('family feud')) {
+      if (title.includes('paintball') || title.includes('bubble pop') || title.includes('slap') || title.includes('shark') || title.includes('sumo') || title.includes('hamster combat') || title.includes('yoga') || title.includes('mystery box') || title.includes('family feud')) {
         return true;
       }
       const questions = game.customQuestions || game.questions;

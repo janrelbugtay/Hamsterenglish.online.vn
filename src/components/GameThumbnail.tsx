@@ -436,8 +436,9 @@ export const GameThumbnail = React.memo(({ gameType, info = {}, game, compact = 
     'bubble-island': '/images/bubble-island-card.jpg?v=3',
     'shark-attack': '/images/shark-attack-card.jpg?v=4',
     'family-feud': '/images/family-feud-card.jpg?v=3',
-    'sumo': '/images/sumo-tags-card.jpg?v=3',
-    'sumo-tags': '/images/sumo-tags-card.jpg?v=3',
+    'sumo': '/images/hamster-combat-card.jpg?v=4',
+    'sumo-tags': '/images/hamster-combat-card.jpg?v=4',
+    'hamster-combat': '/images/hamster-combat-card.jpg?v=4',
     'hamster-paintball': '/images/hamster-paintball-card.jpg?v=3',
     'tic-tac-toe': '/images/tic-tac-toe-card.jpg?v=3',
     'sleeping-hamster': noiseControlCardImg,
@@ -763,11 +764,11 @@ export const GameThumbnail = React.memo(({ gameType, info = {}, game, compact = 
 
     return (
       <div className="absolute inset-0 w-full h-full bg-gradient-to-b from-sky-300 via-emerald-200 to-green-500 overflow-hidden flex flex-col justify-between p-3 pointer-events-none select-none">
-        {/* Sunny Park Sumo Header */}
+        {/* Hamster Combat Header */}
         <div className="relative z-10 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 bg-white/90 border border-emerald-500/40 px-2.5 py-0.5 rounded-full">
-            <span className="text-xs leading-none">🐹</span>
-            <span className="text-[10px] font-black text-emerald-800 uppercase tracking-wider">Sumo Park</span>
+          <div className="flex items-center gap-1.5 bg-white/90 border border-amber-500/40 px-2.5 py-0.5 rounded-full">
+            <span className="text-xs leading-none">⚔️</span>
+            <span className="text-[10px] font-black text-rose-800 uppercase tracking-wider">Hamster Combat</span>
           </div>
           <span className="text-[10px] font-black text-emerald-950 bg-white/85 px-2 py-0.5 rounded-full border border-emerald-500/30">
             {totalCount} Qs

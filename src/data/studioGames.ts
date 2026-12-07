@@ -3,6 +3,7 @@ import { Wrench, Camera, Gamepad2, Users } from "lucide-react";
 import { Game, GameCategoryId } from "../types";
 import noiseControlCardImg from "../assets/images/noise_control_card_1795022921714.jpg";
 import hamscanCardImg from "../assets/images/hamscan_classroom_banner_1796363160201.jpg";
+import hamsterCombatCardImg from "../assets/images/hamster_combat_lobby_banner_1796662494045.jpg";
 
 const mosquitoSlapCardImg = "/images/mosquito-slap-card.jpg?v=3";
 const hamsterPaintballCardImg = "/images/hamster-paintball-card.jpg?v=3";
@@ -287,18 +288,18 @@ export const STUDIO_GAMES: Game[] = [
   },
   {
     id: "sumo",
-    title: "Sumo Tags",
+    title: "Hamster Combat",
     description:
-      "Battle it out in a tug-of-war style question tags showdown!",
+      "3D Beach Fighting Arena! Pick Warrior Mouse or Fighter, chain 2x–3x attack combos, and knock out your rival!",
     difficulty: "Medium",
     players: "2 Teams",
     time: "10m",
     subject: "Grammar",
     grade: "All",
-    imageUrl: "/images/sumo-tags-card.jpg?v=3",
+    imageUrl: hamsterCombatCardImg,
     isAI: false,
     color: "from-indigo-600 to-red-600",
-    icon: "🤼",
+    icon: "⚔️",
     category: "board-trivia",
   },
 

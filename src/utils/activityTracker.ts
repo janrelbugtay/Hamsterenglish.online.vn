@@ -140,8 +140,8 @@ export function getGameTypeMeta(gameType: string = ''): { name: string; icon: st
   if (norm.includes('feud') || norm.includes('family')) {
     return { name: 'Family Feud', icon: '👨‍👩‍👧‍👦', color: 'text-yellow-600', badgeBg: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/40 dark:text-yellow-300' };
   }
-  if (norm.includes('sumo')) {
-    return { name: 'Sumo Tags', icon: '🤼', color: 'text-red-600', badgeBg: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300' };
+  if (norm.includes('sumo') || norm.includes('hamstercombat')) {
+    return { name: 'Hamster Combat', icon: '⚔️', color: 'text-red-600', badgeBg: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300' };
   }
   if (norm.includes('hamster') || norm.includes('popquiz')) {
     return { name: 'Hamster Pop Quiz', icon: '🐹', color: 'text-amber-600', badgeBg: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300' };

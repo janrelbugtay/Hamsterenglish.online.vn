@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 
-export type SumoCharacterType = 'warrior_mouse' | 'fighter' | 'hamster_blue' | 'hamster_red' | string;
+export type SumoCharacterType = 'warrior_mouse' | 'fighter' | 'ronaldo' | 'messi' | 'hamster_blue' | 'hamster_red' | string;
 
 export type SumoAnimPreset =
   | 'auto'
@@ -24,16 +24,20 @@ export type SumoAnimPreset =
   | 'fight'
   | 'victory';
 
-export type SumoFighterKey = 'warrior_mouse' | 'fighter';
+export type SumoFighterKey = 'warrior_mouse' | 'fighter' | 'ronaldo' | 'messi';
 
 export const SUMO_MODEL_URLS: Record<SumoFighterKey, string> = {
   warrior_mouse: '/models/warrior-mouse.glb?v=10anims',
   fighter: '/models/fighter.glb?v=10anims',
+  ronaldo: '/models/ronaldo.glb?v=12anims',
+  messi: '/models/messi-goat.glb?v=12anims',
 };
 
 export const FIGHTER_DISPLAY_NAMES: Record<SumoFighterKey, string> = {
   warrior_mouse: 'Warrior Mouse',
   fighter: 'Fighter',
+  ronaldo: 'Ronaldo',
+  messi: 'Messi GOAT',
 };
 
 // Target height in scene units matching the arena stage scale
@@ -42,7 +46,7 @@ const NORMALIZED_MAX_HORIZONTAL = 2.45;
 
 /**
  * Resolves any character ID (including legacy IDs from older saves or multiplayer rooms)
- * onto one of the two rigged animated fighting characters: Warrior Mouse or Fighter.
+ * onto one of the rigged animated fighting characters.
  */
 export function resolveSumoFighterKey(
   character?: SumoCharacterType,
@@ -50,6 +54,8 @@ export function resolveSumoFighterKey(
 ): SumoFighterKey {
   if (character === 'warrior_mouse' || character === 'hamster_blue') return 'warrior_mouse';
   if (character === 'fighter' || character === 'hamster_red') return 'fighter';
+  if (character === 'ronaldo') return 'ronaldo';
+  if (character === 'messi') return 'messi';
   if (
     character === 'rikishi' ||
     character === 'kitsune' ||
@@ -112,12 +118,14 @@ export function loadFighterGlbAsset(fighterKey: SumoFighterKey): Promise<CachedG
 }
 
 /**
- * Preload both rigged animated 3D fighter models in the background so arena & cards render immediately.
+ * Preload rigged animated 3D fighter models in the background so arena & cards render immediately.
  */
 export function preloadSumoModels(): void {
   if (typeof window === 'undefined') return;
   loadFighterGlbAsset('warrior_mouse').catch(() => {});
   loadFighterGlbAsset('fighter').catch(() => {});
+  loadFighterGlbAsset('ronaldo').catch(() => {});
+  loadFighterGlbAsset('messi').catch(() => {});
 }
 
 // ============================================================================
@@ -148,12 +156,14 @@ export function playNormalizedFighterClip(
   if (!inst.mixer || inst.actions.size === 0) return;
   const targetName = inst.actions.has(clipName)
     ? clipName
-    : inst.actions.has('Idle')
-      ? 'Idle'
-      : Array.from(inst.actions.keys())[0];
+    : clipName === 'Fall' && inst.actions.has('Hurt')
+      ? 'Hurt'
+      : inst.actions.has('Idle')
+        ? 'Idle'
+        : Array.from(inst.actions.keys())[0];
 
   if (!targetName) return;
-  const fade = options?.fadeDuration ?? 0.16;
+  const fade = options?.fadeDuration ?? 0.12;
   const loopOnce = options?.loopOnce ?? false;
   const timeScale = options?.timeScale ?? 1;
 
@@ -162,20 +172,32 @@ export function playNormalizedFighterClip(
 
   if (inst.activeClipName === targetName && !options?.forceRestart) {
     nextAction.timeScale = timeScale;
+    nextAction.setEffectiveTimeScale(timeScale);
+    nextAction.setEffectiveWeight(1);
+    if (!nextAction.isRunning()) {
+      nextAction.play();
+    }
     return;
   }
 
-  const prevAction = inst.actions.get(inst.activeClipName);
+  // Fade out every other action so rapid transitions (Idle -> Run -> Attack -> Kick -> Run) never leave stale weights fighting over bones
+  inst.actions.forEach((action, name) => {
+    if (name !== targetName && action.isRunning()) {
+      action.fadeOut(fade);
+    }
+  });
+
+  nextAction.enabled = true;
   nextAction.reset();
   nextAction.setLoop(loopOnce ? THREE.LoopOnce : THREE.LoopRepeat, loopOnce ? 1 : Infinity);
   nextAction.clampWhenFinished = loopOnce;
   nextAction.timeScale = timeScale;
+  nextAction.setEffectiveTimeScale(timeScale);
   nextAction.setEffectiveWeight(1);
-  nextAction.play();
-
-  if (prevAction && prevAction !== nextAction) {
-    prevAction.crossFadeTo(nextAction, fade, false);
+  if (fade > 0.01 && inst.activeClipName && inst.activeClipName !== targetName) {
+    nextAction.fadeIn(fade);
   }
+  nextAction.play();
   inst.activeClipName = targetName;
 }
 
@@ -940,7 +962,9 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
               className={`w-8 h-8 rounded-full border-3 ${
                 fighterKey === 'warrior_mouse'
                   ? 'border-rose-400/35 border-t-rose-400'
-                  : 'border-amber-400/35 border-t-amber-400'
+                  : fighterKey === 'ronaldo'
+                    ? 'border-emerald-400/35 border-t-emerald-400'
+                    : 'border-amber-400/35 border-t-amber-400'
               } animate-spin`}
             />
           )}

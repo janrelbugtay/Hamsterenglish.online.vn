@@ -13,10 +13,13 @@ import {
 } from './Sumo3DCharacter';
 import { playFighterBattleCry, playFightingSFX } from '../utils/fightingAudio';
 
+export type FightingStrikeStyle = 'punch' | 'kick' | 'jump_kick' | 'super_combo';
+
 export interface FightingAttackEvent {
   id: number;
   attacker: 'left' | 'right';
   move: 'Attack' | 'Kick';
+  strikeStyle?: FightingStrikeStyle;
   damage: number;
   comboCount?: number;
   isCrit?: boolean;
@@ -69,6 +72,7 @@ interface DustParticle {
 
 interface ActiveAttackSequence {
   event: FightingAttackEvent;
+  strikeStyle: FightingStrikeStyle;
   comboTier: 1 | 2 | 3;
   elapsed: number;
   startX: number;
@@ -263,7 +267,6 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(32, w / h, 0.1, 60);
-    // Low, closer heroic Tekken camera framing bigger fighters grounded on the beach sand
     const baseCamPos = new THREE.Vector3(0, 2.08, 7.12);
     const baseLookAt = new THREE.Vector3(0, 1.72, 0);
     const curCamPos = baseCamPos.clone();
@@ -342,7 +345,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     scene.add(rimLight);
 
     // =========================================================================
-    // TRANSPARENT SHADOW CATCHER + CONTACT SHADOWS (Zero Rectangular Seam!)
+    // TRANSPARENT SHADOW CATCHER + CONTACT SHADOWS
     // =========================================================================
     const disposables: {
       geometries: THREE.BufferGeometry[];
@@ -398,7 +401,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     disposables.textures.push(slashTex, auraTex);
 
     // Primary Slash Ribbon
-    const slashGeo = new THREE.PlaneGeometry(3.6, 3.6);
+    const slashGeo = new THREE.PlaneGeometry(3.8, 3.8);
     const slashMat = new THREE.MeshBasicMaterial({
       map: slashTex,
       color: new THREE.Color('#ffaa22'),
@@ -412,8 +415,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     slashMesh.visible = false;
     vfxGroup.add(slashMesh);
 
-    // Secondary X-Cross Slash Ribbon (for 2x / 3x+ combos!)
-    const crossSlashGeo = new THREE.PlaneGeometry(3.5, 3.5);
+    // Secondary X-Cross Slash Ribbon (for Jump Kick / 2x / 3x+ combos!)
+    const crossSlashGeo = new THREE.PlaneGeometry(3.6, 3.6);
     const crossSlashMat = new THREE.MeshBasicMaterial({
       map: slashTex,
       color: new THREE.Color('#38bdf8'),
@@ -428,7 +431,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     vfxGroup.add(crossSlashMesh);
 
     // White-Hot Inner Core Slash
-    const slashCoreGeo = new THREE.PlaneGeometry(2.8, 2.8);
+    const slashCoreGeo = new THREE.PlaneGeometry(2.9, 2.9);
     const slashCoreMat = new THREE.MeshBasicMaterial({
       map: slashTex,
       color: new THREE.Color('#ffffff'),
@@ -443,7 +446,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     vfxGroup.add(slashCoreMesh);
 
     // Impact Vertical Shockwave Ring
-    const shockGeo = new THREE.RingGeometry(0.5, 0.85, 40);
+    const shockGeo = new THREE.RingGeometry(0.5, 0.88, 40);
     const shockMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color('#fde047'),
       transparent: true,
@@ -456,8 +459,34 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     shockRing.visible = false;
     vfxGroup.add(shockRing);
 
+    // Twin Aerial Wind Vortex Rings (for Flying Jump Kick & Aerial Finishers!)
+    const vortexGeo = new THREE.RingGeometry(0.65, 1.08, 36);
+    const vortexMat1 = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#38bdf8'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const vortexMat2 = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#a7f3d0'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const aerialVortexRing1 = new THREE.Mesh(vortexGeo, vortexMat1);
+    const aerialVortexRing2 = new THREE.Mesh(vortexGeo, vortexMat2);
+    aerialVortexRing1.rotation.y = Math.PI * 0.35;
+    aerialVortexRing2.rotation.x = Math.PI * 0.42;
+    aerialVortexRing1.visible = false;
+    aerialVortexRing2.visible = false;
+    vfxGroup.add(aerialVortexRing1, aerialVortexRing2);
+
     // Ground Impact Shockwave Ring
-    const groundRingGeo = new THREE.RingGeometry(0.55, 0.92, 40);
+    const groundRingGeo = new THREE.RingGeometry(0.55, 0.95, 40);
     const groundRingMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color('#fb923c'),
       transparent: true,
@@ -471,8 +500,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     groundRing.visible = false;
     vfxGroup.add(groundRing);
 
-    // Expanding 3D Plasma Energy Dome (for 2x/3x+ Combo Finishers & K.O.)
-    const domeGeo = new THREE.SphereGeometry(0.9, 20, 16);
+    // Expanding 3D Plasma Energy Dome (for Jump Kick Slam, 2x/3x+ Combo Finishers & K.O.)
+    const domeGeo = new THREE.SphereGeometry(0.92, 20, 16);
     const domeMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color('#f97316'),
       transparent: true,
@@ -486,7 +515,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     vfxGroup.add(energyDome);
 
     // Bright Impact Flash Core
-    const flashGeo = new THREE.SphereGeometry(0.62, 14, 14);
+    const flashGeo = new THREE.SphereGeometry(0.65, 14, 14);
     const flashMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color('#fffbeb'),
       transparent: true,
@@ -527,7 +556,6 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       depthWrite: false,
     });
     disposables.materials.push(lightningMat);
-    const lightningMeshes: THREE.Mesh[] = [];
     for (let i = 0; i < 6; i++) {
       const boltGeo = createLightningBoltGeometry(i + 1.4);
       disposables.geometries.push(boltGeo);
@@ -535,7 +563,6 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       boltMesh.rotation.z = (i / 6) * Math.PI * 2;
       boltMesh.rotation.x = (i % 2 === 0 ? 1 : -1) * 0.35;
       lightningGroup.add(boltMesh);
-      lightningMeshes.push(boltMesh);
     }
 
     disposables.geometries.push(
@@ -543,6 +570,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       crossSlashGeo,
       slashCoreGeo,
       shockGeo,
+      vortexGeo,
       groundRingGeo,
       domeGeo,
       flashGeo,
@@ -553,6 +581,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       crossSlashMat,
       slashCoreMat,
       shockMat,
+      vortexMat1,
+      vortexMat2,
       groundRingMat,
       domeMat,
       flashMat,
@@ -622,9 +652,10 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     let slashTimer = 0;
     let slashDuration = 0.36;
     let slashDirection = 1;
-    let slashMoveType: 'Attack' | 'Kick' = 'Attack';
+    let slashStrikeStyle: FightingStrikeStyle = 'punch';
     let slashShowCross = false;
     let slashShowDome = false;
+    let slashShowVortex = false;
     let lightningTimer = 0;
 
     let shakeTime = 0;
@@ -655,47 +686,64 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     const triggerImpactVFX = (
       impactX: number,
       dir: 1 | -1,
-      move: 'Attack' | 'Kick',
+      style: FightingStrikeStyle,
       comboTier: 1 | 2 | 3,
       isFinisher: boolean,
       isKO: boolean,
       attackerKey: SumoFighterKey
     ) => {
-      const impactY = move === 'Kick' ? 1.55 : 1.85;
-      const impactZ = 0.35;
+      const impactY =
+        style === 'jump_kick'
+          ? 2.15
+          : style === 'kick'
+            ? 1.52
+            : 1.85;
+      const impactZ = 0.38;
 
-      const isMega = isKO || (comboTier >= 3 && isFinisher);
-      const isDouble = comboTier === 2 && isFinisher;
+      const isMega = isKO || (comboTier >= 3 && isFinisher) || (style === 'super_combo' && isFinisher);
+      const isDouble = (comboTier === 2 && isFinisher) || style === 'jump_kick';
 
-      slashDuration = isMega ? 0.54 : isDouble ? 0.44 : 0.34;
+      slashDuration = isMega ? 0.56 : isDouble ? 0.45 : 0.36;
       slashTimer = slashDuration;
       slashDirection = dir;
-      slashMoveType = move;
+      slashStrikeStyle = style;
       slashShowCross = isMega || isDouble;
       slashShowDome = isMega || isDouble;
+      slashShowVortex = style === 'jump_kick' || isMega;
 
+      // Distinct visual color signature per strike style!
       const primaryColor = isKO
         ? '#ef4444'
         : isMega
           ? '#f97316'
-          : isDouble
-            ? '#facc15'
-            : attackerKey === 'warrior_mouse'
-              ? '#fb7185'
-              : '#fbbf24';
+          : style === 'jump_kick'
+            ? '#38bdf8'
+            : style === 'kick'
+              ? '#10b981'
+              : attackerKey === 'warrior_mouse'
+                ? '#fb7185'
+                : attackerKey === 'ronaldo'
+                  ? '#34d399'
+                  : attackerKey === 'messi'
+                    ? '#38bdf8'
+                    : '#fbbf24';
       const secondaryColor = isKO
         ? '#fde047'
         : isMega
           ? '#38bdf8'
-          : isDouble
-            ? '#fb923c'
-            : '#7dd3fc';
+          : style === 'jump_kick'
+            ? '#a7f3d0'
+            : style === 'kick'
+              ? '#fde047'
+              : '#fb923c';
 
       slashMat.color.set(primaryColor);
       crossSlashMat.color.set(secondaryColor);
       shockMat.color.set(secondaryColor);
       groundRingMat.color.set(primaryColor);
       domeMat.color.set(isMega ? '#38bdf8' : primaryColor);
+      vortexMat1.color.set(primaryColor);
+      vortexMat2.color.set(secondaryColor);
       lightningMat.color.set(isKO ? '#fef08a' : isMega ? '#38bdf8' : '#fde047');
 
       slashMesh.position.set(impactX, impactY, impactZ);
@@ -709,6 +757,13 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       shockRing.scale.setScalar(0.45);
       shockRing.visible = true;
 
+      aerialVortexRing1.position.set(impactX - dir * 0.25, impactY + 0.1, impactZ);
+      aerialVortexRing2.position.set(impactX, impactY - 0.1, impactZ + 0.05);
+      aerialVortexRing1.scale.setScalar(0.5);
+      aerialVortexRing2.scale.setScalar(0.5);
+      aerialVortexRing1.visible = slashShowVortex;
+      aerialVortexRing2.visible = slashShowVortex;
+
       groundRing.position.set(impactX + dir * 0.2, 0.08, 0);
       groundRing.scale.setScalar(0.5);
       groundRing.visible = true;
@@ -718,17 +773,17 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       energyDome.visible = slashShowDome;
 
       flashMesh.position.set(impactX, impactY, impactZ + 0.1);
-      flashMesh.scale.setScalar(isMega ? 1.85 : isDouble ? 1.45 : 1.05);
+      flashMesh.scale.setScalar(isMega ? 1.9 : isDouble ? 1.5 : 1.1);
       flashMesh.visible = true;
 
       if (isMega || isDouble) {
         lightningGroup.position.set(impactX, impactY - 0.1, impactZ + 0.05);
         lightningGroup.rotation.z = Math.random() * Math.PI * 2;
         lightningGroup.visible = true;
-        lightningTimer = isMega ? 0.44 : 0.3;
+        lightningTimer = isMega ? 0.46 : 0.32;
       }
 
-      const sparkCount = isMega ? 42 : isDouble ? 34 : 22;
+      const sparkCount = isMega ? 42 : isDouble ? 34 : 24;
       for (let i = 0; i < sparks.length; i++) {
         const sp = sparks[i];
         if (i >= sparkCount) {
@@ -736,10 +791,15 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           sp.mesh.visible = false;
           continue;
         }
-        const spreadAngle = (Math.random() - 0.5) * Math.PI * 1.35;
-        const elev = (Math.random() - 0.2) * 4.6;
-        const speed = (isMega ? 9.5 : isDouble ? 7.8 : 5.8) + Math.random() * 4.8;
-        sp.maxLife = (isMega ? 0.65 : isDouble ? 0.52 : 0.4) + Math.random() * 0.2;
+        const spreadAngle = (Math.random() - 0.5) * Math.PI * 1.4;
+        const elev =
+          style === 'jump_kick'
+            ? (Math.random() - 0.45) * 5.2
+            : style === 'kick'
+              ? (Math.random() + 0.1) * 5.0
+              : (Math.random() - 0.2) * 4.6;
+        const speed = (isMega ? 9.8 : isDouble ? 8.2 : 6.2) + Math.random() * 4.8;
+        sp.maxLife = (isMega ? 0.65 : isDouble ? 0.52 : 0.42) + Math.random() * 0.2;
         sp.life = sp.maxLife;
         sp.mesh.position.set(
           impactX + (Math.random() - 0.5) * 0.3,
@@ -755,7 +815,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         sp.mesh.visible = true;
       }
 
-      const dustCount = isMega ? 9 : isDouble ? 7 : 5;
+      const dustCount = isMega ? 10 : isDouble ? 8 : 5;
       for (let i = 0; i < dustCount; i++) {
         spawnDustPuff(
           impactX + dir * (0.2 + Math.random() * 0.55),
@@ -763,14 +823,14 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           (Math.random() - 0.5) * 0.65,
           dir * (2.2 + Math.random() * 2.8),
           1.4 + Math.random() * 1.8,
-          isMega ? 1.7 : 1.25
+          isMega ? 1.75 : isDouble ? 1.4 : 1.2
         );
       }
 
-      shakeTime = isMega ? 0.52 : isDouble ? 0.36 : 0.24;
-      shakeIntensity = isMega ? 0.38 : isDouble ? 0.24 : 0.13;
-      hitStopRemaining = isKO ? 0.1 : isMega ? 0.085 : isDouble ? 0.055 : 0.032;
-      zoomPulse = isMega ? 1.32 : isDouble ? 0.88 : 0.45;
+      shakeTime = isMega ? 0.54 : isDouble ? 0.38 : 0.26;
+      shakeIntensity = isMega ? 0.4 : isDouble ? 0.26 : 0.15;
+      hitStopRemaining = isKO ? 0.11 : isMega ? 0.088 : isDouble ? 0.06 : 0.036;
+      zoomPulse = isMega ? 1.35 : isDouble ? 0.92 : 0.52;
       zoomFocusX = impactX * 0.48;
     };
 
@@ -864,7 +924,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       if (rightWon) leftDefeated = true;
       if (leftWon) rightDefeated = true;
 
-      // Consume pending attack event and configure single / 2x / 3x+ multi-hit timings
+      // Consume pending attack event and configure distinct 4-style attack choreography
       if (pendingAttackRef.current && leftInst && rightInst) {
         const nextEv = pendingAttackRef.current;
         pendingAttackRef.current = null;
@@ -877,18 +937,41 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         const dir: 1 | -1 = isLeftAttacker ? 1 : -1;
 
         const rawCombo = nextEv.comboCount ?? (nextEv.isCrit ? 2 : 1);
-        const comboTier: 1 | 2 | 3 = rawCombo >= 3 ? 3 : rawCombo === 2 ? 2 : 1;
+        const resolvedStyle: FightingStrikeStyle =
+          nextEv.strikeStyle ||
+          (rawCombo >= 3
+            ? 'super_combo'
+            : nextEv.id % 3 === 0
+              ? 'jump_kick'
+              : nextEv.move === 'Kick'
+                ? 'kick'
+                : 'punch');
 
-        const runEnd = comboTier === 3 ? 0.3 : 0.34;
-        const strikeEnd = comboTier === 3 ? 1.24 : comboTier === 2 ? 1.06 : 0.86;
+        const comboTier: 1 | 2 | 3 =
+          resolvedStyle === 'super_combo' || rawCombo >= 3
+            ? 3
+            : rawCombo === 2
+              ? 2
+              : 1;
+
+        const runEnd = comboTier === 3 ? 0.28 : resolvedStyle === 'jump_kick' ? 0.3 : 0.32;
+        const strikeEnd =
+          comboTier === 3
+            ? 1.26
+            : comboTier === 2
+              ? 1.08
+              : resolvedStyle === 'jump_kick'
+                ? 0.94
+                : 0.86;
         const returnEnd = strikeEnd + 0.36;
 
         activeAttack = {
           event: nextEv,
+          strikeStyle: resolvedStyle,
           comboTier,
           elapsed: 0,
           startX: attackerInst.root.position.x,
-          strikeX: defenderHomeX - dir * 1.48,
+          strikeX: defenderHomeX - dir * 1.38,
           homeX: attackerHomeX,
           hit1Fired: false,
           hit2Fired: false,
@@ -902,28 +985,35 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         playFightingSFX('dash');
       }
 
-      const smoothFast = 1 - Math.exp(-14 * dt);
+      const smoothFast = 1 - Math.exp(-15 * dt);
       const smoothMed = 1 - Math.exp(-9 * dt);
 
       if (leftInst && rightInst) {
+        const leftHasFallClip = leftInst.actions.has('Fall');
+        const rightHasFallClip = rightInst.actions.has('Fall');
+
         let leftTargetX = leftWon ? -1.05 : leftDefeated ? LEFT_HOME_X - 0.72 : LEFT_HOME_X;
         let rightTargetX = rightWon ? 1.05 : rightDefeated ? RIGHT_HOME_X + 0.72 : RIGHT_HOME_X;
-        let leftTargetY = leftDefeated ? 0.36 : 0;
-        let rightTargetY = rightDefeated ? 0.36 : 0;
+        let leftTargetY = leftDefeated && !leftHasFallClip ? 0.36 : 0;
+        let rightTargetY = rightDefeated && !rightHasFallClip ? 0.36 : 0;
         let leftTargetYaw = leftWon ? 0.22 : Math.PI * 0.48;
         let rightTargetYaw = rightWon ? -0.22 : -Math.PI * 0.48;
-        let leftTargetRotZ = leftDefeated ? 1.48 : 0;
-        let rightTargetRotZ = rightDefeated ? -1.48 : 0;
+        let leftTargetRotZ = leftDefeated && !leftHasFallClip ? 1.48 : 0;
+        let rightTargetRotZ = rightDefeated && !rightHasFallClip ? -1.48 : 0;
 
         let leftDesiredClip = leftDefeated
-          ? 'Hurt'
+          ? leftHasFallClip
+            ? 'Fall'
+            : 'Hurt'
           : leftWon
             ? 'Victory'
             : p.leftStunned
               ? 'Hurt'
               : 'Idle';
         let rightDesiredClip = rightDefeated
-          ? 'Hurt'
+          ? rightHasFallClip
+            ? 'Fall'
+            : 'Hurt'
           : rightWon
             ? 'Victory'
             : p.rightStunned
@@ -935,19 +1025,18 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           loopOnce?: boolean;
           timeScale?: number;
           forceRestart?: boolean;
-        } = { fadeDuration: 0.14, loopOnce: leftDefeated, timeScale: 1 };
+        } = { fadeDuration: 0.12, loopOnce: leftDefeated, timeScale: 1 };
         let rightClipOptions: {
           fadeDuration?: number;
           loopOnce?: boolean;
           timeScale?: number;
           forceRestart?: boolean;
-        } = { fadeDuration: 0.14, loopOnce: rightDefeated, timeScale: 1 };
+        } = { fadeDuration: 0.12, loopOnce: rightDefeated, timeScale: 1 };
 
-        // Hide combo aura unless attacker is mid-combo
         attackerAuraMesh.visible = false;
 
         // =====================================================================
-        // MULTI-HIT RUN-FORWARD -> COMBO STRIKE -> RUN-BACK CHOREOGRAPHY
+        // VARIED 4-STYLE ATTACK CHOREOGRAPHY (Punch, Kick, Jump Kick, Super Combo)
         // =====================================================================
         if (activeAttack) {
           activeAttack.elapsed += dt;
@@ -959,17 +1048,24 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           const defenderHomeX = isLeft ? RIGHT_HOME_X : LEFT_HOME_X;
           const defenderSide: 'left' | 'right' = isLeft ? 'right' : 'left';
           const comboCount = activeAttack.event.comboCount ?? activeAttack.comboTier;
+          const style = activeAttack.strikeStyle;
 
-          // Glow combo energy ring under attacker during 2x / 3x+ combos
-          if (activeAttack.comboTier >= 2 && t < activeAttack.strikeEnd) {
+          // Glow energy ring under attacker during Jump Kick or 2x/3x+ combos
+          if ((activeAttack.comboTier >= 2 || style === 'jump_kick') && t < activeAttack.strikeEnd) {
             const attackerCurX = isLeft ? leftInst.root.position.x : rightInst.root.position.x;
             attackerAuraMesh.visible = true;
             attackerAuraMesh.position.set(attackerCurX, 0.06, 0);
-            attackerAuraMesh.rotation.z = elapsed * (activeAttack.comboTier >= 3 ? 6.5 : 4.2);
+            attackerAuraMesh.rotation.z = elapsed * (activeAttack.comboTier >= 3 ? 6.5 : 4.5);
             const pulse = 1 + Math.sin(elapsed * 18) * 0.12;
-            attackerAuraMesh.scale.setScalar((activeAttack.comboTier >= 3 ? 1.25 : 1.0) * pulse);
-            auraMat.color.set(activeAttack.comboTier >= 3 ? '#38bdf8' : '#facc15');
-            auraMat.opacity = 0.85;
+            attackerAuraMesh.scale.setScalar((activeAttack.comboTier >= 3 ? 1.28 : 1.05) * pulse);
+            auraMat.color.set(
+              activeAttack.comboTier >= 3
+                ? '#38bdf8'
+                : style === 'jump_kick'
+                  ? '#34d399'
+                  : '#facc15'
+            );
+            auraMat.opacity = 0.88;
           }
 
           if (t < activeAttack.runEnd) {
@@ -983,16 +1079,16 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               leftTargetY = Math.max(0, hopY);
               leftTargetYaw = Math.PI * 0.48;
               leftDesiredClip = 'Run';
-              leftClipOptions = { fadeDuration: 0.08, timeScale: 1.7 };
+              leftClipOptions = { fadeDuration: 0.06, timeScale: 1.75 };
             } else {
               rightTargetX = curX;
               rightTargetY = Math.max(0, hopY);
               rightTargetYaw = -Math.PI * 0.48;
               rightDesiredClip = 'Run';
-              rightClipOptions = { fadeDuration: 0.08, timeScale: 1.7 };
+              rightClipOptions = { fadeDuration: 0.06, timeScale: 1.75 };
             }
 
-            if (t - activeAttack.lastDustTime >= 0.06) {
+            if (t - activeAttack.lastDustTime >= 0.055) {
               activeAttack.lastDustTime = t;
               spawnDustPuff(
                 curX - dir * 0.42,
@@ -1004,61 +1100,144 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               );
             }
           } else if (t < activeAttack.strikeEnd) {
-            // PHASE 2: Single / 2x Double Combo / 3x+ Super Combo Strike Sequence
+            // PHASE 2: Execute distinct attack style (Punch/Slash vs Power Kick vs Aerial Jump Kick vs Super Combo)
             const strikeTime = t - activeAttack.runEnd;
-            const impactX = defenderHomeX - dir * 0.42;
+            const strikeSpan = activeAttack.strikeEnd - activeAttack.runEnd;
+            const u = Math.max(0, Math.min(1, strikeTime / strikeSpan));
+            const impactX = defenderHomeX - dir * 0.38;
 
-            let moveClip: 'Attack' | 'Kick' = activeAttack.event.move;
+            let moveClip: 'Attack' | 'Kick' | 'Jump' = activeAttack.event.move;
             let forceRestartClip = false;
-            let lunge = 0.25;
+            let lunge = 0.28;
             let hopY = 0.08;
+            let bodyTiltZ = 0;
 
             if (activeAttack.comboTier === 1) {
-              const u = strikeTime / (activeAttack.strikeEnd - activeAttack.runEnd);
-              lunge = Math.sin(Math.min(1, u * 1.45) * Math.PI) * 0.36;
-              hopY = moveClip === 'Kick' ? Math.sin(Math.min(1, u * 1.3) * Math.PI) * 0.36 : 0.1;
+              if (style === 'jump_kick') {
+                // AERIAL FLYING JUMP KICK: Launch upward with Jump, snap into Kick at apex!
+                moveClip = strikeTime < 0.13 ? 'Jump' : 'Kick';
+                lunge = Math.sin(Math.min(1, u * 1.35) * Math.PI) * 0.52;
+                hopY = Math.sin(u * Math.PI) * 0.68;
+                bodyTiltZ = -dir * Math.sin(u * Math.PI) * 0.24;
 
-              if (!activeAttack.hit1Fired && strikeTime >= 0.18) {
-                activeAttack.hit1Fired = true;
-                const isKO = Boolean(activeAttack.event.targetDefeated);
-                playFighterBattleCry(attackerKey, isKO ? 'heavy' : 'attack');
-                playFightingSFX(isKO ? 'ko' : moveClip === 'Kick' ? 'kick' : 'slash');
-                window.setTimeout(() => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'), 60);
+                if (!activeAttack.hit1Fired && strikeTime >= 0.2) {
+                  activeAttack.hit1Fired = true;
+                  forceRestartClip = true;
+                  const isKO = Boolean(activeAttack.event.targetDefeated);
+                  playFighterBattleCry(attackerKey, isKO ? 'heavy' : 'jump_kick');
+                  playFightingSFX(isKO ? 'ko' : 'jump_kick');
+                  window.setTimeout(() => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'), 55);
 
-                triggerImpactVFX(impactX, dir, moveClip, 1, true, isKO, attackerKey);
-                pushHitPopup(
-                  'single',
-                  defenderSide,
-                  isKO ? 'K.O.!' : `-${activeAttack.event.damage}`,
-                  isKO ? `${moveClip.toUpperCase()} FINISH!` : moveClip.toUpperCase(),
-                  1,
-                  isKO
-                );
-                if (isKO) triggerComboBannerOverlay(4, 'K.O.!');
+                  triggerImpactVFX(impactX, dir, 'jump_kick', 1, true, isKO, attackerKey);
+                  pushHitPopup(
+                    'jump-kick',
+                    defenderSide,
+                    isKO ? 'K.O.!' : `-${activeAttack.event.damage}`,
+                    isKO ? 'FLYING KICK K.O.!' : 'FLYING JUMP KICK!',
+                    2,
+                    isKO
+                  );
+                  if (isKO) triggerComboBannerOverlay(4, 'K.O.!');
 
-                if (isLeft) {
-                  rightHurtTimer = isKO ? 2.6 : 0.45;
-                  rightRecoilX = isKO ? 0.85 : 0.6;
-                  if (isKO) rightDefeated = true;
-                } else {
-                  leftHurtTimer = isKO ? 2.6 : 0.45;
-                  leftRecoilX = isKO ? -0.85 : -0.6;
-                  if (isKO) leftDefeated = true;
+                  if (isLeft) {
+                    rightHurtTimer = isKO ? 2.6 : 0.52;
+                    rightRecoilX = isKO ? 0.92 : 0.72;
+                    if (isKO) rightDefeated = true;
+                  } else {
+                    leftHurtTimer = isKO ? 2.6 : 0.52;
+                    leftRecoilX = isKO ? -0.92 : -0.72;
+                    if (isKO) leftDefeated = true;
+                  }
+                }
+              } else if (style === 'kick') {
+                // ROUNDHOUSE / HIGH POWER KICK
+                moveClip = 'Kick';
+                lunge = Math.sin(Math.min(1, u * 1.45) * Math.PI) * 0.42;
+                hopY = Math.sin(Math.min(1, u * 1.3) * Math.PI) * 0.28;
+
+                if (!activeAttack.hit1Fired && strikeTime >= 0.17) {
+                  activeAttack.hit1Fired = true;
+                  const isKO = Boolean(activeAttack.event.targetDefeated);
+                  playFighterBattleCry(attackerKey, isKO ? 'heavy' : 'kick');
+                  playFightingSFX(isKO ? 'ko' : 'kick');
+                  window.setTimeout(() => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'), 55);
+
+                  triggerImpactVFX(impactX, dir, 'kick', 1, true, isKO, attackerKey);
+                  pushHitPopup(
+                    'power-kick',
+                    defenderSide,
+                    isKO ? 'K.O.!' : `-${activeAttack.event.damage}`,
+                    isKO ? 'POWER KICK K.O.!' : 'HIGH POWER KICK!',
+                    1,
+                    isKO
+                  );
+                  if (isKO) triggerComboBannerOverlay(4, 'K.O.!');
+
+                  if (isLeft) {
+                    rightHurtTimer = isKO ? 2.6 : 0.48;
+                    rightRecoilX = isKO ? 0.88 : 0.65;
+                    if (isKO) rightDefeated = true;
+                  } else {
+                    leftHurtTimer = isKO ? 2.6 : 0.48;
+                    leftRecoilX = isKO ? -0.88 : -0.65;
+                    if (isKO) leftDefeated = true;
+                  }
+                }
+              } else {
+                // HEAVY PUNCH / SAMURAI BLADE SLASH
+                moveClip = 'Attack';
+                lunge = Math.sin(Math.min(1, u * 1.5) * Math.PI) * 0.4;
+                hopY = 0.08;
+
+                if (!activeAttack.hit1Fired && strikeTime >= 0.17) {
+                  activeAttack.hit1Fired = true;
+                  const isKO = Boolean(activeAttack.event.targetDefeated);
+                  playFighterBattleCry(attackerKey, isKO ? 'heavy' : 'punch');
+                  playFightingSFX(
+                    isKO ? 'ko' : attackerKey === 'fighter' ? 'slash' : 'punch'
+                  );
+                  window.setTimeout(() => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'), 55);
+
+                  triggerImpactVFX(impactX, dir, 'punch', 1, true, isKO, attackerKey);
+                  pushHitPopup(
+                    'power-punch',
+                    defenderSide,
+                    isKO ? 'K.O.!' : `-${activeAttack.event.damage}`,
+                    isKO
+                      ? 'POWER STRIKE K.O.!'
+                      : attackerKey === 'fighter'
+                        ? 'BLADE SLASH!'
+                        : 'POWER STRIKE!',
+                    1,
+                    isKO
+                  );
+                  if (isKO) triggerComboBannerOverlay(4, 'K.O.!');
+
+                  if (isLeft) {
+                    rightHurtTimer = isKO ? 2.6 : 0.45;
+                    rightRecoilX = isKO ? 0.85 : 0.6;
+                    if (isKO) rightDefeated = true;
+                  } else {
+                    leftHurtTimer = isKO ? 2.6 : 0.45;
+                    leftRecoilX = isKO ? -0.85 : -0.6;
+                    if (isKO) leftDefeated = true;
+                  }
                 }
               }
             } else if (activeAttack.comboTier === 2) {
-              // 2x DOUBLE COMBO: Fast Attack -> Heavy Kick Finisher!
-              const inSecondHit = strikeTime >= 0.28;
+              // 2x DOUBLE COMBO: Fast Punch/Slash -> Aerial Kick Finisher!
+              const inSecondHit = strikeTime >= 0.3;
               moveClip = inSecondHit ? 'Kick' : 'Attack';
-              lunge = inSecondHit ? 0.44 : 0.26;
-              hopY = inSecondHit ? 0.36 : 0.08;
+              lunge = inSecondHit ? 0.48 : 0.28;
+              hopY = inSecondHit ? Math.sin(((strikeTime - 0.3) / 0.48) * Math.PI) * 0.42 : 0.08;
+              bodyTiltZ = inSecondHit ? -dir * 0.14 : 0;
 
-              if (!activeAttack.hit1Fired && strikeTime >= 0.14) {
+              if (!activeAttack.hit1Fired && strikeTime >= 0.13) {
                 activeAttack.hit1Fired = true;
-                playFighterBattleCry(attackerKey, 'attack');
+                playFighterBattleCry(attackerKey, 'punch');
                 playFightingSFX('combo2_hit1');
-                triggerImpactVFX(impactX, dir, 'Attack', 1, false, false, attackerKey);
-                pushHitPopup('c2-1', defenderSide, 'HIT 1!', 'DOUBLE COMBO', 2, false);
+                triggerImpactVFX(impactX, dir, 'punch', 1, false, false, attackerKey);
+                pushHitPopup('c2-1', defenderSide, 'HIT 1!', 'STRIKE COMBO', 2, false);
                 if (isLeft) {
                   rightHurtTimer = 0.28;
                   rightRecoilX = 0.34;
@@ -1072,16 +1251,16 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                 activeAttack.hit2Fired = true;
                 forceRestartClip = true;
                 const isKO = Boolean(activeAttack.event.targetDefeated);
-                playFighterBattleCry(attackerKey, 'heavy');
+                playFighterBattleCry(attackerKey, isKO ? 'heavy' : 'kick');
                 playFightingSFX(isKO ? 'ko' : 'combo2_finisher');
                 window.setTimeout(() => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'), 55);
 
-                triggerImpactVFX(impactX, dir, 'Kick', 2, true, isKO, attackerKey);
+                triggerImpactVFX(impactX, dir, 'kick', 2, true, isKO, attackerKey);
                 pushHitPopup(
                   'c2-2',
                   defenderSide,
                   isKO ? 'K.O.!' : `-${activeAttack.event.damage}`,
-                  isKO ? '2x COMBO K.O.!' : '2x DOUBLE COMBO!',
+                  isKO ? '2x COMBO K.O.!' : '2x KICK FINISHER!',
                   2,
                   isKO
                 );
@@ -1089,27 +1268,33 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
                 if (isLeft) {
                   rightHurtTimer = isKO ? 2.6 : 0.56;
-                  rightRecoilX = isKO ? 0.92 : 0.78;
+                  rightRecoilX = isKO ? 0.94 : 0.8;
                   if (isKO) rightDefeated = true;
                 } else {
                   leftHurtTimer = isKO ? 2.6 : 0.56;
-                  leftRecoilX = isKO ? -0.92 : -0.78;
+                  leftRecoilX = isKO ? -0.94 : -0.8;
                   if (isKO) leftDefeated = true;
                 }
               }
             } else {
-              // 3x+ SUPER / ULTRA COMBO: Attack -> Kick -> Explosive Super Finisher!
-              const stage = strikeTime < 0.26 ? 1 : strikeTime < 0.52 ? 2 : 3;
-              moveClip = stage === 2 ? 'Kick' : 'Attack';
-              lunge = stage === 3 ? 0.54 : 0.3;
-              hopY = stage === 2 ? 0.34 : stage === 3 ? 0.28 : 0.08;
+              // 3x+ SUPER / ULTRA COMBO: Punch/Slash -> Power Kick -> Soaring Flying Kick Finisher!
+              const stage = strikeTime < 0.26 ? 1 : strikeTime < 0.54 ? 2 : 3;
+              moveClip = stage === 1 ? 'Attack' : 'Kick';
+              lunge = stage === 3 ? 0.58 : stage === 2 ? 0.38 : 0.28;
+              hopY =
+                stage === 3
+                  ? Math.sin(Math.min(1, (strikeTime - 0.54) / 0.44) * Math.PI) * 0.64
+                  : stage === 2
+                    ? 0.28
+                    : 0.08;
+              bodyTiltZ = stage === 3 ? -dir * 0.22 : 0;
 
               if (!activeAttack.hit1Fired && strikeTime >= 0.12) {
                 activeAttack.hit1Fired = true;
-                playFighterBattleCry(attackerKey, 'attack');
+                playFighterBattleCry(attackerKey, 'punch');
                 playFightingSFX('combo2_hit1');
-                triggerImpactVFX(impactX, dir, 'Attack', 1, false, false, attackerKey);
-                pushHitPopup('c3-1', defenderSide, '1 HIT!', undefined, 2, false);
+                triggerImpactVFX(impactX, dir, 'punch', 1, false, false, attackerKey);
+                pushHitPopup('c3-1', defenderSide, '1 HIT!', 'POWER STRIKE', 2, false);
                 if (isLeft) {
                   rightHurtTimer = 0.24;
                   rightRecoilX = 0.28;
@@ -1121,15 +1306,17 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
               if (!activeAttack.hit2Fired && strikeTime >= 0.36) {
                 activeAttack.hit2Fired = true;
+                forceRestartClip = true;
+                playFighterBattleCry(attackerKey, 'kick');
                 playFightingSFX('kick');
-                triggerImpactVFX(impactX, dir, 'Kick', 2, false, false, attackerKey);
-                pushHitPopup('c3-2', defenderSide, '2 HITS!', undefined, 2, false);
+                triggerImpactVFX(impactX, dir, 'kick', 2, false, false, attackerKey);
+                pushHitPopup('c3-2', defenderSide, '2 HITS!', 'ROUNDHOUSE KICK', 2, false);
                 if (isLeft) {
                   rightHurtTimer = 0.28;
-                  rightRecoilX = 0.44;
+                  rightRecoilX = 0.46;
                 } else {
                   leftHurtTimer = 0.28;
-                  leftRecoilX = -0.44;
+                  leftRecoilX = -0.46;
                 }
               }
 
@@ -1137,12 +1324,13 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                 activeAttack.hit3Fired = true;
                 forceRestartClip = true;
                 const isKO = Boolean(activeAttack.event.targetDefeated);
-                const superTitle = comboCount >= 4 ? `${comboCount}x ULTRA COMBO!` : '3x SUPER COMBO!';
+                const superTitle =
+                  comboCount >= 4 ? `${comboCount}x ULTRA COMBO!` : '3x SUPER COMBO!';
                 playFighterBattleCry(attackerKey, 'heavy');
                 playFightingSFX(isKO ? 'ko' : 'combo3_super');
                 window.setTimeout(() => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'), 55);
 
-                triggerImpactVFX(impactX, dir, 'Attack', 3, true, isKO, attackerKey);
+                triggerImpactVFX(impactX, dir, 'super_combo', 3, true, isKO, attackerKey);
                 pushHitPopup(
                   'c3-3',
                   defenderSide,
@@ -1155,11 +1343,11 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
                 if (isLeft) {
                   rightHurtTimer = isKO ? 2.8 : 0.65;
-                  rightRecoilX = isKO ? 1.05 : 0.92;
+                  rightRecoilX = isKO ? 1.08 : 0.94;
                   if (isKO) rightDefeated = true;
                 } else {
                   leftHurtTimer = isKO ? 2.8 : 0.65;
-                  leftRecoilX = isKO ? -1.05 : -0.92;
+                  leftRecoilX = isKO ? -1.08 : -0.94;
                   if (isKO) leftDefeated = true;
                 }
               }
@@ -1170,22 +1358,24 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               leftTargetX = strikePosX;
               leftTargetY = Math.max(0, hopY);
               leftTargetYaw = Math.PI * 0.48;
+              leftTargetRotZ = bodyTiltZ;
               leftDesiredClip = moveClip;
               leftClipOptions = {
-                fadeDuration: 0.06,
+                fadeDuration: 0.05,
                 loopOnce: true,
-                timeScale: activeAttack.comboTier >= 2 ? 1.5 : 1.32,
+                timeScale: activeAttack.comboTier >= 2 ? 1.32 : 1.18,
                 forceRestart: forceRestartClip,
               };
             } else {
               rightTargetX = strikePosX;
               rightTargetY = Math.max(0, hopY);
               rightTargetYaw = -Math.PI * 0.48;
+              rightTargetRotZ = bodyTiltZ;
               rightDesiredClip = moveClip;
               rightClipOptions = {
-                fadeDuration: 0.06,
+                fadeDuration: 0.05,
                 loopOnce: true,
-                timeScale: activeAttack.comboTier >= 2 ? 1.5 : 1.32,
+                timeScale: activeAttack.comboTier >= 2 ? 1.32 : 1.18,
                 forceRestart: forceRestartClip,
               };
             }
@@ -1205,13 +1395,13 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                 leftTargetY = Math.max(0, hopY);
                 leftTargetYaw = u < 0.85 ? -Math.PI * 0.48 : Math.PI * 0.48;
                 leftDesiredClip = 'Run';
-                leftClipOptions = { fadeDuration: 0.08, timeScale: 1.6 };
+                leftClipOptions = { fadeDuration: 0.06, timeScale: 1.65 };
               } else {
                 rightTargetX = curX;
                 rightTargetY = Math.max(0, hopY);
                 rightTargetYaw = u < 0.85 ? Math.PI * 0.48 : -Math.PI * 0.48;
                 rightDesiredClip = 'Run';
-                rightClipOptions = { fadeDuration: 0.08, timeScale: 1.6 };
+                rightClipOptions = { fadeDuration: 0.06, timeScale: 1.65 };
               }
 
               if (t - activeAttack.lastDustTime >= 0.075) {
@@ -1236,14 +1426,14 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           leftHurtTimer = Math.max(0, leftHurtTimer - dt);
           if (!leftDefeated) {
             leftDesiredClip = 'Hurt';
-            leftClipOptions = { fadeDuration: 0.05, loopOnce: false, timeScale: 1.3 };
+            leftClipOptions = { fadeDuration: 0.05, loopOnce: false, timeScale: 1.25 };
           }
         }
         if (rightHurtTimer > 0) {
           rightHurtTimer = Math.max(0, rightHurtTimer - dt);
           if (!rightDefeated) {
             rightDesiredClip = 'Hurt';
-            rightClipOptions = { fadeDuration: 0.05, loopOnce: false, timeScale: 1.3 };
+            rightClipOptions = { fadeDuration: 0.05, loopOnce: false, timeScale: 1.25 };
           }
         }
 
@@ -1265,14 +1455,16 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           activeAttack && activeAttack.event.attacker === 'right' && activeAttack.elapsed < activeAttack.returnEnd;
 
         leftInst.root.position.x +=
-          (leftTargetX - leftInst.root.position.x) * (leftIsMovingFast ? 0.6 : smoothFast);
-        leftInst.root.position.y += (leftTargetY - leftInst.root.position.y) * smoothFast;
+          (leftTargetX - leftInst.root.position.x) * (leftIsMovingFast ? 0.78 : smoothFast);
+        leftInst.root.position.y +=
+          (leftTargetY - leftInst.root.position.y) * (leftIsMovingFast ? 0.78 : smoothFast);
         leftInst.root.rotation.y += (leftTargetYaw - leftInst.root.rotation.y) * smoothFast;
         leftInst.root.rotation.z += (leftTargetRotZ - leftInst.root.rotation.z) * smoothMed;
 
         rightInst.root.position.x +=
-          (rightTargetX - rightInst.root.position.x) * (rightIsMovingFast ? 0.6 : smoothFast);
-        rightInst.root.position.y += (rightTargetY - rightInst.root.position.y) * smoothFast;
+          (rightTargetX - rightInst.root.position.x) * (rightIsMovingFast ? 0.78 : smoothFast);
+        rightInst.root.position.y +=
+          (rightTargetY - rightInst.root.position.y) * (rightIsMovingFast ? 0.78 : smoothFast);
         rightInst.root.rotation.y += (rightTargetYaw - rightInst.root.rotation.y) * smoothFast;
         rightInst.root.rotation.z += (rightTargetRotZ - rightInst.root.rotation.z) * smoothMed;
 
@@ -1294,7 +1486,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
         // Dynamic foot contact shadows
         leftShadow.position.x = leftInst.root.position.x;
-        const leftShadowScale = Math.max(0.62, 1 - leftInst.root.position.y * 0.35);
+        const leftShadowScale = Math.max(0.55, 1 - leftInst.root.position.y * 0.38);
         leftShadow.scale.set(
           leftDefeated ? 1.5 : leftShadowScale,
           leftDefeated ? 0.95 : leftShadowScale,
@@ -1302,7 +1494,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         );
 
         rightShadow.position.x = rightInst.root.position.x;
-        const rightShadowScale = Math.max(0.62, 1 - rightInst.root.position.y * 0.35);
+        const rightShadowScale = Math.max(0.55, 1 - rightInst.root.position.y * 0.38);
         rightShadow.scale.set(
           rightDefeated ? 1.5 : rightShadowScale,
           rightDefeated ? 0.95 : rightShadowScale,
@@ -1311,7 +1503,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       }
 
       // =======================================================================
-      // UPDATE 3D SPECIAL VFX (Cross-Slashes, Energy Dome, Lightning, Sparks)
+      // UPDATE 3D SPECIAL VFX (Punch Slashes, Kick Waves, Jump Vortex, Lightning)
       // =======================================================================
       if (slashTimer > 0) {
         slashTimer = Math.max(0, slashTimer - rawDt);
@@ -1319,13 +1511,25 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         const ease = easeOutCubic(progress);
         const fade = Math.max(0, 1 - Math.pow(progress, 1.5));
 
-        const scale = 0.72 + ease * 1.55;
+        const scale = 0.75 + ease * 1.6;
         slashMesh.scale.set(slashDirection * scale, scale, 1);
         slashCoreMesh.scale.set(slashDirection * scale * 0.9, scale * 0.9, 1);
 
-        const baseRoll = slashMoveType === 'Kick' ? 0.12 : -0.62;
+        // Distinct 3D geometry orientation per strike style (Punch diagonal slash vs Kick horizontal wave vs Jump Kick downward slam)
+        const baseRoll =
+          slashStrikeStyle === 'kick'
+            ? 0.08
+            : slashStrikeStyle === 'jump_kick'
+              ? -1.05
+              : -0.62;
         const sweepRot = baseRoll + slashDirection * (progress * 1.65);
-        slashMesh.rotation.set(slashMoveType === 'Kick' ? 0.42 : 0.12, 0, sweepRot);
+        const tiltX =
+          slashStrikeStyle === 'kick'
+            ? 0.72
+            : slashStrikeStyle === 'jump_kick'
+              ? -0.35
+              : 0.14;
+        slashMesh.rotation.set(tiltX, 0, sweepRot);
         slashCoreMesh.rotation.copy(slashMesh.rotation);
 
         slashMat.opacity = fade * 0.98;
@@ -1333,20 +1537,30 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
         if (slashShowCross) {
           crossSlashMesh.scale.set(-slashDirection * scale * 1.08, scale * 1.08, 1);
-          crossSlashMesh.rotation.set(-0.18, 0, -sweepRot + 0.65);
+          crossSlashMesh.rotation.set(-0.22, 0, -sweepRot + 0.65);
           crossSlashMat.opacity = fade * 0.92;
+        }
+
+        if (slashShowVortex) {
+          const vortexScale = 0.65 + ease * 2.4;
+          aerialVortexRing1.scale.setScalar(vortexScale);
+          aerialVortexRing2.scale.setScalar(vortexScale * 1.15);
+          aerialVortexRing1.rotation.z += rawDt * 14;
+          aerialVortexRing2.rotation.z -= rawDt * 16;
+          vortexMat1.opacity = fade * 0.9;
+          vortexMat2.opacity = fade * 0.85;
         }
 
         const ringScale = 0.5 + ease * 2.95;
         shockRing.scale.setScalar(ringScale);
         shockMat.opacity = fade * 0.88;
 
-        groundRing.scale.setScalar(0.6 + ease * 3.3);
-        groundRingMat.opacity = fade * 0.78;
+        groundRing.scale.setScalar(0.6 + ease * 3.35);
+        groundRingMat.opacity = fade * 0.8;
 
         if (slashShowDome) {
-          energyDome.scale.setScalar(0.55 + ease * 2.35);
-          domeMat.opacity = Math.max(0, 1 - progress * 1.65) * 0.42;
+          energyDome.scale.setScalar(0.55 + ease * 2.4);
+          domeMat.opacity = Math.max(0, 1 - progress * 1.65) * 0.44;
         }
 
         const flashFade = Math.max(0, 1 - progress * 3.2);
@@ -1358,6 +1572,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           crossSlashMesh.visible = false;
           slashCoreMesh.visible = false;
           shockRing.visible = false;
+          aerialVortexRing1.visible = false;
+          aerialVortexRing2.visible = false;
           groundRing.visible = false;
           energyDome.visible = false;
           flashMesh.visible = false;

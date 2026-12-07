@@ -75,6 +75,7 @@ export interface MysteryBox3DLobbyProps {
     badge?: string;
     swatches?: string[];
     renderAvatar: (teamIdx: number) => React.ReactNode;
+    renderShowcase?: (teamIdx: number) => React.ReactNode;
   }>;
 }
 
@@ -1382,6 +1383,7 @@ export function MysteryBox3DLobby({
 }: MysteryBox3DLobbyProps) {
   const [lobbyStep, setLobbyStep] = useState<'sliders' | 'teams' | 'picker'>('sliders');
   const [editingTeamIdx, setEditingTeamIdx] = useState<number>(0);
+  const [inlineEditingNameIdx, setInlineEditingNameIdx] = useState<number | null>(null);
   const [showOptionsModal, setShowOptionsModal] = useState<boolean>(false);
   const totalCharacterCount = customCharacterOptions?.length || 20;
 
@@ -1452,7 +1454,9 @@ export function MysteryBox3DLobby({
     }
   };
 
-  const isFullScreenPicker = lobbyStep === 'picker';
+  const isTekkenCharacterSelect =
+    Boolean(customCharacterOptions) && (lobbyStep === 'teams' || lobbyStep === 'picker');
+  const isFullScreenPicker = lobbyStep === 'picker' || isTekkenCharacterSelect;
 
   return (
     <GameBackground>
@@ -1496,7 +1500,7 @@ export function MysteryBox3DLobby({
 
       {/* Main Centered Tropical Adventure Stage */}
       <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center pb-4 sm:pb-6 pt-1">
-        {/* Hide the large top banner during Full-Screen Character Picker so the 20 hamsters fill the screen */}
+        {/* Hide the large top banner during Full-Screen Character Picker so the characters fill the screen */}
         {!isFullScreenPicker && (
           <GameLogo
             src={headerBannerSrc}
@@ -1505,6 +1509,549 @@ export function MysteryBox3DLobby({
           />
         )}
 
+        {isTekkenCharacterSelect && customCharacterOptions ? (
+          (() => {
+            const leftAvatarId =
+              ((Math.max(1, effectiveAvatars[0] || 1) - 1) % totalCharacterCount) + 1;
+            const rightAvatarId =
+              ((Math.max(1, effectiveAvatars[1] || 2) - 1) % totalCharacterCount) + 1;
+            const leftChar =
+              customCharacterOptions.find((c) => c.id === leftAvatarId) ||
+              customCharacterOptions[0];
+            const rightChar =
+              customCharacterOptions.find((c) => c.id === rightAvatarId) ||
+              customCharacterOptions[Math.min(1, customCharacterOptions.length - 1)];
+            const team1Name = playerNames[0] ?? 'Team 1';
+            const team2Name = playerNames[1] ?? 'Team 2';
+            const halfIndex = Math.ceil(customCharacterOptions.length / 2);
+            const leftRoster = customCharacterOptions.slice(0, halfIndex);
+            const rightRoster = customCharacterOptions.slice(halfIndex);
+
+            const renderRosterTile = (charOpt: NonNullable<typeof customCharacterOptions>[number]) => {
+              const is1P = leftAvatarId === charOpt.id;
+              const is2P = rightAvatarId === charOpt.id;
+              return (
+                <div
+                  key={charOpt.id}
+                  onClick={() => {
+                    const targetTeam = editingTeamIdx === 1 ? 1 : 0;
+                    handleAssignAvatar(targetTeam, charOpt.id);
+                    setEditingTeamIdx(targetTeam === 0 ? 1 : 0);
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      const targetTeam = editingTeamIdx === 1 ? 1 : 0;
+                      handleAssignAvatar(targetTeam, charOpt.id);
+                      setEditingTeamIdx(targetTeam === 0 ? 1 : 0);
+                    }
+                  }}
+                  className={`group relative w-[112px] sm:w-[138px] md:w-[158px] h-[142px] sm:h-[168px] md:h-[186px] bg-gradient-to-b from-[#1a243b] via-[#0e1526] to-[#070b14] border-[2.5px] transition-all duration-150 cursor-pointer select-none overflow-hidden flex flex-col justify-between ${
+                    is1P && is2P
+                      ? 'border-amber-400 ring-2 ring-amber-400/80 shadow-[0_0_28px_rgba(251,191,36,0.75)] -translate-y-1.5'
+                      : is1P
+                        ? 'border-[#ef4444] ring-2 ring-[#ef4444]/80 shadow-[0_0_26px_rgba(239,68,68,0.75)] -translate-y-1.5'
+                        : is2P
+                          ? 'border-[#38bdf8] ring-2 ring-[#38bdf8]/80 shadow-[0_0_26px_rgba(56,189,248,0.75)] -translate-y-1.5'
+                          : 'border-slate-500/50 hover:border-amber-300/90 hover:-translate-y-1 shadow-[0_10px_24px_rgba(0,0,0,0.75)]'
+                  }`}
+                >
+                  {/* Background Metallic Grid & Diagonal Highlight */}
+                  <div
+                    className="pointer-events-none absolute inset-0 opacity-45"
+                    style={{
+                      background:
+                        is1P
+                          ? 'radial-gradient(circle at 50% 35%, rgba(239,68,68,0.45) 0%, rgba(15,23,42,0) 72%)'
+                          : is2P
+                            ? 'radial-gradient(circle at 50% 35%, rgba(56,189,248,0.45) 0%, rgba(15,23,42,0) 72%)'
+                            : 'radial-gradient(circle at 50% 35%, rgba(148,163,184,0.22) 0%, rgba(15,23,42,0) 72%)',
+                    }}
+                  />
+
+                  {/* Top Corner Quick 1P / 2P Assign Badges */}
+                  <div className="relative z-20 flex items-center justify-between px-1.5 pt-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingTeamIdx(0);
+                        handleAssignAvatar(0, charOpt.id);
+                      }}
+                      title={`Assign ${charOpt.name} to 1P (${team1Name || 'Team 1'})`}
+                      className={`px-2 py-0.5 text-[10px] sm:text-[11px] font-black italic tracking-wider uppercase transition-all cursor-pointer ${
+                        is1P
+                          ? 'bg-[#ef4444] text-white shadow-[0_0_12px_rgba(239,68,68,0.9)] border border-white/80'
+                          : 'bg-black/65 text-rose-300/80 hover:bg-[#ef4444] hover:text-white border border-rose-500/40'
+                      }`}
+                    >
+                      1P
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingTeamIdx(1);
+                        handleAssignAvatar(1, charOpt.id);
+                      }}
+                      title={`Assign ${charOpt.name} to 2P (${team2Name || 'Team 2'})`}
+                      className={`px-2 py-0.5 text-[10px] sm:text-[11px] font-black italic tracking-wider uppercase transition-all cursor-pointer ${
+                        is2P
+                          ? 'bg-[#38bdf8] text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.9)] border border-white/80'
+                          : 'bg-black/65 text-sky-300/80 hover:bg-[#38bdf8] hover:text-slate-950 border border-sky-500/40'
+                      }`}
+                    >
+                      2P
+                    </button>
+                  </div>
+
+                  {/* 3D Fighter Portrait Bust */}
+                  <div className="relative z-10 flex-1 w-full flex items-center justify-center overflow-hidden px-1 -my-1 group-hover:scale-105 transition-transform duration-150">
+                    {charOpt.renderAvatar(0)}
+                  </div>
+
+                  {/* Bottom Slanted Metallic Fighter Name Strip */}
+                  <div
+                    className={`relative z-20 w-full py-1.5 px-2 border-t text-center ${
+                      is1P
+                        ? 'bg-gradient-to-r from-[#7f1d1d] via-[#dc2626] to-[#7f1d1d] border-rose-300/60'
+                        : is2P
+                          ? 'bg-gradient-to-r from-[#0c4a6e] via-[#0284c7] to-[#0c4a6e] border-sky-300/60'
+                          : 'bg-gradient-to-r from-[#090d16] via-[#1e293b] to-[#090d16] border-white/15'
+                    }`}
+                  >
+                    <span className="block text-[11px] sm:text-xs font-black italic uppercase tracking-wider text-white truncate drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                      {charOpt.name}
+                    </span>
+                  </div>
+                </div>
+              );
+            };
+
+            return (
+              <div
+                className="relative z-20 w-[98vw] max-w-[1720px] min-h-[84vh] mx-auto rounded-[28px] overflow-hidden border-[3px] border-cyan-400/45 shadow-[0_28px_80px_rgba(0,0,0,0.85)] flex flex-col justify-between text-white select-none"
+                style={{
+                  background:
+                    'radial-gradient(circle at 50% 48%, #102042 0%, #070d1d 52%, #02040a 100%)',
+                }}
+              >
+                {/* ============================================================
+                 * TEKKEN SHATTERED-GLASS & LASER HORIZON BACKDROP LAYER
+                 * ============================================================ */}
+                <div className="pointer-events-none absolute inset-0 overflow-hidden z-0">
+                  {/* Left 1P Crimson Volumetric Spotlight */}
+                  <div
+                    className="absolute -left-24 top-6 w-[55%] h-[75%] opacity-60 blur-2xl"
+                    style={{
+                      background:
+                        'radial-gradient(circle at 38% 45%, rgba(239,68,68,0.55) 0%, rgba(185,28,28,0.18) 45%, transparent 75%)',
+                    }}
+                  />
+                  {/* Right 2P Electric Cyan Volumetric Spotlight */}
+                  <div
+                    className="absolute -right-24 top-6 w-[55%] h-[75%] opacity-60 blur-2xl"
+                    style={{
+                      background:
+                        'radial-gradient(circle at 62% 45%, rgba(56,189,248,0.55) 0%, rgba(2,132,199,0.2) 45%, transparent 75%)',
+                    }}
+                  />
+                  {/* Center Anamorphic Horizontal Laser Beam */}
+                  <div
+                    className="absolute inset-x-0 top-[54%] h-[3px] opacity-80"
+                    style={{
+                      background:
+                        'linear-gradient(90deg, transparent 0%, #ef4444 22%, #ffffff 50%, #38bdf8 78%, transparent 100%)',
+                      boxShadow: '0 0 28px 4px rgba(56,189,248,0.65)',
+                    }}
+                  />
+                  {/* Decorative Tekken Shattered Crystalline Shards */}
+                  <div
+                    className="absolute top-[10%] left-[8%] w-28 h-20 bg-gradient-to-br from-cyan-300/25 to-transparent border border-cyan-300/30 rotate-12"
+                    style={{ clipPath: 'polygon(12% 0%, 100% 25%, 76% 100%, 0% 68%)' }}
+                  />
+                  <div
+                    className="absolute top-[18%] left-[44%] w-20 h-14 bg-gradient-to-tr from-white/20 to-transparent rotate-[-18deg]"
+                    style={{ clipPath: 'polygon(0% 15%, 88% 0%, 100% 85%, 22% 100%)' }}
+                  />
+                  <div
+                    className="absolute top-[12%] right-[9%] w-32 h-20 bg-gradient-to-bl from-sky-300/25 to-transparent border border-sky-300/30 rotate-[-14deg]"
+                    style={{ clipPath: 'polygon(0% 20%, 92% 0%, 100% 78%, 18% 100%)' }}
+                  />
+                  <div
+                    className="absolute top-[36%] left-[3%] w-20 h-16 bg-gradient-to-br from-rose-400/25 to-transparent rotate-45"
+                    style={{ clipPath: 'polygon(20% 0%, 100% 12%, 82% 100%, 0% 75%)' }}
+                  />
+                  <div
+                    className="absolute top-[34%] right-[4%] w-24 h-16 bg-gradient-to-bl from-cyan-400/25 to-transparent rotate-[-32deg]"
+                    style={{ clipPath: 'polygon(10% 0%, 100% 30%, 75% 100%, 0% 82%)' }}
+                  />
+                </div>
+
+                {/* ============================================================
+                 * TOP TEKKEN SCOREBOARD & ACTIVE CURSOR HUD
+                 * ============================================================ */}
+                <div className="relative z-20 w-full px-4 sm:px-8 pt-3 sm:pt-4 flex flex-wrap items-center justify-between gap-3">
+                  {/* Left 1P Active Cursor Selector Button */}
+                  <button
+                    type="button"
+                    onClick={() => setEditingTeamIdx(0)}
+                    className={`px-3.5 py-1.5 rounded-lg border-2 font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                      editingTeamIdx === 0
+                        ? 'bg-gradient-to-r from-[#dc2626] to-[#991b1b] border-white text-white shadow-[0_0_20px_rgba(239,68,68,0.8)] scale-105'
+                        : 'bg-slate-900/80 border-rose-500/45 text-rose-300 hover:border-rose-400'
+                    }`}
+                  >
+                    <span>1P Cursor · {team1Name || 'Team 1'}</span>
+                  </button>
+
+                  {/* Center Authentic Tekken 3-Box Win/Draw/Win Header */}
+                  <div className="flex items-center gap-2 sm:gap-3 mx-auto">
+                    <div className="w-24 sm:w-28 py-1 px-3 bg-gradient-to-b from-[#3b0a0a]/90 to-[#090d16]/95 border-2 border-[#ef4444] shadow-[0_0_18px_rgba(239,68,68,0.45)] flex flex-col items-center">
+                      <span className="font-mono tabular-nums text-xl sm:text-2xl font-black italic text-[#ef4444] leading-none drop-shadow-[0_0_8px_rgba(239,68,68,0.85)]">
+                        0
+                      </span>
+                      <span className="text-[10px] font-bold uppercase tracking-widest text-rose-200/80 mt-0.5">
+                        Win(s)
+                      </span>
+                    </div>
+
+                    <div className="w-20 sm:w-24 py-1 px-2.5 bg-gradient-to-b from-[#3b2506]/90 to-[#090d16]/95 border-2 border-[#eab308] shadow-[0_0_16px_rgba(234,179,8,0.35)] flex flex-col items-center">
+                      <span className="font-mono tabular-nums text-lg sm:text-xl font-black italic text-[#facc15] leading-none drop-shadow-[0_0_8px_rgba(250,204,21,0.85)]">
+                        VS
+                      </span>
+                      <span className="text-[10px] font-bold uppercase tracking-widest text-amber-200/80 mt-0.5">
+                        Matchup
+                      </span>
+                    </div>
+
+                    <div className="w-24 sm:w-28 py-1 px-3 bg-gradient-to-b from-[#082f49]/90 to-[#090d16]/95 border-2 border-[#38bdf8] shadow-[0_0_18px_rgba(56,189,248,0.45)] flex flex-col items-center">
+                      <span className="font-mono tabular-nums text-xl sm:text-2xl font-black italic text-[#38bdf8] leading-none drop-shadow-[0_0_8px_rgba(56,189,248,0.85)]">
+                        0
+                      </span>
+                      <span className="text-[10px] font-bold uppercase tracking-widest text-sky-200/80 mt-0.5">
+                        Win(s)
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Right 2P Active Cursor Selector Button */}
+                  <button
+                    type="button"
+                    onClick={() => setEditingTeamIdx(1)}
+                    className={`px-3.5 py-1.5 rounded-lg border-2 font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                      editingTeamIdx === 1
+                        ? 'bg-gradient-to-r from-[#0284c7] to-[#0369a1] border-white text-white shadow-[0_0_20px_rgba(56,189,248,0.8)] scale-105'
+                        : 'bg-slate-900/80 border-sky-500/45 text-sky-300 hover:border-sky-400'
+                    }`}
+                  >
+                    <span>2P Cursor · {team2Name || 'Team 2'}</span>
+                  </button>
+                </div>
+
+                {/* ============================================================
+                 * UPPER STAGE: TWIN GIANT LIVE 3D FIGHTERS + METALLIC TEKKEN NAMEPLATES
+                 * ============================================================ */}
+                <div className="relative z-10 w-full flex-1 grid grid-cols-1 md:grid-cols-2 items-end px-4 sm:px-10 pt-1 pb-2 gap-4">
+                  {/* LEFT 1P GIANT 3D FIGHTER STAND */}
+                  <div
+                    onClick={() => setEditingTeamIdx(0)}
+                    className="relative flex flex-col items-center justify-end h-[250px] sm:h-[310px] md:h-[360px] cursor-pointer group"
+                  >
+                    <div className="w-full h-full flex items-center justify-center">
+                      {leftChar
+                        ? (leftChar.renderShowcase || leftChar.renderAvatar)(0)
+                        : null}
+                    </div>
+
+                    {/* Slanted Tekken Metallic Fighter Name + Click-to-Edit Team 1 Banner */}
+                    <div className="absolute bottom-1 left-2 sm:left-6 z-30 flex flex-col items-start pointer-events-auto">
+                      {/* Click-to-Edit Team 1 Nameplate */}
+                      {inlineEditingNameIdx === 0 ? (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="mb-1 flex items-center gap-1.5 bg-[#1e293b] border-2 border-[#ef4444] px-2.5 py-1 rounded shadow-[0_0_16px_rgba(239,68,68,0.75)]"
+                        >
+                          <span className="text-[11px] font-black italic text-[#ef4444] uppercase">
+                            1P
+                          </span>
+                          <input
+                            type="text"
+                            autoFocus
+                            value={team1Name}
+                            placeholder="Team 1"
+                            onChange={(e) => onChangePlayerName(0, e.target.value)}
+                            onFocus={(e) => e.target.select()}
+                            onBlur={() => {
+                              if (!team1Name || !team1Name.trim()) {
+                                onChangePlayerName(0, 'Team 1');
+                              }
+                              setInlineEditingNameIdx(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === 'Escape') {
+                                if (!team1Name || !team1Name.trim()) {
+                                  onChangePlayerName(0, 'Team 1');
+                                }
+                                setInlineEditingNameIdx(null);
+                              }
+                            }}
+                            aria-label="Edit Team 1 name"
+                            className="w-32 sm:w-40 bg-black/80 text-white font-black text-sm sm:text-base px-2 py-0.5 rounded border border-rose-400/50 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              if (!team1Name || !team1Name.trim()) {
+                                onChangePlayerName(0, 'Team 1');
+                              }
+                              setInlineEditingNameIdx(null);
+                            }}
+                            className="px-2 py-0.5 bg-[#ef4444] text-white font-black text-xs rounded cursor-pointer"
+                          >
+                            OK
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (!isMuted) playLobbySfx('tick');
+                            setInlineEditingNameIdx(0);
+                          }}
+                          title="Click to edit Team 1 name"
+                          className="mb-1 px-3 py-1 rounded bg-gradient-to-r from-[#dc2626] via-[#b91c1c] to-[#7f1d1d] border border-white/60 text-white font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
+                        >
+                          <span className="px-1.5 py-0.2 bg-black/50 text-rose-200 text-[10px] rounded">
+                            1P
+                          </span>
+                          <span>{team1Name || 'Team 1'}</span>
+                          <Edit3 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        </button>
+                      )}
+
+                      {/* Giant Tekken Metallic Chrome Character Title */}
+                      <div
+                        className="text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tighter leading-none select-none"
+                        style={{
+                          backgroundImage:
+                            'linear-gradient(180deg, #ffffff 0%, #f1f5f9 45%, #94a3b8 55%, #e2e8f0 100%)',
+                          WebkitBackgroundClip: 'text',
+                          WebkitTextFillColor: 'transparent',
+                          filter:
+                            'drop-shadow(0 4px 0 #090d16) drop-shadow(0 0 18px rgba(239,68,68,0.75))',
+                        }}
+                      >
+                        {leftChar?.name || 'WARRIOR MOUSE'}
+                      </div>
+                      <div className="w-44 sm:w-64 h-1 bg-gradient-to-r from-[#ef4444] via-amber-400 to-transparent mt-1 shadow-[0_0_12px_#ef4444]" />
+                    </div>
+                  </div>
+
+                  {/* RIGHT 2P GIANT 3D FIGHTER STAND */}
+                  <div
+                    onClick={() => setEditingTeamIdx(1)}
+                    className="relative flex flex-col items-center justify-end h-[250px] sm:h-[310px] md:h-[360px] cursor-pointer group"
+                  >
+                    <div className="w-full h-full flex items-center justify-center">
+                      {rightChar
+                        ? (rightChar.renderShowcase || rightChar.renderAvatar)(1)
+                        : null}
+                    </div>
+
+                    {/* Slanted Tekken Metallic Fighter Name + Click-to-Edit Team 2 Banner */}
+                    <div className="absolute bottom-1 right-2 sm:right-6 z-30 flex flex-col items-end pointer-events-auto">
+                      {/* Click-to-Edit Team 2 Nameplate */}
+                      {inlineEditingNameIdx === 1 ? (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="mb-1 flex items-center gap-1.5 bg-[#1e293b] border-2 border-[#38bdf8] px-2.5 py-1 rounded shadow-[0_0_16px_rgba(56,189,248,0.75)]"
+                        >
+                          <span className="text-[11px] font-black italic text-[#38bdf8] uppercase">
+                            2P
+                          </span>
+                          <input
+                            type="text"
+                            autoFocus
+                            value={team2Name}
+                            placeholder="Team 2"
+                            onChange={(e) => onChangePlayerName(1, e.target.value)}
+                            onFocus={(e) => e.target.select()}
+                            onBlur={() => {
+                              if (!team2Name || !team2Name.trim()) {
+                                onChangePlayerName(1, 'Team 2');
+                              }
+                              setInlineEditingNameIdx(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === 'Escape') {
+                                if (!team2Name || !team2Name.trim()) {
+                                  onChangePlayerName(1, 'Team 2');
+                                }
+                                setInlineEditingNameIdx(null);
+                              }
+                            }}
+                            aria-label="Edit Team 2 name"
+                            className="w-32 sm:w-40 bg-black/80 text-white font-black text-sm sm:text-base px-2 py-0.5 rounded border border-sky-400/50 focus:outline-none text-right"
+                          />
+                          <button
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              if (!team2Name || !team2Name.trim()) {
+                                onChangePlayerName(1, 'Team 2');
+                              }
+                              setInlineEditingNameIdx(null);
+                            }}
+                            className="px-2 py-0.5 bg-[#38bdf8] text-slate-950 font-black text-xs rounded cursor-pointer"
+                          >
+                            OK
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (!isMuted) playLobbySfx('tick');
+                            setInlineEditingNameIdx(1);
+                          }}
+                          title="Click to edit Team 2 name"
+                          className="mb-1 px-3 py-1 rounded bg-gradient-to-l from-[#0284c7] via-[#0369a1] to-[#0c4a6e] border border-white/60 text-white font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-cyan-200 shrink-0" />
+                          <span>{team2Name || 'Team 2'}</span>
+                          <span className="px-1.5 py-0.2 bg-black/50 text-sky-200 text-[10px] rounded">
+                            2P
+                          </span>
+                        </button>
+                      )}
+
+                      {/* Giant Tekken Metallic Chrome Character Title */}
+                      <div
+                        className="text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tighter leading-none text-right select-none"
+                        style={{
+                          backgroundImage:
+                            'linear-gradient(180deg, #ffffff 0%, #e0f2fe 45%, #7dd3fc 55%, #f0f9ff 100%)',
+                          WebkitBackgroundClip: 'text',
+                          WebkitTextFillColor: 'transparent',
+                          filter:
+                            'drop-shadow(0 4px 0 #090d16) drop-shadow(0 0 18px rgba(56,189,248,0.75))',
+                        }}
+                      >
+                        {rightChar?.name || 'FIGHTER'}
+                      </div>
+                      <div className="w-44 sm:w-64 h-1 bg-gradient-to-l from-[#38bdf8] via-cyan-300 to-transparent mt-1 shadow-[0_0_12px_#38bdf8]" />
+                    </div>
+                  </div>
+                </div>
+
+                {/* ============================================================
+                 * LOWER STAGE: TEKKEN METALLIC ROSTER GRID WITH CENTER '?' RANDOM SLOT
+                 * ============================================================ */}
+                <div className="relative z-20 w-full px-3 sm:px-6 pb-2 flex flex-col items-center">
+                  <div className="flex flex-wrap items-end justify-center gap-2.5 sm:gap-3.5">
+                    {leftRoster.map((charOpt) => renderRosterTile(charOpt))}
+
+                    {/* Central Tekken '?' Random Select Metallic Slot */}
+                    <button
+                      type="button"
+                      onClick={handleRandomizeAllAvatars}
+                      title="Randomize Fighters"
+                      className="group relative w-[86px] sm:w-[104px] md:w-[116px] h-[152px] sm:h-[178px] md:h-[196px] bg-gradient-to-b from-[#273249] via-[#111827] to-[#060911] border-[2.5px] border-amber-400/70 hover:border-amber-300 shadow-[0_10px_28px_rgba(0,0,0,0.85),0_0_20px_rgba(251,191,36,0.25)] hover:shadow-[0_0_28px_rgba(251,191,36,0.65)] hover:-translate-y-1.5 transition-all duration-150 flex flex-col items-center justify-between py-2.5 cursor-pointer select-none"
+                    >
+                      <span className="text-[10px] font-black uppercase tracking-widest text-amber-300/80">
+                        RANDOM
+                      </span>
+                      <span
+                        className="text-5xl sm:text-6xl font-black italic leading-none group-hover:scale-110 transition-transform"
+                        style={{
+                          backgroundImage:
+                            'linear-gradient(180deg, #fef08a 0%, #f59e0b 55%, #b45309 100%)',
+                          WebkitBackgroundClip: 'text',
+                          WebkitTextFillColor: 'transparent',
+                          filter: 'drop-shadow(0 4px 10px rgba(245,158,11,0.55))',
+                        }}
+                      >
+                        ?
+                      </span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300">
+                        1P / 2P
+                      </span>
+                    </button>
+
+                    {rightRoster.map((charOpt) => renderRosterTile(charOpt))}
+                  </div>
+                </div>
+
+                {/* ============================================================
+                 * BOTTOM TEKKEN ARCADE CONTROLLER LEGEND & ACTION BAR
+                 * ============================================================ */}
+                <div className="relative z-20 w-full bg-black/80 border-t border-white/15 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3 backdrop-blur-md">
+                  {/* Left Controller Prompts */}
+                  <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setLobbyStep('sliders')}
+                      className="px-4 py-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all active:translate-y-0.5"
+                    >
+                      <span className="w-5 h-5 rounded-full bg-rose-600 text-white text-[11px] font-black flex items-center justify-center shadow">
+                        B
+                      </span>
+                      <span>Back</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleRandomizeAllAvatars}
+                      className="px-4 py-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all active:translate-y-0.5"
+                    >
+                      <span className="w-5 h-5 rounded-full bg-sky-500 text-slate-950 text-[11px] font-black flex items-center justify-center shadow">
+                        X
+                      </span>
+                      <span>Random</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowOptionsModal(true)}
+                      className="px-4 py-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all active:translate-y-0.5"
+                    >
+                      <span className="w-5 h-5 rounded-full bg-amber-400 text-slate-950 text-[11px] font-black flex items-center justify-center shadow">
+                        Y
+                      </span>
+                      <span>Options</span>
+                    </button>
+                  </div>
+
+                  {/* Center Helper Hint */}
+                  <div className="hidden xl:flex items-center gap-2 text-xs font-bold text-slate-300 tracking-wide">
+                    <span>Click any fighter card to assign · Click</span>
+                    <span className="text-amber-300 font-black">Team 1 / Team 2</span>
+                    <span>above fighter name to edit team name</span>
+                  </div>
+
+                  {/* Primary Tekken Fight / Start Button */}
+                  <button
+                    type="button"
+                    onClick={onStartGame}
+                    className="px-7 sm:px-9 py-2.5 sm:py-3 rounded-xl bg-gradient-to-r from-[#ef4444] via-[#f59e0b] to-[#eab308] hover:brightness-110 text-slate-950 font-black italic text-base sm:text-xl uppercase tracking-wider border-2 border-white shadow-[0_0_28px_rgba(245,158,11,0.75)] flex items-center gap-2.5 cursor-pointer transition-all hover:scale-[1.03] active:translate-y-0.5"
+                  >
+                    <span className="w-6 h-6 rounded-full bg-emerald-500 text-white text-xs font-black not-italic flex items-center justify-center shadow border border-white">
+                      A
+                    </span>
+                    <span>FIGHT! · START</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()
+        ) : (
         <MainGamePanel fullScreen={isFullScreenPicker}>
           {/* ================================================================
            * STEP 1: SLIDERS (TEAMS, QUESTIONS + EDIT, GAME TIME) + NEXT
@@ -1642,8 +2189,8 @@ export function MysteryBox3DLobby({
                 <p className="text-xs sm:text-sm font-extrabold text-[#0369a1] mt-1">
                   {teamsSubtitle ||
                     (customCharacterOptions
-                      ? `Click any character or team name to choose from ${customCharacterOptions.length} unique characters!`
-                      : 'Click any hamster character or team name to choose from 20 unique hamsters!')}
+                      ? `Click a character portrait to change character, or click any team name to edit it!`
+                      : 'Click any hamster character to change avatar, or click a team name to edit it!')}
                 </p>
               </div>
 
@@ -1652,45 +2199,109 @@ export function MysteryBox3DLobby({
                 {Array.from({ length: effectiveNumPlayers }).map((_, idx) => {
                   const avatarId =
                     ((Math.max(1, effectiveAvatars[idx] || idx + 1) - 1) % totalCharacterCount) + 1;
-                  const teamName =
-                    playerNames[idx] || (effectiveNumPlayers === 1 ? 'Player 1' : `Team ${idx + 1}`);
-                  const customChar = customCharacterOptions?.find((c) => c.id === avatarId) || customCharacterOptions?.[0];
+                  const defaultLabel = effectiveNumPlayers === 1 ? 'Player 1' : `Team ${idx + 1}`;
+                  const teamName = playerNames[idx] ?? defaultLabel;
+                  const customChar =
+                    customCharacterOptions?.find((c) => c.id === avatarId) ||
+                    customCharacterOptions?.[0];
+                  const isEditingThisName = inlineEditingNameIdx === idx;
                   return (
                     <div
                       key={idx}
-                      onClick={() => {
-                        setEditingTeamIdx(idx);
-                        setLobbyStep('picker');
-                      }}
-                      className="group flex flex-col items-center gap-3.5 cursor-pointer select-none transition-transform duration-150 hover:-translate-y-1.5"
-                      title={`Click to choose character & name for ${teamName}`}
+                      className="flex flex-col items-center gap-3.5 select-none"
                     >
-                      {customChar ? (
+                      {/* Clickable 3D Character Portrait Box -> Opens Character Picker */}
+                      <div
+                        onClick={() => {
+                          setInlineEditingNameIdx(null);
+                          setEditingTeamIdx(idx);
+                          setLobbyStep('picker');
+                        }}
+                        className="group cursor-pointer transition-transform duration-150 hover:-translate-y-1.5"
+                        title={`Click to change character for ${teamName || defaultLabel}`}
+                      >
+                        {customChar ? (
+                          <div
+                            className="w-36 h-36 sm:w-44 sm:h-44 md:w-48 md:h-48 rounded-3xl border-[3px] border-white/90 ring-4 ring-[#0284c7]/70 shadow-[0_12px_28px_rgba(12,45,87,0.42)] flex items-center justify-center overflow-hidden p-1 group-hover:scale-105 transition-transform"
+                            style={{
+                              background:
+                                'radial-gradient(circle at 50% 42%, #232635 0%, #10121a 100%)',
+                            }}
+                          >
+                            {customChar.renderAvatar(idx)}
+                          </div>
+                        ) : (
+                          <CuteHamsterAvatar
+                            avatarId={avatarId}
+                            className="w-28 h-28 sm:w-36 sm:h-36 md:w-40 md:h-40 group-hover:scale-105 transition-transform"
+                          />
+                        )}
+                      </div>
+
+                      {/* Chunky 3D Golden-Yellow Team Nameplate Button (Click to Edit Team Name Inline) */}
+                      {isEditingThisName ? (
                         <div
-                          className="w-36 h-36 sm:w-44 sm:h-44 md:w-48 md:h-48 rounded-3xl border-[3px] border-white/90 ring-4 ring-[#0284c7]/70 shadow-[0_12px_28px_rgba(12,45,87,0.42)] flex items-center justify-center overflow-hidden p-1 group-hover:scale-105 transition-transform"
-                          style={{
-                            background: 'radial-gradient(circle at 50% 42%, #232635 0%, #10121a 100%)',
-                          }}
+                          onClick={(e) => e.stopPropagation()}
+                          className="relative min-w-[165px] sm:min-w-[195px] px-3 py-2 rounded-2xl bg-gradient-to-b from-[#fff799] via-[#ffe047] to-[#f59e0b] border-[3px] border-[#0284c7] ring-4 ring-[#38bdf8]/60 shadow-[0_5px_0_#451a03,0_10px_16px_rgba(69,26,3,0.22)] flex items-center justify-center gap-1.5"
                         >
-                          {customChar.renderAvatar(idx)}
+                          <div className="pointer-events-none absolute inset-x-3 top-1 h-2 rounded-full bg-gradient-to-b from-white/75 to-transparent" />
+                          <input
+                            type="text"
+                            autoFocus
+                            value={teamName}
+                            placeholder={defaultLabel}
+                            onChange={(e) => onChangePlayerName(idx, e.target.value)}
+                            onFocus={(e) => e.target.select()}
+                            onBlur={() => {
+                              if (!teamName || !teamName.trim()) {
+                                onChangePlayerName(idx, defaultLabel);
+                              }
+                              setInlineEditingNameIdx(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === 'Escape') {
+                                if (!teamName || !teamName.trim()) {
+                                  onChangePlayerName(idx, defaultLabel);
+                                }
+                                setInlineEditingNameIdx(null);
+                              }
+                            }}
+                            aria-label={`Edit ${defaultLabel} name`}
+                            className="w-32 sm:w-40 bg-white/85 rounded-lg px-2 py-0.5 text-center text-lg sm:text-2xl font-black text-[#2d1203] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              if (!teamName || !teamName.trim()) {
+                                onChangePlayerName(idx, defaultLabel);
+                              }
+                              setInlineEditingNameIdx(null);
+                            }}
+                            className="w-7 h-7 rounded-lg bg-[#2d1203] text-[#fff380] flex items-center justify-center shrink-0 cursor-pointer hover:brightness-110"
+                            title="Save Team Name"
+                          >
+                            <Check className="w-4 h-4 stroke-[3.2]" />
+                          </button>
                         </div>
                       ) : (
-                        <CuteHamsterAvatar
-                          avatarId={avatarId}
-                          className="w-28 h-28 sm:w-36 sm:h-36 md:w-40 md:h-40 group-hover:scale-105 transition-transform"
-                        />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (!isMuted) playLobbySfx('tick');
+                            setInlineEditingNameIdx(idx);
+                          }}
+                          title="Click to edit team name"
+                          className="group/name relative min-w-[155px] sm:min-w-[185px] px-5 py-2.5 rounded-2xl bg-gradient-to-b from-[#fff380] via-[#ffd426] to-[#f59e0b] border-[3px] border-[#451a03] shadow-[0_5px_0_#451a03,0_10px_16px_rgba(69,26,3,0.22)] hover:brightness-105 hover:-translate-y-0.5 active:translate-y-0.5 flex items-center justify-center gap-2 cursor-pointer transition-all"
+                        >
+                          <div className="pointer-events-none absolute inset-x-3 top-1 h-2 rounded-full bg-gradient-to-b from-white/75 to-transparent" />
+                          <span className="text-lg sm:text-2xl font-black text-[#2d1203] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)] truncate max-w-[150px]">
+                            {teamName || defaultLabel}
+                          </span>
+                          <Edit3 className="w-4 h-4 text-[#451a03]/75 group-hover/name:text-[#2d1203] shrink-0 stroke-[2.8]" />
+                        </button>
                       )}
-
-                      {/* Chunky 3D Golden-Yellow Team Nameplate Button */}
-                      <button
-                        type="button"
-                        className="relative min-w-[145px] sm:min-w-[175px] px-5 py-2.5 rounded-2xl bg-gradient-to-b from-[#fff380] via-[#ffd426] to-[#f59e0b] border-[3px] border-[#451a03] shadow-[0_5px_0_#451a03,0_10px_16px_rgba(69,26,3,0.22)] group-hover:brightness-105 active:translate-y-0.5 flex items-center justify-center cursor-pointer"
-                      >
-                        <div className="pointer-events-none absolute inset-x-3 top-1 h-2 rounded-full bg-gradient-to-b from-white/75 to-transparent" />
-                        <span className="text-lg sm:text-2xl font-black text-[#2d1203] drop-shadow-[0_1px_0_rgba(255,255,255,0.85)] truncate max-w-[160px]">
-                          {teamName}
-                        </span>
-                      </button>
                     </div>
                   );
                 })}
@@ -1976,6 +2587,7 @@ export function MysteryBox3DLobby({
             </div>
           )}
         </MainGamePanel>
+        )}
       </div>
 
       {/* REDESIGNED GAME OPTIONS MODAL */}

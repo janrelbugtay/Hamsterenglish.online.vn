@@ -8588,7 +8588,8 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     try {
       const cache = await readPlatformCache();
       const list = Array.isArray(cache.form3dGlbCharacters) ? cache.form3dGlbCharacters : [];
-      res.json({ ok: true, characters: list });
+      const deletedIds = Array.isArray(cache.deletedBuiltInGlbIds) ? cache.deletedBuiltInGlbIds : [];
+      res.json({ ok: true, characters: list, deletedIds });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || "Failed to load GLB library" });
     }
@@ -8687,17 +8688,24 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     try {
       const targetId = String(req.params.id || "").trim();
       const cache = await readPlatformCache();
+      let existing: any = null;
       if (Array.isArray(cache.form3dGlbCharacters)) {
-        const existing = cache.form3dGlbCharacters.find((c: any) => c && c.id === targetId);
+        existing = cache.form3dGlbCharacters.find((c: any) => c && c.id === targetId);
         cache.form3dGlbCharacters = cache.form3dGlbCharacters.filter((c: any) => c && c.id !== targetId);
-        await writePlatformCache(cache);
-        if (existing?.glbUrl) {
-          const fs = await import("fs/promises");
-          const fileBase = path.basename(String(existing.glbUrl));
-          await fs.unlink(path.join(FORM3D_GLB_DIR, fileBase)).catch(() => {});
-        }
       }
-      return res.json({ ok: true });
+      if (!Array.isArray(cache.deletedBuiltInGlbIds)) {
+        cache.deletedBuiltInGlbIds = [];
+      }
+      if (targetId && !cache.deletedBuiltInGlbIds.includes(targetId)) {
+        cache.deletedBuiltInGlbIds.push(targetId);
+      }
+      await writePlatformCache(cache);
+      if (existing?.glbUrl) {
+        const fs = await import("fs/promises");
+        const fileBase = path.basename(String(existing.glbUrl));
+        await fs.unlink(path.join(FORM3D_GLB_DIR, fileBase)).catch(() => {});
+      }
+      return res.json({ ok: true, deletedIds: cache.deletedBuiltInGlbIds });
     } catch (err: any) {
       return res.status(500).json({ ok: false, error: err?.message || "Failed to delete GLB character" });
     }

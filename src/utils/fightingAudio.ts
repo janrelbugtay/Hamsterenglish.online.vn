@@ -1,12 +1,14 @@
 // ============================================================================
 // TEKKEN-STYLE FIGHTING ARENA AUDIO ENGINE
-// Deep Tournament Announcer Voice + Synthesized Fighter Battle Cries + Layered Combat SFX
+// Deep Stadium Echo Convolver + Tournament Announcer Voice + Per-Move Battle Cries + Layered Combat SFX
 // ============================================================================
 
 export type FightingSfxType =
   | 'dash'
   | 'slash'
+  | 'punch'
   | 'kick'
+  | 'jump_kick'
   | 'combo2_hit1'
   | 'combo2_finisher'
   | 'combo3_super'
@@ -17,14 +19,26 @@ export type FightingSfxType =
   | 'win'
   | 'clack';
 
+export type FighterBattleCryKind =
+  | 'attack'
+  | 'punch'
+  | 'kick'
+  | 'jump_kick'
+  | 'heavy'
+  | 'hurt'
+  | 'ko';
+
 let sharedAudioCtx: AudioContext | null = null;
+let sharedStadiumEchoNode: GainNode | null = null;
 let mutedState = false;
 let masterVolume = 0.85;
 let preferredVoice: SpeechSynthesisVoice | null = null;
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
-  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx) return null;
   if (!sharedAudioCtx) {
     sharedAudioCtx = new AudioCtx();
@@ -33,6 +47,59 @@ function getAudioContext(): AudioContext | null {
     sharedAudioCtx.resume().catch(() => {});
   }
   return sharedAudioCtx;
+}
+
+/**
+ * Creates a reusable Tekken tournament stadium slapback delay + stereo arena reverb bus
+ * so announcer stingers, K.O. gongs, and heavy battle cries echo across the arena.
+ */
+function getStadiumEchoInput(ctx: AudioContext): GainNode {
+  if (sharedStadiumEchoNode) return sharedStadiumEchoNode;
+
+  const input = ctx.createGain();
+  input.gain.value = 1.0;
+
+  // Direct dry path
+  const dry = ctx.createGain();
+  dry.gain.value = 0.92;
+  input.connect(dry);
+  dry.connect(ctx.destination);
+
+  // Stadium Tap 1 (115ms arena reflection)
+  const delay1 = ctx.createDelay(1.0);
+  delay1.delayTime.value = 0.115;
+  const filter1 = ctx.createBiquadFilter();
+  filter1.type = 'bandpass';
+  filter1.frequency.value = 1150;
+  filter1.Q.value = 0.85;
+  const wet1 = ctx.createGain();
+  wet1.gain.value = 0.34;
+
+  // Stadium Tap 2 (240ms deep coliseum tail with feedback)
+  const delay2 = ctx.createDelay(1.0);
+  delay2.delayTime.value = 0.24;
+  const filter2 = ctx.createBiquadFilter();
+  filter2.type = 'lowpass';
+  filter2.frequency.value = 1650;
+  const fb2 = ctx.createGain();
+  fb2.gain.value = 0.28;
+  const wet2 = ctx.createGain();
+  wet2.gain.value = 0.24;
+
+  input.connect(delay1);
+  delay1.connect(filter1);
+  filter1.connect(wet1);
+  wet1.connect(ctx.destination);
+
+  input.connect(delay2);
+  delay2.connect(filter2);
+  filter2.connect(wet2);
+  wet2.connect(ctx.destination);
+  filter2.connect(fb2);
+  fb2.connect(delay2);
+
+  sharedStadiumEchoNode = input;
+  return input;
 }
 
 export function setFightingAudioMuted(muted: boolean): void {
@@ -70,7 +137,7 @@ function createNoiseBuffer(ctx: AudioContext, durationSec: number, decayRate = 0
   return buffer;
 }
 
-// Pick the deepest, clearest English announcer voice available on the user's browser
+// Pick the deepest, most resonant English tournament announcer voice available on the user's browser
 function pickAnnouncerVoice(): SpeechSynthesisVoice | null {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
   const voices = window.speechSynthesis.getVoices();
@@ -83,6 +150,7 @@ function pickAnnouncerVoice(): SpeechSynthesisVoice | null {
   const englishVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('en'));
   const priorityMatchers = [
     /google uk english male/i,
+    /microsoft guy|microsoft christopher|microsoft eric|microsoft ryan|microsoft davis|microsoft mark|microsoft david/i,
     /daniel|alex|fred|arthur|oliver|george|aaron|guy|ryan|davis|christopher|eric|roger|mark|david/i,
     /male/i,
     /google us english/i,
@@ -108,7 +176,102 @@ if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
 }
 
 /**
- * Tekken-style booming tournament announcer voice + cinematic stadium synth sting.
+ * Synthesizes a booming Tekken tournament stadium vocal formant chord + sub-bass brass drop
+ * through the stadium echo bus so every announcer callout has authentic arcade cabinet weight.
+ */
+function triggerTekkenStadiumVoiceBed(
+  ctx: AudioContext,
+  style: 'round' | 'combo' | 'super' | 'ko' | 'win' | 'danger'
+): void {
+  try {
+    const now = ctx.currentTime;
+    const echoBus = getStadiumEchoInput(ctx);
+
+    // 1. Deep Sub-Bass Cabinet Thump
+    const subOsc = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    subOsc.type = style === 'ko' || style === 'super' ? 'sawtooth' : 'triangle';
+
+    const baseFreq =
+      style === 'ko'
+        ? 76
+        : style === 'super'
+          ? 92
+          : style === 'round'
+            ? 84
+            : style === 'win'
+              ? 96
+              : 112;
+    subOsc.frequency.setValueAtTime(baseFreq * 1.55, now);
+    subOsc.frequency.exponentialRampToValueAtTime(baseFreq * 0.48, now + 0.44);
+
+    const subFilter = ctx.createBiquadFilter();
+    subFilter.type = 'lowpass';
+    subFilter.frequency.setValueAtTime(style === 'ko' ? 560 : 420, now);
+
+    subGain.gain.setValueAtTime(0.28 * masterVolume, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+
+    subOsc.connect(subFilter);
+    subFilter.connect(subGain);
+    subGain.connect(echoBus);
+    subOsc.start(now);
+    subOsc.stop(now + 0.48);
+
+    // 2. Tekken Stadium Vocal Formant Resonance ("ROOOUND / K.O.!" chest resonance)
+    const chestOsc = ctx.createOscillator();
+    chestOsc.type = 'sawtooth';
+    chestOsc.frequency.setValueAtTime(baseFreq, now);
+    chestOsc.frequency.linearRampToValueAtTime(baseFreq * 0.82, now + 0.32);
+
+    const formant = ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.Q.value = 3.8;
+    formant.frequency.setValueAtTime(style === 'ko' ? 480 : 620, now);
+    formant.frequency.exponentialRampToValueAtTime(340, now + 0.34);
+
+    const chestGain = ctx.createGain();
+    chestGain.gain.setValueAtTime(0.16 * masterVolume, now);
+    chestGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+
+    chestOsc.connect(formant);
+    formant.connect(chestGain);
+    chestGain.connect(echoBus);
+    chestOsc.start(now);
+    chestOsc.stop(now + 0.36);
+
+    // 3. Tournament Arena Metallic Impact Hit on KO / Round / Super
+    if (style === 'ko' || style === 'round' || style === 'super' || style === 'win') {
+      const chord =
+        style === 'ko'
+          ? [146.83, 220, 293.66]
+          : style === 'win'
+            ? [196, 293.66, 392]
+            : [130.81, 196, 261.63];
+      chord.forEach((freq, i) => {
+        const brass = ctx.createOscillator();
+        const bg = ctx.createGain();
+        brass.type = i % 2 === 0 ? 'sawtooth' : 'triangle';
+        brass.frequency.setValueAtTime(freq, now + i * 0.018);
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1450, now);
+        lp.frequency.exponentialRampToValueAtTime(420, now + 0.48);
+        bg.gain.setValueAtTime(0.095 * masterVolume, now + i * 0.018);
+        bg.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+        brass.connect(lp);
+        lp.connect(bg);
+        bg.connect(echoBus);
+        brass.start(now + i * 0.018);
+        brass.stop(now + 0.52);
+      });
+    }
+  } catch {}
+}
+
+/**
+ * Tekken-style booming tournament announcer voice + layered stadium slapback echo.
+ * Uses a primary deep voice + subtle delayed stadium echo double for iconic "K.O.!" / "ROUND 1... FIGHT!" moments.
  */
 export function announceTekkenVoice(
   phrase: string,
@@ -116,68 +279,41 @@ export function announceTekkenVoice(
 ): void {
   if (mutedState || masterVolume <= 0.01) return;
 
-  // Cinematic announcer sub-hit bed so every callout feels like a big arcade cabinet
   const ctx = getAudioContext();
   if (ctx) {
-    try {
-      const now = ctx.currentTime;
-      const bedOsc = ctx.createOscillator();
-      const bedGain = ctx.createGain();
-      bedOsc.type = style === 'ko' || style === 'super' ? 'sawtooth' : 'triangle';
-
-      const baseFreq =
-        style === 'ko' ? 88 : style === 'super' ? 110 : style === 'round' ? 98 : 130;
-      bedOsc.frequency.setValueAtTime(baseFreq * 1.4, now);
-      bedOsc.frequency.exponentialRampToValueAtTime(baseFreq * 0.52, now + 0.36);
-
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(style === 'ko' ? 520 : 420, now);
-
-      bedGain.gain.setValueAtTime(0.22 * masterVolume, now);
-      bedGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
-
-      bedOsc.connect(filter);
-      filter.connect(bedGain);
-      bedGain.connect(ctx.destination);
-      bedOsc.start(now);
-      bedOsc.stop(now + 0.38);
-    } catch {}
+    triggerTekkenStadiumVoiceBed(ctx, style);
   }
 
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
-    // Cancel older overlapping non-KO chatter so callouts stay crisp and snappy
-    if (style === 'ko' || style === 'round' || style === 'win') {
-      window.speechSynthesis.cancel();
-    } else if (window.speechSynthesis.speaking) {
-      window.speechSynthesis.cancel();
-    }
+    // Cancel older overlapping chatter so Tekken callouts stay immediate and commanding
+    window.speechSynthesis.cancel();
 
-    const utter = new SpeechSynthesisUtterance(phrase);
     const voice = pickAnnouncerVoice();
+    const utter = new SpeechSynthesisUtterance(phrase);
     if (voice) utter.voice = voice;
     utter.lang = voice?.lang || 'en-US';
-    utter.volume = Math.min(1, masterVolume * 1.15);
+    utter.volume = Math.min(1, masterVolume * 1.2);
 
+    // Deep authoritative Tekken announcer pitch & cadence
     if (style === 'ko') {
-      utter.pitch = 0.56;
-      utter.rate = 0.84;
+      utter.pitch = 0.42;
+      utter.rate = 0.78;
     } else if (style === 'round') {
-      utter.pitch = 0.64;
-      utter.rate = 0.94;
+      utter.pitch = 0.48;
+      utter.rate = 0.88;
     } else if (style === 'super') {
-      utter.pitch = 0.68;
-      utter.rate = 1.02;
+      utter.pitch = 0.52;
+      utter.rate = 0.94;
     } else if (style === 'win') {
-      utter.pitch = 0.66;
-      utter.rate = 0.9;
+      utter.pitch = 0.46;
+      utter.rate = 0.84;
     } else if (style === 'danger') {
-      utter.pitch = 0.62;
-      utter.rate = 1.0;
+      utter.pitch = 0.5;
+      utter.rate = 0.92;
     } else {
-      utter.pitch = 0.72;
-      utter.rate = 1.06;
+      utter.pitch = 0.56;
+      utter.rate = 0.96;
     }
 
     window.speechSynthesis.speak(utter);
@@ -185,12 +321,12 @@ export function announceTekkenVoice(
 }
 
 /**
- * Synthesized martial-arts battle cry / kiai ("HAAH!", "HIYAH!", "UGH!") using Web Audio formants.
- * Zero latency, works in every browser, distinct timbre for Warrior Mouse vs Fighter.
+ * Synthesized martial-arts battle cry / kiai ("HAAH!", "TORYAAH!", "SEIYAAH!", "UWAH!")
+ * routed through the stadium echo bus with distinct vocal formants per fighter AND per attack move.
  */
 export function playFighterBattleCry(
-  fighter: 'warrior_mouse' | 'fighter',
-  kind: 'attack' | 'heavy' | 'hurt' | 'ko'
+  fighter: 'warrior_mouse' | 'fighter' | 'ronaldo' | 'messi',
+  kind: FighterBattleCryKind
 ): void {
   if (mutedState || masterVolume <= 0.01) return;
   const ctx = getAudioContext();
@@ -198,62 +334,141 @@ export function playFighterBattleCry(
 
   try {
     const now = ctx.currentTime;
+    const echoBus = getStadiumEchoInput(ctx);
     const isMouse = fighter === 'warrior_mouse';
-    const dur = kind === 'ko' ? 0.48 : kind === 'heavy' ? 0.28 : kind === 'hurt' ? 0.2 : 0.19;
+    const isRonaldo = fighter === 'ronaldo';
+    const isMessi = fighter === 'messi';
+
+    const dur =
+      kind === 'ko'
+        ? 0.56
+        : kind === 'heavy'
+          ? 0.34
+          : kind === 'jump_kick'
+            ? 0.3
+            : kind === 'kick'
+              ? 0.24
+              : kind === 'hurt'
+                ? 0.22
+                : 0.19;
 
     const osc = ctx.createOscillator();
     osc.type = 'sawtooth';
 
-    // Base glottal fundamental frequency (Warrior Mouse = energetic mid-high, Fighter = deep fierce samurai)
-    const f0 = isMouse ? 255 : 155;
-    if (kind === 'attack') {
-      osc.frequency.setValueAtTime(f0 * 0.95, now);
-      osc.frequency.exponentialRampToValueAtTime(f0 * 1.48, now + dur * 0.45);
-      osc.frequency.exponentialRampToValueAtTime(f0 * 1.12, now + dur);
+    // Sub-octave throat harmonic for richer Tekken martial-arts kiai
+    const subVocal = ctx.createOscillator();
+    subVocal.type = 'triangle';
+
+    // Base glottal fundamental frequency per character
+    const f0 = isMouse ? 235 : isMessi ? 198 : isRonaldo ? 185 : 142;
+
+    if (kind === 'punch' || kind === 'attack') {
+      // Sharp snapping punch kiai ("HAH!")
+      osc.frequency.setValueAtTime(f0 * 0.96, now);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 1.44, now + dur * 0.38);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 1.05, now + dur);
+    } else if (kind === 'kick') {
+      // Whipping roundhouse kick shout ("TORYAH!")
+      osc.frequency.setValueAtTime(f0 * 0.88, now);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 1.62, now + dur * 0.52);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 1.18, now + dur);
+    } else if (kind === 'jump_kick') {
+      // Soaring aerial flying-kick battle cry ("SEIYAAAH!")
+      osc.frequency.setValueAtTime(f0 * 1.05, now);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 1.82, now + dur * 0.45);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 1.24, now + dur);
     } else if (kind === 'heavy') {
-      osc.frequency.setValueAtTime(f0 * 1.1, now);
-      osc.frequency.exponentialRampToValueAtTime(f0 * 1.72, now + dur * 0.4);
-      osc.frequency.exponentialRampToValueAtTime(f0 * 0.9, now + dur);
+      // Fierce Tekken Rage-Combo finisher roar ("DORYAAAH!")
+      osc.frequency.setValueAtTime(f0 * 1.08, now);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 1.78, now + dur * 0.36);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 0.86, now + dur);
     } else if (kind === 'hurt') {
-      osc.frequency.setValueAtTime(f0 * 1.22, now);
-      osc.frequency.exponentialRampToValueAtTime(f0 * 0.68, now + dur);
+      // Impact recoil grunt ("UGH!")
+      osc.frequency.setValueAtTime(f0 * 1.2, now);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 0.64, now + dur);
     } else {
-      osc.frequency.setValueAtTime(f0 * 1.15, now);
-      osc.frequency.exponentialRampToValueAtTime(f0 * 0.42, now + dur);
+      // Dramatic K.O. echo scream ("UWAHHH!")
+      osc.frequency.setValueAtTime(f0 * 1.25, now);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 0.38, now + dur);
     }
 
-    // Two parallel vocal tract formants ("AH" / "YAH" / "UGH")
+    subVocal.frequency.setValueAtTime(f0 * 0.5, now);
+    subVocal.frequency.exponentialRampToValueAtTime(
+      kind === 'ko' || kind === 'hurt' ? f0 * 0.28 : f0 * 0.65,
+      now + dur
+    );
+
+    // Parallel vocal tract formants shaped for each move type
     const f1 = ctx.createBiquadFilter();
     f1.type = 'bandpass';
-    f1.Q.value = 4.5;
-    f1.frequency.setValueAtTime(kind === 'hurt' || kind === 'ko' ? 520 : 760, now);
-    f1.frequency.linearRampToValueAtTime(kind === 'hurt' || kind === 'ko' ? 380 : 940, now + dur);
+    f1.Q.value = 4.2;
+    const f1Start =
+      kind === 'kick'
+        ? 640
+        : kind === 'jump_kick'
+          ? 820
+          : kind === 'hurt' || kind === 'ko'
+            ? 510
+            : 740;
+    const f1End =
+      kind === 'kick'
+        ? 980
+        : kind === 'jump_kick'
+          ? 1120
+          : kind === 'hurt' || kind === 'ko'
+            ? 360
+            : 910;
+    f1.frequency.setValueAtTime(f1Start, now);
+    f1.frequency.linearRampToValueAtTime(f1End, now + dur);
 
     const f2 = ctx.createBiquadFilter();
     f2.type = 'bandpass';
-    f2.Q.value = 5.2;
-    f2.frequency.setValueAtTime(kind === 'hurt' || kind === 'ko' ? 1100 : isMouse ? 1950 : 1480, now);
-    f2.frequency.linearRampToValueAtTime(kind === 'hurt' || kind === 'ko' ? 880 : isMouse ? 1420 : 1180, now + dur);
+    f2.Q.value = 5.0;
+    const f2Base = isMouse ? 1920 : isRonaldo ? 1620 : 1420;
+    f2.frequency.setValueAtTime(kind === 'hurt' || kind === 'ko' ? 1080 : f2Base, now);
+    f2.frequency.linearRampToValueAtTime(
+      kind === 'hurt' || kind === 'ko' ? 840 : f2Base * 0.78,
+      now + dur
+    );
+
+    // Breath aspiration burst at kiai onset
+    const breath = ctx.createBufferSource();
+    breath.buffer = createNoiseBuffer(ctx, dur * 0.65, 0.04);
+    const breathFilter = ctx.createBiquadFilter();
+    breathFilter.type = 'bandpass';
+    breathFilter.frequency.value = f2Base;
+    const breathGain = ctx.createGain();
+    breathGain.gain.setValueAtTime(0.08 * masterVolume, now);
+    breathGain.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.65);
+    breath.connect(breathFilter);
+    breathFilter.connect(breathGain);
+    breathGain.connect(echoBus);
+    breath.start(now);
 
     const gain = ctx.createGain();
-    const peak = (kind === 'heavy' || kind === 'ko' ? 0.28 : 0.21) * masterVolume;
+    const peak =
+      (kind === 'heavy' || kind === 'ko' || kind === 'jump_kick' ? 0.32 : 0.24) * masterVolume;
     gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(peak, now + 0.025);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.022);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     osc.connect(f1);
     osc.connect(f2);
+    subVocal.connect(f1);
     f1.connect(gain);
     f2.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(echoBus);
 
     osc.start(now);
+    subVocal.start(now);
     osc.stop(now + dur + 0.02);
+    subVocal.stop(now + dur + 0.02);
   } catch {}
 }
 
 /**
- * Punchy, layered Tekken-style arcade combat SFX (whooshes, blade slashes, kicks, 2x/3x combos, K.O. boom).
+ * Punchy, layered Tekken-style arcade combat SFX (whooshes, heavy punches, roundhouse kicks,
+ * soaring jump kicks, 2x/3x electric combos, and stadium K.O. explosions).
  */
 export function playFightingSFX(type: FightingSfxType): void {
   if (mutedState || masterVolume <= 0.01) return;
@@ -263,9 +478,9 @@ export function playFightingSFX(type: FightingSfxType): void {
   try {
     const now = ctx.currentTime;
     const vol = masterVolume;
+    const echoBus = getStadiumEchoInput(ctx);
 
     if (type === 'dash') {
-      // Fast wind whoosh + beach sand sprint burst
       const noise = ctx.createBufferSource();
       noise.buffer = createNoiseBuffer(ctx, 0.22, 0.09);
       const bp = ctx.createBiquadFilter();
@@ -287,60 +502,123 @@ export function playFightingSFX(type: FightingSfxType): void {
       return;
     }
 
-    if (type === 'slash' || type === 'kick' || type === 'combo2_hit1') {
+    if (type === 'jump_kick') {
+      // 1. Soaring upward wind vortex whoosh
+      const wind = ctx.createBufferSource();
+      wind.buffer = createNoiseBuffer(ctx, 0.26, 0.09);
+      const windBp = ctx.createBiquadFilter();
+      windBp.type = 'bandpass';
+      windBp.Q.value = 2.2;
+      windBp.frequency.setValueAtTime(380, now);
+      windBp.frequency.exponentialRampToValueAtTime(2800, now + 0.16);
+      windBp.frequency.exponentialRampToValueAtTime(750, now + 0.26);
+      const windG = ctx.createGain();
+      windG.gain.setValueAtTime(0.32 * vol, now);
+      windG.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      wind.connect(windBp);
+      windBp.connect(windG);
+      windG.connect(echoBus);
+      wind.start(now);
+
+      // 2. Heavy aerial slam impact + sonic boom
+      const slam = ctx.createOscillator();
+      const slamG = ctx.createGain();
+      slam.type = 'sine';
+      slam.frequency.setValueAtTime(240, now + 0.03);
+      slam.frequency.exponentialRampToValueAtTime(28, now + 0.34);
+      slamG.gain.setValueAtTime(0.55 * vol, now + 0.03);
+      slamG.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = createDistortionCurve(48);
+      slam.connect(shaper);
+      shaper.connect(slamG);
+      slamG.connect(echoBus);
+      slam.start(now + 0.03);
+      slam.stop(now + 0.37);
+
+      // 3. Crisp Tekken hit-spark snap
+      const snap = ctx.createBufferSource();
+      snap.buffer = createNoiseBuffer(ctx, 0.18, 0.03);
+      const snapBp = ctx.createBiquadFilter();
+      snapBp.type = 'highpass';
+      snapBp.frequency.setValueAtTime(1400, now + 0.03);
+      const snapG = ctx.createGain();
+      snapG.gain.setValueAtTime(0.45 * vol, now + 0.03);
+      snapG.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+      snap.connect(snapBp);
+      snapBp.connect(snapG);
+      snapG.connect(echoBus);
+      snap.start(now + 0.03);
+      return;
+    }
+
+    if (
+      type === 'slash' ||
+      type === 'punch' ||
+      type === 'kick' ||
+      type === 'combo2_hit1'
+    ) {
       const isKick = type === 'kick';
+      const isPunch = type === 'punch';
       const isLight = type === 'combo2_hit1';
 
       // 1. Pre-impact air whip whoosh
       const whoosh = ctx.createBufferSource();
-      whoosh.buffer = createNoiseBuffer(ctx, 0.12, 0.045);
+      whoosh.buffer = createNoiseBuffer(ctx, 0.13, 0.048);
       const whooshFilter = ctx.createBiquadFilter();
       whooshFilter.type = 'bandpass';
-      whooshFilter.frequency.setValueAtTime(isKick ? 680 : 1200, now);
-      whooshFilter.frequency.exponentialRampToValueAtTime(isKick ? 2400 : 3800, now + 0.09);
+      whooshFilter.frequency.setValueAtTime(isKick ? 540 : isPunch ? 880 : 1200, now);
+      whooshFilter.frequency.exponentialRampToValueAtTime(
+        isKick ? 2100 : isPunch ? 2900 : 3800,
+        now + 0.09
+      );
       const whooshGain = ctx.createGain();
-      whooshGain.gain.setValueAtTime(0.22 * vol, now);
-      whooshGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      whooshGain.gain.setValueAtTime(0.25 * vol, now);
+      whooshGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
       whoosh.connect(whooshFilter);
       whooshFilter.connect(whooshGain);
-      whooshGain.connect(ctx.destination);
+      whooshGain.connect(echoBus);
       whoosh.start(now);
 
-      // 2. Heavy chest-thumping Tekken sub-bass punch
+      // 2. Heavy chest-thumping Tekken sub-bass impact (Kick = deep low thud, Punch = tight mid-bass punch)
       const sub = ctx.createOscillator();
       const subGain = ctx.createGain();
       sub.type = isKick ? 'sine' : 'triangle';
-      sub.frequency.setValueAtTime(isKick ? 175 : 225, now + 0.02);
-      sub.frequency.exponentialRampToValueAtTime(isKick ? 34 : 46, now + 0.24);
-      subGain.gain.setValueAtTime((isLight ? 0.34 : 0.48) * vol, now + 0.02);
-      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      sub.frequency.setValueAtTime(isKick ? 155 : isPunch ? 195 : 225, now + 0.018);
+      sub.frequency.exponentialRampToValueAtTime(isKick ? 30 : 42, now + 0.26);
+      subGain.gain.setValueAtTime((isLight ? 0.36 : 0.52) * vol, now + 0.018);
+      subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
 
       const shaper = ctx.createWaveShaper();
-      shaper.curve = createDistortionCurve(32);
+      shaper.curve = createDistortionCurve(isKick ? 42 : 34);
 
       sub.connect(shaper);
       shaper.connect(subGain);
-      subGain.connect(ctx.destination);
-      sub.start(now + 0.02);
-      sub.stop(now + 0.27);
+      subGain.connect(echoBus);
+      sub.start(now + 0.018);
+      sub.stop(now + 0.29);
 
-      // 3. Sharp meaty impact crack + metallic edge for slashes
+      // 3. Sharp meaty impact crack
       const crack = ctx.createBufferSource();
       crack.buffer = createNoiseBuffer(ctx, 0.16, 0.026);
       const crackFilter = ctx.createBiquadFilter();
       crackFilter.type = 'bandpass';
       crackFilter.Q.value = 1.2;
-      crackFilter.frequency.setValueAtTime(isKick ? 920 : 2350, now + 0.015);
+      crackFilter.frequency.setValueAtTime(
+        isKick ? 860 : isPunch ? 1650 : 2350,
+        now + 0.015
+      );
       const crackGain = ctx.createGain();
-      crackGain.gain.setValueAtTime((isLight ? 0.3 : 0.44) * vol, now + 0.015);
+      crackGain.gain.setValueAtTime((isLight ? 0.32 : 0.46) * vol, now + 0.015);
       crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
       crack.connect(crackFilter);
       crackFilter.connect(crackGain);
-      crackGain.connect(ctx.destination);
+      crackGain.connect(echoBus);
       crack.start(now + 0.015);
 
-      if (!isKick) {
-        // Metallic blade ring harmonic
+      if (!isKick && !isPunch) {
+        // Metallic blade ring harmonic for weapon slash
         const ring = ctx.createOscillator();
         const ringGain = ctx.createGain();
         ring.type = 'sine';
@@ -349,7 +627,7 @@ export function playFightingSFX(type: FightingSfxType): void {
         ringGain.gain.setValueAtTime(0.11 * vol, now + 0.015);
         ringGain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
         ring.connect(ringGain);
-        ringGain.connect(ctx.destination);
+        ringGain.connect(echoBus);
         ring.start(now + 0.015);
         ring.stop(now + 0.18);
       }
@@ -364,14 +642,14 @@ export function playFightingSFX(type: FightingSfxType): void {
         osc.type = i === 0 ? 'sawtooth' : 'sine';
         osc.frequency.setValueAtTime(i === 0 ? 280 : 160, now + offset);
         osc.frequency.exponentialRampToValueAtTime(32, now + offset + 0.34);
-        g.gain.setValueAtTime(0.45 * vol, now + offset);
+        g.gain.setValueAtTime(0.48 * vol, now + offset);
         g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.36);
 
         const shaper = ctx.createWaveShaper();
         shaper.curve = createDistortionCurve(55);
         osc.connect(shaper);
         shaper.connect(g);
-        g.connect(ctx.destination);
+        g.connect(echoBus);
         osc.start(now + offset);
         osc.stop(now + offset + 0.37);
       });
@@ -386,10 +664,9 @@ export function playFightingSFX(type: FightingSfxType): void {
       bg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
       burst.connect(bp);
       bp.connect(bg);
-      bg.connect(ctx.destination);
+      bg.connect(echoBus);
       burst.start(now);
 
-      // Rising arcade combo power chime
       [523.25, 783.99, 1046.5].forEach((freq, idx) => {
         const chime = ctx.createOscillator();
         const cg = ctx.createGain();
@@ -398,7 +675,7 @@ export function playFightingSFX(type: FightingSfxType): void {
         cg.gain.setValueAtTime(0.18 * vol, now + 0.03 + idx * 0.045);
         cg.gain.exponentialRampToValueAtTime(0.001, now + 0.03 + idx * 0.045 + 0.25);
         chime.connect(cg);
-        cg.connect(ctx.destination);
+        cg.connect(echoBus);
         chime.start(now + 0.03 + idx * 0.045);
         chime.stop(now + 0.03 + idx * 0.045 + 0.26);
       });
@@ -412,17 +689,16 @@ export function playFightingSFX(type: FightingSfxType): void {
       boom.type = 'sine';
       boom.frequency.setValueAtTime(210, now);
       boom.frequency.exponentialRampToValueAtTime(24, now + 0.56);
-      boomG.gain.setValueAtTime(0.58 * vol, now);
+      boomG.gain.setValueAtTime(0.6 * vol, now);
       boomG.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
       const shaper = ctx.createWaveShaper();
       shaper.curve = createDistortionCurve(75);
       boom.connect(shaper);
       shaper.connect(boomG);
-      boomG.connect(ctx.destination);
+      boomG.connect(echoBus);
       boom.start(now);
       boom.stop(now + 0.6);
 
-      // Electric plasma thunder crackle
       const crackle = ctx.createBufferSource();
       crackle.buffer = createNoiseBuffer(ctx, 0.38, 0.085);
       const bp = ctx.createBiquadFilter();
@@ -434,10 +710,9 @@ export function playFightingSFX(type: FightingSfxType): void {
       cg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
       crackle.connect(bp);
       bp.connect(cg);
-      cg.connect(ctx.destination);
+      cg.connect(echoBus);
       crackle.start(now);
 
-      // Heroic Tekken Rage-Art brass stab chord
       [220, 329.63, 440, 659.25].forEach((freq) => {
         const brass = ctx.createOscillator();
         const bg = ctx.createGain();
@@ -451,7 +726,7 @@ export function playFightingSFX(type: FightingSfxType): void {
         bg.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
         brass.connect(lp);
         lp.connect(bg);
-        bg.connect(ctx.destination);
+        bg.connect(echoBus);
         brass.start(now + 0.02);
         brass.stop(now + 0.48);
       });
@@ -465,10 +740,10 @@ export function playFightingSFX(type: FightingSfxType): void {
       sub.type = 'sine';
       sub.frequency.setValueAtTime(185, now);
       sub.frequency.exponentialRampToValueAtTime(22, now + 0.85);
-      subG.gain.setValueAtTime(0.62 * vol, now);
+      subG.gain.setValueAtTime(0.64 * vol, now);
       subG.gain.exponentialRampToValueAtTime(0.001, now + 0.88);
       sub.connect(subG);
-      subG.connect(ctx.destination);
+      subG.connect(echoBus);
       sub.start(now);
       sub.stop(now + 0.9);
 
@@ -479,23 +754,22 @@ export function playFightingSFX(type: FightingSfxType): void {
       lp.frequency.setValueAtTime(1800, now);
       lp.frequency.exponentialRampToValueAtTime(180, now + 0.42);
       const ig = ctx.createGain();
-      ig.gain.setValueAtTime(0.5 * vol, now);
+      ig.gain.setValueAtTime(0.52 * vol, now);
       ig.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
       impact.connect(lp);
       lp.connect(ig);
-      ig.connect(ctx.destination);
+      ig.connect(echoBus);
       impact.start(now);
 
-      // Tournament metallic gong harmonics
       [196, 293.66, 392, 587.33].forEach((freq, idx) => {
         const gOsc = ctx.createOscillator();
         const gg = ctx.createGain();
         gOsc.type = idx % 2 === 0 ? 'triangle' : 'sine';
         gOsc.frequency.setValueAtTime(freq, now + 0.08);
-        gg.gain.setValueAtTime(0.14 * vol, now + 0.08);
+        gg.gain.setValueAtTime(0.15 * vol, now + 0.08);
         gg.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
         gOsc.connect(gg);
-        gg.connect(ctx.destination);
+        gg.connect(echoBus);
         gOsc.start(now + 0.08);
         gOsc.stop(now + 1.18);
       });
@@ -503,7 +777,6 @@ export function playFightingSFX(type: FightingSfxType): void {
     }
 
     if (type === 'round_start') {
-      // Dramatic Tekken round-start gong + brass hit
       [130.81, 196, 261.63].forEach((freq) => {
         const osc = ctx.createOscillator();
         const g = ctx.createGain();
@@ -512,11 +785,11 @@ export function playFightingSFX(type: FightingSfxType): void {
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
         lp.frequency.setValueAtTime(1100, now);
-        g.gain.setValueAtTime(0.14 * vol, now);
+        g.gain.setValueAtTime(0.15 * vol, now);
         g.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
         osc.connect(lp);
         lp.connect(g);
-        g.connect(ctx.destination);
+        g.connect(echoBus);
         osc.start(now);
         osc.stop(now + 0.56);
       });
@@ -532,14 +805,13 @@ export function playFightingSFX(type: FightingSfxType): void {
       gain.gain.setValueAtTime(0.26 * vol, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(echoBus);
       osc.start(now);
       osc.stop(now + 0.29);
       return;
     }
 
     if (type === 'freeze') {
-      // Crystalline ice freeze chime
       [1318, 1760, 2093].forEach((freq, i) => {
         const osc = ctx.createOscillator();
         const g = ctx.createGain();
@@ -548,7 +820,7 @@ export function playFightingSFX(type: FightingSfxType): void {
         g.gain.setValueAtTime(0.18 * vol, now + i * 0.045);
         g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.045 + 0.35);
         osc.connect(g);
-        g.connect(ctx.destination);
+        g.connect(echoBus);
         osc.start(now + i * 0.045);
         osc.stop(now + i * 0.045 + 0.36);
       });
@@ -564,7 +836,7 @@ export function playFightingSFX(type: FightingSfxType): void {
         gain.gain.setValueAtTime(0.28 * vol, now + idx * 0.11);
         gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.52);
         osc.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(echoBus);
         osc.start(now + idx * 0.11);
         osc.stop(now + idx * 0.11 + 0.54);
       });

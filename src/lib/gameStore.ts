@@ -66,7 +66,7 @@ const DEFAULT_SAMPLE_GAMES: StoredGame[] = [
   },
   {
     id: 'sample-sumo-1',
-    name: 'Sumo Question Tags Showdown',
+    name: 'Hamster Combat Question Tags',
     topic: 'Question Tags',
     className: 'KET · Grade 5',
     gameType: 'sumo',

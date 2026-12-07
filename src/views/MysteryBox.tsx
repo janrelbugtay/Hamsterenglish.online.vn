@@ -3325,7 +3325,7 @@ export function MysteryBox({
                     setShowModeModal(true);
                   }}
                   className="px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-full bg-gradient-to-b from-[#6d48b5] to-[#4c2f87] hover:brightness-110 border border-[#a78bfa]/50 text-white font-extrabold text-xs sm:text-sm flex items-center gap-1.5 transition-all cursor-pointer shadow-[0_3px_10px_rgba(0,0,0,0.4)] active:scale-95"
-                  title="Switch to Bubble Pop, Sumo, or Yoga Quiz"
+                  title="Switch to Bubble Pop, Hamster Combat, or Yoga Quiz"
                 >
                   <Shuffle size={14} className="text-[#fbbf24]" />
                   <span>Switch Mode</span>

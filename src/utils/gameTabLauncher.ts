@@ -104,6 +104,7 @@ export function isInterchangeableGame(game: any): boolean {
       'sharkattack',
       'sumo',
       'sumotags',
+      'hamstercombat',
       'yoga',
       'yogaquiz',
       'mysterybox',
@@ -124,6 +125,7 @@ export function isInterchangeableGame(game: any): boolean {
       title.includes('slap & chop') ||
       title.includes('shark') ||
       title.includes('sumo') ||
+      title.includes('hamster combat') ||
       title.includes('yoga') ||
       title.includes('mystery box') ||
       title.includes('family feud')
@@ -208,6 +210,7 @@ const EXPLICIT_NON_MYSTERY_BOX_MODES = new Set([
   'sumo',
   'sumotags',
   'sumoshowdown',
+  'hamstercombat',
   'yoga',
   'yogaquiz',
   'bubbleisland',

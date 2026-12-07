@@ -230,13 +230,13 @@ export const GamesLibrary = ({
       return false;
     }
 
-    if (['bubblepop', 'rollercoasterquiz', 'hamsterpaintball', 'slapandchop', 'sharkattack', 'sumo', 'sumotags', 'yoga', 'yogaquiz', 'mysterybox', 'tictactoe', 'flashcardsmatch', 'familyfeud'].includes(normalized)) {
+    if (['bubblepop', 'rollercoasterquiz', 'hamsterpaintball', 'slapandchop', 'sharkattack', 'sumo', 'sumotags', 'hamstercombat', 'yoga', 'yogaquiz', 'mysterybox', 'tictactoe', 'flashcardsmatch', 'familyfeud'].includes(normalized)) {
       return true;
     }
 
     if (typeof game === 'object') {
       const title = (game.name || game.title || game.topic || '').toLowerCase();
-      if (title.includes('paintball') || title.includes('bubble pop') || title.includes('slap and chop') || title.includes('slap & chop') || title.includes('shark') || title.includes('sumo') || title.includes('yoga') || title.includes('mystery box') || title.includes('family feud')) {
+      if (title.includes('paintball') || title.includes('bubble pop') || title.includes('slap and chop') || title.includes('slap & chop') || title.includes('shark') || title.includes('sumo') || title.includes('hamster combat') || title.includes('yoga') || title.includes('mystery box') || title.includes('family feud')) {
         return true;
       }
       const questions = game.customQuestions || game.questions;
@@ -281,7 +281,7 @@ export const GamesLibrary = ({
     { id: "bubble-sentence-pro", title: "Bubble Island", icon: "/images/bubble-island-card.jpg?v=3", color: "bg-sky-100 text-sky-600", category: "board-trivia" },
     { id: "shark-attack", title: "Shark Attack", icon: "/images/shark-attack-card.jpg?v=4", color: "bg-cyan-100 text-cyan-600", category: "board-trivia" },
     { id: "family-feud", title: "Family Feud", icon: "/images/family-feud-card.jpg?v=3", color: "bg-yellow-100 text-yellow-600", category: "board-trivia" },
-    { id: "sumo", title: "Sumo Tags", icon: "/images/sumo-tags-card.jpg?v=3", color: "bg-red-100 text-red-600", category: "board-trivia" },
+    { id: "sumo", title: "Hamster Combat", icon: "/images/hamster-combat-card.jpg?v=4", color: "bg-red-100 text-red-600", category: "board-trivia" },
     // Multiplayer Games
     { id: "hamster-paintball", title: "Hamster Paintball", icon: hamsterPaintballCardImg, color: "bg-lime-100 text-lime-700", category: "multiplayer-games" },
     { id: "tic-tac-toe", title: "Tic Tac Toe Battle", icon: "/images/tic-tac-toe-card.jpg?v=3", color: "bg-gray-100 text-gray-800", category: "multiplayer-games" },

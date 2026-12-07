@@ -227,8 +227,8 @@ export const PLAYABLE_GAME_OPTIONS: GameOptionConfig[] = [
     id: 'yoga-quiz',
     title: 'Yoga Quiz',
     shortAction: 'Play in Yoga',
-    tagline: 'Mindful Poses & Sumo Ring Balance',
-    description: 'Match answers with fun physical yoga poses while battling in the outdoor park sumo ring.',
+    tagline: 'Mindful Poses & Arena Balance',
+    description: 'Match answers with fun physical yoga poses while battling in the outdoor park arena.',
     players: 'Whole Class · Active Movement',
     category: 'ar-camera',
     emoji: '🧘‍♀️',
@@ -312,15 +312,15 @@ export const PLAYABLE_GAME_OPTIONS: GameOptionConfig[] = [
   },
   {
     id: 'sumo',
-    title: 'Sumo Showdown',
-    shortAction: 'Play in Sumo',
-    tagline: '2-Team Dohyo Ring Tug-of-War',
-    description: 'Choose your sumo fighters and push your rival out of the circular ring by answering fast.',
+    title: 'Hamster Combat',
+    shortAction: 'Play Hamster Combat',
+    tagline: '3D Fighting Arena · Combos & K.O. Battles',
+    description: 'Choose Warrior Mouse or Fighter, answer fast to unleash 2x–3x combos, and knock out your rival.',
     players: '2 Teams · Split or Single Q',
     category: 'board-trivia',
-    emoji: '🤼',
-    image: '/images/sumo-tags-card.jpg?v=3',
-    fallbackImage: '/images/sumo-tags-card.jpg',
+    emoji: '⚔️',
+    image: '/images/hamster-combat-card.jpg?v=4',
+    fallbackImage: '/images/hamster-combat-card.jpg',
     gradient: 'from-rose-500 via-red-500 to-amber-500',
     cardBg: 'bg-rose-50/70 dark:bg-rose-950/25 hover:bg-rose-100/80 dark:hover:bg-rose-900/35',
     cardBorder: 'border-rose-200 dark:border-rose-800/70',
@@ -522,7 +522,7 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
     if (normalized === 'hamsterpaintball' || normalized === 'paintball') return 'hamster-paintball';
     if (normalized === 'slapandchop' || normalized === 'slapchop' || normalized === 'mosquitoslap') return 'slap-and-chop';
     if (normalized === 'sharkattack' || normalized === 'sharkstairs') return 'shark-attack';
-    if (normalized === 'sumo' || normalized === 'sumotags' || normalized === 'sumoshowdown') return 'sumo';
+    if (normalized === 'sumo' || normalized === 'sumotags' || normalized === 'sumoshowdown' || normalized === 'hamstercombat') return 'sumo';
     if (normalized === 'yoga' || normalized === 'yogaquiz') return 'yoga-quiz';
     if (normalized === 'mysterybox') return 'mystery-box';
     if (normalized === 'bubbleisland' || normalized === 'bubblesentencepro') return 'bubble-sentence-pro';
@@ -545,7 +545,7 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
   if (title.includes('paintball') || title.includes('speedball')) return 'hamster-paintball';
   if (title.includes('slap') || title.includes('chop') || title.includes('mosquito')) return 'slap-and-chop';
   if (title.includes('shark')) return 'shark-attack';
-  if (title.includes('sumo')) return 'sumo';
+  if (title.includes('sumo') || title.includes('hamster combat')) return 'sumo';
   if (title.includes('yoga')) return 'yoga-quiz';
   if (title.includes('bubble island')) return 'bubble-sentence-pro';
   if (title.includes('tic tac toe') || title.includes('tic-tac-toe')) return 'tic-tac-toe';

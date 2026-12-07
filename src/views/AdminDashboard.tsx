@@ -217,7 +217,7 @@ const APP_GAMES = [
   { id: "bubble-sentence-pro", title: "Bubble Island", category: "Board Trivia & Team Games", imageUrl: "/images/bubble-island-card.jpg?v=3", icon: "🏝️" },
   { id: "shark-attack", title: "Shark Attack", category: "Board Trivia & Team Games", imageUrl: "/images/shark-attack-card.jpg?v=4", icon: "🦈" },
   { id: "family-feud", title: "Family Feud", category: "Board Trivia & Team Games", imageUrl: "/images/family-feud-card.jpg?v=3", icon: "👨‍👩‍👧‍👦" },
-  { id: "sumo", title: "Sumo Tags", category: "Board Trivia & Team Games", imageUrl: "/images/sumo-tags-card.jpg?v=3", icon: "🤼" },
+  { id: "sumo", title: "Hamster Combat", category: "Board Trivia & Team Games", imageUrl: "/images/hamster-combat-card.jpg?v=4", icon: "⚔️" },
   // Multiplayer Games
   { id: "hamster-paintball", title: "Hamster Paintball", category: "Multiplayer Games", imageUrl: "/images/hamster-paintball-card.jpg?v=3", icon: "🎯" },
   { id: "tic-tac-toe", title: "Tic Tac Toe Battle", category: "Multiplayer Games", imageUrl: "/images/tic-tac-toe-card.jpg?v=3", icon: "❌" },
