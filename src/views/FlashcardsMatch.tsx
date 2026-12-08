@@ -65,6 +65,7 @@ import {
 import classicFlipModeImg from '../assets/images/classic_flip_mode_1796449039950.jpg';
 import memoryGridModeImg from '../assets/images/memory_grid_mode_1796449041525.jpg';
 import memoryGridBannerImg from '../assets/images/memory_grid_banner_1796450348511.jpg';
+import { extractSingleWordFlashcardItems } from '../components/FlashcardWordCombatArena';
 
 /*************************************************************
  * 1. VIBRANT CARD COLOR PALETTES & THEMES DEFINITION
@@ -4457,58 +4458,116 @@ export function FlashcardsMatch({
               </button>
             </div>
 
-            {/* 2 Interactive Play Modes Selector (Classic Flip · Memory Grid) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {[
-                {
-                  id: 'flip' as FlashcardPlayMode,
-                  label: 'Classic Flip',
-                  image: classicFlipModeImg,
-                  grad: 'from-emerald-500 to-teal-500',
-                  borderActive: 'border-emerald-500 ring-emerald-500/25',
-                },
-                {
-                  id: 'memory' as FlashcardPlayMode,
-                  label: 'Memory Grid',
-                  image: memoryGridModeImg,
-                  grad: 'from-violet-600 to-fuchsia-500',
-                  borderActive: 'border-violet-500 ring-violet-500/25',
-                },
-              ].map((m) => {
-                const active = playMode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setPlayMode(m.id)}
-                    className={`group rounded-2xl border-2 border-b-4 overflow-hidden text-left transition-all cursor-pointer flex flex-col bg-white dark:bg-slate-800 ${
-                      active
-                        ? `${m.borderActive} ring-4 shadow-lg -translate-y-0.5`
-                        : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className={`relative w-full aspect-[4/3] overflow-hidden bg-gradient-to-br ${m.grad}`}>
-                      <img
-                        src={m.image}
-                        alt={m.label}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                      {active && (
-                        <span className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-md border-2 border-white">
-                          <Check size={15} strokeWidth={3} />
+            {/* Interactive Play Modes Selector (Classic Flip · Memory Grid · 1-Word Hamster Combat) */}
+            {(() => {
+              const singleWordCombatItems = extractSingleWordFlashcardItems({
+                cards: getValidDeckCards(),
+              });
+              const canPlayInHamsterCombat = singleWordCombatItems.length > 0;
+
+              return (
+                <div
+                  className={`grid grid-cols-1 ${
+                    canPlayInHamsterCombat ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+                  } gap-4`}
+                >
+                  {[
+                    {
+                      id: 'flip' as FlashcardPlayMode,
+                      label: 'Classic Flip',
+                      image: classicFlipModeImg,
+                      grad: 'from-emerald-500 to-teal-500',
+                      borderActive: 'border-emerald-500 ring-emerald-500/25',
+                    },
+                    {
+                      id: 'memory' as FlashcardPlayMode,
+                      label: 'Memory Grid',
+                      image: memoryGridModeImg,
+                      grad: 'from-violet-600 to-fuchsia-500',
+                      borderActive: 'border-violet-500 ring-violet-500/25',
+                    },
+                  ].map((m) => {
+                    const active = playMode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setPlayMode(m.id)}
+                        className={`group rounded-2xl border-2 border-b-4 overflow-hidden text-left transition-all cursor-pointer flex flex-col bg-white dark:bg-slate-800 ${
+                          active
+                            ? `${m.borderActive} ring-4 shadow-lg -translate-y-0.5`
+                            : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className={`relative w-full aspect-[4/3] overflow-hidden bg-gradient-to-br ${m.grad}`}>
+                          <img
+                            src={m.image}
+                            alt={m.label}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                          {active && (
+                            <span className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-md border-2 border-white">
+                              <Check size={15} strokeWidth={3} />
+                            </span>
+                          )}
+                        </div>
+                        <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                          <span className="font-black text-sm sm:text-base text-slate-900 dark:text-white whitespace-nowrap truncate">
+                            {m.label}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  {canPlayInHamsterCombat && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPlayThemeModal(false);
+                        onViewChange('sumo', {
+                          id: initialGame?.id || Date.now(),
+                          topic: topic || 'Flashcard Word Combat',
+                          name: topic || 'Flashcard Word Combat',
+                          title: topic || 'Flashcard Word Combat',
+                          className: classLevel || '',
+                          classLevel: classLevel || '',
+                          gameType: 'sumo',
+                          cards: getValidDeckCards(),
+                          isFlashcardWordCombat: true,
+                          flashcardWordItems: singleWordCombatItems,
+                        });
+                      }}
+                      className="group rounded-2xl border-2 border-b-4 border-rose-500 hover:ring-4 hover:ring-rose-500/25 overflow-hidden text-left transition-all cursor-pointer flex flex-col bg-white dark:bg-slate-800 shadow-lg hover:-translate-y-0.5"
+                    >
+                      <div className="relative w-full aspect-[4/3] overflow-hidden bg-gradient-to-br from-rose-500 via-red-600 to-amber-500">
+                        <img
+                          src="/images/hamster-combat-card.jpg?v=4"
+                          alt="Hamster Combat"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                        <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-rose-600/95 text-white text-[10px] font-black uppercase tracking-wider shadow border border-rose-200">
+                          1-Word Battle
                         </span>
-                      )}
-                    </div>
-                    <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                      <span className="font-black text-sm sm:text-base text-slate-900 dark:text-white whitespace-nowrap truncate">
-                        {m.label}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+                      </div>
+                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-gradient-to-r from-rose-600 to-amber-600 text-white">
+                        <div className="min-w-0">
+                          <span className="block font-black text-sm sm:text-base whitespace-nowrap truncate">
+                            Hamster Combat
+                          </span>
+                          <span className="block text-[10px] font-bold text-rose-100 truncate">
+                            Drag &amp; Drop Letters ({singleWordCombatItems.length} Words)
+                          </span>
+                        </div>
+                        <Play size={16} className="fill-current shrink-0" />
+                      </div>
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Themes Grid (5 Themes) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">

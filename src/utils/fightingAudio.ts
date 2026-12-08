@@ -9,6 +9,11 @@ export type FightingSfxType =
   | 'punch'
   | 'kick'
   | 'jump_kick'
+  | 'shuriken'
+  | 'katana_wave'
+  | 'parry'
+  | 'rage_ignite'
+  | 'rage_art'
   | 'combo2_hit1'
   | 'combo2_finisher'
   | 'combo3_super'
@@ -499,6 +504,91 @@ export function playFightingSFX(type: FightingSfxType): void {
       bp.connect(g);
       g.connect(ctx.destination);
       noise.start(now);
+      return;
+    }
+
+    if (type === 'parry') {
+      // Metallic golden shield parry ring + crisp deflection clang
+      [1480, 2220, 3120].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = i === 0 ? 'triangle' : 'sine';
+        osc.frequency.setValueAtTime(freq, now + i * 0.012);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.72, now + 0.34);
+        g.gain.setValueAtTime((0.28 - i * 0.06) * vol, now + i * 0.012);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+        osc.connect(g);
+        g.connect(echoBus);
+        osc.start(now + i * 0.012);
+        osc.stop(now + 0.36);
+      });
+      const spark = ctx.createBufferSource();
+      spark.buffer = createNoiseBuffer(ctx, 0.14, 0.025);
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(2400, now);
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.36 * vol, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      spark.connect(hp);
+      hp.connect(sg);
+      sg.connect(echoBus);
+      spark.start(now);
+      return;
+    }
+
+    if (type === 'shuriken' || type === 'katana_wave') {
+      const isKatana = type === 'katana_wave';
+      const blade = ctx.createOscillator();
+      const bg = ctx.createGain();
+      blade.type = 'sawtooth';
+      blade.frequency.setValueAtTime(isKatana ? 920 : 1680, now);
+      blade.frequency.exponentialRampToValueAtTime(isKatana ? 2450 : 3400, now + 0.14);
+      blade.frequency.exponentialRampToValueAtTime(isKatana ? 540 : 1120, now + 0.28);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 2.6;
+      bp.frequency.setValueAtTime(isKatana ? 1450 : 2400, now);
+      bg.gain.setValueAtTime(0.28 * vol, now);
+      bg.gain.exponentialRampToValueAtTime(0.001, now + 0.29);
+      blade.connect(bp);
+      bp.connect(bg);
+      bg.connect(echoBus);
+      blade.start(now);
+      blade.stop(now + 0.3);
+      return;
+    }
+
+    if (type === 'rage_ignite' || type === 'rage_art') {
+      const isArt = type === 'rage_art';
+      const sub = ctx.createOscillator();
+      const sg = ctx.createGain();
+      sub.type = 'sawtooth';
+      sub.frequency.setValueAtTime(isArt ? 160 : 95, now);
+      sub.frequency.exponentialRampToValueAtTime(isArt ? 32 : 195, now + (isArt ? 0.58 : 0.38));
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(980, now);
+      sg.gain.setValueAtTime((isArt ? 0.58 : 0.38) * vol, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + (isArt ? 0.6 : 0.4));
+      sub.connect(lp);
+      lp.connect(sg);
+      sg.connect(echoBus);
+      sub.start(now);
+      sub.stop(now + (isArt ? 0.62 : 0.42));
+
+      [220, 329.63, 440, 587.33].forEach((freq, idx) => {
+        const horn = ctx.createOscillator();
+        const hg = ctx.createGain();
+        horn.type = 'triangle';
+        horn.frequency.setValueAtTime(freq, now + idx * 0.03);
+        hg.gain.setValueAtTime(0.14 * vol, now + idx * 0.03);
+        hg.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+        horn.connect(hg);
+        hg.connect(echoBus);
+        horn.start(now + idx * 0.03);
+        horn.stop(now + 0.5);
+      });
       return;
     }
 

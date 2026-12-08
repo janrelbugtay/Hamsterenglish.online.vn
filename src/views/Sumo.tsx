@@ -39,6 +39,11 @@ import {
   setFightingAudioMuted,
   setFightingAudioVolume,
 } from "../utils/fightingAudio";
+import {
+  FlashcardWordCombatArena,
+  FlashcardWordItem,
+  extractSingleWordFlashcardItems,
+} from "../components/FlashcardWordCombatArena";
 
 let soundMutedGlobal = false;
 
@@ -100,10 +105,38 @@ const DEFAULT_QUESTIONS: Question[] = [];
 
 export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewState, data?: any) => void, initialGame?: any }) {
   const { user } = useAuth();
+  const flashcardWordItems = React.useMemo<FlashcardWordItem[]>(() => {
+    if (Array.isArray(initialGame?.flashcardWordItems) && initialGame.flashcardWordItems.length > 0) {
+      return initialGame.flashcardWordItems as FlashcardWordItem[];
+    }
+    if (
+      initialGame?.isFlashcardWordCombat ||
+      initialGame?.originalGameType === 'flashcards-match' ||
+      initialGame?.gameType === 'flashcards-match' ||
+      (Array.isArray(initialGame?.cards) && initialGame.cards.length > 0)
+    ) {
+      return extractSingleWordFlashcardItems(initialGame);
+    }
+    return [];
+  }, [initialGame]);
+
+  const isFlashcardWordCombat = Boolean(
+    (initialGame?.isFlashcardWordCombat ||
+      initialGame?.originalGameType === 'flashcards-match' ||
+      initialGame?.gameType === 'flashcards-match' ||
+      (Array.isArray(initialGame?.cards) &&
+        initialGame.cards.length > 0 &&
+        (!initialGame.customQuestions || initialGame.customQuestions.length === 0))) &&
+      flashcardWordItems.length > 0
+  );
+
+  const [flashcardWordIdx, setFlashcardWordIdx] = useState(0);
+
   const hasLoadedQuestions = Boolean(
     initialGame && (
       (initialGame.customQuestions && initialGame.customQuestions.length > 0) ||
-      (initialGame.questions && initialGame.questions.length > 0)
+      (initialGame.questions && initialGame.questions.length > 0) ||
+      flashcardWordItems.length > 0
     )
   );
   const isInitialStudentJoin = Boolean(initialGame?.roomCode || initialGame?.isStudentJoin);
@@ -168,13 +201,14 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       });
 
       if (!initialGame.editMode && hasLoadedQuestions) {
-        setShowStartBattleModal(true);
+        // 1-Word Flashcard Combat is Tablet / Smart Board only (no QR phone multiplayer)
+        setShowStartBattleModal(!isFlashcardWordCombat);
         setScreen('menu');
       } else {
         setScreen('setup');
       }
     }
-  }, [initialGame]);
+  }, [initialGame, hasLoadedQuestions, isFlashcardWordCombat]);
 
   useEffect(() => {
     if (user) {
@@ -357,6 +391,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     koBonus: 0,
     perfectBonus: 0,
     shield: false,
+    rage: 0,
   });
   const [leftTeam, setLeftTeam] = useState<any>(createInitialTeamState);
   const [rightTeam, setRightTeam] = useState<any>(createInitialTeamState);
@@ -367,6 +402,9 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const [attackEvent, setAttackEvent] = useState<FightingAttackEvent | null>(null);
   const attackIdRef = useRef<number>(1);
   const committedHpRef = useRef<{ left: number; right: number }>({ left: MAX_HP, right: MAX_HP });
+  const questionShownAtRef = useRef<{ left: number; right: number }>({ left: Date.now(), right: Date.now() });
+  const shieldTimersRef = useRef<{ left: any; right: any }>({ left: null, right: null });
+  const [roundWinnerSide, setRoundWinnerSide] = useState<'left' | 'right' | null>(null);
   const [battlePos, setBattlePos] = useState(50);
   const [pushStep, setPushStep] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -491,22 +529,23 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
        const qSource = activeMode === 'split' ? shuffledLeft : questionsDB;
        return {
          ...prev,
-         score: 0,
-         points: 0,
+         score: continueMatch ? prev.score : 0,
+         points: continueMatch ? prev.points : 0,
          wins: continueMatch ? prev.wins : 0,
          qIndex: nextIndex,
          q: generateQuestionFromList(qSource, nextIndex),
          stunned: false,
          pushing: false,
          mistakes: 0,
-         attempts: 0,
+         attempts: continueMatch ? prev.attempts : 0,
          frozen: false,
          streak: 0,
-         maxCombo: 0,
-         totalDamage: 0,
-         koBonus: 0,
-         perfectBonus: 0,
+         maxCombo: continueMatch ? prev.maxCombo : 0,
+         totalDamage: continueMatch ? prev.totalDamage : 0,
+         koBonus: continueMatch ? prev.koBonus : 0,
+         perfectBonus: continueMatch ? prev.perfectBonus : 0,
          shield: false,
+         rage: 0,
        };
     });
     setRightTeam((prev: any) => {
@@ -514,28 +553,33 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
        const qSource = activeMode === 'split' ? shuffledRight : questionsDB;
        return {
          ...prev,
-         score: 0,
-         points: 0,
+         score: continueMatch ? prev.score : 0,
+         points: continueMatch ? prev.points : 0,
          wins: continueMatch ? prev.wins : 0,
          qIndex: nextIndex,
          q: generateQuestionFromList(qSource, nextIndex),
          stunned: false,
          pushing: false,
          mistakes: 0,
-         attempts: 0,
+         attempts: continueMatch ? prev.attempts : 0,
          frozen: false,
          streak: 0,
-         maxCombo: 0,
-         totalDamage: 0,
-         koBonus: 0,
-         perfectBonus: 0,
+         maxCombo: continueMatch ? prev.maxCombo : 0,
+         totalDamage: continueMatch ? prev.totalDamage : 0,
+         koBonus: continueMatch ? prev.koBonus : 0,
+         perfectBonus: continueMatch ? prev.perfectBonus : 0,
          shield: false,
+         rage: 0,
        };
     });
+    if (shieldTimersRef.current.left) clearTimeout(shieldTimersRef.current.left);
+    if (shieldTimersRef.current.right) clearTimeout(shieldTimersRef.current.right);
+    questionShownAtRef.current = { left: Date.now(), right: Date.now() };
     setLeftHp(MAX_HP);
     setRightHp(MAX_HP);
     committedHpRef.current = { left: MAX_HP, right: MAX_HP };
     setFinishReason(null);
+    setRoundWinnerSide(null);
     setScoreDeltaFlash({ left: null, right: null });
     setAttackEvent(null);
     setPushStep(0);
@@ -544,13 +588,22 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     setRemainingSeconds(timerMinutes > 0 ? timerMinutes * 60 : null);
     setWinner(null);
     setPowerCallout(null);
+    if (!continueMatch) {
+      setFlashcardWordIdx(0);
+    } else {
+      setFlashcardWordIdx((prev) => prev + 1);
+    }
     matchOverRef.current = false;
     setShowStartBattleModal(false);
     setScreen('playing');
     playFightingSFX('round_start');
     const roundNumber = continueMatch ? (leftTeam.wins || 0) + (rightTeam.wins || 0) + 1 : 1;
-    setRoundBanner(`ROUND ${roundNumber}`);
-    announceTekkenVoice(`Round ${roundNumber}... Fight!`, 'round');
+    const isFinalRound = roundNumber >= 3;
+    setRoundBanner(isFinalRound ? 'FINAL ROUND' : `ROUND ${roundNumber}`);
+    announceTekkenVoice(
+      isFinalRound ? 'Final Round... Fight!' : `Round ${roundNumber}... Fight!`,
+      'round'
+    );
     setTimeout(() => setRoundBanner('FIGHT!'), 750);
     setTimeout(() => setRoundBanner(null), 1550);
   };
@@ -618,32 +671,76 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     if (teamState.stunned || teamState.pushing || teamState.frozen) return;
 
     if (selectedIndex === teamState.q.correctIndex) {
+      const sideKey: 'left' | 'right' = isLeft ? 'left' : 'right';
+      const defenderKey: 'left' | 'right' = isLeft ? 'right' : 'left';
+      const defenderTeam = isLeft ? state.rightTeam : state.leftTeam;
+      const setDefenderTeam = isLeft ? setRightTeam : setLeftTeam;
+      const defenderName = isLeft ? redDisplayName.toUpperCase() : blueDisplayName.toUpperCase();
+
+      const answerElapsedSec = (Date.now() - questionShownAtRef.current[sideKey]) / 1000;
+      const isFastAnswer = answerElapsedSec <= 4.2;
+
       const nextStreak = (teamState.streak || 0) + 1;
       const nextScoreHits = (teamState.score || 0) + 1;
+      const prevDefenderHp = isLeft ? committedHpRef.current.right : committedHpRef.current.left;
+      const attackerHpNow = isLeft ? committedHpRef.current.left : committedHpRef.current.right;
+      const currentRage = teamState.rage || 0;
+
+      // Auto-trigger Rage Art Super Ultimate Finisher when Rage Gauge is 100%, HP <= 25%, or 3+ answer streak!
+      const isRageArt = currentRage >= 100 || attackerHpNow <= 25 || nextStreak >= 3;
 
       // Cycle attack style across punch/slash -> power kick -> aerial jump kick -> super combo
       const baseCycle: FightingStrikeStyle[] = ['punch', 'kick', 'jump_kick', 'super_combo'];
       const strikeStyle: FightingStrikeStyle =
-        nextStreak >= 3 ? 'super_combo' : baseCycle[(nextScoreHits - 1) % 3];
+        isRageArt || nextStreak >= 3 ? 'super_combo' : baseCycle[(nextScoreHits - 1) % 3];
       const move: 'Attack' | 'Kick' = strikeStyle === 'punch' ? 'Attack' : 'Kick';
 
-      const damage =
-        nextStreak >= 3
-          ? 30
-          : nextStreak === 2
-            ? 25
-            : strikeStyle === 'jump_kick'
-              ? 22
-              : 20;
-      const isCrit = nextStreak >= 2 || strikeStyle === 'jump_kick';
+      const rawDamage = isRageArt
+        ? 34
+        : nextStreak === 2
+          ? 25
+          : strikeStyle === 'jump_kick'
+            ? 22
+            : 20;
 
-      const prevDefenderHp = isLeft ? committedHpRef.current.right : committedHpRef.current.left;
-      const attackerHpNow = isLeft ? committedHpRef.current.left : committedHpRef.current.right;
+      // Counter-Parry / Reflex Guard Check: if defender has active Reflex Guard Shield, deflect 60% of incoming damage!
+      const defenderGuarded = Boolean(defenderTeam.shield);
+      const damage = defenderGuarded ? Math.max(8, Math.round(rawDamage * 0.4)) : rawDamage;
+      const parriedDamage = defenderGuarded ? rawDamage - damage : 0;
+      const isCrit = isRageArt || nextStreak >= 2 || strikeStyle === 'jump_kick';
+
       const nextDefenderHp = Math.max(0, prevDefenderHp - damage);
       const targetDefeated = nextDefenderHp <= 0;
       const isPerfectKO = targetDefeated && attackerHpNow >= MAX_HP;
 
-      // Rich Arcade Scoring: Base 100 + Combo Bonus + K.O. Bonus + Perfect Bonus
+      // Update Rage Meter (0-100%): resets after unleashing Rage Art, otherwise builds +35 on fast answers / +25 on normal
+      const nextAttackerRage = isRageArt
+        ? 0
+        : Math.min(100, currentRage + (isFastAnswer ? 40 : 28));
+      if (!isRageArt && currentRage < 100 && nextAttackerRage >= 100) {
+        playFightingSFX('rage_ignite');
+      }
+
+      // Grant Reflex Guard Shield on Fast Answers (<= 4.2s) for 6.5 seconds
+      if (isFastAnswer && !targetDefeated) {
+        if (shieldTimersRef.current[sideKey]) clearTimeout(shieldTimersRef.current[sideKey]);
+        shieldTimersRef.current[sideKey] = setTimeout(() => {
+          setTeamState((p: any) => ({ ...p, shield: false }));
+        }, 6500);
+      }
+
+      // Consume defender's Reflex Guard Shield when it parries an attack and grant defender +25 counter-rage
+      if (defenderGuarded) {
+        if (shieldTimersRef.current[defenderKey]) clearTimeout(shieldTimersRef.current[defenderKey]);
+        setDefenderTeam((prev: any) => ({
+          ...prev,
+          shield: false,
+          rage: Math.min(100, (prev.rage || 0) + 25),
+        }));
+      }
+
+      // Rich Arcade Scoring: Base 100 + Fast Reflex Bonus + Combo Bonus + K.O. Bonus + Perfect Bonus
+      const fastReflexBonus = isFastAnswer && answerBonusPoints ? 40 : 0;
       const comboPoints = answerBonusPoints
         ? nextStreak >= 4
           ? 250
@@ -653,7 +750,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
           ? 50
           : 0
         : 0;
-      const hitPoints = 100 + comboPoints;
+      const hitPoints = 100 + fastReflexBonus + comboPoints;
       const koAward = targetDefeated ? 500 : 0;
       const perfectAward = isPerfectKO ? 300 : 0;
       const totalAward = hitPoints + koAward + perfectAward;
@@ -676,19 +773,25 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         perfectBonus: (prev.perfectBonus || 0) + perfectAward,
         mistakes: 0,
         streak: nextStreak,
+        shield: isFastAnswer ? true : prev.shield,
+        rage: nextAttackerRage,
       }));
 
-      // Trigger 3D run-forward -> varied strike style (punch / kick / jump_kick / super_combo) -> return choreography
+      // Trigger 3D attack event (with Rage Art, Counter-Parry, and Signature Projectile support)
       const nextAttackId = attackIdRef.current++;
       setAttackEvent({
         id: nextAttackId,
-        attacker: isLeft ? 'left' : 'right',
+        attacker: sideKey,
         move,
         strikeStyle,
         damage,
         comboCount: nextStreak,
         isCrit,
         targetDefeated,
+        isRageArt,
+        defenderGuarded,
+        parriedDamage,
+        isRoundKO: targetDefeated,
       });
 
       if (targetDefeated) {
@@ -696,13 +799,13 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       }
 
       // Sync health bar drop, floating score flash & Tekken announcer voice directly to the finisher impact frame
-      const impactDelayMs = nextStreak >= 3 ? 950 : nextStreak === 2 ? 780 : 520;
-      const unlockDelayMs = nextStreak >= 3 ? 1150 : nextStreak === 2 ? 960 : 700;
+      const impactDelayMs = isRageArt || nextStreak >= 3 ? 1550 : nextStreak === 2 ? 1120 : 620;
+      const unlockDelayMs = isRageArt || nextStreak >= 3 ? 2100 : nextStreak === 2 ? 1620 : 1120;
 
       setTimeout(() => {
         setIsRumbling(true);
-        setTimeout(() => setIsRumbling(false), nextStreak >= 2 ? 360 : 260);
-        flashTeamScoreDelta(isLeft ? 'left' : 'right', totalAward);
+        setTimeout(() => setIsRumbling(false), isRageArt || nextStreak >= 2 ? 380 : 260);
+        flashTeamScoreDelta(sideKey, totalAward);
 
         if (isLeft) {
           setRightHp(nextDefenderHp);
@@ -711,21 +814,115 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         }
 
         if (targetDefeated) {
-          setFinishReason(isPerfectKO ? 'perfect' : 'ko');
-          setWinner(isLeft ? 'Blue Team' : 'Red Team');
+          const newAttackerWins = (teamState.wins || 0) + 1;
+          const otherTeamWins = defenderTeam.wins || 0;
           const winnerNameSpoken = isLeft ? blueDisplayName : redDisplayName;
-          announceTekkenVoice(isPerfectKO ? 'K. O.! Perfect!' : 'K. O.!', 'ko');
-          setTimeout(() => announceTekkenVoice(`${winnerNameSpoken} wins!`, 'win'), 1050);
+
           if (isLeft) {
-            setLeftTeam((prev: any) => ({ ...prev, wins: prev.wins + 1, pushing: false }));
-            setRightTeam((prev: any) => ({ ...prev, pushing: false }));
+            setLeftTeam((prev: any) => ({ ...prev, wins: newAttackerWins, pushing: false, shield: false }));
+            setRightTeam((prev: any) => ({ ...prev, pushing: false, shield: false }));
           } else {
-            setRightTeam((prev: any) => ({ ...prev, wins: prev.wins + 1, pushing: false }));
-            setLeftTeam((prev: any) => ({ ...prev, pushing: false }));
+            setRightTeam((prev: any) => ({ ...prev, wins: newAttackerWins, pushing: false, shield: false }));
+            setLeftTeam((prev: any) => ({ ...prev, pushing: false, shield: false }));
           }
-          setTimeout(() => setScreen('end'), 3400);
+
+          if (newAttackerWins >= 2) {
+            // Best-of-3 Championship Decided!
+            setFinishReason(isPerfectKO ? 'perfect' : 'ko');
+            setWinner(isLeft ? 'Blue Team' : 'Red Team');
+            announceTekkenVoice(isPerfectKO ? 'K. O.! Perfect!' : 'K. O.!', 'ko');
+            setTimeout(() => announceTekkenVoice(`${winnerNameSpoken} wins the match!`, 'win'), 1050);
+            setTimeout(() => setScreen('end'), 3400);
+          } else {
+            // Intermediate Round K.O. in Best-of-3 Series -> Slow-Mo K.O. celebration then launch Next Round!
+            const completedRound = newAttackerWins + otherTeamWins;
+            const nextRoundNum = completedRound + 1;
+            setRoundWinnerSide(sideKey);
+            announceTekkenVoice(
+              isPerfectKO ? `K. O.! Perfect! ${winnerNameSpoken} takes Round ${completedRound}!` : `K. O.! ${winnerNameSpoken} takes Round ${completedRound}!`,
+              'ko'
+            );
+
+            setTimeout(() => {
+              // Restore both fighters to 100 HP and advance questions for the next Best-of-3 round
+              setRoundWinnerSide(null);
+              setLeftHp(MAX_HP);
+              setRightHp(MAX_HP);
+              committedHpRef.current = { left: MAX_HP, right: MAX_HP };
+              questionShownAtRef.current = { left: Date.now(), right: Date.now() };
+
+              if (questionModeRef.current === 'split') {
+                setLeftTeam((prev: any) => {
+                  const nextIdx = prev.qIndex + 1;
+                  return {
+                    ...prev,
+                    pushing: false,
+                    stunned: false,
+                    frozen: false,
+                    streak: 0,
+                    shield: false,
+                    qIndex: nextIdx,
+                    q: generateQuestionFromList(leftQuestionsRef.current, nextIdx),
+                  };
+                });
+                setRightTeam((prev: any) => {
+                  const nextIdx = prev.qIndex + 1;
+                  return {
+                    ...prev,
+                    pushing: false,
+                    stunned: false,
+                    frozen: false,
+                    streak: 0,
+                    shield: false,
+                    qIndex: nextIdx,
+                    q: generateQuestionFromList(rightQuestionsRef.current, nextIdx),
+                  };
+                });
+              } else {
+                const nextIdx = Math.max(state.leftTeam.qIndex, state.rightTeam.qIndex) + 1;
+                const newQ = generateQuestion(nextIdx);
+                setLeftTeam((prev: any) => ({
+                  ...prev,
+                  pushing: false,
+                  stunned: false,
+                  frozen: false,
+                  streak: 0,
+                  shield: false,
+                  qIndex: nextIdx,
+                  q: newQ,
+                }));
+                setRightTeam((prev: any) => ({
+                  ...prev,
+                  pushing: false,
+                  stunned: false,
+                  frozen: false,
+                  streak: 0,
+                  shield: false,
+                  qIndex: nextIdx,
+                  q: newQ,
+                }));
+              }
+
+              matchOverRef.current = false;
+              playFightingSFX('round_start');
+              const isFinalRound = nextRoundNum >= 3;
+              setRoundBanner(isFinalRound ? 'FINAL ROUND' : `ROUND ${nextRoundNum}`);
+              announceTekkenVoice(
+                isFinalRound ? 'Final Round... Fight!' : `Round ${nextRoundNum}... Fight!`,
+                'round'
+              );
+              setTimeout(() => setRoundBanner('FIGHT!'), 750);
+              setTimeout(() => setRoundBanner(null), 1550);
+            }, 2900);
+          }
         } else {
-          if (nextStreak >= 4) {
+          if (defenderGuarded) {
+            announceTekkenVoice('Counter Parry!', 'combo');
+            triggerPowerCallout(`🛡️ ${defenderName} COUNTER-PARRIED 60%! (-${damage} HP)`);
+          } else if (isRageArt) {
+            announceTekkenVoice('Rage Art! Ultimate Finisher!', 'super');
+            triggerPowerCallout(`🔥 ${attackerName} RAGE ART ULTIMATE! +${hitPoints} PTS`);
+          } else if (nextStreak >= 4) {
             announceTekkenVoice('Unstoppable! Ultra Combo!', 'super');
             triggerPowerCallout(`${attackerName} ${nextStreak}x ULTRA COMBO! +${hitPoints} PTS`);
           } else if (nextStreak === 3) {
@@ -735,8 +932,11 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             announceTekkenVoice('Great! Double Combo!', 'combo');
             triggerPowerCallout(`${attackerName} 2x DOUBLE COMBO! +${hitPoints} PTS`);
           } else if (nextDefenderHp <= 25) {
-            announceTekkenVoice('Final blow!', 'danger');
-            triggerPowerCallout(`${attackerName} FINISH THEM!`);
+            announceTekkenVoice('Rage Mode ignited!', 'danger');
+            triggerPowerCallout(`🔥 ${defenderName} RAGE MODE AWAKENED!`);
+          } else if (isFastAnswer) {
+            announceTekkenVoice('Fast reflex! Guard ready!', 'combo');
+            triggerPowerCallout(`⚡ ${attackerName} FAST REFLEX GUARD READY! +${hitPoints} PTS`);
           } else if (strikeStyle === 'jump_kick') {
             announceTekkenVoice('Flying kick!', 'combo');
             triggerPowerCallout(`${attackerName} FLYING JUMP KICK! +${hitPoints} PTS`);
@@ -755,6 +955,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
           setTimeout(() => {
             const nextIndex = teamState.qIndex + 1;
             const qList = isLeft ? leftQuestionsRef.current : rightQuestionsRef.current;
+            questionShownAtRef.current[sideKey] = Date.now();
             setTeamState((prev: any) => ({
               ...prev,
               pushing: false,
@@ -766,6 +967,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
           setTimeout(() => {
             const nextIndex = teamState.qIndex + 1;
             const newQ = generateQuestion(nextIndex);
+            questionShownAtRef.current = { left: Date.now(), right: Date.now() };
             setLeftTeam((prev: any) => ({
                ...prev,
                pushing: false,
@@ -782,7 +984,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         }
       }
     } else {
-      // Wrong answer stuns/freezes the player who missed and applies optional point penalty
+      // Wrong answer stuns/freezes the player who missed, clears their guard shield, and applies optional point penalty
       const penalty = wrongAnswerPenalty ? 25 : 0;
       if (penalty > 0 && (teamState.points || 0) > 0) {
         flashTeamScoreDelta(isLeft ? 'left' : 'right', -Math.min(penalty, teamState.points || 0));
@@ -793,12 +995,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
          if (nextMistakes >= 2) {
              playSFX('freeze');
              setTimeout(() => setTeamState((p: any) => ({ ...p, frozen: false, mistakes: 0 })), 3000);
-             return { ...prev, frozen: true, mistakes: 0, attempts: (prev.attempts || 0) + 1, points: nextPoints, streak: 0 };
+             return { ...prev, frozen: true, shield: false, mistakes: 0, attempts: (prev.attempts || 0) + 1, points: nextPoints, streak: 0 };
          }
          
          playSFX('stun');
          setTimeout(() => setTeamState((p: any) => ({ ...p, stunned: false })), 1000);
-         return { ...prev, stunned: true, mistakes: nextMistakes, attempts: (prev.attempts || 0) + 1, points: nextPoints, streak: 0 };
+         return { ...prev, stunned: true, shield: false, mistakes: nextMistakes, attempts: (prev.attempts || 0) + 1, points: nextPoints, streak: 0 };
       });
     }
   }, [triggerPowerCallout, flashTeamScoreDelta, blueDisplayName, redDisplayName, answerBonusPoints, wrongAnswerPenalty]);
@@ -815,9 +1017,290 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     return ['↑', '←', '↓', '→'];
   };
 
+  // 1-Word Flashcard Combat: 1 Correct Dragged Letter -> Player Above Attacks!
+  const handleFlashcardCorrectLetter = useCallback(
+    (
+      sideKey: 'left' | 'right',
+      letter: string,
+      placedCount: number,
+      totalLetters: number
+    ) => {
+      const state = stateRef.current;
+      if (state.screen !== 'playing' || matchOverRef.current) return;
+
+      const isLeft = sideKey === 'left';
+      const teamState = isLeft ? state.leftTeam : state.rightTeam;
+      const setTeamState = isLeft ? setLeftTeam : setRightTeam;
+      const defenderTeam = isLeft ? state.rightTeam : state.leftTeam;
+      const attackerName = isLeft ? blueDisplayName.toUpperCase() : redDisplayName.toUpperCase();
+
+      const nextStreak = (teamState.streak || 0) + 1;
+      const nextScoreHits = (teamState.score || 0) + 1;
+      const prevDefenderHp = isLeft ? committedHpRef.current.right : committedHpRef.current.left;
+      const attackerHpNow = isLeft ? committedHpRef.current.left : committedHpRef.current.right;
+      const currentRage = teamState.rage || 0;
+
+      // Alternate punch / kick / jump_kick for single letter hits
+      const baseCycle: FightingStrikeStyle[] = ['punch', 'kick', 'jump_kick'];
+      const strikeStyle: FightingStrikeStyle = baseCycle[(nextScoreHits - 1) % baseCycle.length];
+      const move: 'Attack' | 'Kick' = strikeStyle === 'punch' ? 'Attack' : 'Kick';
+
+      const damage = 12;
+      const nextDefenderHp = Math.max(0, prevDefenderHp - damage);
+      const targetDefeated = nextDefenderHp <= 0;
+      const isPerfectKO = targetDefeated && attackerHpNow >= MAX_HP;
+
+      const nextAttackerRage = Math.min(100, currentRage + 20);
+      const letterPoints = 50;
+      const koAward = targetDefeated ? 500 : 0;
+      const perfectAward = isPerfectKO ? 300 : 0;
+      const totalAward = letterPoints + koAward + perfectAward;
+
+      if (isLeft) {
+        committedHpRef.current.right = nextDefenderHp;
+      } else {
+        committedHpRef.current.left = nextDefenderHp;
+      }
+
+      setTeamState((prev: any) => ({
+        ...prev,
+        pushing: true,
+        score: (prev.score || 0) + 1,
+        attempts: (prev.attempts || 0) + 1,
+        points: (prev.points || 0) + totalAward,
+        totalDamage: (prev.totalDamage || 0) + damage,
+        maxCombo: Math.max(prev.maxCombo || 0, nextStreak),
+        koBonus: (prev.koBonus || 0) + koAward,
+        perfectBonus: (prev.perfectBonus || 0) + perfectAward,
+        streak: nextStreak,
+        rage: nextAttackerRage,
+      }));
+
+      const nextAttackId = attackIdRef.current++;
+      setAttackEvent({
+        id: nextAttackId,
+        attacker: sideKey,
+        move,
+        strikeStyle,
+        damage,
+        comboCount: 1,
+        isCrit: false,
+        targetDefeated,
+        isRageArt: false,
+        defenderGuarded: false,
+        parriedDamage: 0,
+        isRoundKO: targetDefeated,
+      });
+
+      if (targetDefeated) {
+        matchOverRef.current = true;
+      }
+
+      setTimeout(() => {
+        setIsRumbling(true);
+        setTimeout(() => setIsRumbling(false), 240);
+        flashTeamScoreDelta(sideKey, totalAward);
+
+        if (isLeft) {
+          setRightHp(nextDefenderHp);
+        } else {
+          setLeftHp(nextDefenderHp);
+        }
+
+        if (targetDefeated) {
+          const newAttackerWins = (teamState.wins || 0) + 1;
+          const otherTeamWins = defenderTeam.wins || 0;
+          const winnerNameSpoken = isLeft ? blueDisplayName : redDisplayName;
+
+          if (isLeft) {
+            setLeftTeam((prev: any) => ({ ...prev, wins: newAttackerWins, pushing: false }));
+            setRightTeam((prev: any) => ({ ...prev, pushing: false }));
+          } else {
+            setRightTeam((prev: any) => ({ ...prev, wins: newAttackerWins, pushing: false }));
+            setLeftTeam((prev: any) => ({ ...prev, pushing: false }));
+          }
+
+          if (newAttackerWins >= 2) {
+            setFinishReason(isPerfectKO ? 'perfect' : 'ko');
+            setWinner(isLeft ? 'Blue Team' : 'Red Team');
+            announceTekkenVoice(isPerfectKO ? 'K. O.! Perfect!' : 'K. O.!', 'ko');
+            setTimeout(() => announceTekkenVoice(`${winnerNameSpoken} wins the match!`, 'win'), 1050);
+            setTimeout(() => setScreen('end'), 3400);
+          } else {
+            const completedRound = newAttackerWins + otherTeamWins;
+            const nextRoundNum = completedRound + 1;
+            setRoundWinnerSide(sideKey);
+            announceTekkenVoice(
+              `K. O.! ${winnerNameSpoken} takes Round ${completedRound}!`,
+              'ko'
+            );
+
+            setTimeout(() => {
+              setRoundWinnerSide(null);
+              setLeftHp(MAX_HP);
+              setRightHp(MAX_HP);
+              committedHpRef.current = { left: MAX_HP, right: MAX_HP };
+              setFlashcardWordIdx((prev) => prev + 1);
+              matchOverRef.current = false;
+              playFightingSFX('round_start');
+              const isFinalRound = nextRoundNum >= 3;
+              setRoundBanner(isFinalRound ? 'FINAL ROUND' : `ROUND ${nextRoundNum}`);
+              setTimeout(() => setRoundBanner('FIGHT!'), 750);
+              setTimeout(() => setRoundBanner(null), 1550);
+            }, 2900);
+          }
+        } else {
+          triggerPowerCallout(
+            `⚡ ${attackerName} LETTER "${letter}" (${placedCount}/${totalLetters}) ATTACK! +${letterPoints} PTS`
+          );
+          setTeamState((prev: any) => ({ ...prev, pushing: false }));
+        }
+      }, 580);
+    },
+    [blueDisplayName, redDisplayName, flashTeamScoreDelta, triggerPowerCallout]
+  );
+
+  // 1-Word Flashcard Combat: Complete the Full Word -> Super Combo Attack & Load Next Word!
+  const handleFlashcardCompleteWord = useCallback(
+    (sideKey: 'left' | 'right', completedWord: string) => {
+      const state = stateRef.current;
+      if (state.screen !== 'playing' || matchOverRef.current) return;
+
+      const isLeft = sideKey === 'left';
+      const teamState = isLeft ? state.leftTeam : state.rightTeam;
+      const setTeamState = isLeft ? setLeftTeam : setRightTeam;
+      const defenderTeam = isLeft ? state.rightTeam : state.leftTeam;
+      const attackerName = isLeft ? blueDisplayName.toUpperCase() : redDisplayName.toUpperCase();
+
+      const nextStreak = Math.max(3, (teamState.streak || 0) + 1);
+      const prevDefenderHp = isLeft ? committedHpRef.current.right : committedHpRef.current.left;
+      const attackerHpNow = isLeft ? committedHpRef.current.left : committedHpRef.current.right;
+      const currentRage = teamState.rage || 0;
+      const isRageArt = currentRage >= 80 || attackerHpNow <= 30;
+
+      const damage = isRageArt ? 38 : 30;
+      const nextDefenderHp = Math.max(0, prevDefenderHp - damage);
+      const targetDefeated = nextDefenderHp <= 0;
+      const isPerfectKO = targetDefeated && attackerHpNow >= MAX_HP;
+
+      const wordComboBonus = 200;
+      const koAward = targetDefeated ? 500 : 0;
+      const perfectAward = isPerfectKO ? 300 : 0;
+      const totalAward = wordComboBonus + koAward + perfectAward;
+
+      if (isLeft) {
+        committedHpRef.current.right = nextDefenderHp;
+      } else {
+        committedHpRef.current.left = nextDefenderHp;
+      }
+
+      setTeamState((prev: any) => ({
+        ...prev,
+        pushing: true,
+        score: (prev.score || 0) + 1,
+        attempts: (prev.attempts || 0) + 1,
+        points: (prev.points || 0) + totalAward,
+        totalDamage: (prev.totalDamage || 0) + damage,
+        maxCombo: Math.max(prev.maxCombo || 0, nextStreak),
+        koBonus: (prev.koBonus || 0) + koAward,
+        perfectBonus: (prev.perfectBonus || 0) + perfectAward,
+        streak: nextStreak,
+        rage: isRageArt ? 0 : Math.min(100, currentRage + 40),
+      }));
+
+      const nextAttackId = attackIdRef.current++;
+      setAttackEvent({
+        id: nextAttackId,
+        attacker: sideKey,
+        move: 'Kick',
+        strikeStyle: 'super_combo',
+        damage,
+        comboCount: nextStreak,
+        isCrit: true,
+        targetDefeated,
+        isRageArt,
+        defenderGuarded: false,
+        parriedDamage: 0,
+        isRoundKO: targetDefeated,
+      });
+
+      if (targetDefeated) {
+        matchOverRef.current = true;
+      }
+
+      setTimeout(() => {
+        setIsRumbling(true);
+        setTimeout(() => setIsRumbling(false), 380);
+        flashTeamScoreDelta(sideKey, totalAward);
+
+        if (isLeft) {
+          setRightHp(nextDefenderHp);
+        } else {
+          setLeftHp(nextDefenderHp);
+        }
+
+        if (targetDefeated) {
+          const newAttackerWins = (teamState.wins || 0) + 1;
+          const otherTeamWins = defenderTeam.wins || 0;
+          const winnerNameSpoken = isLeft ? blueDisplayName : redDisplayName;
+
+          if (isLeft) {
+            setLeftTeam((prev: any) => ({ ...prev, wins: newAttackerWins, pushing: false }));
+            setRightTeam((prev: any) => ({ ...prev, pushing: false }));
+          } else {
+            setRightTeam((prev: any) => ({ ...prev, wins: newAttackerWins, pushing: false }));
+            setLeftTeam((prev: any) => ({ ...prev, pushing: false }));
+          }
+
+          if (newAttackerWins >= 2) {
+            setFinishReason(isPerfectKO ? 'perfect' : 'ko');
+            setWinner(isLeft ? 'Blue Team' : 'Red Team');
+            announceTekkenVoice(isPerfectKO ? 'K. O.! Perfect!' : 'K. O.!', 'ko');
+            setTimeout(() => announceTekkenVoice(`${winnerNameSpoken} wins the match!`, 'win'), 1050);
+            setTimeout(() => setScreen('end'), 3400);
+          } else {
+            const completedRound = newAttackerWins + otherTeamWins;
+            const nextRoundNum = completedRound + 1;
+            setRoundWinnerSide(sideKey);
+            announceTekkenVoice(
+              `K. O.! ${winnerNameSpoken} takes Round ${completedRound}!`,
+              'ko'
+            );
+
+            setTimeout(() => {
+              setRoundWinnerSide(null);
+              setLeftHp(MAX_HP);
+              setRightHp(MAX_HP);
+              committedHpRef.current = { left: MAX_HP, right: MAX_HP };
+              setFlashcardWordIdx((prev) => prev + 1);
+              matchOverRef.current = false;
+              playFightingSFX('round_start');
+              const isFinalRound = nextRoundNum >= 3;
+              setRoundBanner(isFinalRound ? 'FINAL ROUND' : `ROUND ${nextRoundNum}`);
+              setTimeout(() => setRoundBanner('FIGHT!'), 750);
+              setTimeout(() => setRoundBanner(null), 1550);
+            }, 2900);
+          }
+        } else {
+          announceTekkenVoice(`Super Combo! ${completedWord}!`, 'super');
+          triggerPowerCallout(
+            `🔥 ${attackerName} COMPLETED "${completedWord}"! SUPER COMBO! +${wordComboBonus} PTS`
+          );
+          setTeamState((prev: any) => ({ ...prev, pushing: false }));
+          // Advance to the next flashcard word after the Super Combo finishes!
+          setTimeout(() => {
+            setFlashcardWordIdx((prev) => prev + 1);
+          }, 520);
+        }
+      }, 1450);
+    },
+    [blueDisplayName, redDisplayName, flashTeamScoreDelta, triggerPowerCallout]
+  );
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (stateRef.current.screen !== 'playing') return;
+      // Disable keyboard answering in 1-Word Flashcard Drag-and-Drop mode (Tablet / Smart Board only)
+      if (stateRef.current.screen !== 'playing' || isFlashcardWordCombat) return;
       const key = e.key.toLowerCase();
       
       const leftOptsCount = stateRef.current.leftTeam?.q?.options?.length || 4;
@@ -1768,11 +2251,11 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                         {leftHp} HP
                       </span>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0" title={`${leftTeam.wins} Round Wins`}>
-                      {[0, 1, 2].map((orb) => (
+                    <div className="flex items-center gap-1 shrink-0" title={`${leftTeam.wins} / 2 Round Wins (Best of 3)`}>
+                      {[0, 1].map((orb) => (
                         <span
                           key={`l-orb-${orb}`}
-                          className={`w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full border ${
+                          className={`w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 rounded-full border ${
                             orb < leftTeam.wins
                               ? 'bg-amber-400 border-white shadow-[0_0_8px_#facc15]'
                               : 'bg-slate-950/80 border-white/40'
@@ -1801,6 +2284,41 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                     {/* Glossy top highlight */}
                     <div className="absolute inset-x-0 top-0 h-1.5 bg-white/30 pointer-events-none" />
                   </div>
+
+                  {/* Sleek Rage / Super Gauge + Guard Parry Status Bar */}
+                  {(() => {
+                    const leftRageVal = Math.max(0, Math.min(100, leftTeam.rage || 0));
+                    const leftRageReady = leftRageVal >= 100 || (leftHp > 0 && leftHp <= 25) || (leftTeam.streak || 0) >= 3;
+                    return (
+                      <div className="flex items-center gap-1.5 px-0.5">
+                        <div className="relative h-2 flex-1 bg-slate-950/90 border border-white/25 -skew-x-12 overflow-hidden">
+                          <div
+                            className={`absolute inset-y-0 right-0 transition-all duration-300 ${
+                              leftRageReady
+                                ? 'bg-gradient-to-l from-red-500 via-orange-400 to-yellow-300 animate-pulse'
+                                : 'bg-gradient-to-l from-cyan-400 to-blue-500'
+                            }`}
+                            style={{ width: `${leftRageReady ? 100 : leftRageVal}%` }}
+                          />
+                        </div>
+                        <span
+                          className={`text-[9px] sm:text-[10px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded border shrink-0 ${
+                            leftRageReady
+                              ? 'bg-red-600 text-white border-amber-300 shadow-[0_0_8px_rgba(239,68,68,0.8)]'
+                              : leftTeam.shield
+                                ? 'bg-emerald-600 text-white border-emerald-200'
+                                : 'bg-slate-950/80 text-cyan-300 border-cyan-400/40'
+                          }`}
+                        >
+                          {leftTeam.shield
+                            ? '🛡️ GUARD'
+                            : leftRageReady
+                              ? '🔥 RAGE ART'
+                              : `RAGE ${leftRageVal}%`}
+                        </span>
+                      </div>
+                    );
+                  })()}
 
                   {/* Clean Live Score & Combo Strip */}
                   <div className="flex items-center justify-between gap-2 px-1 text-[11px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
@@ -1835,7 +2353,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 const isCountdown = timerMinutes > 0 && remainingSeconds !== null;
                 const displaySecs = isCountdown ? remainingSeconds! : elapsedSeconds;
                 const isUrgent = isCountdown && displaySecs <= 15;
-                const roundNum = (leftTeam.wins || 0) + (rightTeam.wins || 0) + 1;
+                const roundNum = (leftTeam.wins || 0) + (rightTeam.wins || 0) + (roundWinnerSide ? 0 : 1);
                 return (
                   <div
                     className={`px-3 sm:px-4 py-1 sm:py-1.5 rounded-xl border-2 shadow-xl flex flex-col items-center justify-center min-w-[74px] sm:min-w-[90px] ${
@@ -1843,10 +2361,10 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                         ? 'bg-red-600 text-white border-amber-300'
                         : 'bg-slate-950/90 text-white border-amber-400'
                     }`}
-                    title={isCountdown ? 'Match Countdown Timer' : 'Elapsed Fight Time'}
+                    title={isCountdown ? 'Match Countdown Timer (Best of 3)' : 'Elapsed Fight Time (Best of 3)'}
                   >
                     <span className="text-[8px] sm:text-[9px] font-black uppercase tracking-widest text-amber-300 leading-none">
-                      R{roundNum} · {isCountdown ? 'TIME' : 'FIGHT'}
+                      R{roundNum}/3 · {isCountdown ? 'TIME' : 'BO3'}
                     </span>
                     <span className="font-black tabular-nums text-base sm:text-xl md:text-2xl leading-tight tracking-tight">
                       {formatTimer(displaySecs)}
@@ -1860,11 +2378,11 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 <div className="flex-1 min-w-0 flex flex-col gap-1">
                   {/* Round Win Orbs, HP & Name */}
                   <div className="flex items-center justify-between gap-2 px-1">
-                    <div className="flex items-center gap-1 shrink-0" title={`${rightTeam.wins} Round Wins`}>
-                      {[0, 1, 2].map((orb) => (
+                    <div className="flex items-center gap-1 shrink-0" title={`${rightTeam.wins} / 2 Round Wins (Best of 3)`}>
+                      {[0, 1].map((orb) => (
                         <span
                           key={`r-orb-${orb}`}
-                          className={`w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full border ${
+                          className={`w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 rounded-full border ${
                             orb < rightTeam.wins
                               ? 'bg-amber-400 border-white shadow-[0_0_8px_#facc15]'
                               : 'bg-slate-950/80 border-white/40'
@@ -1901,6 +2419,41 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                     {/* Glossy top highlight */}
                     <div className="absolute inset-x-0 top-0 h-1.5 bg-white/30 pointer-events-none" />
                   </div>
+
+                  {/* Sleek Rage / Super Gauge + Guard Parry Status Bar */}
+                  {(() => {
+                    const rightRageVal = Math.max(0, Math.min(100, rightTeam.rage || 0));
+                    const rightRageReady = rightRageVal >= 100 || (rightHp > 0 && rightHp <= 25) || (rightTeam.streak || 0) >= 3;
+                    return (
+                      <div className="flex items-center gap-1.5 px-0.5">
+                        <span
+                          className={`text-[9px] sm:text-[10px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded border shrink-0 ${
+                            rightRageReady
+                              ? 'bg-red-600 text-white border-amber-300 shadow-[0_0_8px_rgba(239,68,68,0.8)]'
+                              : rightTeam.shield
+                                ? 'bg-emerald-600 text-white border-emerald-200'
+                                : 'bg-slate-950/80 text-cyan-300 border-cyan-400/40'
+                          }`}
+                        >
+                          {rightTeam.shield
+                            ? '🛡️ GUARD'
+                            : rightRageReady
+                              ? '🔥 RAGE ART'
+                              : `RAGE ${rightRageVal}%`}
+                        </span>
+                        <div className="relative h-2 flex-1 bg-slate-950/90 border border-white/25 skew-x-12 overflow-hidden">
+                          <div
+                            className={`absolute inset-y-0 left-0 transition-all duration-300 ${
+                              rightRageReady
+                                ? 'bg-gradient-to-r from-red-500 via-orange-400 to-yellow-300 animate-pulse'
+                                : 'bg-gradient-to-r from-cyan-400 to-blue-500'
+                            }`}
+                            style={{ width: `${rightRageReady ? 100 : rightRageVal}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Clean Live Score & Combo Strip */}
                   <div className="flex items-center justify-between gap-2 px-1 text-[11px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
@@ -1964,8 +2517,14 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               rightPoints={rightTeam.points || 0}
               finishReason={finishReason}
               attackEvent={attackEvent}
-              leftShield={false}
-              rightShield={false}
+              leftShield={Boolean(leftTeam.shield)}
+              rightShield={Boolean(rightTeam.shield)}
+              leftRage={leftTeam.rage || 0}
+              rightRage={rightTeam.rage || 0}
+              leftRageActive={Boolean((leftTeam.rage || 0) >= 100 || (leftHp > 0 && leftHp <= 25) || (leftTeam.streak || 0) >= 3)}
+              rightRageActive={Boolean((rightTeam.rage || 0) >= 100 || (rightHp > 0 && rightHp <= 25) || (rightTeam.streak || 0) >= 3)}
+              roundWinnerSide={roundWinnerSide}
+              currentRound={(leftTeam.wins || 0) + (rightTeam.wins || 0) + (roundWinnerSide ? 0 : 1)}
               powerCallout={powerCallout}
             />
 
@@ -1988,213 +2547,231 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             )}
           </div>
 
-          {/* DEDICATED NON-OVERLAPPING QUESTION ROW (ABOVE ANSWER CONTAINERS) */}
-          {questionMode === 'single' && (
-            <div className="w-full max-w-5xl mx-auto my-1 sm:my-1.5 px-3 sm:px-4 text-center z-30 shrink-0 pointer-events-none">
-              <div className="bg-white/95 rounded-2xl sm:rounded-3xl py-2 sm:py-2.5 md:py-3 px-5 sm:px-8 shadow-xl border-2 border-amber-900/15 flex flex-col items-center justify-center gap-1.5">
-                {(() => {
-                  const parsedQ = parseOptionContent(currentQText);
-                  const qImg = currentQImage || parsedQ.imageUrl;
-                  const qText = currentQImage ? currentQText : (parsedQ.text || currentQText);
-                  return (
-                    <>
-                      {qImg && (
-                        <img
-                          src={qImg}
-                          alt="Question"
-                          className="max-h-14 sm:max-h-20 md:max-h-24 object-contain rounded-xl border border-slate-200 bg-slate-50 p-1 shadow-sm"
-                        />
-                      )}
-                      {qText && (
-                        <div className={`${getQuestionFontSize(qText, false)} font-black text-[#0f172a] leading-snug tracking-tight drop-shadow-xs break-words`}>
-                          {renderQuestionText(qText)}
-                        </div>
-                      )}
-                    </>
-                  );
-                })()}
-              </div>
+          {isFlashcardWordCombat && flashcardWordItems.length > 0 ? (
+            /* 1-WORD FLASHCARD DRAG & DROP COMBAT AREA (TABLET / SMART BOARD) */
+            <div className="w-full max-w-[1440px] mx-auto shrink-0 z-30 pb-1">
+              <FlashcardWordCombatArena
+                currentItem={flashcardWordItems[flashcardWordIdx % flashcardWordItems.length]}
+                wordIndex={flashcardWordIdx % flashcardWordItems.length}
+                totalWords={flashcardWordItems.length}
+                leftTeamName={blueDisplayName}
+                rightTeamName={redDisplayName}
+                disabled={Boolean(winner) || Boolean(roundWinnerSide)}
+                onCorrectLetter={handleFlashcardCorrectLetter}
+                onCompleteWord={handleFlashcardCompleteWord}
+              />
             </div>
+          ) : (
+            <>
+              {/* DEDICATED NON-OVERLAPPING QUESTION ROW (ABOVE ANSWER CONTAINERS) */}
+              {questionMode === 'single' && (
+                <div className="w-full max-w-5xl mx-auto my-1 sm:my-1.5 px-3 sm:px-4 text-center z-30 shrink-0 pointer-events-none">
+                  <div className="bg-white/95 rounded-2xl sm:rounded-3xl py-2 sm:py-2.5 md:py-3 px-5 sm:px-8 shadow-xl border-2 border-amber-900/15 flex flex-col items-center justify-center gap-1.5">
+                    {(() => {
+                      const parsedQ = parseOptionContent(currentQText);
+                      const qImg = currentQImage || parsedQ.imageUrl;
+                      const qText = currentQImage ? currentQText : (parsedQ.text || currentQText);
+                      return (
+                        <>
+                          {qImg && (
+                            <img
+                              src={qImg}
+                              alt="Question"
+                              className="max-h-14 sm:max-h-20 md:max-h-24 object-contain rounded-xl border border-slate-200 bg-slate-50 p-1 shadow-sm"
+                            />
+                          )}
+                          {qText && (
+                            <div className={`${getQuestionFontSize(qText, false)} font-black text-[#0f172a] leading-snug tracking-tight drop-shadow-xs break-words`}>
+                              {renderQuestionText(qText)}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
+                </div>
+              )}
+
+              {/* BOTTOM ANSWER AREA (TWO HORIZONTAL CONTAINERS SIDE BY SIDE) */}
+              <div className="w-full flex flex-col md:flex-row gap-2 sm:gap-3 md:gap-4 shrink-0 z-30">
+                {/* BLUE ANSWER CONTAINER */}
+                <div className="flex-1 bg-[#0055fe] rounded-2xl sm:rounded-3xl md:rounded-[2rem] p-2 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#0038b3] flex flex-col justify-between">
+                  {/* Split Mode: Blue Question displayed directly on Blue side */}
+                  {questionMode === 'split' && (
+                    <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-blue-400/40 text-center flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] gap-1">
+                      {(() => {
+                        const parsedQ = parseOptionContent(leftTeam.q?.text || "");
+                        const qImg = leftTeam.q?.image || parsedQ.imageUrl;
+                        const qText = leftTeam.q?.image ? leftTeam.q?.text || "" : (parsedQ.text || leftTeam.q?.text || "");
+                        return (
+                          <>
+                            {qImg && (
+                              <img
+                                src={qImg}
+                                alt="Question"
+                                className="max-h-12 sm:max-h-16 md:max-h-20 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
+                              />
+                            )}
+                            {qText && (
+                              <div className={`${getQuestionFontSize(qText, true)} font-black text-[#0f172a] leading-snug px-1.5 break-words`}>
+                                {renderQuestionText(qText)}
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                  <div className={`grid gap-1.5 sm:gap-2.5 md:gap-3.5 ${
+                    (leftTeam.q?.options?.length || 4) === 2 
+                      ? 'grid-cols-2' 
+                      : (leftTeam.q?.options?.length || 4) === 3 
+                        ? 'grid-cols-3' 
+                        : 'grid-cols-4'
+                  }`}>
+                    {(() => {
+                      const blueKeys = getBlueKeyHints(leftTeam.q?.options?.length || 4);
+                      return leftTeam.q?.options.map((opt: string, idx: number) => {
+                        const isKeyActive = activeKey?.team === 'left' && activeKey?.index === idx;
+                        const keyLabel = blueKeys[idx] || '';
+                        return (
+                          <button
+                            key={idx}
+                            onClick={() => {
+                              setActiveKey({ team: 'left', index: idx });
+                              setTimeout(() => setActiveKey(null), 160);
+                              handleAnswer('left', idx);
+                            }}
+                            disabled={leftTeam.stunned || leftTeam.frozen || Boolean(winner)}
+                            className={`relative bg-white hover:bg-blue-50 active:translate-y-1.5 rounded-xl sm:rounded-2xl md:rounded-3xl pt-6 sm:pt-7 pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[54px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer ${
+                              isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-blue-100 ring-4 ring-white' : ''
+                            } ${leftTeam.stunned || leftTeam.frozen || winner ? 'opacity-40 cursor-not-allowed' : ''}`}
+                          >
+                            {keyLabel && (
+                              <span className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#0055fe] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#0038b3] shadow-sm flex items-center justify-center leading-none">
+                                {keyLabel}
+                              </span>
+                            )}
+                            <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
+                              {(() => {
+                                const parsedOpt = parseOptionContent(typeof opt === 'string' ? opt : '');
+                                const cleanText = (parsedOpt.text || '').replace(/^[A-Da-d][.)]\s+/, '');
+                                return (
+                                  <>
+                                    {parsedOpt.imageUrl && (
+                                      <img
+                                        src={parsedOpt.imageUrl}
+                                        alt={cleanText || `Option ${idx + 1}`}
+                                        className="max-h-10 sm:max-h-14 w-auto object-contain rounded-lg"
+                                      />
+                                    )}
+                                    {cleanText && (
+                                      <span className={`${getOptionFontSize(cleanText, leftTeam.q?.options?.length || 4)} font-black text-[#0f172a] text-center leading-tight break-words whitespace-normal line-clamp-2`}>
+                                        {cleanText}
+                                      </span>
+                                    )}
+                                  </>
+                                );
+                              })()}
+                            </div>
+                          </button>
+                        );
+                      });
+                    })()}
+                  </div>
+                </div>
+
+                {/* RED ANSWER CONTAINER */}
+                <div className="flex-1 bg-[#cc0000] rounded-2xl sm:rounded-3xl md:rounded-[2rem] p-2 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#990000] flex flex-col justify-between">
+                  {/* Split Mode: Red Question displayed directly on Red side */}
+                  {questionMode === 'split' && (
+                    <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-red-400/40 text-center flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] gap-1">
+                      {(() => {
+                        const parsedQ = parseOptionContent(rightTeam.q?.text || "");
+                        const qImg = rightTeam.q?.image || parsedQ.imageUrl;
+                        const qText = rightTeam.q?.image ? rightTeam.q?.text || "" : (parsedQ.text || rightTeam.q?.text || "");
+                        return (
+                          <>
+                            {qImg && (
+                              <img
+                                src={qImg}
+                                alt="Question"
+                                className="max-h-12 sm:max-h-16 md:max-h-20 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
+                              />
+                            )}
+                            {qText && (
+                              <div className={`${getQuestionFontSize(qText, true)} font-black text-[#0f172a] leading-snug px-1.5 break-words`}>
+                                {renderQuestionText(qText)}
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                  <div className={`grid gap-1.5 sm:gap-2.5 md:gap-3.5 ${
+                    (rightTeam.q?.options?.length || 4) === 2 
+                      ? 'grid-cols-2' 
+                      : (rightTeam.q?.options?.length || 4) === 3 
+                        ? 'grid-cols-3' 
+                        : 'grid-cols-4'
+                  }`}>
+                    {(() => {
+                      const redKeys = getRedKeyHints(rightTeam.q?.options?.length || 4);
+                      return rightTeam.q?.options.map((opt: string, idx: number) => {
+                        const isKeyActive = activeKey?.team === 'right' && activeKey?.index === idx;
+                        const keyLabel = redKeys[idx] || '';
+                        return (
+                          <button
+                            key={idx}
+                            onClick={() => {
+                              setActiveKey({ team: 'right', index: idx });
+                              setTimeout(() => setActiveKey(null), 160);
+                              handleAnswer('right', idx);
+                            }}
+                            disabled={rightTeam.stunned || rightTeam.frozen || Boolean(winner)}
+                            className={`relative bg-white hover:bg-red-50 active:translate-y-1.5 rounded-xl sm:rounded-2xl md:rounded-3xl pt-6 sm:pt-7 pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[54px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer ${
+                              isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-red-100 ring-4 ring-white' : ''
+                            } ${rightTeam.stunned || rightTeam.frozen || winner ? 'opacity-40 cursor-not-allowed' : ''}`}
+                          >
+                            {keyLabel && (
+                              <span className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#cc0000] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#990000] shadow-sm flex items-center justify-center leading-none">
+                                {keyLabel}
+                              </span>
+                            )}
+                            <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
+                              {(() => {
+                                const parsedOpt = parseOptionContent(typeof opt === 'string' ? opt : '');
+                                const cleanText = (parsedOpt.text || '').replace(/^[A-Da-d][.)]\s+/, '');
+                                return (
+                                  <>
+                                    {parsedOpt.imageUrl && (
+                                      <img
+                                        src={parsedOpt.imageUrl}
+                                        alt={cleanText || `Option ${idx + 1}`}
+                                        className="max-h-10 sm:max-h-14 w-auto object-contain rounded-lg"
+                                      />
+                                    )}
+                                    {cleanText && (
+                                      <span className={`${getOptionFontSize(cleanText, rightTeam.q?.options?.length || 4)} font-black text-[#0f172a] text-center leading-tight break-words whitespace-normal line-clamp-2`}>
+                                        {cleanText}
+                                      </span>
+                                    )}
+                                  </>
+                                );
+                              })()}
+                            </div>
+                          </button>
+                        );
+                      });
+                    })()}
+                  </div>
+                </div>
+              </div>
+            </>
           )}
-
-          {/* BOTTOM ANSWER AREA (TWO HORIZONTAL CONTAINERS SIDE BY SIDE) */}
-          <div className="w-full flex flex-col md:flex-row gap-2 sm:gap-3 md:gap-4 shrink-0 z-30">
-            {/* BLUE ANSWER CONTAINER */}
-            <div className="flex-1 bg-[#0055fe] rounded-2xl sm:rounded-3xl md:rounded-[2rem] p-2 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#0038b3] flex flex-col justify-between">
-              {/* Split Mode: Blue Question displayed directly on Blue side */}
-              {questionMode === 'split' && (
-                <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-blue-400/40 text-center flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] gap-1">
-                  {(() => {
-                    const parsedQ = parseOptionContent(leftTeam.q?.text || "");
-                    const qImg = leftTeam.q?.image || parsedQ.imageUrl;
-                    const qText = leftTeam.q?.image ? leftTeam.q?.text || "" : (parsedQ.text || leftTeam.q?.text || "");
-                    return (
-                      <>
-                        {qImg && (
-                          <img
-                            src={qImg}
-                            alt="Question"
-                            className="max-h-12 sm:max-h-16 md:max-h-20 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
-                          />
-                        )}
-                        {qText && (
-                          <div className={`${getQuestionFontSize(qText, true)} font-black text-[#0f172a] leading-snug px-1.5 break-words`}>
-                            {renderQuestionText(qText)}
-                          </div>
-                        )}
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
-
-              <div className={`grid gap-1.5 sm:gap-2.5 md:gap-3.5 ${
-                (leftTeam.q?.options?.length || 4) === 2 
-                  ? 'grid-cols-2' 
-                  : (leftTeam.q?.options?.length || 4) === 3 
-                    ? 'grid-cols-3' 
-                    : 'grid-cols-4'
-              }`}>
-                {(() => {
-                  const blueKeys = getBlueKeyHints(leftTeam.q?.options?.length || 4);
-                  return leftTeam.q?.options.map((opt: string, idx: number) => {
-                    const isKeyActive = activeKey?.team === 'left' && activeKey?.index === idx;
-                    const keyLabel = blueKeys[idx] || '';
-                    return (
-                      <button
-                        key={idx}
-                        onClick={() => {
-                          setActiveKey({ team: 'left', index: idx });
-                          setTimeout(() => setActiveKey(null), 160);
-                          handleAnswer('left', idx);
-                        }}
-                        disabled={leftTeam.stunned || leftTeam.frozen || Boolean(winner)}
-                        className={`relative bg-white hover:bg-blue-50 active:translate-y-1.5 rounded-xl sm:rounded-2xl md:rounded-3xl pt-6 sm:pt-7 pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[54px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer ${
-                          isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-blue-100 ring-4 ring-white' : ''
-                        } ${leftTeam.stunned || leftTeam.frozen || winner ? 'opacity-40 cursor-not-allowed' : ''}`}
-                      >
-                        {keyLabel && (
-                          <span className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#0055fe] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#0038b3] shadow-sm flex items-center justify-center leading-none">
-                            {keyLabel}
-                          </span>
-                        )}
-                        <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
-                          {(() => {
-                            const parsedOpt = parseOptionContent(typeof opt === 'string' ? opt : '');
-                            const cleanText = (parsedOpt.text || '').replace(/^[A-Da-d][.)]\s+/, '');
-                            return (
-                              <>
-                                {parsedOpt.imageUrl && (
-                                  <img
-                                    src={parsedOpt.imageUrl}
-                                    alt={cleanText || `Option ${idx + 1}`}
-                                    className="max-h-10 sm:max-h-14 w-auto object-contain rounded-lg"
-                                  />
-                                )}
-                                {cleanText && (
-                                  <span className={`${getOptionFontSize(cleanText, leftTeam.q?.options?.length || 4)} font-black text-[#0f172a] text-center leading-tight break-words whitespace-normal line-clamp-2`}>
-                                    {cleanText}
-                                  </span>
-                                )}
-                              </>
-                            );
-                          })()}
-                        </div>
-                      </button>
-                    );
-                  });
-                })()}
-              </div>
-            </div>
-
-            {/* RED ANSWER CONTAINER */}
-            <div className="flex-1 bg-[#cc0000] rounded-2xl sm:rounded-3xl md:rounded-[2rem] p-2 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#990000] flex flex-col justify-between">
-              {/* Split Mode: Red Question displayed directly on Red side */}
-              {questionMode === 'split' && (
-                <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-red-400/40 text-center flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] gap-1">
-                  {(() => {
-                    const parsedQ = parseOptionContent(rightTeam.q?.text || "");
-                    const qImg = rightTeam.q?.image || parsedQ.imageUrl;
-                    const qText = rightTeam.q?.image ? rightTeam.q?.text || "" : (parsedQ.text || rightTeam.q?.text || "");
-                    return (
-                      <>
-                        {qImg && (
-                          <img
-                            src={qImg}
-                            alt="Question"
-                            className="max-h-12 sm:max-h-16 md:max-h-20 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
-                          />
-                        )}
-                        {qText && (
-                          <div className={`${getQuestionFontSize(qText, true)} font-black text-[#0f172a] leading-snug px-1.5 break-words`}>
-                            {renderQuestionText(qText)}
-                          </div>
-                        )}
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
-
-              <div className={`grid gap-1.5 sm:gap-2.5 md:gap-3.5 ${
-                (rightTeam.q?.options?.length || 4) === 2 
-                  ? 'grid-cols-2' 
-                  : (rightTeam.q?.options?.length || 4) === 3 
-                    ? 'grid-cols-3' 
-                    : 'grid-cols-4'
-              }`}>
-                {(() => {
-                  const redKeys = getRedKeyHints(rightTeam.q?.options?.length || 4);
-                  return rightTeam.q?.options.map((opt: string, idx: number) => {
-                    const isKeyActive = activeKey?.team === 'right' && activeKey?.index === idx;
-                    const keyLabel = redKeys[idx] || '';
-                    return (
-                      <button
-                        key={idx}
-                        onClick={() => {
-                          setActiveKey({ team: 'right', index: idx });
-                          setTimeout(() => setActiveKey(null), 160);
-                          handleAnswer('right', idx);
-                        }}
-                        disabled={rightTeam.stunned || rightTeam.frozen || Boolean(winner)}
-                        className={`relative bg-white hover:bg-red-50 active:translate-y-1.5 rounded-xl sm:rounded-2xl md:rounded-3xl pt-6 sm:pt-7 pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[54px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer ${
-                          isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-red-100 ring-4 ring-white' : ''
-                        } ${rightTeam.stunned || rightTeam.frozen || winner ? 'opacity-40 cursor-not-allowed' : ''}`}
-                      >
-                        {keyLabel && (
-                          <span className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#cc0000] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#990000] shadow-sm flex items-center justify-center leading-none">
-                            {keyLabel}
-                          </span>
-                        )}
-                        <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
-                          {(() => {
-                            const parsedOpt = parseOptionContent(typeof opt === 'string' ? opt : '');
-                            const cleanText = (parsedOpt.text || '').replace(/^[A-Da-d][.)]\s+/, '');
-                            return (
-                              <>
-                                {parsedOpt.imageUrl && (
-                                  <img
-                                    src={parsedOpt.imageUrl}
-                                    alt={cleanText || `Option ${idx + 1}`}
-                                    className="max-h-10 sm:max-h-14 w-auto object-contain rounded-lg"
-                                  />
-                                )}
-                                {cleanText && (
-                                  <span className={`${getOptionFontSize(cleanText, rightTeam.q?.options?.length || 4)} font-black text-[#0f172a] text-center leading-tight break-words whitespace-normal line-clamp-2`}>
-                                    {cleanText}
-                                  </span>
-                                )}
-                              </>
-                            );
-                          })()}
-                        </div>
-                      </button>
-                    );
-                  });
-                })()}
-              </div>
-            </div>
-          </div>
         </SumoStadiumEnvironment>
 
         {/* Sumo Character Picker Modal */}

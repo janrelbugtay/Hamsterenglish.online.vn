@@ -93,6 +93,12 @@ export interface CircularSumoArenaProps {
   rightStreak?: number;
   leftShield?: boolean;
   rightShield?: boolean;
+  leftRage?: number;
+  rightRage?: number;
+  leftRageActive?: boolean;
+  rightRageActive?: boolean;
+  roundWinnerSide?: 'left' | 'right' | null;
+  currentRound?: number;
   leftHp?: number;
   rightHp?: number;
   leftPoints?: number;
@@ -120,6 +126,14 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
   rightName = 'Fighter',
   leftStreak = 0,
   rightStreak = 0,
+  leftShield = false,
+  rightShield = false,
+  leftRage = 0,
+  rightRage = 0,
+  leftRageActive = false,
+  rightRageActive = false,
+  roundWinnerSide = null,
+  currentRound = 1,
   leftHp = 100,
   rightHp = 100,
   leftPoints,
@@ -187,11 +201,18 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
         rightStunned={rightStunned}
         leftFrozen={leftFrozen}
         rightFrozen={rightFrozen}
+        leftShield={leftShield}
+        rightShield={rightShield}
+        leftRage={leftRage}
+        rightRage={rightRage}
+        leftRageActive={leftRageActive}
+        rightRageActive={rightRageActive}
         leftHp={leftHp}
         rightHp={rightHp}
         leftStreak={leftStreak}
         rightStreak={rightStreak}
         winner={winner}
+        roundWinnerSide={roundWinnerSide}
         leftName={leftName}
         rightName={rightName}
         compact={compact}
@@ -199,21 +220,41 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
       />
 
       {/* Low-HP Danger Callout */}
-      {!winner && !mini && leftHp > 0 && leftHp <= 25 && (
+      {!winner && !roundWinnerSide && !mini && leftHp > 0 && leftHp <= 25 && (
         <div className="absolute top-1 left-4 sm:left-10 bg-red-600 text-white font-black text-[10px] sm:text-xs px-3 py-1 rounded-md shadow-xl border-2 border-amber-300 z-30 uppercase tracking-wider">
-          {leftName} DANGER!
+          {leftName} RAGE DANGER!
         </div>
       )}
-      {!winner && !mini && rightHp > 0 && rightHp <= 25 && (
+      {!winner && !roundWinnerSide && !mini && rightHp > 0 && rightHp <= 25 && (
         <div className="absolute top-1 right-4 sm:right-10 bg-blue-600 text-white font-black text-[10px] sm:text-xs px-3 py-1 rounded-md shadow-xl border-2 border-amber-300 z-30 uppercase tracking-wider">
-          {rightName} DANGER!
+          {rightName} RAGE DANGER!
         </div>
       )}
 
       {/* Active Combo / Critical Hit Callout */}
-      {powerCallout && !winner && (
+      {powerCallout && !winner && !roundWinnerSide && (
         <div className="absolute top-1 left-1/2 -translate-x-1/2 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-600 text-white font-black text-[11px] sm:text-sm px-4 py-1 rounded-md shadow-2xl border-2 border-white z-40 whitespace-nowrap tracking-wide uppercase">
           {powerCallout}
+        </div>
+      )}
+
+      {/* Best-of-3 Intermediate Round K.O. Banner */}
+      {!winner && roundWinnerSide && (
+        <div className="absolute top-0 sm:top-1 left-1/2 -translate-x-1/2 z-50 animate-in fade-in zoom-in-90 duration-200 pointer-events-none">
+          <div className="bg-slate-950/95 border-2 border-amber-400 shadow-[0_0_28px_rgba(245,158,11,0.65)] text-white px-7 sm:px-10 py-2.5 sm:py-3 rounded-2xl flex flex-col items-center text-center whitespace-nowrap">
+            <div className="font-black tracking-[0.22em] text-[10px] sm:text-xs uppercase text-amber-300">
+              ROUND {currentRound} K.O. · BEST OF 3
+            </div>
+            <div
+              className="text-xl sm:text-3xl md:text-4xl font-black italic tracking-tight text-white leading-tight drop-shadow-[0_3px_0_rgba(0,0,0,0.95)]"
+              style={{ WebkitTextStroke: '1px rgba(15,23,42,0.85)' }}
+            >
+              {(roundWinnerSide === 'left' ? leftName : rightName).toUpperCase()} TAKES ROUND {currentRound}!
+            </div>
+            <div className="mt-0.5 text-[11px] sm:text-xs font-bold text-amber-200 uppercase tracking-wider">
+              NEXT ROUND STARTING...
+            </div>
+          </div>
         </div>
       )}
 

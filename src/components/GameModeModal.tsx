@@ -30,6 +30,10 @@ import { db } from '../lib/firebase';
 import { GameCategoryId } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
 import { CreateHomeworkModal } from './CreateHomeworkModal';
+import {
+  extractSingleWordFlashcardItems,
+  isOneWordFlashcardPlayableInSumo,
+} from './FlashcardWordCombatArena';
 
 import hamscanCardImg from '../assets/images/hamscan_classroom_banner_1796363160201.jpg';
 import classicFlipModeImg from '../assets/images/classic_flip_mode_1796449039950.jpg';
@@ -769,6 +773,10 @@ export function GameModeModal({
 
   const isVideoQuizOnly = useMemo(() => isVideoQuizData(gameData), [gameData]);
   const isFlashcardsOnly = useMemo(() => isFlashcardsOnlyData(gameData), [gameData]);
+  const isOneWordFlashcardForSumo = useMemo(
+    () => isOneWordFlashcardPlayableInSumo(gameData),
+    [gameData]
+  );
   const isSingleAnswerOnly = useMemo(() => hasSingleAnswerQuestions(gameData), [gameData]);
   const originalModeId = useMemo(
     () =>
@@ -787,17 +795,32 @@ export function GameModeModal({
       return PLAYABLE_GAME_OPTIONS.filter((opt) => opt.id === 'hamster-pop-quiz');
     }
     if (isFlashcardsOnly) {
-      return PLAYABLE_GAME_OPTIONS.filter((opt) => opt.id === 'flashcards-match');
+      return PLAYABLE_GAME_OPTIONS.filter(
+        (opt) =>
+          opt.id === 'flashcards-match' ||
+          (isOneWordFlashcardForSumo && opt.id === 'sumo')
+      );
     }
     if (isSingleAnswerOnly) {
-      return PLAYABLE_GAME_OPTIONS.filter((opt) => opt.id === 'mystery-box');
+      return PLAYABLE_GAME_OPTIONS.filter(
+        (opt) =>
+          opt.id === 'mystery-box' ||
+          (isOneWordFlashcardForSumo && opt.id === 'sumo')
+      );
     }
     return PLAYABLE_GAME_OPTIONS.filter(
       (opt) =>
         opt.id !== 'hamster-pop-quiz' &&
         (opt.id === originalModeId || isGameModePublished(opt.id, livePublishedGames))
     );
-  }, [livePublishedGames, originalModeId, isVideoQuizOnly, isFlashcardsOnly, isSingleAnswerOnly]);
+  }, [
+    livePublishedGames,
+    originalModeId,
+    isVideoQuizOnly,
+    isFlashcardsOnly,
+    isOneWordFlashcardForSumo,
+    isSingleAnswerOnly,
+  ]);
 
   const normalizedQuestions = useMemo<any[]>(() => {
     if (!gameData) return [];
@@ -1131,15 +1154,20 @@ export function GameModeModal({
     targetType: PlayableGameMode,
     flashcardSubMode?: 'flip' | 'memory'
   ) => {
+    const canLaunchOneWordSumo =
+      targetType === 'sumo' && isOneWordFlashcardForSumo;
+
     const effectiveTarget: PlayableGameMode = isVideoQuizOnly
       ? 'hamster-pop-quiz'
+      : canLaunchOneWordSumo
+      ? 'sumo'
       : isFlashcardsOnly
       ? 'flashcards-match'
       : isSingleAnswerOnly
       ? 'mystery-box'
       : targetType;
 
-    // Clicking Flashcards opens the 2-mode chooser (Classic Flip & Memory Grid)
+    // Clicking Flashcards opens the mode chooser (Classic Flip, Memory Grid, and 1-Word Hamster Combat)
     if (effectiveTarget === 'flashcards-match' && !flashcardSubMode) {
       setShowFlashcardsModePicker(true);
       return;
@@ -1260,6 +1288,11 @@ export function GameModeModal({
           };
         });
 
+    const oneWordFlashcardItems =
+      effectiveTarget === 'sumo' && (isFlashcardsOnly || isSingleAnswerOnly || isOneWordFlashcardForSumo)
+        ? extractSingleWordFlashcardItems({ ...gameData, cards: flashcardPairs })
+        : [];
+
     const adaptedGame = {
       ...gameData,
       id: gameData.id || Date.now(),
@@ -1278,6 +1311,14 @@ export function GameModeModal({
       cards: flashcardPairs,
       editMode: false,
       ...(flashcardSubMode ? { initialPlayMode: flashcardSubMode } : {}),
+      ...(effectiveTarget === 'sumo' &&
+      (isFlashcardsOnly || isSingleAnswerOnly) &&
+      oneWordFlashcardItems.length > 0
+        ? {
+            isFlashcardWordCombat: true,
+            flashcardWordItems: oneWordFlashcardItems,
+          }
+        : {}),
     };
 
     onSelectMode(effectiveTarget, adaptedGame);
@@ -2228,31 +2269,55 @@ export function GameModeModal({
                 </h2>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-7 sm:gap-8">
+              <div
+                className={`grid grid-cols-1 ${
+                  isOneWordFlashcardForSumo ? 'md:grid-cols-3' : 'md:grid-cols-2'
+                } gap-7 sm:gap-8`}
+              >
                 {[
                   {
                     id: 'flip' as const,
                     title: 'Classic Flip',
+                    subtitle: '3D Card Flipping',
                     image: classicFlipModeImg,
                     fallbackGrad: 'from-emerald-500 via-teal-500 to-cyan-600',
                     ringClass: 'border-emerald-300/80 shadow-[0_24px_60px_-14px_rgba(16,185,129,0.5)]',
                     footerBg: 'bg-gradient-to-r from-emerald-600 to-teal-600',
                     playBtn: 'bg-white text-emerald-700 group-hover:bg-emerald-50',
+                    onClick: () => handlePlayInterchangeable('flashcards-match', 'flip'),
                   },
                   {
                     id: 'memory' as const,
                     title: 'Memory Grid',
+                    subtitle: 'Timed Pair Match',
                     image: memoryGridModeImg,
                     fallbackGrad: 'from-violet-600 via-purple-600 to-fuchsia-600',
                     ringClass: 'border-violet-300/80 shadow-[0_24px_60px_-14px_rgba(139,92,246,0.5)]',
                     footerBg: 'bg-gradient-to-r from-violet-600 to-fuchsia-600',
                     playBtn: 'bg-white text-purple-700 group-hover:bg-purple-50',
+                    onClick: () => handlePlayInterchangeable('flashcards-match', 'memory'),
                   },
+                  ...(isOneWordFlashcardForSumo
+                    ? [
+                        {
+                          id: 'sumo-word' as const,
+                          title: 'Hamster Combat',
+                          subtitle: '1-Word Drag & Drop Battle (Tablet / Smart Board)',
+                          image: '/images/hamster-combat-card.jpg?v=4',
+                          fallbackGrad: 'from-rose-500 via-red-600 to-amber-500',
+                          ringClass:
+                            'border-rose-300/80 shadow-[0_24px_60px_-14px_rgba(244,63,94,0.55)]',
+                          footerBg: 'bg-gradient-to-r from-rose-600 to-amber-600',
+                          playBtn: 'bg-white text-rose-700 group-hover:bg-rose-50',
+                          onClick: () => handlePlayInterchangeable('sumo'),
+                        },
+                      ]
+                    : []),
                 ].map((modeCard) => (
                   <button
                     key={modeCard.id}
                     type="button"
-                    onClick={() => handlePlayInterchangeable('flashcards-match', modeCard.id)}
+                    onClick={modeCard.onClick}
                     className={`group relative rounded-[2rem] border-4 border-b-[10px] ${modeCard.ringClass} overflow-hidden text-left text-white flex flex-col hover:-translate-y-2 active:translate-y-0.5 transition-all duration-200 cursor-pointer bg-slate-900`}
                   >
                     <div className={`relative w-full aspect-[4/3] overflow-hidden bg-gradient-to-br ${modeCard.fallbackGrad}`}>
@@ -2265,9 +2330,16 @@ export function GameModeModal({
                     </div>
 
                     <div className={`w-full px-6 py-4 ${modeCard.footerBg} flex items-center justify-between gap-3`}>
-                      <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white truncate">
-                        {modeCard.title}
-                      </h3>
+                      <div className="min-w-0">
+                        <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white truncate">
+                          {modeCard.title}
+                        </h3>
+                        {modeCard.subtitle && (
+                          <p className="text-xs font-bold text-white/85 truncate">
+                            {modeCard.subtitle}
+                          </p>
+                        )}
+                      </div>
                       <span
                         className={`px-4 py-2 rounded-xl ${modeCard.playBtn} font-black text-sm flex items-center gap-1.5 shadow-md transition-colors whitespace-nowrap shrink-0`}
                       >

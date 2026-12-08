@@ -35,7 +35,11 @@ const upload = multer({ storage: multer.memoryStorage() });
 
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+  const portArgIdx = process.argv.findIndex((arg) => arg === "--port" || arg === "-p");
+  const cliPort = portArgIdx >= 0 ? Number(process.argv[portArgIdx + 1]) : NaN;
+  const hostArgIdx = process.argv.findIndex((arg) => arg === "--host");
+  const HOST = hostArgIdx >= 0 && process.argv[hostArgIdx + 1] ? process.argv[hostArgIdx + 1] : "0.0.0.0";
+  const PORT = (Number.isFinite(cliPort) && cliPort > 0 ? cliPort : 0) || Number(process.env.PORT) || 3000;
 
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true, status: "running" });
@@ -8711,23 +8715,32 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     }
   });
 
-  // Vite middleware for development (non-blocking port bind so port 3000 opens immediately)
+  // Vite middleware for development (bind port 3000 first, then initialize Vite asynchronously)
+  let vitePromise: ReturnType<typeof createViteServer> | null = null;
+  const getViteServer = () => {
+    if (!vitePromise) {
+      const disableHmr = process.env.DISABLE_HMR === "true";
+      vitePromise = createViteServer({
+        server: {
+          middlewareMode: true,
+          hmr: !disableHmr,
+          ws: disableHmr ? (false as const) : undefined,
+          watch: disableHmr ? null : undefined,
+        },
+        appType: "spa",
+      });
+      vitePromise.catch((err) => {
+        console.error("Vite middleware initialization error:", err);
+        vitePromise = null;
+      });
+    }
+    return vitePromise;
+  };
+
   if (process.env.NODE_ENV !== "production") {
-    const disableHmr = process.env.DISABLE_HMR === "true";
-    const vitePromise = createViteServer({
-      server: {
-        middlewareMode: true,
-        hmr: !disableHmr,
-        watch: disableHmr ? null : undefined,
-      },
-      appType: "spa",
-    });
-    vitePromise.catch((err) => {
-      console.error("Vite middleware initialization error:", err);
-    });
     app.use(async (req, res, next) => {
       try {
-        const vite = await vitePromise;
+        const vite = await getViteServer();
         return vite.middlewares(req, res, next);
       } catch (err) {
         return next(err);
@@ -8741,8 +8754,18 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  const httpServer = app.listen(PORT, HOST, () => {
     console.log(`Server running on http://localhost:${PORT}`);
+    if (process.env.NODE_ENV !== "production") {
+      setImmediate(() => {
+        void getViteServer();
+      });
+    }
+  });
+
+  httpServer.on("error", (err) => {
+    console.error(`HTTP server error on ${HOST}:${PORT}:`, err);
+    process.exit(1);
   });
 }
 
