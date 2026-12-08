@@ -1183,9 +1183,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 <SumoCharacter
                   team={teamIdx === 0 ? 'left' : 'right'}
                   character={opt.id}
-                  size="normal"
-                  viewMode="library"
-                  className="!w-full !h-full"
+                  size="hero"
+                  viewMode="tekken_hero"
                 />
               ),
             };
@@ -1207,7 +1206,10 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             }
           }}
           onRandomizeTeamAvatars={() => {
-            const pool = [1, 2].sort(() => Math.random() - 0.5);
+            const pool = Array.from(
+              { length: SUMO_CHARACTER_OPTIONS.length },
+              (_, idx) => idx + 1
+            ).sort(() => Math.random() - 0.5);
             const a0 = pool[0] ?? 1;
             const a1 = pool[1] ?? 2;
             setTeamAvatars([a0, a1]);

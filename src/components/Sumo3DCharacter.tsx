@@ -141,7 +141,8 @@ export interface NormalizedFighterInstance {
   actions: Map<string, THREE.AnimationAction>;
   activeClipName: string;
   stunGroup: THREE.Group;
-  iceMesh: THREE.Mesh;
+  iceMesh: THREE.Group;
+  updateStatusVFX: (isFrozen: boolean, isStunned: boolean, elapsed: number) => void;
   disposables: {
     geometries: THREE.BufferGeometry[];
     materials: THREE.Material[];
@@ -234,6 +235,17 @@ export function buildNormalizedFighterInstance(
   clonedModel.position.y -= scaledBox.min.y;
   clonedModel.position.z -= scaledCenter.z;
 
+  const disposables: {
+    geometries: THREE.BufferGeometry[];
+    materials: THREE.Material[];
+  } = { geometries: [], materials: [] };
+
+  const characterMaterials: Array<{
+    mat: THREE.MeshStandardMaterial;
+    origEmissive: THREE.Color;
+    origEmissiveIntensity: number;
+  }> = [];
+
   const aniso = isSoftwareGl ? 1 : Math.min(maxAnisotropy || 4, 8);
   clonedModel.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
@@ -244,20 +256,31 @@ export function buildNormalizedFighterInstance(
     mesh.castShadow = !isSoftwareGl;
     mesh.receiveShadow = true;
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    mats.forEach((mat) => {
-      if (!mat) return;
-      const std = mat as THREE.MeshStandardMaterial;
-      if (std.map) {
-        std.map.anisotropy = aniso;
-        std.map.colorSpace = THREE.SRGBColorSpace;
+    const clonedMats = mats.map((mat) => {
+      if (!mat) return mat;
+      const clonedMat = mat.clone() as THREE.MeshStandardMaterial;
+      disposables.materials.push(clonedMat);
+      if (clonedMat.map) {
+        clonedMat.map.anisotropy = aniso;
+        clonedMat.map.colorSpace = THREE.SRGBColorSpace;
       }
-      if (std.normalMap) std.normalMap.anisotropy = aniso;
-      if (std.roughnessMap) std.roughnessMap.anisotropy = aniso;
-      if (std.metalnessMap) std.metalnessMap.anisotropy = aniso;
-      if (typeof std.envMapIntensity === 'number') {
-        std.envMapIntensity = 0.95;
+      if (clonedMat.normalMap) clonedMat.normalMap.anisotropy = aniso;
+      if (clonedMat.roughnessMap) clonedMat.roughnessMap.anisotropy = aniso;
+      if (clonedMat.metalnessMap) clonedMat.metalnessMap.anisotropy = aniso;
+      if (typeof clonedMat.envMapIntensity === 'number') {
+        clonedMat.envMapIntensity = 0.95;
       }
+      if (clonedMat.emissive) {
+        characterMaterials.push({
+          mat: clonedMat,
+          origEmissive: clonedMat.emissive.clone(),
+          origEmissiveIntensity:
+            typeof clonedMat.emissiveIntensity === 'number' ? clonedMat.emissiveIntensity : 1,
+        });
+      }
+      return clonedMat;
     });
+    mesh.material = Array.isArray(mesh.material) ? clonedMats : clonedMats[0];
   });
 
   const pivot = new THREE.Group();
@@ -266,60 +289,192 @@ export function buildNormalizedFighterInstance(
   const root = new THREE.Group();
   root.add(pivot);
 
-  const disposables: {
-    geometries: THREE.BufferGeometry[];
-    materials: THREE.Material[];
-  } = { geometries: [], materials: [] };
-
-  // 3D Orbiting Golden Stun Stars VFX (hidden unless stunned)
+  // ============================================================================
+  // UPGRADED 3D DIZZY / STUNNED HALO (Tilted 5-Star Orbit + Electric Ring)
+  // ============================================================================
   const stunGroup = new THREE.Group();
-  stunGroup.position.y = scaledSize.y + 0.22;
+  stunGroup.position.y = scaledSize.y + 0.14;
   stunGroup.visible = false;
-  const starGeo = new THREE.OctahedronGeometry(0.12, 0);
+
+  const stunOrbitContainer = new THREE.Group();
+  stunOrbitContainer.rotation.x = 0.22;
+  stunOrbitContainer.rotation.z = -0.14;
+  stunGroup.add(stunOrbitContainer);
+
+  const stunRingGeo = new THREE.TorusGeometry(0.56, 0.02, 8, 36);
+  const stunRingMat = new THREE.MeshBasicMaterial({
+    color: '#fef08a',
+    transparent: true,
+    opacity: 0.72,
+  });
+  disposables.geometries.push(stunRingGeo);
+  disposables.materials.push(stunRingMat);
+  const stunRingMesh = new THREE.Mesh(stunRingGeo, stunRingMat);
+  stunRingMesh.rotation.x = Math.PI / 2;
+  stunOrbitContainer.add(stunRingMesh);
+
+  const starGeo = new THREE.OctahedronGeometry(0.14, 0);
   const starMat = new THREE.MeshStandardMaterial({
     color: '#fde047',
     emissive: '#f59e0b',
-    emissiveIntensity: 0.65,
-    roughness: 0.22,
-    metalness: 0.65,
+    emissiveIntensity: 0.95,
+    roughness: 0.18,
+    metalness: 0.72,
   });
-  disposables.geometries.push(starGeo);
-  disposables.materials.push(starMat);
+  const sparkStarGeo = new THREE.OctahedronGeometry(0.085, 0);
+  const sparkStarMat = new THREE.MeshBasicMaterial({
+    color: '#38bdf8',
+  });
+  disposables.geometries.push(starGeo, sparkStarGeo);
+  disposables.materials.push(starMat, sparkStarMat);
 
-  for (let i = 0; i < 3; i++) {
-    const angle = (i / 3) * Math.PI * 2;
+  const stunStarMeshes: THREE.Mesh[] = [];
+  for (let i = 0; i < 5; i++) {
+    const angle = (i / 5) * Math.PI * 2;
     const star = new THREE.Mesh(starGeo, starMat);
-    star.position.set(Math.cos(angle) * 0.56, Math.sin(angle * 2) * 0.08, Math.sin(angle) * 0.56);
-    star.scale.set(1.15, 0.72, 1.15);
-    stunGroup.add(star);
+    star.position.set(Math.cos(angle) * 0.56, Math.sin(angle * 2) * 0.07, Math.sin(angle) * 0.56);
+    star.scale.set(1.2, 0.78, 1.2);
+    stunOrbitContainer.add(star);
+    stunStarMeshes.push(star);
+
+    const spark = new THREE.Mesh(sparkStarGeo, sparkStarMat);
+    const sparkAngle = angle + Math.PI / 5;
+    spark.position.set(
+      Math.cos(sparkAngle) * 0.46,
+      -Math.sin(sparkAngle * 2) * 0.06,
+      Math.sin(sparkAngle) * 0.46
+    );
+    stunOrbitContainer.add(spark);
+    stunStarMeshes.push(spark);
   }
   root.add(stunGroup);
 
-  // 3D Translucent Frozen Ice Block VFX (hidden unless frozen)
-  const iceGeo = new THREE.BoxGeometry(
-    Math.max(1.5, scaledSize.x * 1.18),
-    Math.max(2.3, scaledSize.y * 1.08),
-    Math.max(1.4, scaledSize.z * 1.25)
-  );
-  const iceMat = new THREE.MeshPhysicalMaterial({
-    color: '#a5f3fc',
-    emissive: '#0891b2',
-    emissiveIntensity: 0.16,
-    roughness: 0.14,
-    metalness: 0.05,
+  // ============================================================================
+  // UPGRADED 3D FROZEN EFFECT (NO OUTER BOX BOUNDARY! Ground Ice Spikes + Frost Aura)
+  // ============================================================================
+  const iceMesh = new THREE.Group();
+  iceMesh.visible = false;
+
+  const iceSpikeMat = new THREE.MeshPhysicalMaterial({
+    color: '#bae6fd',
+    emissive: '#0284c7',
+    emissiveIntensity: 0.42,
+    roughness: 0.12,
+    metalness: 0.1,
     transparent: true,
-    opacity: 0.42,
-    clearcoat: 0.9,
-    clearcoatRoughness: 0.1,
+    opacity: 0.86,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+  });
+  const frostRingGeo = new THREE.RingGeometry(0.38, 1.02, 32);
+  const frostRingMat = new THREE.MeshBasicMaterial({
+    color: '#67e8f9',
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.72,
     depthWrite: false,
   });
-  disposables.geometries.push(iceGeo);
-  disposables.materials.push(iceMat);
+  const frostHexGeo = new THREE.RingGeometry(0.55, 0.68, 6);
+  const frostHexMat = new THREE.MeshBasicMaterial({
+    color: '#e0f2fe',
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+  });
+  disposables.geometries.push(frostRingGeo, frostHexGeo);
+  disposables.materials.push(iceSpikeMat, frostRingMat, frostHexMat);
 
-  const iceMesh = new THREE.Mesh(iceGeo, iceMat);
-  iceMesh.position.y = scaledSize.y * 0.52;
-  iceMesh.visible = false;
+  const frostGroundRing = new THREE.Mesh(frostRingGeo, frostRingMat);
+  frostGroundRing.rotation.x = -Math.PI / 2;
+  frostGroundRing.position.y = 0.03;
+  iceMesh.add(frostGroundRing);
+
+  const frostHexRing = new THREE.Mesh(frostHexGeo, frostHexMat);
+  frostHexRing.rotation.x = -Math.PI / 2;
+  frostHexRing.position.y = 0.04;
+  iceMesh.add(frostHexRing);
+
+  // 8 jagged crystalline ground ice spikes erupting around the fighter's feet
+  const spikeCount = 8;
+  for (let i = 0; i < spikeCount; i++) {
+    const angle = (i / spikeCount) * Math.PI * 2 + (i % 2 === 0 ? 0.12 : -0.08);
+    const spikeHeight = i % 2 === 0 ? 0.92 : 0.66;
+    const spikeRadius = i % 2 === 0 ? 0.19 : 0.14;
+    const spikeGeo = new THREE.ConeGeometry(spikeRadius, spikeHeight, 5);
+    disposables.geometries.push(spikeGeo);
+    const spike = new THREE.Mesh(spikeGeo, iceSpikeMat);
+    const dist = 0.56 + (i % 2) * 0.14;
+    spike.position.set(
+      Math.cos(angle) * dist,
+      spikeHeight * 0.44,
+      Math.sin(angle) * dist
+    );
+    // Tilt each ice crystal outward from the fighter's feet
+    spike.rotation.z = -Math.cos(angle) * 0.36;
+    spike.rotation.x = Math.sin(angle) * 0.36;
+    spike.rotation.y = angle;
+    iceMesh.add(spike);
+  }
+
+  // Orbiting floating ice crystal shards around torso
+  const floatingCrystalGroup = new THREE.Group();
+  floatingCrystalGroup.position.y = scaledSize.y * 0.48;
+  const crystalShardGeo = new THREE.OctahedronGeometry(0.11, 0);
+  disposables.geometries.push(crystalShardGeo);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const shard = new THREE.Mesh(crystalShardGeo, iceSpikeMat);
+    shard.position.set(Math.cos(a) * 0.74, (i % 2 === 0 ? 0.18 : -0.16), Math.sin(a) * 0.74);
+    shard.scale.set(0.75, 1.65, 0.75);
+    floatingCrystalGroup.add(shard);
+  }
+  iceMesh.add(floatingCrystalGroup);
   root.add(iceMesh);
+
+  let lastFrozenState = false;
+  const icyEmissiveColor = new THREE.Color('#06b6d4');
+
+  const updateStatusVFX = (isFrozen: boolean, isStunned: boolean, elapsed: number) => {
+    iceMesh.visible = isFrozen;
+    stunGroup.visible = isStunned && !isFrozen;
+
+    if (isFrozen !== lastFrozenState) {
+      lastFrozenState = isFrozen;
+      characterMaterials.forEach(({ mat, origEmissive, origEmissiveIntensity }) => {
+        if (isFrozen) {
+          mat.emissive.copy(icyEmissiveColor);
+          mat.emissiveIntensity = 0.45;
+        } else {
+          mat.emissive.copy(origEmissive);
+          mat.emissiveIntensity = origEmissiveIntensity;
+        }
+      });
+    }
+
+    if (isFrozen) {
+      frostHexRing.rotation.z = elapsed * 1.8;
+      const pulse = 1 + Math.sin(elapsed * 5.5) * 0.08;
+      frostGroundRing.scale.setScalar(pulse);
+      floatingCrystalGroup.rotation.y = -elapsed * 2.4;
+      floatingCrystalGroup.position.y = scaledSize.y * 0.48 + Math.sin(elapsed * 4.2) * 0.07;
+    }
+
+    if (stunGroup.visible) {
+      stunOrbitContainer.rotation.y = elapsed * 4.8;
+      stunGroup.position.y = scaledSize.y + 0.14 + Math.sin(elapsed * 6.5) * 0.05;
+      for (let i = 0; i < stunStarMeshes.length; i++) {
+        stunStarMeshes[i].rotation.y = -elapsed * 7.5;
+        stunStarMeshes[i].rotation.z = elapsed * 4.2;
+      }
+      // Expressive groggy dizzy sway on the character pivot
+      pivot.rotation.z = Math.sin(elapsed * 5.2) * 0.09;
+      pivot.rotation.x = Math.cos(elapsed * 5.2) * 0.06;
+    } else {
+      pivot.rotation.z = 0;
+      pivot.rotation.x = 0;
+    }
+  };
 
   // Wire all embedded skeletal AnimationClips
   let mixer: THREE.AnimationMixer | null = null;
@@ -351,6 +506,7 @@ export function buildNormalizedFighterInstance(
     activeClipName,
     stunGroup,
     iceMesh,
+    updateStatusVFX,
     disposables,
   };
 }
@@ -478,7 +634,7 @@ function mapPresetToClipName(state: CombatAnimState, nowMs: number): string {
 function updateFighterPreviewPose(
   inst: NormalizedFighterInstance,
   team: 'left' | 'right',
-  viewMode: 'library' | 'side',
+  viewMode: 'library' | 'side' | 'tekken_hero',
   state: CombatAnimState,
   elapsed: number,
   dt: number,
@@ -496,23 +652,24 @@ function updateFighterPreviewPose(
 
   const dir = team === 'left' ? 1 : -1;
   const smooth = 1 - Math.exp(-10 * dt);
-  const baseYaw = viewMode === 'library' ? dir * 0.18 : dir * (Math.PI * 0.44);
+  const baseYaw =
+    viewMode === 'tekken_hero'
+      ? dir * 0.24
+      : viewMode === 'library'
+        ? dir * 0.18
+        : dir * (Math.PI * 0.44);
 
   let targetRotY = baseYaw;
   let targetRotZ = 0;
   let targetPosY = 0;
 
-  inst.iceMesh.visible = state.isFrozen;
-  inst.stunGroup.visible = state.isStunned && !state.isFrozen && !state.hasLost;
+  inst.updateStatusVFX(state.isFrozen, state.isStunned && !state.hasLost, elapsed);
 
   if (state.hasLost) {
     targetRotZ = dir * 1.25;
     targetPosY = 0.08;
   } else if (state.isWinner || state.previewAnim === 'victory') {
     targetRotY = Math.sin(elapsed * 2.4) * 0.18;
-  } else if (state.isStunned) {
-    inst.stunGroup.rotation.y = elapsed * 4.8;
-    inst.stunGroup.position.y = inst.normalizedHeight + 0.2 + Math.sin(elapsed * 6) * 0.05;
   }
 
   inst.root.position.y += (targetPosY - inst.root.position.y) * smooth;
@@ -568,10 +725,10 @@ function getSharedSnapshotRenderer(): {
 export async function renderSumo3DSnapshotAsync(
   character: SumoCharacterType,
   team: 'left' | 'right',
-  viewMode: 'library' | 'side'
+  viewMode: 'library' | 'side' | 'tekken_hero'
 ): Promise<string> {
   const fighterKey = resolveSumoFighterKey(character, team);
-  const cacheKey = `${fighterKey}__${team}__${viewMode}__v2`;
+  const cacheKey = `${fighterKey}__${team}__${viewMode}__v3`;
   const cached = snapshotCache.get(cacheKey);
   if (cached) return cached;
 
@@ -606,12 +763,22 @@ export async function renderSumo3DSnapshotAsync(
         inst.model.updateMatrixWorld(true);
       }
       const dir = team === 'left' ? 1 : -1;
-      inst.root.rotation.y = viewMode === 'side' ? dir * (Math.PI * 0.42) : dir * 0.16;
+      inst.root.rotation.y =
+        viewMode === 'side'
+          ? dir * (Math.PI * 0.42)
+          : viewMode === 'tekken_hero'
+            ? dir * 0.24
+            : dir * 0.16;
       scene.add(inst.root);
 
-      const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 40);
-      camera.position.set(0, 1.28, 4.65);
-      camera.lookAt(0, 1.2, 0);
+      const camera = new THREE.PerspectiveCamera(viewMode === 'tekken_hero' ? 34 : 32, 1, 0.1, 40);
+      if (viewMode === 'tekken_hero') {
+        camera.position.set(0, 1.24, 3.82);
+        camera.lookAt(0, 1.16, 0);
+      } else {
+        camera.position.set(0, 1.28, 4.65);
+        camera.lookAt(0, 1.2, 0);
+      }
 
       ctx.renderer.clear();
       ctx.renderer.render(scene, camera);
@@ -641,7 +808,7 @@ export async function renderSumo3DSnapshotAsync(
 // WEBGL CAPABILITY DETECTION & CONTEXT BUDGETING
 // ============================================================================
 let activeLiveWebGLCount = 0;
-const MAX_LIVE_WEBGL_CANVASES = 6;
+const MAX_LIVE_WEBGL_CANVASES = 10;
 let cachedSoftwareGl: boolean | null = null;
 
 export function detectSoftwareWebGL(): boolean {
@@ -678,8 +845,8 @@ export interface Sumo3DCharacterProps {
   hasLost?: boolean;
   isWinner?: boolean;
   compact?: boolean;
-  size?: 'icon' | 'card' | 'library' | 'compact' | 'normal';
-  viewMode?: 'library' | 'side';
+  size?: 'icon' | 'card' | 'library' | 'compact' | 'normal' | 'hero';
+  viewMode?: 'library' | 'side' | 'tekken_hero';
   previewAnim?: SumoAnimPreset;
   className?: string;
 }
@@ -701,13 +868,18 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
 }) => {
   const fighterKey = resolveSumoFighterKey(character, team);
   const resolvedSize = size || (compact ? 'compact' : 'normal');
-  const wantsLiveWebGL = resolvedSize === 'normal' || resolvedSize === 'compact';
-  const resolvedViewMode: 'library' | 'side' = viewMode || (wantsLiveWebGL ? 'side' : 'library');
+  const wantsLiveWebGL =
+    resolvedSize === 'normal' ||
+    resolvedSize === 'compact' ||
+    resolvedSize === 'hero' ||
+    viewMode === 'tekken_hero';
+  const resolvedViewMode: 'library' | 'side' | 'tekken_hero' =
+    viewMode || (wantsLiveWebGL ? 'side' : 'library');
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [useStaticSnapshot, setUseStaticSnapshot] = useState<boolean>(!wantsLiveWebGL);
   const [snapshotUrl, setSnapshotUrl] = useState<string>(() => {
-    const key = `${fighterKey}__${team}__${resolvedViewMode}__v2`;
+    const key = `${fighterKey}__${team}__${resolvedViewMode}__v5`;
     return snapshotCache.get(key) || '';
   });
   const [modelReady, setModelReady] = useState<boolean>(false);
@@ -741,7 +913,7 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
   useEffect(() => {
     if (!wantsLiveWebGL || useStaticSnapshot) {
       let cancelled = false;
-      const cacheKey = `${fighterKey}__${team}__${resolvedViewMode}__v2`;
+      const cacheKey = `${fighterKey}__${team}__${resolvedViewMode}__v5`;
       const cached = snapshotCache.get(cacheKey);
       if (cached) {
         setSnapshotUrl(cached);
@@ -774,13 +946,20 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     activeLiveWebGLCount++;
 
     const isSoftwareGl = detectSoftwareWebGL();
-    const w = Math.max(120, container.clientWidth || 260);
-    const h = Math.max(120, container.clientHeight || 260);
+    const isTekkenHero = resolvedViewMode === 'tekken_hero';
+    const w = Math.max(240, container.clientWidth || (isTekkenHero ? 380 : 280));
+    const h = Math.max(240, container.clientHeight || (isTekkenHero ? 380 : 280));
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 40);
-    camera.position.set(0, 1.32, 4.85);
-    camera.lookAt(0, 1.24, 0);
+    if (isTekkenHero) {
+      // Large full-body 3D showcase framing without clipping head or boots
+      camera.position.set(0, 1.24, 3.82);
+      camera.lookAt(0, 1.16, 0);
+    } else {
+      camera.position.set(0, 1.32, 4.85);
+      camera.lookAt(0, 1.24, 0);
+    }
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -817,8 +996,8 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
 
     const resizeObserver = new ResizeObserver(() => {
       if (!container) return;
-      const nw = Math.max(80, container.clientWidth);
-      const nh = Math.max(80, container.clientHeight);
+      const nw = Math.max(180, container.clientWidth || (isTekkenHero ? 380 : 260));
+      const nh = Math.max(180, container.clientHeight || (isTekkenHero ? 380 : 260));
       camera.aspect = nw / nh;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
@@ -884,7 +1063,11 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
         const built = buildNormalizedFighterInstance(asset, maxAniso, isSoftwareGl);
         const dir = team === 'left' ? 1 : -1;
         built.root.rotation.y =
-          resolvedViewMode === 'library' ? dir * 0.18 : dir * (Math.PI * 0.44);
+          resolvedViewMode === 'tekken_hero'
+            ? dir * 0.24
+            : resolvedViewMode === 'library'
+              ? dir * 0.18
+              : dir * (Math.PI * 0.44);
         fighterInstance = built;
         scene.add(built.root);
         setModelReady(true);
@@ -921,11 +1104,13 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
       ? 'w-[36px] h-[36px] sm:w-[44px] sm:h-[44px]'
       : resolvedSize === 'library'
         ? 'w-full h-full'
-        : resolvedSize === 'card'
-          ? 'w-[130px] h-[130px] sm:w-[150px] sm:h-[150px] md:w-[168px] md:h-[168px]'
-          : resolvedSize === 'compact'
-            ? 'w-[140px] h-[140px] sm:w-[172px] sm:h-[172px] md:w-[200px] md:h-[200px]'
-            : 'w-[220px] h-[220px] sm:w-[275px] sm:h-[275px] md:w-[335px] md:h-[335px]';
+        : resolvedSize === 'hero' || resolvedViewMode === 'tekken_hero'
+          ? 'w-[270px] h-[270px] sm:w-[340px] sm:h-[340px] md:w-[400px] md:h-[400px]'
+          : resolvedSize === 'card'
+            ? 'w-[130px] h-[130px] sm:w-[150px] sm:h-[150px] md:w-[168px] md:h-[168px]'
+            : resolvedSize === 'compact'
+              ? 'w-[140px] h-[140px] sm:w-[172px] sm:h-[172px] md:w-[200px] md:h-[200px]'
+              : 'w-[220px] h-[220px] sm:w-[275px] sm:h-[275px] md:w-[335px] md:h-[335px]';
 
   const isLeft = team === 'left';
 

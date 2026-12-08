@@ -65,8 +65,8 @@ export interface SumoCharacterProps {
   hasLost?: boolean;
   isWinner?: boolean;
   compact?: boolean;
-  size?: 'icon' | 'card' | 'library' | 'compact' | 'normal';
-  viewMode?: 'library' | 'side';
+  size?: 'icon' | 'card' | 'library' | 'compact' | 'normal' | 'hero';
+  viewMode?: 'library' | 'side' | 'tekken_hero';
   previewAnim?: SumoAnimPreset;
   className?: string;
 }
@@ -429,7 +429,7 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
                 : 'bg-gradient-to-r from-[#090d16] via-[#1e293b] to-[#090d16] border-white/15'
           }`}
         >
-          <span className="block text-[11px] sm:text-xs font-black italic uppercase tracking-wider text-white truncate drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+          <span className="inline-block px-1.5 text-[11px] sm:text-xs font-black italic uppercase tracking-wider text-white whitespace-nowrap drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
             {opt.name}
           </span>
         </div>
@@ -471,109 +471,52 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
         />
       </div>
 
-      {/* TOP TEKKEN SCOREBOARD & ANIMATION PREVIEW HUD */}
-      <div className="relative z-20 w-full max-w-[1640px] mx-auto px-4 sm:px-8 pt-3 sm:pt-4 flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={() => setActiveCursor('left')}
-          className={`px-3.5 py-1.5 rounded-lg border-2 font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-            activeCursor === 'left'
-              ? 'bg-gradient-to-r from-[#dc2626] to-[#991b1b] border-white text-white shadow-[0_0_20px_rgba(239,68,68,0.8)] scale-105'
-              : 'bg-slate-900/80 border-rose-500/45 text-rose-300 hover:border-rose-400'
-          }`}
-        >
-          <span>1P Cursor · {leftTeamName || 'Team 1'}</span>
-        </button>
-
-        {/* Center Tekken 3-Box Scoreboard + Animation Preview Tabs */}
-        <div className="flex flex-wrap items-center justify-center gap-3 mx-auto">
-          <div className="flex items-center gap-2">
-            <div className="w-20 sm:w-24 py-1 px-2.5 bg-gradient-to-b from-[#3b0a0a]/90 to-[#090d16]/95 border-2 border-[#ef4444] shadow-[0_0_16px_rgba(239,68,68,0.45)] flex flex-col items-center">
-              <span className="font-mono tabular-nums text-lg sm:text-xl font-black italic text-[#ef4444] leading-none">
-                1P
-              </span>
-              <span className="text-[9px] font-bold uppercase tracking-widest text-rose-200/80 mt-0.5">
-                Red Corner
-              </span>
-            </div>
-
-            <div className="w-16 sm:w-20 py-1 px-2 bg-gradient-to-b from-[#3b2506]/90 to-[#090d16]/95 border-2 border-[#eab308] shadow-[0_0_14px_rgba(234,179,8,0.35)] flex flex-col items-center">
-              <span className="font-mono tabular-nums text-base sm:text-lg font-black italic text-[#facc15] leading-none">
-                VS
-              </span>
-              <span className="text-[9px] font-bold uppercase tracking-widest text-amber-200/80 mt-0.5">
-                Stage
-              </span>
-            </div>
-
-            <div className="w-20 sm:w-24 py-1 px-2.5 bg-gradient-to-b from-[#082f49]/90 to-[#090d16]/95 border-2 border-[#38bdf8] shadow-[0_0_16px_rgba(56,189,248,0.45)] flex flex-col items-center">
-              <span className="font-mono tabular-nums text-lg sm:text-xl font-black italic text-[#38bdf8] leading-none">
-                2P
-              </span>
-              <span className="text-[9px] font-bold uppercase tracking-widest text-sky-200/80 mt-0.5">
-                Blue Corner
-              </span>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1 bg-slate-900/90 border border-white/15 rounded-xl p-1">
-            {animButtons.map((ab) => (
-              <button
-                key={ab.id}
-                type="button"
-                onClick={() => setPreviewAnim(ab.id)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  previewAnim === ab.id
-                    ? 'bg-amber-400 text-slate-950 shadow'
-                    : 'text-slate-300 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                {ab.label}
-              </button>
-            ))}
-          </div>
+      {/* TOP ANIMATION PREVIEW TABS */}
+      <div className="relative z-20 w-full max-w-[1640px] mx-auto px-4 sm:px-8 pt-3 flex items-center justify-center">
+        <div className="flex flex-wrap items-center gap-1 bg-slate-900/90 border border-white/15 rounded-xl p-1">
+          {animButtons.map((ab) => (
+            <button
+              key={ab.id}
+              type="button"
+              onClick={() => setPreviewAnim(ab.id)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                previewAnim === ab.id
+                  ? 'bg-amber-400 text-slate-950 shadow'
+                  : 'text-slate-300 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              {ab.label}
+            </button>
+          ))}
         </div>
-
-        <button
-          type="button"
-          onClick={() => setActiveCursor('right')}
-          className={`px-3.5 py-1.5 rounded-lg border-2 font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-            activeCursor === 'right'
-              ? 'bg-gradient-to-r from-[#0284c7] to-[#0369a1] border-white text-white shadow-[0_0_20px_rgba(56,189,248,0.8)] scale-105'
-              : 'bg-slate-900/80 border-sky-500/45 text-sky-300 hover:border-sky-400'
-          }`}
-        >
-          <span>2P Cursor · {rightTeamName || 'Team 2'}</span>
-        </button>
       </div>
 
-      {/* UPPER STAGE: TWIN GIANT LIVE 3D FIGHTERS + TEKKEN METALLIC NAMEPLATES */}
-      <div className="relative z-10 w-full max-w-[1640px] mx-auto flex-1 grid grid-cols-1 md:grid-cols-2 items-end px-4 sm:px-10 pt-1 pb-2 gap-4">
-        {/* LEFT 1P GIANT 3D FIGHTER */}
+      {/* MAIN 1P & 2P 3D HERO STAGE + TEKKEN METALLIC NAMEPLATES */}
+      <div className="relative z-20 w-full max-w-[1640px] mx-auto flex-1 grid grid-cols-1 md:grid-cols-2 items-end px-4 sm:px-10 pt-2 pb-1 gap-4">
+        {/* LEFT 1P STAGE & NAMEPLATE */}
         <div
           onClick={() => setActiveCursor('left')}
-          className="relative flex flex-col items-center justify-end h-[260px] sm:h-[320px] md:h-[370px] cursor-pointer"
+          className="relative flex flex-col items-center justify-end cursor-pointer pb-1"
         >
-          <div className="w-full h-full flex items-center justify-center">
+          <div className="relative z-10 w-full flex items-center justify-center">
             <SumoCharacter
               team="left"
               character={leftCharacter}
-              size="normal"
-              viewMode="library"
+              size="hero"
+              viewMode="tekken_hero"
               previewAnim={previewAnim}
               isPushing={previewAnim === 'attack' || previewAnim === 'kick'}
               isWinner={previewAnim === 'victory'}
-              className="!w-full !h-full"
             />
           </div>
 
-          <div className="absolute bottom-1 left-2 sm:left-6 z-30 flex flex-col items-start">
+          <div className="relative z-30 w-full flex flex-col items-start pl-1 sm:pl-4 -mt-4">
             {editingSide === 'left' && onChangeLeftTeamName ? (
               <div
                 onClick={(e) => e.stopPropagation()}
                 className="mb-1 flex items-center gap-1.5 bg-[#1e293b] border-2 border-[#ef4444] px-2.5 py-1 rounded shadow-[0_0_16px_rgba(239,68,68,0.75)]"
               >
-                <span className="text-[11px] font-black italic text-[#ef4444] uppercase">1P</span>
+                <span className="px-1 text-[11px] font-black italic text-[#ef4444] uppercase">1P</span>
                 <input
                   type="text"
                   autoFocus
@@ -613,18 +556,18 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
                   if (onChangeLeftTeamName) setEditingSide('left');
                 }}
                 title="Click to edit Team 1 name"
-                className="mb-1 px-3 py-1 rounded bg-gradient-to-r from-[#dc2626] via-[#b91c1c] to-[#7f1d1d] border border-white/60 text-white font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
+                className="mb-1 px-3.5 py-1 rounded bg-gradient-to-r from-[#dc2626] via-[#b91c1c] to-[#7f1d1d] border border-white/60 text-white font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
               >
-                <span className="px-1.5 py-0.2 bg-black/50 text-rose-200 text-[10px] rounded">
+                <span className="px-1.5 py-0.5 bg-black/50 text-rose-200 text-[10px] rounded not-italic">
                   1P
                 </span>
-                <span>{leftTeamName || 'Team 1'}</span>
-                <span className="text-xs text-amber-300 font-bold">✎</span>
+                <span className="px-1">{leftTeamName || 'Team 1'}</span>
+                <span className="text-xs text-amber-300 font-bold not-italic">✎</span>
               </button>
             )}
 
             <div
-              className="text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tighter leading-none select-none"
+              className="inline-block pl-2 pr-6 py-1.5 text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tight leading-tight select-none overflow-visible whitespace-nowrap"
               style={{
                 backgroundImage:
                   'linear-gradient(180deg, #ffffff 0%, #f1f5f9 45%, #94a3b8 55%, #e2e8f0 100%)',
@@ -636,35 +579,34 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
             >
               {leftInfo?.name || 'WARRIOR MOUSE'}
             </div>
-            <div className="w-44 sm:w-64 h-1 bg-gradient-to-r from-[#ef4444] via-amber-400 to-transparent mt-1 shadow-[0_0_12px_#ef4444]" />
+            <div className="w-48 sm:w-72 h-1 bg-gradient-to-r from-[#ef4444] via-amber-400 to-transparent mt-0.5 shadow-[0_0_12px_#ef4444]" />
           </div>
         </div>
 
-        {/* RIGHT 2P GIANT 3D FIGHTER */}
+        {/* RIGHT 2P STAGE & NAMEPLATE */}
         <div
           onClick={() => setActiveCursor('right')}
-          className="relative flex flex-col items-center justify-end h-[260px] sm:h-[320px] md:h-[370px] cursor-pointer"
+          className="relative flex flex-col items-center justify-end cursor-pointer pb-1"
         >
-          <div className="w-full h-full flex items-center justify-center">
+          <div className="relative z-10 w-full flex items-center justify-center">
             <SumoCharacter
               team="right"
               character={rightCharacter}
-              size="normal"
-              viewMode="library"
+              size="hero"
+              viewMode="tekken_hero"
               previewAnim={previewAnim}
               isPushing={previewAnim === 'attack' || previewAnim === 'kick'}
               isWinner={previewAnim === 'victory'}
-              className="!w-full !h-full"
             />
           </div>
 
-          <div className="absolute bottom-1 right-2 sm:right-6 z-30 flex flex-col items-end">
+          <div className="relative z-30 w-full flex flex-col items-end pr-1 sm:pr-4 -mt-4">
             {editingSide === 'right' && onChangeRightTeamName ? (
               <div
                 onClick={(e) => e.stopPropagation()}
                 className="mb-1 flex items-center gap-1.5 bg-[#1e293b] border-2 border-[#38bdf8] px-2.5 py-1 rounded shadow-[0_0_16px_rgba(56,189,248,0.75)]"
               >
-                <span className="text-[11px] font-black italic text-[#38bdf8] uppercase">2P</span>
+                <span className="px-1 text-[11px] font-black italic text-[#38bdf8] uppercase">2P</span>
                 <input
                   type="text"
                   autoFocus
@@ -704,18 +646,18 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
                   if (onChangeRightTeamName) setEditingSide('right');
                 }}
                 title="Click to edit Team 2 name"
-                className="mb-1 px-3 py-1 rounded bg-gradient-to-l from-[#0284c7] via-[#0369a1] to-[#0c4a6e] border border-white/60 text-white font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
+                className="mb-1 px-3.5 py-1 rounded bg-gradient-to-l from-[#0284c7] via-[#0369a1] to-[#0c4a6e] border border-white/60 text-white font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
               >
-                <span className="text-xs text-cyan-200 font-bold">✎</span>
-                <span>{rightTeamName || 'Team 2'}</span>
-                <span className="px-1.5 py-0.2 bg-black/50 text-sky-200 text-[10px] rounded">
+                <span className="text-xs text-cyan-200 font-bold not-italic">✎</span>
+                <span className="px-1">{rightTeamName || 'Team 2'}</span>
+                <span className="px-1.5 py-0.5 bg-black/50 text-sky-200 text-[10px] rounded not-italic">
                   2P
                 </span>
               </button>
             )}
 
             <div
-              className="text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tighter leading-none text-right select-none"
+              className="inline-block pl-3 pr-6 py-1.5 text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tight leading-tight text-right select-none overflow-visible whitespace-nowrap"
               style={{
                 backgroundImage:
                   'linear-gradient(180deg, #ffffff 0%, #e0f2fe 45%, #7dd3fc 55%, #f0f9ff 100%)',
@@ -727,7 +669,7 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
             >
               {rightInfo?.name || 'FIGHTER'}
             </div>
-            <div className="w-44 sm:w-64 h-1 bg-gradient-to-l from-[#38bdf8] via-cyan-300 to-transparent mt-1 shadow-[0_0_12px_#38bdf8]" />
+            <div className="w-48 sm:w-72 h-1 bg-gradient-to-l from-[#38bdf8] via-cyan-300 to-transparent mt-0.5 shadow-[0_0_12px_#38bdf8]" />
           </div>
         </div>
       </div>
@@ -741,13 +683,10 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
             type="button"
             onClick={handleRandomizeBoth}
             title="Randomize Fighters"
-            className="group relative w-[86px] sm:w-[104px] md:w-[116px] h-[152px] sm:h-[178px] md:h-[196px] bg-gradient-to-b from-[#273249] via-[#111827] to-[#060911] border-[2.5px] border-amber-400/70 hover:border-amber-300 shadow-[0_10px_28px_rgba(0,0,0,0.85),0_0_20px_rgba(251,191,36,0.25)] hover:shadow-[0_0_28px_rgba(251,191,36,0.65)] hover:-translate-y-1.5 transition-all duration-150 flex flex-col items-center justify-between py-2.5 cursor-pointer select-none"
+            className="group relative w-[86px] sm:w-[104px] md:w-[116px] h-[152px] sm:h-[178px] md:h-[196px] bg-gradient-to-b from-[#273249] via-[#111827] to-[#060911] border-[2.5px] border-amber-400/70 hover:border-amber-300 shadow-[0_10px_28px_rgba(0,0,0,0.85),0_0_20px_rgba(251,191,36,0.25)] hover:shadow-[0_0_28px_rgba(251,191,36,0.65)] hover:-translate-y-1.5 transition-all duration-150 flex flex-col items-center justify-center py-2.5 cursor-pointer select-none"
           >
-            <span className="text-[10px] font-black uppercase tracking-widest text-amber-300/80">
-              RANDOM
-            </span>
             <span
-              className="text-5xl sm:text-6xl font-black italic leading-none group-hover:scale-110 transition-transform"
+              className="inline-block px-3 py-1 text-5xl sm:text-6xl font-black italic leading-none group-hover:scale-110 transition-transform"
               style={{
                 backgroundImage:
                   'linear-gradient(180deg, #fef08a 0%, #f59e0b 55%, #b45309 100%)',
@@ -758,51 +697,43 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
             >
               ?
             </span>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300">
-              1P / 2P
-            </span>
           </button>
 
           {rightRoster.map((opt) => renderRosterSlot(opt))}
         </div>
       </div>
 
-      {/* BOTTOM TEKKEN ARCADE CONTROLLER LEGEND & ACTION BAR */}
-      <div className="relative z-20 w-full bg-black/80 border-t border-white/15 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3 backdrop-blur-md">
-        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+      {/* BOTTOM BAR: RANDOM ON LEFT, START IN MIDDLE, SWITCH ON RIGHT */}
+      <div className="relative z-20 w-full bg-black/80 border-t border-white/15 px-4 sm:px-8 py-3 grid grid-cols-3 items-center gap-3 backdrop-blur-md">
+        <div className="flex items-center justify-start">
           <button
             type="button"
             onClick={handleRandomizeBoth}
-            className="px-4 py-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all active:translate-y-0.5"
+            className="px-4 py-2.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider cursor-pointer transition-all active:translate-y-0.5"
           >
-            <span className="w-5 h-5 rounded-full bg-sky-500 text-slate-950 text-[11px] font-black flex items-center justify-center shadow">
-              X
-            </span>
-            <span>Randomize</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveCursor((prev) => (prev === 'left' ? 'right' : 'left'))}
-            className="px-4 py-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all active:translate-y-0.5"
-          >
-            <span className="w-5 h-5 rounded-full bg-amber-400 text-slate-950 text-[11px] font-black flex items-center justify-center shadow">
-              Y
-            </span>
-            <span>Switch 1P / 2P Cursor</span>
+            Random
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="px-7 sm:px-9 py-2.5 sm:py-3 rounded-xl bg-gradient-to-r from-[#ef4444] via-[#f59e0b] to-[#eab308] hover:brightness-110 text-slate-950 font-black italic text-base sm:text-xl uppercase tracking-wider border-2 border-white shadow-[0_0_28px_rgba(245,158,11,0.75)] flex items-center gap-2.5 cursor-pointer transition-all hover:scale-[1.03] active:translate-y-0.5"
-        >
-          <span className="w-6 h-6 rounded-full bg-emerald-500 text-white text-xs font-black not-italic flex items-center justify-center shadow border border-white">
-            A
-          </span>
-          <span>CONFIRM FIGHTERS</span>
-        </button>
+        <div className="flex items-center justify-center">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-10 sm:px-14 py-2.5 sm:py-3 rounded-xl bg-gradient-to-r from-[#ef4444] via-[#f59e0b] to-[#eab308] hover:brightness-110 text-slate-950 font-black italic text-lg sm:text-2xl uppercase tracking-wider border-2 border-white shadow-[0_0_28px_rgba(245,158,11,0.75)] flex items-center justify-center cursor-pointer transition-all hover:scale-[1.03] active:translate-y-0.5"
+          >
+            <span className="px-2">START</span>
+          </button>
+        </div>
+
+        <div className="flex items-center justify-end">
+          <button
+            type="button"
+            onClick={() => setActiveCursor((prev) => (prev === 'left' ? 'right' : 'left'))}
+            className="px-4 py-2.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider cursor-pointer transition-all active:translate-y-0.5"
+          >
+            1P / 2P
+          </button>
+        </div>
       </div>
     </div>
   );

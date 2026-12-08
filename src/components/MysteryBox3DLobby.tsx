@@ -1615,7 +1615,7 @@ export function MysteryBox3DLobby({
 
                   {/* Bottom Slanted Metallic Fighter Name Strip */}
                   <div
-                    className={`relative z-20 w-full py-1.5 px-2 border-t text-center ${
+                    className={`relative z-20 w-full py-1.5 px-2.5 border-t text-center ${
                       is1P
                         ? 'bg-gradient-to-r from-[#7f1d1d] via-[#dc2626] to-[#7f1d1d] border-rose-300/60'
                         : is2P
@@ -1623,7 +1623,7 @@ export function MysteryBox3DLobby({
                           : 'bg-gradient-to-r from-[#090d16] via-[#1e293b] to-[#090d16] border-white/15'
                     }`}
                   >
-                    <span className="block text-[11px] sm:text-xs font-black italic uppercase tracking-wider text-white truncate drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                    <span className="inline-block px-1.5 text-[11px] sm:text-xs font-black italic uppercase tracking-wider text-white whitespace-nowrap drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
                       {charOpt.name}
                     </span>
                   </div>
@@ -1661,7 +1661,7 @@ export function MysteryBox3DLobby({
                   />
                   {/* Center Anamorphic Horizontal Laser Beam */}
                   <div
-                    className="absolute inset-x-0 top-[54%] h-[3px] opacity-80"
+                    className="absolute inset-x-0 top-[56%] h-[3px] opacity-80"
                     style={{
                       background:
                         'linear-gradient(90deg, transparent 0%, #ef4444 22%, #ffffff 50%, #38bdf8 78%, transparent 100%)',
@@ -1692,90 +1692,30 @@ export function MysteryBox3DLobby({
                 </div>
 
                 {/* ============================================================
-                 * TOP TEKKEN SCOREBOARD & ACTIVE CURSOR HUD
+                 * MAIN 1P & 2P 3D HERO STAGE + METALLIC TEKKEN NAMEPLATES
                  * ============================================================ */}
-                <div className="relative z-20 w-full px-4 sm:px-8 pt-3 sm:pt-4 flex flex-wrap items-center justify-between gap-3">
-                  {/* Left 1P Active Cursor Selector Button */}
-                  <button
-                    type="button"
-                    onClick={() => setEditingTeamIdx(0)}
-                    className={`px-3.5 py-1.5 rounded-lg border-2 font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                      editingTeamIdx === 0
-                        ? 'bg-gradient-to-r from-[#dc2626] to-[#991b1b] border-white text-white shadow-[0_0_20px_rgba(239,68,68,0.8)] scale-105'
-                        : 'bg-slate-900/80 border-rose-500/45 text-rose-300 hover:border-rose-400'
-                    }`}
-                  >
-                    <span>1P Cursor · {team1Name || 'Team 1'}</span>
-                  </button>
-
-                  {/* Center Authentic Tekken 3-Box Win/Draw/Win Header */}
-                  <div className="flex items-center gap-2 sm:gap-3 mx-auto">
-                    <div className="w-24 sm:w-28 py-1 px-3 bg-gradient-to-b from-[#3b0a0a]/90 to-[#090d16]/95 border-2 border-[#ef4444] shadow-[0_0_18px_rgba(239,68,68,0.45)] flex flex-col items-center">
-                      <span className="font-mono tabular-nums text-xl sm:text-2xl font-black italic text-[#ef4444] leading-none drop-shadow-[0_0_8px_rgba(239,68,68,0.85)]">
-                        0
-                      </span>
-                      <span className="text-[10px] font-bold uppercase tracking-widest text-rose-200/80 mt-0.5">
-                        Win(s)
-                      </span>
-                    </div>
-
-                    <div className="w-20 sm:w-24 py-1 px-2.5 bg-gradient-to-b from-[#3b2506]/90 to-[#090d16]/95 border-2 border-[#eab308] shadow-[0_0_16px_rgba(234,179,8,0.35)] flex flex-col items-center">
-                      <span className="font-mono tabular-nums text-lg sm:text-xl font-black italic text-[#facc15] leading-none drop-shadow-[0_0_8px_rgba(250,204,21,0.85)]">
-                        VS
-                      </span>
-                      <span className="text-[10px] font-bold uppercase tracking-widest text-amber-200/80 mt-0.5">
-                        Matchup
-                      </span>
-                    </div>
-
-                    <div className="w-24 sm:w-28 py-1 px-3 bg-gradient-to-b from-[#082f49]/90 to-[#090d16]/95 border-2 border-[#38bdf8] shadow-[0_0_18px_rgba(56,189,248,0.45)] flex flex-col items-center">
-                      <span className="font-mono tabular-nums text-xl sm:text-2xl font-black italic text-[#38bdf8] leading-none drop-shadow-[0_0_8px_rgba(56,189,248,0.85)]">
-                        0
-                      </span>
-                      <span className="text-[10px] font-bold uppercase tracking-widest text-sky-200/80 mt-0.5">
-                        Win(s)
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Right 2P Active Cursor Selector Button */}
-                  <button
-                    type="button"
-                    onClick={() => setEditingTeamIdx(1)}
-                    className={`px-3.5 py-1.5 rounded-lg border-2 font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                      editingTeamIdx === 1
-                        ? 'bg-gradient-to-r from-[#0284c7] to-[#0369a1] border-white text-white shadow-[0_0_20px_rgba(56,189,248,0.8)] scale-105'
-                        : 'bg-slate-900/80 border-sky-500/45 text-sky-300 hover:border-sky-400'
-                    }`}
-                  >
-                    <span>2P Cursor · {team2Name || 'Team 2'}</span>
-                  </button>
-                </div>
-
-                {/* ============================================================
-                 * UPPER STAGE: TWIN GIANT LIVE 3D FIGHTERS + METALLIC TEKKEN NAMEPLATES
-                 * ============================================================ */}
-                <div className="relative z-10 w-full flex-1 grid grid-cols-1 md:grid-cols-2 items-end px-4 sm:px-10 pt-1 pb-2 gap-4">
-                  {/* LEFT 1P GIANT 3D FIGHTER STAND */}
+                <div className="relative z-20 w-full flex-1 grid grid-cols-1 md:grid-cols-2 items-end px-4 sm:px-10 pt-4 pb-1 gap-4">
+                  {/* LEFT 1P STAGE & NAMEPLATE */}
                   <div
                     onClick={() => setEditingTeamIdx(0)}
-                    className="relative flex flex-col items-center justify-end h-[250px] sm:h-[310px] md:h-[360px] cursor-pointer group"
+                    className="relative flex flex-col items-center justify-end cursor-pointer group pb-1"
                   >
-                    <div className="w-full h-full flex items-center justify-center">
+                    {/* Large Full-Body 1P 3D Fighter Showcase */}
+                    <div className="relative z-10 w-full flex items-center justify-center">
                       {leftChar
                         ? (leftChar.renderShowcase || leftChar.renderAvatar)(0)
                         : null}
                     </div>
 
                     {/* Slanted Tekken Metallic Fighter Name + Click-to-Edit Team 1 Banner */}
-                    <div className="absolute bottom-1 left-2 sm:left-6 z-30 flex flex-col items-start pointer-events-auto">
+                    <div className="relative z-30 w-full flex flex-col items-start pl-1 sm:pl-4 -mt-4 pointer-events-auto">
                       {/* Click-to-Edit Team 1 Nameplate */}
                       {inlineEditingNameIdx === 0 ? (
                         <div
                           onClick={(e) => e.stopPropagation()}
                           className="mb-1 flex items-center gap-1.5 bg-[#1e293b] border-2 border-[#ef4444] px-2.5 py-1 rounded shadow-[0_0_16px_rgba(239,68,68,0.75)]"
                         >
-                          <span className="text-[11px] font-black italic text-[#ef4444] uppercase">
+                          <span className="px-1 text-[11px] font-black italic text-[#ef4444] uppercase">
                             1P
                           </span>
                           <input
@@ -1825,19 +1765,19 @@ export function MysteryBox3DLobby({
                             setInlineEditingNameIdx(0);
                           }}
                           title="Click to edit Team 1 name"
-                          className="mb-1 px-3 py-1 rounded bg-gradient-to-r from-[#dc2626] via-[#b91c1c] to-[#7f1d1d] border border-white/60 text-white font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
+                          className="mb-1 px-3.5 py-1 rounded bg-gradient-to-r from-[#dc2626] via-[#b91c1c] to-[#7f1d1d] border border-white/60 text-white font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
                         >
-                          <span className="px-1.5 py-0.2 bg-black/50 text-rose-200 text-[10px] rounded">
+                          <span className="px-1.5 py-0.5 bg-black/50 text-rose-200 text-[10px] rounded not-italic">
                             1P
                           </span>
-                          <span>{team1Name || 'Team 1'}</span>
+                          <span className="px-1">{team1Name || 'Team 1'}</span>
                           <Edit3 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                         </button>
                       )}
 
-                      {/* Giant Tekken Metallic Chrome Character Title */}
+                      {/* Giant Tekken Metallic Chrome Character Title (generous padding so slanted italic letters are never clipped) */}
                       <div
-                        className="text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tighter leading-none select-none"
+                        className="inline-block pl-2 pr-6 py-1.5 text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tight leading-tight select-none overflow-visible whitespace-nowrap"
                         style={{
                           backgroundImage:
                             'linear-gradient(180deg, #ffffff 0%, #f1f5f9 45%, #94a3b8 55%, #e2e8f0 100%)',
@@ -1849,30 +1789,31 @@ export function MysteryBox3DLobby({
                       >
                         {leftChar?.name || 'WARRIOR MOUSE'}
                       </div>
-                      <div className="w-44 sm:w-64 h-1 bg-gradient-to-r from-[#ef4444] via-amber-400 to-transparent mt-1 shadow-[0_0_12px_#ef4444]" />
+                      <div className="w-48 sm:w-72 h-1 bg-gradient-to-r from-[#ef4444] via-amber-400 to-transparent mt-0.5 shadow-[0_0_12px_#ef4444]" />
                     </div>
                   </div>
 
-                  {/* RIGHT 2P GIANT 3D FIGHTER STAND */}
+                  {/* RIGHT 2P STAGE & NAMEPLATE */}
                   <div
                     onClick={() => setEditingTeamIdx(1)}
-                    className="relative flex flex-col items-center justify-end h-[250px] sm:h-[310px] md:h-[360px] cursor-pointer group"
+                    className="relative flex flex-col items-center justify-end cursor-pointer group pb-1"
                   >
-                    <div className="w-full h-full flex items-center justify-center">
+                    {/* Large Full-Body 2P 3D Fighter Showcase */}
+                    <div className="relative z-10 w-full flex items-center justify-center">
                       {rightChar
                         ? (rightChar.renderShowcase || rightChar.renderAvatar)(1)
                         : null}
                     </div>
 
                     {/* Slanted Tekken Metallic Fighter Name + Click-to-Edit Team 2 Banner */}
-                    <div className="absolute bottom-1 right-2 sm:right-6 z-30 flex flex-col items-end pointer-events-auto">
+                    <div className="relative z-30 w-full flex flex-col items-end pr-1 sm:pr-4 -mt-4 pointer-events-auto">
                       {/* Click-to-Edit Team 2 Nameplate */}
                       {inlineEditingNameIdx === 1 ? (
                         <div
                           onClick={(e) => e.stopPropagation()}
                           className="mb-1 flex items-center gap-1.5 bg-[#1e293b] border-2 border-[#38bdf8] px-2.5 py-1 rounded shadow-[0_0_16px_rgba(56,189,248,0.75)]"
                         >
-                          <span className="text-[11px] font-black italic text-[#38bdf8] uppercase">
+                          <span className="px-1 text-[11px] font-black italic text-[#38bdf8] uppercase">
                             2P
                           </span>
                           <input
@@ -1922,19 +1863,19 @@ export function MysteryBox3DLobby({
                             setInlineEditingNameIdx(1);
                           }}
                           title="Click to edit Team 2 name"
-                          className="mb-1 px-3 py-1 rounded bg-gradient-to-l from-[#0284c7] via-[#0369a1] to-[#0c4a6e] border border-white/60 text-white font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
+                          className="mb-1 px-3.5 py-1 rounded bg-gradient-to-l from-[#0284c7] via-[#0369a1] to-[#0c4a6e] border border-white/60 text-white font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
                         >
                           <Edit3 className="w-3.5 h-3.5 text-cyan-200 shrink-0" />
-                          <span>{team2Name || 'Team 2'}</span>
-                          <span className="px-1.5 py-0.2 bg-black/50 text-sky-200 text-[10px] rounded">
+                          <span className="px-1">{team2Name || 'Team 2'}</span>
+                          <span className="px-1.5 py-0.5 bg-black/50 text-sky-200 text-[10px] rounded not-italic">
                             2P
                           </span>
                         </button>
                       )}
 
-                      {/* Giant Tekken Metallic Chrome Character Title */}
+                      {/* Giant Tekken Metallic Chrome Character Title (generous padding so slanted italic letters are never clipped) */}
                       <div
-                        className="text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tighter leading-none text-right select-none"
+                        className="inline-block pl-3 pr-6 py-1.5 text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tight leading-tight text-right select-none overflow-visible whitespace-nowrap"
                         style={{
                           backgroundImage:
                             'linear-gradient(180deg, #ffffff 0%, #e0f2fe 45%, #7dd3fc 55%, #f0f9ff 100%)',
@@ -1946,7 +1887,7 @@ export function MysteryBox3DLobby({
                       >
                         {rightChar?.name || 'FIGHTER'}
                       </div>
-                      <div className="w-44 sm:w-64 h-1 bg-gradient-to-l from-[#38bdf8] via-cyan-300 to-transparent mt-1 shadow-[0_0_12px_#38bdf8]" />
+                      <div className="w-48 sm:w-72 h-1 bg-gradient-to-l from-[#38bdf8] via-cyan-300 to-transparent mt-0.5 shadow-[0_0_12px_#38bdf8]" />
                     </div>
                   </div>
                 </div>
@@ -1963,13 +1904,10 @@ export function MysteryBox3DLobby({
                       type="button"
                       onClick={handleRandomizeAllAvatars}
                       title="Randomize Fighters"
-                      className="group relative w-[86px] sm:w-[104px] md:w-[116px] h-[152px] sm:h-[178px] md:h-[196px] bg-gradient-to-b from-[#273249] via-[#111827] to-[#060911] border-[2.5px] border-amber-400/70 hover:border-amber-300 shadow-[0_10px_28px_rgba(0,0,0,0.85),0_0_20px_rgba(251,191,36,0.25)] hover:shadow-[0_0_28px_rgba(251,191,36,0.65)] hover:-translate-y-1.5 transition-all duration-150 flex flex-col items-center justify-between py-2.5 cursor-pointer select-none"
+                      className="group relative w-[86px] sm:w-[104px] md:w-[116px] h-[152px] sm:h-[178px] md:h-[196px] bg-gradient-to-b from-[#273249] via-[#111827] to-[#060911] border-[2.5px] border-amber-400/70 hover:border-amber-300 shadow-[0_10px_28px_rgba(0,0,0,0.85),0_0_20px_rgba(251,191,36,0.25)] hover:shadow-[0_0_28px_rgba(251,191,36,0.65)] hover:-translate-y-1.5 transition-all duration-150 flex flex-col items-center justify-center py-2.5 cursor-pointer select-none"
                     >
-                      <span className="text-[10px] font-black uppercase tracking-widest text-amber-300/80">
-                        RANDOM
-                      </span>
                       <span
-                        className="text-5xl sm:text-6xl font-black italic leading-none group-hover:scale-110 transition-transform"
+                        className="inline-block px-3 py-1 text-5xl sm:text-6xl font-black italic leading-none group-hover:scale-110 transition-transform"
                         style={{
                           backgroundImage:
                             'linear-gradient(180deg, #fef08a 0%, #f59e0b 55%, #b45309 100%)',
@@ -1980,9 +1918,6 @@ export function MysteryBox3DLobby({
                       >
                         ?
                       </span>
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300">
-                        1P / 2P
-                      </span>
                     </button>
 
                     {rightRoster.map((charOpt) => renderRosterTile(charOpt))}
@@ -1990,63 +1925,49 @@ export function MysteryBox3DLobby({
                 </div>
 
                 {/* ============================================================
-                 * BOTTOM TEKKEN ARCADE CONTROLLER LEGEND & ACTION BAR
+                 * BOTTOM BAR: BACK ON LEFT, START IN MIDDLE, RANDOM/OPTIONS ON RIGHT
                  * ============================================================ */}
-                <div className="relative z-20 w-full bg-black/80 border-t border-white/15 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3 backdrop-blur-md">
-                  {/* Left Controller Prompts */}
-                  <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+                <div className="relative z-20 w-full bg-black/80 border-t border-white/15 px-4 sm:px-8 py-3 grid grid-cols-3 items-center gap-3 backdrop-blur-md">
+                  {/* Left: Back */}
+                  <div className="flex items-center justify-start">
                     <button
                       type="button"
                       onClick={() => setLobbyStep('sliders')}
-                      className="px-4 py-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all active:translate-y-0.5"
+                      className="px-5 py-2.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider cursor-pointer transition-all active:translate-y-0.5"
                     >
-                      <span className="w-5 h-5 rounded-full bg-rose-600 text-white text-[11px] font-black flex items-center justify-center shadow">
-                        B
-                      </span>
-                      <span>Back</span>
+                      Back
                     </button>
+                  </div>
 
+                  {/* Center: START Button directly in the middle */}
+                  <div className="flex items-center justify-center">
+                    <button
+                      type="button"
+                      onClick={onStartGame}
+                      className="px-10 sm:px-14 py-2.5 sm:py-3 rounded-xl bg-gradient-to-r from-[#ef4444] via-[#f59e0b] to-[#eab308] hover:brightness-110 text-slate-950 font-black italic text-lg sm:text-2xl uppercase tracking-wider border-2 border-white shadow-[0_0_28px_rgba(245,158,11,0.75)] flex items-center justify-center cursor-pointer transition-all hover:scale-[1.03] active:translate-y-0.5"
+                    >
+                      <span className="px-2">START</span>
+                    </button>
+                  </div>
+
+                  {/* Right: Random & Options */}
+                  <div className="flex items-center justify-end gap-2.5 sm:gap-3">
                     <button
                       type="button"
                       onClick={handleRandomizeAllAvatars}
-                      className="px-4 py-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all active:translate-y-0.5"
+                      className="px-4 py-2.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider cursor-pointer transition-all active:translate-y-0.5"
                     >
-                      <span className="w-5 h-5 rounded-full bg-sky-500 text-slate-950 text-[11px] font-black flex items-center justify-center shadow">
-                        X
-                      </span>
-                      <span>Random</span>
+                      Random
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setShowOptionsModal(true)}
-                      className="px-4 py-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all active:translate-y-0.5"
+                      className="px-4 py-2.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider cursor-pointer transition-all active:translate-y-0.5"
                     >
-                      <span className="w-5 h-5 rounded-full bg-amber-400 text-slate-950 text-[11px] font-black flex items-center justify-center shadow">
-                        Y
-                      </span>
-                      <span>Options</span>
+                      Options
                     </button>
                   </div>
-
-                  {/* Center Helper Hint */}
-                  <div className="hidden xl:flex items-center gap-2 text-xs font-bold text-slate-300 tracking-wide">
-                    <span>Click any fighter card to assign · Click</span>
-                    <span className="text-amber-300 font-black">Team 1 / Team 2</span>
-                    <span>above fighter name to edit team name</span>
-                  </div>
-
-                  {/* Primary Tekken Fight / Start Button */}
-                  <button
-                    type="button"
-                    onClick={onStartGame}
-                    className="px-7 sm:px-9 py-2.5 sm:py-3 rounded-xl bg-gradient-to-r from-[#ef4444] via-[#f59e0b] to-[#eab308] hover:brightness-110 text-slate-950 font-black italic text-base sm:text-xl uppercase tracking-wider border-2 border-white shadow-[0_0_28px_rgba(245,158,11,0.75)] flex items-center gap-2.5 cursor-pointer transition-all hover:scale-[1.03] active:translate-y-0.5"
-                  >
-                    <span className="w-6 h-6 rounded-full bg-emerald-500 text-white text-xs font-black not-italic flex items-center justify-center shadow border border-white">
-                      A
-                    </span>
-                    <span>FIGHT! · START</span>
-                  </button>
                 </div>
               </div>
             );

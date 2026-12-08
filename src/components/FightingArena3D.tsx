@@ -565,6 +565,90 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       lightningGroup.add(boltMesh);
     }
 
+    // =========================================================================
+    // 3D SOCCER BALL PROJECTILE FOR RONALDO & MESSI STRIKE ATTACKS
+    // =========================================================================
+    const soccerCanvas = document.createElement('canvas');
+    soccerCanvas.width = 256;
+    soccerCanvas.height = 128;
+    const sctx = soccerCanvas.getContext('2d');
+    if (sctx) {
+      sctx.fillStyle = '#f8fafc';
+      sctx.fillRect(0, 0, 256, 128);
+      // Draw classic black pentagon patches & seam lines across equirectangular UV
+      sctx.strokeStyle = '#334155';
+      sctx.lineWidth = 2.5;
+      const patchCenters = [
+        [32, 32],
+        [96, 32],
+        [160, 32],
+        [224, 32],
+        [64, 64],
+        [128, 64],
+        [192, 64],
+        [32, 96],
+        [96, 96],
+        [160, 96],
+        [224, 96],
+      ];
+      patchCenters.forEach(([cx, cy]) => {
+        sctx.fillStyle = '#0f172a';
+        sctx.beginPath();
+        for (let k = 0; k < 5; k++) {
+          const a = (k / 5) * Math.PI * 2 - Math.PI / 2;
+          const px = cx + Math.cos(a) * 14;
+          const py = cy + Math.sin(a) * 14;
+          if (k === 0) sctx.moveTo(px, py);
+          else sctx.lineTo(px, py);
+        }
+        sctx.closePath();
+        sctx.fill();
+        sctx.stroke();
+      });
+    }
+    const soccerBallTex = new THREE.CanvasTexture(soccerCanvas);
+    soccerBallTex.colorSpace = THREE.SRGBColorSpace;
+    disposables.textures.push(soccerBallTex);
+
+    const soccerBallGroup = new THREE.Group();
+    soccerBallGroup.visible = false;
+    vfxGroup.add(soccerBallGroup);
+
+    const soccerSphereGeo = new THREE.SphereGeometry(0.36, 24, 18);
+    const soccerSphereMat = new THREE.MeshStandardMaterial({
+      map: soccerBallTex,
+      roughness: 0.25,
+      metalness: 0.12,
+      emissive: new THREE.Color('#38bdf8'),
+      emissiveIntensity: 0.18,
+    });
+    const soccerBallMesh = new THREE.Mesh(soccerSphereGeo, soccerSphereMat);
+    soccerBallMesh.castShadow = !isSoftwareGl;
+    soccerBallGroup.add(soccerBallMesh);
+
+    const soccerAuraRingGeo = new THREE.TorusGeometry(0.46, 0.045, 10, 28);
+    const soccerAuraRingMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#facc15'),
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const soccerAuraRingMesh = new THREE.Mesh(soccerAuraRingGeo, soccerAuraRingMat);
+    soccerBallGroup.add(soccerAuraRingMesh);
+
+    const soccerWakeConeGeo = new THREE.ConeGeometry(0.36, 1.45, 16, 1, true);
+    const soccerWakeConeMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#f97316'),
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const soccerWakeConeMesh = new THREE.Mesh(soccerWakeConeGeo, soccerWakeConeMat);
+    soccerBallGroup.add(soccerWakeConeMesh);
+
     disposables.geometries.push(
       slashGeo,
       crossSlashGeo,
@@ -574,7 +658,10 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       groundRingGeo,
       domeGeo,
       flashGeo,
-      auraGeo
+      auraGeo,
+      soccerSphereGeo,
+      soccerAuraRingGeo,
+      soccerWakeConeGeo
     );
     disposables.materials.push(
       slashMat,
@@ -586,7 +673,10 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       groundRingMat,
       domeMat,
       flashMat,
-      auraMat
+      auraMat,
+      soccerSphereMat,
+      soccerAuraRingMat,
+      soccerWakeConeMat
     );
 
     // 42 High-Velocity Glowing Spark Shards
@@ -657,6 +747,57 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     let slashShowDome = false;
     let slashShowVortex = false;
     let lightningTimer = 0;
+
+    // Active 3D Soccer Ball Shot flight state
+    let soccerShotTimer = 0;
+    let soccerShotDuration = 0.22;
+    let soccerShotStartX = 0;
+    let soccerShotStartY = 0.45;
+    let soccerShotTargetX = 0;
+    let soccerShotTargetY = 1.55;
+    let soccerShotDir: 1 | -1 = 1;
+
+    const launchSoccerBallShot = (
+      startX: number,
+      startY: number,
+      targetX: number,
+      targetY: number,
+      dir: 1 | -1,
+      attackerKey: SumoFighterKey,
+      isSuper: boolean,
+      customDuration?: number
+    ) => {
+      soccerShotDuration = customDuration ?? (isSuper ? 0.25 : 0.22);
+      soccerShotTimer = soccerShotDuration;
+      soccerShotStartX = startX;
+      soccerShotStartY = startY;
+      soccerShotTargetX = targetX;
+      soccerShotTargetY = targetY;
+      soccerShotDir = dir;
+
+      const primary =
+        isSuper
+          ? '#f97316'
+          : attackerKey === 'messi'
+            ? '#38bdf8'
+            : '#10b981';
+      const secondary =
+        isSuper
+          ? '#fde047'
+          : attackerKey === 'messi'
+            ? '#fde047'
+            : '#34d399';
+      soccerSphereMat.emissive.set(primary);
+      soccerSphereMat.emissiveIntensity = isSuper ? 0.58 : 0.36;
+      soccerAuraRingMat.color.set(secondary);
+      soccerWakeConeMat.color.set(primary);
+
+      soccerWakeConeMesh.rotation.z = dir === 1 ? Math.PI / 2 : -Math.PI / 2;
+      soccerWakeConeMesh.position.set(-dir * 0.68, 0, 0);
+      soccerBallGroup.position.set(startX, startY, 0.34);
+      soccerBallGroup.scale.setScalar(isSuper ? 1.32 : 1.14);
+      soccerBallGroup.visible = true;
+    };
 
     let shakeTime = 0;
     let shakeIntensity = 0;
@@ -932,12 +1073,14 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
         const isLeftAttacker = nextEv.attacker === 'left';
         const attackerInst = isLeftAttacker ? leftInst : rightInst;
+        const attackerKey = isLeftAttacker ? leftKey : rightKey;
         const attackerHomeX = isLeftAttacker ? LEFT_HOME_X : RIGHT_HOME_X;
         const defenderHomeX = isLeftAttacker ? RIGHT_HOME_X : LEFT_HOME_X;
         const dir: 1 | -1 = isLeftAttacker ? 1 : -1;
 
         const rawCombo = nextEv.comboCount ?? (nextEv.isCrit ? 2 : 1);
-        const resolvedStyle: FightingStrikeStyle =
+        const isSoccerStriker = attackerKey === 'ronaldo' || attackerKey === 'messi';
+        const rawStyle: FightingStrikeStyle =
           nextEv.strikeStyle ||
           (rawCombo >= 3
             ? 'super_combo'
@@ -947,6 +1090,10 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                 ? 'kick'
                 : 'punch');
 
+        // Ronaldo & Messi always strike with a stationary 3D soccer ball kick across the arena!
+        const resolvedStyle: FightingStrikeStyle =
+          isSoccerStriker && rawStyle === 'punch' ? 'kick' : rawStyle;
+
         const comboTier: 1 | 2 | 3 =
           resolvedStyle === 'super_combo' || rawCombo >= 3
             ? 3
@@ -954,16 +1101,26 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               ? 2
               : 1;
 
-        const runEnd = comboTier === 3 ? 0.28 : resolvedStyle === 'jump_kick' ? 0.3 : 0.32;
-        const strikeEnd =
+        const isSoccerBallAttack = isSoccerStriker;
+
+        // When kicking a soccer ball, Ronaldo & Messi stay in place at homeX (no running forward & back!)
+        const runEnd = isSoccerBallAttack
+          ? 0
+          : comboTier === 3
+            ? 0.28
+            : resolvedStyle === 'jump_kick'
+              ? 0.3
+              : 0.32;
+        const strikeDuration =
           comboTier === 3
-            ? 1.26
+            ? 0.96
             : comboTier === 2
-              ? 1.08
+              ? 0.78
               : resolvedStyle === 'jump_kick'
-                ? 0.94
-                : 0.86;
-        const returnEnd = strikeEnd + 0.36;
+                ? 0.66
+                : 0.62;
+        const strikeEnd = runEnd + strikeDuration;
+        const returnEnd = isSoccerBallAttack ? strikeEnd : strikeEnd + 0.36;
 
         activeAttack = {
           event: nextEv,
@@ -971,7 +1128,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           comboTier,
           elapsed: 0,
           startX: attackerInst.root.position.x,
-          strikeX: defenderHomeX - dir * 1.38,
+          strikeX: isSoccerBallAttack ? attackerHomeX : defenderHomeX - dir * 1.38,
           homeX: attackerHomeX,
           hit1Fired: false,
           hit2Fired: false,
@@ -982,7 +1139,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           returnEnd,
         };
 
-        playFightingSFX('dash');
+        playFightingSFX(isSoccerBallAttack ? 'kick' : 'dash');
       }
 
       const smoothFast = 1 - Math.exp(-15 * dt);
@@ -1037,6 +1194,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
         // =====================================================================
         // VARIED 4-STYLE ATTACK CHOREOGRAPHY (Punch, Kick, Jump Kick, Super Combo)
+        // + RONALDO & MESSI STATIONARY 3D SOCCER BALL KICK ACROSS THE ARENA!
         // =====================================================================
         if (activeAttack) {
           activeAttack.elapsed += dt;
@@ -1049,9 +1207,14 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           const defenderSide: 'left' | 'right' = isLeft ? 'right' : 'left';
           const comboCount = activeAttack.event.comboCount ?? activeAttack.comboTier;
           const style = activeAttack.strikeStyle;
+          const isSoccerStriker = attackerKey === 'ronaldo' || attackerKey === 'messi';
+          const isSoccerShotMove = isSoccerStriker;
 
-          // Glow energy ring under attacker during Jump Kick or 2x/3x+ combos
-          if ((activeAttack.comboTier >= 2 || style === 'jump_kick') && t < activeAttack.strikeEnd) {
+          // Glow energy ring under attacker during Jump Kick, Soccer Shot, or 2x/3x+ combos
+          if (
+            (activeAttack.comboTier >= 2 || style === 'jump_kick' || isSoccerShotMove) &&
+            t < activeAttack.strikeEnd
+          ) {
             const attackerCurX = isLeft ? leftInst.root.position.x : rightInst.root.position.x;
             attackerAuraMesh.visible = true;
             attackerAuraMesh.position.set(attackerCurX, 0.06, 0);
@@ -1069,7 +1232,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           }
 
           if (t < activeAttack.runEnd) {
-            // PHASE 1: Sprint forward toward opponent
+            // PHASE 1: Sprint forward toward opponent (melee fighters only)
             const u = easeInOutQuad(t / activeAttack.runEnd);
             const curX = activeAttack.startX + (activeAttack.strikeX - activeAttack.startX) * u;
             const hopY = Math.sin(u * Math.PI * 3) * 0.08;
@@ -1106,21 +1269,51 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
             const u = Math.max(0, Math.min(1, strikeTime / strikeSpan));
             const impactX = defenderHomeX - dir * 0.38;
 
-            let moveClip: 'Attack' | 'Kick' | 'Jump' = activeAttack.event.move;
+            let moveClip: 'Attack' | 'Kick' | 'Jump' = isSoccerStriker
+              ? 'Kick'
+              : activeAttack.event.move;
             let forceRestartClip = false;
-            let lunge = 0.28;
-            let hopY = 0.08;
+            let lunge = isSoccerStriker ? 0 : 0.28;
+            let hopY = isSoccerStriker ? 0 : 0.08;
             let bodyTiltZ = 0;
+
+            // Place the 3D soccer ball right at Ronaldo/Messi's foot during wind-up before the kick launches it
+            if (isSoccerStriker && strikeTime < 0.07 && soccerShotTimer <= 0 && !activeAttack.hit1Fired) {
+              soccerBallGroup.visible = true;
+              soccerWakeConeMesh.visible = false;
+              soccerAuraRingMesh.visible = true;
+              soccerAuraRingMat.opacity = 0.78;
+              soccerBallGroup.position.set(
+                activeAttack.strikeX + dir * 0.66,
+                style === 'jump_kick' ? 0.62 : 0.36,
+                0.38
+              );
+              soccerBallGroup.scale.setScalar(1.0);
+            }
 
             if (activeAttack.comboTier === 1) {
               if (style === 'jump_kick') {
-                // AERIAL FLYING JUMP KICK: Launch upward with Jump, snap into Kick at apex!
-                moveClip = strikeTime < 0.13 ? 'Jump' : 'Kick';
-                lunge = Math.sin(Math.min(1, u * 1.35) * Math.PI) * 0.52;
-                hopY = Math.sin(u * Math.PI) * 0.68;
-                bodyTiltZ = -dir * Math.sin(u * Math.PI) * 0.24;
+                // AERIAL FLYING JUMP KICK / STATIONARY BICYCLE SOCCER VOLLEY!
+                moveClip = strikeTime < 0.1 ? 'Jump' : 'Kick';
+                lunge = isSoccerStriker ? 0 : Math.sin(Math.min(1, u * 1.35) * Math.PI) * 0.52;
+                hopY = Math.sin(u * Math.PI) * (isSoccerStriker ? 0.52 : 0.68);
+                bodyTiltZ = -dir * Math.sin(u * Math.PI) * (isSoccerStriker ? 0.18 : 0.24);
 
-                if (!activeAttack.hit1Fired && strikeTime >= 0.2) {
+                if (isSoccerStriker && strikeTime >= 0.07 && strikeTime < 0.14 && soccerShotTimer <= 0) {
+                  soccerWakeConeMesh.visible = true;
+                  launchSoccerBallShot(
+                    activeAttack.strikeX + dir * 0.68,
+                    1.05,
+                    impactX,
+                    1.68,
+                    dir,
+                    attackerKey,
+                    false,
+                    0.22
+                  );
+                }
+
+                if (!activeAttack.hit1Fired && strikeTime >= (isSoccerStriker ? 0.27 : 0.23)) {
                   activeAttack.hit1Fired = true;
                   forceRestartClip = true;
                   const isKO = Boolean(activeAttack.event.targetDefeated);
@@ -1133,7 +1326,13 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                     'jump-kick',
                     defenderSide,
                     isKO ? 'K.O.!' : `-${activeAttack.event.damage}`,
-                    isKO ? 'FLYING KICK K.O.!' : 'FLYING JUMP KICK!',
+                    isKO
+                      ? isSoccerStriker
+                        ? 'BICYCLE VOLLEY K.O.!'
+                        : 'FLYING KICK K.O.!'
+                      : isSoccerStriker
+                        ? 'BICYCLE KICK SHOT!'
+                        : 'FLYING JUMP KICK!',
                     2,
                     isKO
                   );
@@ -1150,12 +1349,26 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                   }
                 }
               } else if (style === 'kick') {
-                // ROUNDHOUSE / HIGH POWER KICK
+                // STATIONARY LONG-RANGE SOCCER BALL KICK / ROUNDHOUSE POWER KICK!
                 moveClip = 'Kick';
-                lunge = Math.sin(Math.min(1, u * 1.45) * Math.PI) * 0.42;
-                hopY = Math.sin(Math.min(1, u * 1.3) * Math.PI) * 0.28;
+                lunge = isSoccerStriker ? 0 : Math.sin(Math.min(1, u * 1.45) * Math.PI) * 0.42;
+                hopY = isSoccerStriker ? 0 : Math.sin(Math.min(1, u * 1.3) * Math.PI) * 0.28;
 
-                if (!activeAttack.hit1Fired && strikeTime >= 0.17) {
+                if (isSoccerStriker && strikeTime >= 0.07 && strikeTime < 0.14 && soccerShotTimer <= 0) {
+                  soccerWakeConeMesh.visible = true;
+                  launchSoccerBallShot(
+                    activeAttack.strikeX + dir * 0.66,
+                    0.42,
+                    impactX,
+                    1.44,
+                    dir,
+                    attackerKey,
+                    false,
+                    0.21
+                  );
+                }
+
+                if (!activeAttack.hit1Fired && strikeTime >= (isSoccerStriker ? 0.26 : 0.21)) {
                   activeAttack.hit1Fired = true;
                   const isKO = Boolean(activeAttack.event.targetDefeated);
                   playFighterBattleCry(attackerKey, isKO ? 'heavy' : 'kick');
@@ -1167,7 +1380,15 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                     'power-kick',
                     defenderSide,
                     isKO ? 'K.O.!' : `-${activeAttack.event.damage}`,
-                    isKO ? 'POWER KICK K.O.!' : 'HIGH POWER KICK!',
+                    isKO
+                      ? isSoccerStriker
+                        ? 'GOAL STRIKE K.O.!'
+                        : 'POWER KICK K.O.!'
+                      : attackerKey === 'ronaldo'
+                        ? 'CR7 POWER SHOT!'
+                        : attackerKey === 'messi'
+                          ? 'GOAT TOP-CORNER SHOT!'
+                          : 'HIGH POWER KICK!',
                     1,
                     isKO
                   );
@@ -1184,7 +1405,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                   }
                 }
               } else {
-                // HEAVY PUNCH / SAMURAI BLADE SLASH
+                // HEAVY PUNCH / SAMURAI BLADE SLASH (Warrior Mouse & Fighter)
                 moveClip = 'Attack';
                 lunge = Math.sin(Math.min(1, u * 1.5) * Math.PI) * 0.4;
                 hopY = 0.08;
@@ -1225,19 +1446,33 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                 }
               }
             } else if (activeAttack.comboTier === 2) {
-              // 2x DOUBLE COMBO: Fast Punch/Slash -> Aerial Kick Finisher!
+              // 2x DOUBLE COMBO: Fast Setup Strike -> Aerial Kick / Stationary Blazing Soccer Shot Finisher!
               const inSecondHit = strikeTime >= 0.3;
-              moveClip = inSecondHit ? 'Kick' : 'Attack';
-              lunge = inSecondHit ? 0.48 : 0.28;
-              hopY = inSecondHit ? Math.sin(((strikeTime - 0.3) / 0.48) * Math.PI) * 0.42 : 0.08;
-              bodyTiltZ = inSecondHit ? -dir * 0.14 : 0;
+              moveClip = isSoccerStriker ? 'Kick' : inSecondHit ? 'Kick' : 'Attack';
+              lunge = isSoccerStriker ? 0 : inSecondHit ? 0.48 : 0.28;
+              hopY = inSecondHit ? Math.sin(((strikeTime - 0.3) / 0.48) * Math.PI) * (isSoccerStriker ? 0.18 : 0.42) : 0;
+              bodyTiltZ = inSecondHit && !isSoccerStriker ? -dir * 0.14 : 0;
 
-              if (!activeAttack.hit1Fired && strikeTime >= 0.13) {
+              if (isSoccerStriker && strikeTime >= 0.06 && strikeTime < 0.12 && soccerShotTimer <= 0 && !activeAttack.hit1Fired) {
+                soccerWakeConeMesh.visible = true;
+                launchSoccerBallShot(
+                  activeAttack.strikeX + dir * 0.66,
+                  0.42,
+                  impactX,
+                  1.38,
+                  dir,
+                  attackerKey,
+                  false,
+                  0.17
+                );
+              }
+
+              if (!activeAttack.hit1Fired && strikeTime >= (isSoccerStriker ? 0.21 : 0.16)) {
                 activeAttack.hit1Fired = true;
-                playFighterBattleCry(attackerKey, 'punch');
+                playFighterBattleCry(attackerKey, isSoccerStriker ? 'kick' : 'punch');
                 playFightingSFX('combo2_hit1');
-                triggerImpactVFX(impactX, dir, 'punch', 1, false, false, attackerKey);
-                pushHitPopup('c2-1', defenderSide, 'HIT 1!', 'STRIKE COMBO', 2, false);
+                triggerImpactVFX(impactX, dir, isSoccerStriker ? 'kick' : 'punch', 1, false, false, attackerKey);
+                pushHitPopup('c2-1', defenderSide, 'HIT 1!', isSoccerStriker ? 'FIRST VOLLEY!' : 'STRIKE COMBO', 2, false);
                 if (isLeft) {
                   rightHurtTimer = 0.28;
                   rightRecoilX = 0.34;
@@ -1247,7 +1482,21 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                 }
               }
 
-              if (!activeAttack.hit2Fired && strikeTime >= 0.44) {
+              if (isSoccerStriker && strikeTime >= 0.3 && strikeTime < 0.36 && soccerShotTimer <= 0) {
+                soccerWakeConeMesh.visible = true;
+                launchSoccerBallShot(
+                  activeAttack.strikeX + dir * 0.68,
+                  0.78,
+                  impactX,
+                  1.55,
+                  dir,
+                  attackerKey,
+                  false,
+                  0.2
+                );
+              }
+
+              if (!activeAttack.hit2Fired && strikeTime >= (isSoccerStriker ? 0.48 : 0.46)) {
                 activeAttack.hit2Fired = true;
                 forceRestartClip = true;
                 const isKO = Boolean(activeAttack.event.targetDefeated);
@@ -1260,7 +1509,13 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                   'c2-2',
                   defenderSide,
                   isKO ? 'K.O.!' : `-${activeAttack.event.damage}`,
-                  isKO ? '2x COMBO K.O.!' : '2x KICK FINISHER!',
+                  isKO
+                    ? isSoccerStriker
+                      ? '2x GOAL SHOT K.O.!'
+                      : '2x COMBO K.O.!'
+                    : isSoccerStriker
+                      ? '2x SOCCER VOLLEY!'
+                      : '2x KICK FINISHER!',
                   2,
                   isKO
                 );
@@ -1277,24 +1532,42 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                 }
               }
             } else {
-              // 3x+ SUPER / ULTRA COMBO: Punch/Slash -> Power Kick -> Soaring Flying Kick Finisher!
+              // 3x+ SUPER / ULTRA COMBO: Punch/Slash -> Power Kick -> Soaring Flying Kick / Stationary Blazing Super Soccer Shot Finisher!
               const stage = strikeTime < 0.26 ? 1 : strikeTime < 0.54 ? 2 : 3;
-              moveClip = stage === 1 ? 'Attack' : 'Kick';
-              lunge = stage === 3 ? 0.58 : stage === 2 ? 0.38 : 0.28;
+              moveClip = isSoccerStriker ? 'Kick' : stage === 1 ? 'Attack' : 'Kick';
+              lunge = isSoccerStriker ? 0 : stage === 3 ? 0.58 : stage === 2 ? 0.38 : 0.28;
               hopY =
                 stage === 3
-                  ? Math.sin(Math.min(1, (strikeTime - 0.54) / 0.44) * Math.PI) * 0.64
+                  ? Math.sin(Math.min(1, (strikeTime - 0.54) / 0.44) * Math.PI) * (isSoccerStriker ? 0.32 : 0.64)
                   : stage === 2
-                    ? 0.28
-                    : 0.08;
-              bodyTiltZ = stage === 3 ? -dir * 0.22 : 0;
+                    ? isSoccerStriker
+                      ? 0
+                      : 0.28
+                    : isSoccerStriker
+                      ? 0
+                      : 0.08;
+              bodyTiltZ = stage === 3 && !isSoccerStriker ? -dir * 0.22 : 0;
 
-              if (!activeAttack.hit1Fired && strikeTime >= 0.12) {
+              if (isSoccerStriker && strikeTime >= 0.05 && strikeTime < 0.11 && soccerShotTimer <= 0 && !activeAttack.hit1Fired) {
+                soccerWakeConeMesh.visible = true;
+                launchSoccerBallShot(
+                  activeAttack.strikeX + dir * 0.66,
+                  0.42,
+                  impactX,
+                  1.36,
+                  dir,
+                  attackerKey,
+                  false,
+                  0.15
+                );
+              }
+
+              if (!activeAttack.hit1Fired && strikeTime >= (isSoccerStriker ? 0.18 : 0.14)) {
                 activeAttack.hit1Fired = true;
-                playFighterBattleCry(attackerKey, 'punch');
+                playFighterBattleCry(attackerKey, isSoccerStriker ? 'kick' : 'punch');
                 playFightingSFX('combo2_hit1');
-                triggerImpactVFX(impactX, dir, 'punch', 1, false, false, attackerKey);
-                pushHitPopup('c3-1', defenderSide, '1 HIT!', 'POWER STRIKE', 2, false);
+                triggerImpactVFX(impactX, dir, isSoccerStriker ? 'kick' : 'punch', 1, false, false, attackerKey);
+                pushHitPopup('c3-1', defenderSide, '1 HIT!', isSoccerStriker ? 'RAPID SHOT!' : 'POWER STRIKE', 2, false);
                 if (isLeft) {
                   rightHurtTimer = 0.24;
                   rightRecoilX = 0.28;
@@ -1304,13 +1577,27 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                 }
               }
 
-              if (!activeAttack.hit2Fired && strikeTime >= 0.36) {
+              if (isSoccerStriker && strikeTime >= 0.24 && strikeTime < 0.3 && soccerShotTimer <= 0) {
+                soccerWakeConeMesh.visible = true;
+                launchSoccerBallShot(
+                  activeAttack.strikeX + dir * 0.66,
+                  0.68,
+                  impactX,
+                  1.48,
+                  dir,
+                  attackerKey,
+                  false,
+                  0.16
+                );
+              }
+
+              if (!activeAttack.hit2Fired && strikeTime >= (isSoccerStriker ? 0.39 : 0.37)) {
                 activeAttack.hit2Fired = true;
                 forceRestartClip = true;
                 playFighterBattleCry(attackerKey, 'kick');
                 playFightingSFX('kick');
                 triggerImpactVFX(impactX, dir, 'kick', 2, false, false, attackerKey);
-                pushHitPopup('c3-2', defenderSide, '2 HITS!', 'ROUNDHOUSE KICK', 2, false);
+                pushHitPopup('c3-2', defenderSide, '2 HITS!', isSoccerStriker ? 'POWER VOLLEY!' : 'ROUNDHOUSE KICK', 2, false);
                 if (isLeft) {
                   rightHurtTimer = 0.28;
                   rightRecoilX = 0.46;
@@ -1320,12 +1607,31 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                 }
               }
 
-              if (!activeAttack.hit3Fired && strikeTime >= 0.64) {
+              if (isSoccerStriker && strikeTime >= 0.48 && strikeTime < 0.54 && soccerShotTimer <= 0) {
+                soccerWakeConeMesh.visible = true;
+                launchSoccerBallShot(
+                  activeAttack.strikeX + dir * 0.68,
+                  1.05,
+                  impactX,
+                  1.72,
+                  dir,
+                  attackerKey,
+                  true,
+                  0.2
+                );
+              }
+
+              if (!activeAttack.hit3Fired && strikeTime >= (isSoccerStriker ? 0.67 : 0.66)) {
                 activeAttack.hit3Fired = true;
                 forceRestartClip = true;
                 const isKO = Boolean(activeAttack.event.targetDefeated);
-                const superTitle =
-                  comboCount >= 4 ? `${comboCount}x ULTRA COMBO!` : '3x SUPER COMBO!';
+                const superTitle = isSoccerStriker
+                  ? attackerKey === 'ronaldo'
+                    ? 'CR7 SUPER GOAL SHOT!'
+                    : 'GOAT SUPER GOAL SHOT!'
+                  : comboCount >= 4
+                    ? `${comboCount}x ULTRA COMBO!`
+                    : '3x SUPER COMBO!';
                 playFighterBattleCry(attackerKey, 'heavy');
                 playFightingSFX(isKO ? 'ko' : 'combo3_super');
                 window.setTimeout(() => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'), 55);
@@ -1381,6 +1687,9 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
             }
           } else if (t < activeAttack.returnEnd) {
             // PHASE 3: Turn & sprint back to home stance (unless K.O. finished the match)
+            if (soccerShotTimer <= 0) {
+              soccerBallGroup.visible = false;
+            }
             if (activeAttack.event.targetDefeated) {
               activeAttack = null;
             } else {
@@ -1417,8 +1726,13 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               }
             }
           } else {
+            if (soccerShotTimer <= 0) {
+              soccerBallGroup.visible = false;
+            }
             activeAttack = null;
           }
+        } else if (soccerShotTimer <= 0) {
+          soccerBallGroup.visible = false;
         }
 
         // Defender Recoil & Hurt reaction
@@ -1468,21 +1782,17 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         rightInst.root.rotation.y += (rightTargetYaw - rightInst.root.rotation.y) * smoothFast;
         rightInst.root.rotation.z += (rightTargetRotZ - rightInst.root.rotation.z) * smoothMed;
 
-        leftInst.iceMesh.visible = p.leftFrozen && !leftDefeated;
-        rightInst.iceMesh.visible = p.rightFrozen && !rightDefeated;
-
-        leftInst.stunGroup.visible = p.leftStunned && !p.leftFrozen && !leftDefeated;
-        if (leftInst.stunGroup.visible) {
-          leftInst.stunGroup.rotation.y = elapsed * 5.2;
-          leftInst.stunGroup.position.y =
-            leftInst.normalizedHeight + 0.22 + Math.sin(elapsed * 6.5) * 0.06;
-        }
-        rightInst.stunGroup.visible = p.rightStunned && !p.rightFrozen && !rightDefeated;
-        if (rightInst.stunGroup.visible) {
-          rightInst.stunGroup.rotation.y = elapsed * 5.2;
-          rightInst.stunGroup.position.y =
-            rightInst.normalizedHeight + 0.22 + Math.sin(elapsed * 6.5) * 0.06;
-        }
+        // Update embedded 3D Frozen (ground ice spikes + frost aura) & Dizzy (tilted 5-star halo + groggy sway)
+        leftInst.updateStatusVFX(
+          p.leftFrozen && !leftDefeated,
+          p.leftStunned && !p.leftFrozen && !leftDefeated,
+          elapsed
+        );
+        rightInst.updateStatusVFX(
+          p.rightFrozen && !rightDefeated,
+          p.rightStunned && !p.rightFrozen && !rightDefeated,
+          elapsed
+        );
 
         // Dynamic foot contact shadows
         leftShadow.position.x = leftInst.root.position.x;
@@ -1503,8 +1813,31 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       }
 
       // =======================================================================
-      // UPDATE 3D SPECIAL VFX (Punch Slashes, Kick Waves, Jump Vortex, Lightning)
+      // UPDATE 3D SPECIAL VFX (Soccer Ball Shot, Punch Slashes, Kick Waves, Lightning)
       // =======================================================================
+      if (soccerShotTimer > 0) {
+        soccerShotTimer = Math.max(0, soccerShotTimer - rawDt);
+        const progress = 1 - soccerShotTimer / soccerShotDuration;
+        const curBallX =
+          soccerShotStartX + (soccerShotTargetX - soccerShotStartX) * progress;
+        const curBallY =
+          soccerShotStartY +
+          (soccerShotTargetY - soccerShotStartY) * progress +
+          Math.sin(progress * Math.PI) * 0.42;
+
+        soccerBallGroup.position.set(curBallX, curBallY, 0.38);
+        soccerBallMesh.rotation.z -= rawDt * 36 * soccerShotDir;
+        soccerBallMesh.rotation.x += rawDt * 18;
+        soccerAuraRingMesh.rotation.x += rawDt * 24;
+        soccerAuraRingMesh.rotation.y += rawDt * 20;
+        soccerAuraRingMat.opacity = Math.max(0, 1 - progress * 0.3) * 0.95;
+        soccerWakeConeMat.opacity = Math.max(0, 1 - progress * 0.35) * 0.82;
+
+        if (soccerShotTimer <= 0) {
+          soccerBallGroup.visible = false;
+        }
+      }
+
       if (slashTimer > 0) {
         slashTimer = Math.max(0, slashTimer - rawDt);
         const progress = 1 - slashTimer / slashDuration;
@@ -1814,18 +2147,32 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         </>
       )}
 
-      {/* Frozen Status Badges */}
+      {/* Frozen & Dizzy Pedestal Status Badges (Positioned at Foot Level so Fighter Body is Unobstructed) */}
       {!winner && leftFrozen && !mini && (
-        <div className="absolute top-[46%] left-[24%] -translate-x-1/2 z-30 pointer-events-none">
-          <span className="px-3 py-1 rounded-lg bg-cyan-950/95 border-2 border-cyan-300 text-cyan-200 font-black text-xs tracking-wider uppercase shadow-xl">
-            FROZEN
+        <div className="absolute bottom-[4%] left-[24%] -translate-x-1/2 z-30 pointer-events-none">
+          <span className="px-3 py-1 rounded-lg bg-cyan-950/95 border-2 border-cyan-300 text-cyan-100 font-black italic text-xs tracking-wider uppercase shadow-[0_0_16px_rgba(34,211,238,0.85)]">
+            ❄️ FROZEN
           </span>
         </div>
       )}
       {!winner && rightFrozen && !mini && (
-        <div className="absolute top-[46%] right-[24%] translate-x-1/2 z-30 pointer-events-none">
-          <span className="px-3 py-1 rounded-lg bg-cyan-950/95 border-2 border-cyan-300 text-cyan-200 font-black text-xs tracking-wider uppercase shadow-xl">
-            FROZEN
+        <div className="absolute bottom-[4%] right-[24%] translate-x-1/2 z-30 pointer-events-none">
+          <span className="px-3 py-1 rounded-lg bg-cyan-950/95 border-2 border-cyan-300 text-cyan-100 font-black italic text-xs tracking-wider uppercase shadow-[0_0_16px_rgba(34,211,238,0.85)]">
+            ❄️ FROZEN
+          </span>
+        </div>
+      )}
+      {!winner && leftStunned && !leftFrozen && !mini && (
+        <div className="absolute bottom-[4%] left-[24%] -translate-x-1/2 z-30 pointer-events-none">
+          <span className="px-3 py-1 rounded-lg bg-amber-950/95 border-2 border-amber-300 text-amber-200 font-black italic text-xs tracking-wider uppercase shadow-[0_0_16px_rgba(250,204,21,0.85)]">
+            💫 DIZZY!
+          </span>
+        </div>
+      )}
+      {!winner && rightStunned && !rightFrozen && !mini && (
+        <div className="absolute bottom-[4%] right-[24%] translate-x-1/2 z-30 pointer-events-none">
+          <span className="px-3 py-1 rounded-lg bg-amber-950/95 border-2 border-amber-300 text-amber-200 font-black italic text-xs tracking-wider uppercase shadow-[0_0_16px_rgba(250,204,21,0.85)]">
+            💫 DIZZY!
           </span>
         </div>
       )}
