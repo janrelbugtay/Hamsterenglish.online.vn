@@ -505,12 +505,18 @@ async function startServer() {
           const prev = usersMap.get(key) || {};
           const bestLogin = Math.max(getTimeMs(prev.lastLoginAt), getTimeMs(u.lastLoginAt));
           const bestActive = Math.max(getTimeMs(prev.lastActiveAt), getTimeMs(u.lastActiveAt), bestLogin);
+          const prevActionAt = getTimeMs(prev.lastActionAt);
+          const nextActionAt = getTimeMs(u.lastActionAt);
+          const useNextAction = Boolean(u.lastActionTitle) && (nextActionAt >= prevActionAt || !prev.lastActionTitle);
           usersMap.set(key, {
             ...prev,
             ...u,
             photoURL: u.photoURL || prev.photoURL || null,
-            lastLoginAt: bestLogin > 0 ? bestLogin : prev.lastLoginAt || u.lastLoginAt || null,
-            ...(bestActive > 0 ? { lastActiveAt: bestActive } : {}),
+            lastLoginAt: bestLogin > 0 ? bestLogin : (bestActive > 0 ? bestActive : prev.lastLoginAt || u.lastLoginAt || null),
+            ...(bestActive > 0 ? { lastActiveAt: bestActive, lastSeenAt: bestActive } : {}),
+            lastActionTitle: useNextAction ? u.lastActionTitle : (prev.lastActionTitle || u.lastActionTitle || null),
+            lastActionType: useNextAction ? (u.lastActionType || prev.lastActionType || null) : (prev.lastActionType || u.lastActionType || null),
+            lastActionAt: Math.max(prevActionAt, nextActionAt, bestActive) || null,
           });
         });
       }

@@ -2181,6 +2181,12 @@ export function mergePlatformUsers(
     const existingActiveMs = getTime(existing.lastActiveAt);
     const incomingActiveMs = getTime(u.lastActiveAt);
     const bestActiveMs = Math.max(existingActiveMs, incomingActiveMs, bestLoginMs);
+    const bestSeenMs = Math.max(bestLoginMs, bestActiveMs);
+
+    const existingActionMs = getTime(existing.lastActionAt);
+    const incomingActionMs = getTime(u.lastActionAt);
+    const useIncomingAction =
+      Boolean(u.lastActionTitle) && (incomingActionMs >= existingActionMs || !existing.lastActionTitle);
 
     const resolvedEmail =
       u.email && u.email.includes('@')
@@ -2216,6 +2222,8 @@ export function mergePlatformUsers(
       existing.authProvider ||
       (resolvedIsAnonymous ? 'guest' : resolvedEmail.includes('@') ? 'google' : undefined);
 
+    const effectiveLoginMs = bestLoginMs > 0 ? bestLoginMs : bestActiveMs;
+
     const merged = {
       ...existing,
       ...u,
@@ -2226,8 +2234,16 @@ export function mergePlatformUsers(
       isAnonymous: resolvedIsAnonymous,
       ...(resolvedProvider ? { authProvider: resolvedProvider } : {}),
       photoURL: u.photoURL || existing.photoURL || null,
-      lastLoginAt: bestLoginMs > 0 ? bestLoginMs : null,
+      lastLoginAt: effectiveLoginMs > 0 ? effectiveLoginMs : null,
       lastActiveAt: bestActiveMs > 0 ? bestActiveMs : null,
+      lastSeenAt: bestSeenMs > 0 ? bestSeenMs : null,
+      lastActionTitle: useIncomingAction
+        ? u.lastActionTitle
+        : existing.lastActionTitle || u.lastActionTitle || null,
+      lastActionType: useIncomingAction
+        ? u.lastActionType || existing.lastActionType || null
+        : existing.lastActionType || u.lastActionType || null,
+      lastActionAt: Math.max(existingActionMs, incomingActionMs, bestSeenMs) || null,
     };
     if (
       realUid &&
@@ -2254,7 +2270,7 @@ export function mergePlatformUsers(
     .filter((u) => !isLegacySyntheticUser(u))
     .forEach((u) => upsertUser(u, { fromFirestore: true }));
 
-  // 4. Current authenticated user (use true Firebase lastSignInTime, never overwrite with Date.now() on every render)
+  // 4. Current authenticated user
   if (currentUser?.uid) {
     const signInStr = currentUser.metadata?.lastSignInTime;
     const signInMs = signInStr ? new Date(signInStr).getTime() : 0;
@@ -2276,7 +2292,7 @@ export function mergePlatformUsers(
     );
   }
 
-  // 5. Enrich with creators from games (update lastActiveAt, never mislabel non-anonymous creators as Guest)
+  // 5. Enrich with creators from games (update lastActiveAt & latest game action, never mislabel non-anonymous creators as Guest)
   games.forEach((g: any) => {
     if (!g || isSyntheticOrSampleGame(g)) return;
     const email = String(g.creatorEmail || '').trim();
@@ -2293,6 +2309,7 @@ export function mergePlatformUsers(
       const existingByUid = uid ? KNOWN_BY_UID.get(uid) : null;
       const gameMs = getTime(g.publishedAt || g.updatedAt || g.createdAt);
       const isGuestUid = uid.startsWith('guest-');
+      const gameTitle = String(g.topic || g.name || g.title || 'Custom Game').trim();
       upsertUser({
         id: uid || `creator-${email || name}`,
         uid: uid || `creator-${email || name}`,
@@ -2307,11 +2324,18 @@ export function mergePlatformUsers(
         photoURL: existingByUid?.photoURL || null,
         isAnonymous: isGuestUid,
         lastActiveAt: gameMs,
+        ...(gameMs > 0
+          ? {
+              lastActionTitle: `Created game "${gameTitle}"`,
+              lastActionType: 'create_game',
+              lastActionAt: gameMs,
+            }
+          : {}),
       });
     }
   });
 
-  // 6. Enrich with activity events: real 'login' events update lastLoginAt; other actions update lastActiveAt
+  // 6. Enrich with activity events: real 'login' events update lastLoginAt; all actions update lastActiveAt & lastActionTitle
   activities.forEach((a: any) => {
     if (!a || String(a.id || '').startsWith('synth-act-')) return;
     const email = String(a.userEmail || '').trim();
@@ -2329,6 +2353,15 @@ export function mergePlatformUsers(
       (Boolean(a.isAnonymous) ||
         uid.startsWith('guest-') ||
         email.toLowerCase() === 'guest');
+    const actionLabel =
+      a.title ||
+      (a.gameTitle
+        ? `${a.action === 'create_game' ? 'Created' : a.action === 'edit_game' ? 'Updated' : 'Played'} "${a.gameTitle}"`
+        : isLoginAction
+        ? isGuest
+          ? 'Signed in as Guest'
+          : 'Signed in to account'
+        : 'Recent activity');
     upsertUser({
       id: uid || `act-${email || name}`,
       uid: uid || `act-${email || name}`,
@@ -2342,12 +2375,19 @@ export function mergePlatformUsers(
       ...(isGuest ? { authProvider: 'guest' } : {}),
       ...(isLoginAction && actMs > 0 ? { lastLoginAt: actMs } : {}),
       lastActiveAt: actMs,
+      ...(actMs > 0
+        ? {
+            lastActionTitle: actionLabel,
+            lastActionType: a.action || a.actionType || 'activity',
+            lastActionAt: actMs,
+          }
+        : {}),
     });
   });
 
   const result = Array.from(byKey.values()).sort((a, b) => {
-    const aTime = getTime(a.lastLoginAt) || getTime(a.lastActiveAt);
-    const bTime = getTime(b.lastLoginAt) || getTime(b.lastActiveAt);
+    const aTime = Math.max(getTime(a.lastSeenAt), getTime(a.lastActiveAt), getTime(a.lastLoginAt));
+    const bTime = Math.max(getTime(b.lastSeenAt), getTime(b.lastActiveAt), getTime(b.lastLoginAt));
     return bTime - aTime;
   });
 
@@ -2578,12 +2618,13 @@ export async function syncWithServerPlatformCache(payload?: {
     const cleanGames = (data.games || []).filter(
       (g: any) => g && g.id && !isSyntheticOrSampleGame(g) && !syncedDeletedIds.has(String(g.id))
     );
+    const cleanActivities = Array.isArray(data.activities) ? data.activities : [];
     if (cleanGames.length > 0) {
       safeWriteLocal(CACHE_KEY_PUBLIC_GAMES, mergePublicGames(cleanGames));
       safeWriteLocal(CACHE_KEY_ADMIN_GAMES, mergeAdminGames(cleanGames, undefined, { replaceCloudCache: true }));
     }
-    if (cleanUsers.length > 0) {
-      safeWriteLocal(CACHE_KEY_ADMIN_USERS, mergePlatformUsers(cleanUsers, cleanGames));
+    if (cleanUsers.length > 0 || cleanGames.length > 0 || cleanActivities.length > 0) {
+      safeWriteLocal(CACHE_KEY_ADMIN_USERS, mergePlatformUsers(cleanUsers, cleanGames, cleanActivities));
     }
     if (data.pageVisits) {
       setCachedPageVisits(Number(data.pageVisits));
@@ -2591,7 +2632,7 @@ export async function syncWithServerPlatformCache(payload?: {
     return {
       games: cleanGames,
       users: cleanUsers,
-      activities: data.activities || [],
+      activities: cleanActivities,
       pageVisits: Number(data.pageVisits) || DEFAULT_PLATFORM_PAGE_VISITS,
     };
   } catch {

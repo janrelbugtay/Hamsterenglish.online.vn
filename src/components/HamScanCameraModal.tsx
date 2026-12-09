@@ -160,11 +160,15 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
         const validBatch: ScannedResponse[] = [];
         const now = Date.now();
         result.detections.forEach((d) => {
-          if (d.status === "recognized" && d.studentId) {
-            const existing = currentResponses[d.studentId];
+          if (d.status === "recognized") {
+            const matchedStu = students.find((s) => s.cardNumber === d.cardNumber);
+            const targetId = matchedStu?.id || d.studentId || `card_${d.cardNumber}`;
+            const existing =
+              currentResponses[targetId] ||
+              Object.values(currentResponses).find((r) => r.cardNumber === d.cardNumber);
             if (!existing || (allowRescanUpdate && existing.answer !== d.answer)) {
               validBatch.push({
-                studentId: d.studentId,
+                studentId: targetId,
                 cardNumber: d.cardNumber,
                 answer: d.answer,
                 confidence: d.confidence,

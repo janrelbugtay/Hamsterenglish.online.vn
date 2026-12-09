@@ -66,6 +66,98 @@ const getAuthProviderBadgeLabel = (user: any, isAdminUser: boolean) => {
   return 'Google';
 };
 
+// Unified user tracking & activity summary resolver
+const resolveUserActivitySummary = (user: any, games: any[] = [], activities: any[] = []) => {
+  const uid = String(user?.uid || user?.id || '').trim();
+  const emailLower = String(user?.email || '').toLowerCase().trim();
+  const createdGames = getUserCreatedGames(user, games, activities);
+
+  const userEvents = (activities || []).filter((a: any) => {
+    if (!a) return false;
+    const aUid = String(a.userId || '').trim();
+    const aEmail = String(a.userEmail || '').toLowerCase().trim();
+    if (uid && aUid && uid === aUid) return true;
+    if (emailLower && emailLower !== 'guest' && aEmail && emailLower === aEmail) return true;
+    return false;
+  });
+
+  let latestGameMs = 0;
+  let latestGameTitle = '';
+  createdGames.forEach((g: any) => {
+    const gMs = Math.max(
+      getTimestampMillis(g?.publishedAt),
+      getTimestampMillis(g?.updatedAt),
+      getTimestampMillis(g?.createdAt)
+    );
+    if (gMs >= latestGameMs) {
+      latestGameMs = gMs;
+      latestGameTitle = String(g?.topic || g?.name || g?.title || 'Custom Game').trim();
+    }
+  });
+
+  let latestEventMs = 0;
+  let latestEventTitle = '';
+  let latestEventAction = '';
+  userEvents.forEach((a: any) => {
+    const aMs = Math.max(getTimestampMillis(a?.timestamp), getTimestampMillis(a?.createdAtMs));
+    if (aMs >= latestEventMs) {
+      latestEventMs = aMs;
+      const actType = String(a?.action || a?.actionType || '');
+      latestEventAction = actType;
+      latestEventTitle =
+        a?.title ||
+        (a?.gameTitle
+          ? `${actType === 'create_game' ? 'Created' : actType === 'edit_game' ? 'Updated' : 'Played'} "${a.gameTitle}"`
+          : actType === 'login'
+          ? 'Signed in to Studio'
+          : 'Studio activity');
+    }
+  });
+
+  const directLoginMs = getTimestampMillis(user?.lastLoginAt);
+  const directActiveMs = getTimestampMillis(user?.lastActiveAt);
+  const directSeenMs = getTimestampMillis(user?.lastSeenAt);
+
+  const lastSeenMs = Math.max(
+    directLoginMs,
+    directActiveMs,
+    directSeenMs,
+    latestGameMs,
+    latestEventMs
+  );
+  const effectiveLoginMs = directLoginMs > 0 ? directLoginMs : lastSeenMs;
+
+  const nowMs = Date.now();
+  const ageMs = lastSeenMs > 0 ? Math.max(0, nowMs - lastSeenMs) : Number.POSITIVE_INFINITY;
+  const isOnlineNow = lastSeenMs > 0 && ageMs <= 15 * 60 * 1000;
+  const isActiveToday = lastSeenMs > 0 && ageMs <= 24 * 60 * 60 * 1000;
+  const isActive7d = lastSeenMs > 0 && ageMs <= 7 * 24 * 60 * 60 * 1000;
+
+  let lastActionTitle = user?.lastActionTitle || '';
+  if (latestEventMs >= latestGameMs && latestEventTitle) {
+    lastActionTitle = latestEventTitle;
+  } else if (latestGameTitle) {
+    lastActionTitle = `Created game "${latestGameTitle}"`;
+  } else if (!lastActionTitle) {
+    lastActionTitle = isRegisteredUser(user) ? 'Signed in via Google' : 'Guest session';
+  }
+
+  return {
+    createdGames,
+    gamesCount: createdGames.length,
+    eventsCount: userEvents.length,
+    directLoginMs,
+    directActiveMs,
+    effectiveLoginMs,
+    lastSeenMs,
+    isOnlineNow,
+    isActiveToday,
+    isActive7d,
+    lastActionTitle,
+    lastActionType: latestEventAction || user?.lastActionType || (createdGames.length > 0 ? 'create_game' : 'login'),
+  };
+};
+
 // --- UI COMPONENTS ---
 const Card = ({ children, className = '', title, subtitle, action }: any) => (
   <div className={`bg-white dark:bg-slate-800 rounded-2xl shadow-[0_2px_12px_rgba(15,23,42,0.05)] border border-slate-200/90 dark:border-slate-700/80 overflow-hidden ${className}`}>
@@ -239,11 +331,12 @@ const DashboardOverview = ({
   onNavigateToRoute
 }: any) => {
   const [showGuestModal, setShowGuestModal] = React.useState(false);
-  const [recentFilter, setRecentFilter] = React.useState<'all' | 'registered' | 'guests' | 'threats'>('all');
-  const registeredUsersList = users.filter((u: any) => isRegisteredUser(u));
-  const registeredUsers = registeredUsersList.length;
-  const guestUsersList = users.filter((u: any) => !isRegisteredUser(u));
-  const guestUsers = guestUsersList.length;
+  const [recentFilter, setRecentFilter] = React.useState<'all' | 'today' | 'week' | 'registered' | 'guests' | 'creators' | 'threats'>('all');
+  const [recentSearch, setRecentSearch] = React.useState('');
+  const [recentSortBy, setRecentSortBy] = React.useState<'recent' | 'games' | 'events' | 'name'>('recent');
+  const [recentPageSize, setRecentPageSize] = React.useState<number>(15);
+  const [recentPage, setRecentPage] = React.useState<number>(1);
+  const [copiedEmail, setCopiedEmail] = React.useState<string | null>(null);
 
   const [appCategoryFilter, setAppCategoryFilter] = React.useState<string>('all');
   const [appSearchQuery, setAppSearchQuery] = React.useState<string>('');
@@ -251,39 +344,114 @@ const DashboardOverview = ({
   const threatStats = useMemo(() => categorizeThreats(users), [users]);
   const highThreatExample = threatStats.critical[0]?.user;
 
+  // Enrich every user with unified tracking summary (lastSeenMs, gamesCount, eventsCount, lastActionTitle, threat)
+  const enrichedRecentPool = useMemo(() => {
+    return users.map((u: any) => {
+      const summary = resolveUserActivitySummary(u, games, activities);
+      const threat = examineUserThreat(u);
+      const registered = isRegisteredUser(u);
+      return {
+        ...u,
+        _summary: summary,
+        _threat: threat,
+        _registered: registered,
+      };
+    });
+  }, [users, games, activities]);
+
   const sortedRecentPool = useMemo(() => {
-    return [...users].sort((a: any, b: any) => {
-      const aTime = getTimestampMillis(a.lastLoginAt) || getTimestampMillis(a.lastActiveAt);
-      const bTime = getTimestampMillis(b.lastLoginAt) || getTimestampMillis(b.lastActiveAt);
-      return bTime - aTime;
-    });
-  }, [users]);
-
-  const filteredRecentUsers = useMemo(() => {
-    return sortedRecentPool.filter((u: any) => {
-      if (recentFilter === 'registered') return isRegisteredUser(u);
-      if (recentFilter === 'guests') return !isRegisteredUser(u);
-      if (recentFilter === 'threats') {
-        const lvl = examineUserThreat(u).level;
-        return lvl === 'critical' || lvl === 'high' || lvl === 'medium';
+    return [...enrichedRecentPool].sort((a: any, b: any) => {
+      if (recentSortBy === 'games') {
+        if (b._summary.gamesCount !== a._summary.gamesCount) {
+          return b._summary.gamesCount - a._summary.gamesCount;
+        }
+      } else if (recentSortBy === 'events') {
+        if (b._summary.eventsCount !== a._summary.eventsCount) {
+          return b._summary.eventsCount - a._summary.eventsCount;
+        }
+      } else if (recentSortBy === 'name') {
+        const aName = String(a.displayName || a.email || '').toLowerCase();
+        const bName = String(b.displayName || b.email || '').toLowerCase();
+        return aName.localeCompare(bName);
       }
-      return true;
+      return b._summary.lastSeenMs - a._summary.lastSeenMs;
     });
-  }, [sortedRecentPool, recentFilter]);
+  }, [enrichedRecentPool, recentSortBy]);
 
-  const visibleRecentUsers = useMemo(
-    () => filteredRecentUsers.slice(0, 10),
-    [filteredRecentUsers]
+  const registeredUsersList = useMemo(
+    () => sortedRecentPool.filter((u: any) => u._registered),
+    [sortedRecentPool]
   );
+  const registeredUsers = registeredUsersList.length;
+  const guestUsersList = useMemo(
+    () => sortedRecentPool.filter((u: any) => !u._registered),
+    [sortedRecentPool]
+  );
+  const guestUsers = guestUsersList.length;
 
+  const activeTodayCount = useMemo(
+    () => sortedRecentPool.filter((u: any) => u._summary.isActiveToday).length,
+    [sortedRecentPool]
+  );
+  const onlineNowCount = useMemo(
+    () => sortedRecentPool.filter((u: any) => u._summary.isOnlineNow).length,
+    [sortedRecentPool]
+  );
+  const activeWeekCount = useMemo(
+    () => sortedRecentPool.filter((u: any) => u._summary.isActive7d).length,
+    [sortedRecentPool]
+  );
+  const creatorsCount = useMemo(
+    () => sortedRecentPool.filter((u: any) => u._summary.gamesCount > 0).length,
+    [sortedRecentPool]
+  );
   const recentThreatCount = useMemo(
     () =>
       sortedRecentPool.filter((u: any) => {
-        const lvl = examineUserThreat(u).level;
+        const lvl = u._threat.level;
         return lvl === 'critical' || lvl === 'high' || lvl === 'medium';
       }).length,
     [sortedRecentPool]
   );
+
+  const filteredRecentUsers = useMemo(() => {
+    const q = recentSearch.toLowerCase().trim();
+    return sortedRecentPool.filter((u: any) => {
+      if (recentFilter === 'today' && !u._summary.isActiveToday) return false;
+      if (recentFilter === 'week' && !u._summary.isActive7d) return false;
+      if (recentFilter === 'registered' && !u._registered) return false;
+      if (recentFilter === 'guests' && u._registered) return false;
+      if (recentFilter === 'creators' && u._summary.gamesCount === 0) return false;
+      if (recentFilter === 'threats') {
+        const lvl = u._threat.level;
+        if (lvl !== 'critical' && lvl !== 'high' && lvl !== 'medium') return false;
+      }
+      if (q) {
+        const nameMatch = String(u.displayName || '').toLowerCase().includes(q);
+        const emailMatch = String(u.email || '').toLowerCase().includes(q);
+        const actionMatch = String(u._summary.lastActionTitle || '').toLowerCase().includes(q);
+        const uidMatch = String(u.uid || u.id || '').toLowerCase().includes(q);
+        if (!nameMatch && !emailMatch && !actionMatch && !uidMatch) return false;
+      }
+      return true;
+    });
+  }, [sortedRecentPool, recentFilter, recentSearch]);
+
+  useEffect(() => {
+    setRecentPage(1);
+  }, [recentFilter, recentSearch, recentSortBy, recentPageSize]);
+
+  const totalRecentPages = useMemo(() => {
+    if (recentPageSize <= 0) return 1;
+    return Math.max(1, Math.ceil(filteredRecentUsers.length / recentPageSize));
+  }, [filteredRecentUsers.length, recentPageSize]);
+
+  const visibleRecentUsers = useMemo(() => {
+    if (recentPageSize <= 0) return filteredRecentUsers;
+    const safePage = Math.min(Math.max(1, recentPage), totalRecentPages);
+    const start = (safePage - 1) * recentPageSize;
+    return filteredRecentUsers.slice(start, start + recentPageSize);
+  }, [filteredRecentUsers, recentPage, recentPageSize, totalRecentPages]);
 
   const appCategories = [
     'Classroom Tools',
@@ -526,12 +694,18 @@ const DashboardOverview = ({
         </div>
       </Card>
 
-      {/* Mini Live Users Table */}
+      {/* Live Recent Users Tracking Table */}
       <Card 
-        title="Recent Users" 
-        subtitle={`Showing ${visibleRecentUsers.length} of ${filteredRecentUsers.length} · ${registeredUsers} registered · ${guestUsers} guest${guestUsers === 1 ? '' : 's'} · Sorted by latest login`}
+        title="Recent Users & Live Session Tracking" 
+        subtitle={`Showing ${visibleRecentUsers.length} of ${filteredRecentUsers.length} · ${registeredUsers} registered · ${guestUsers} guest${guestUsers === 1 ? '' : 's'} · ${activeTodayCount} active today (${onlineNowCount} online now)`}
         action={
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {onlineNowCount > 0 && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                <span>{onlineNowCount} Online Now</span>
+              </span>
+            )}
             <button 
               onClick={onSync}
               disabled={isSyncing}
@@ -544,53 +718,105 @@ const DashboardOverview = ({
               onClick={onViewAll}
               className="text-sm text-indigo-600 dark:text-indigo-400 font-semibold hover:underline cursor-pointer"
             >
-              View All
+              Threat Manager →
             </button>
           </div>
         }
       >
-        {/* Quick Filter Bar */}
-        <div className="flex flex-wrap items-center gap-1.5 pb-4 mb-2 border-b border-slate-100 dark:border-slate-700/60">
-          {[
-            { id: 'all', label: `All (${users.length})` },
-            { id: 'registered', label: `Registered (${registeredUsers})` },
-            { id: 'guests', label: `Guests (${guestUsers})` },
-            { id: 'threats', label: `Flagged (${recentThreatCount})` },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setRecentFilter(tab.id as any)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                recentFilter === tab.id
-                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-xs'
-                  : 'bg-slate-100 text-slate-600 hover:text-slate-900 dark:bg-slate-700/60 dark:text-slate-300'
-              }`}
+        {/* Filter Pills + Search + Sort + Page Size Toolbar */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 mb-3 border-b border-slate-100 dark:border-slate-700/60">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { id: 'all', label: `All (${users.length})` },
+              { id: 'today', label: `Active Today (${activeTodayCount})` },
+              { id: 'week', label: `Last 7 Days (${activeWeekCount})` },
+              { id: 'registered', label: `Registered (${registeredUsers})` },
+              { id: 'guests', label: `Guests (${guestUsers})` },
+              { id: 'creators', label: `Game Creators (${creatorsCount})` },
+              { id: 'threats', label: `Flagged (${recentThreatCount})` },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setRecentFilter(tab.id as any)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  recentFilter === tab.id
+                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-xs'
+                    : 'bg-slate-100 text-slate-600 hover:text-slate-900 dark:bg-slate-700/60 dark:text-slate-300'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Search Input */}
+            <div className="relative flex-1 sm:flex-initial">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={recentSearch}
+                onChange={(e) => setRecentSearch(e.target.value)}
+                placeholder="Search user, email, activity..."
+                className="pl-8 pr-7 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 w-full sm:w-56"
+              />
+              {recentSearch && (
+                <button
+                  type="button"
+                  onClick={() => setRecentSearch('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+
+            {/* Sort Selector */}
+            <select
+              value={recentSortBy}
+              onChange={(e) => setRecentSortBy(e.target.value as any)}
+              className="px-2.5 py-1.5 text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+              title="Sort users by"
             >
-              {tab.label}
-            </button>
-          ))}
+              <option value="recent">Sort: Latest Activity</option>
+              <option value="games">Sort: Most Games</option>
+              <option value="events">Sort: Most Events</option>
+              <option value="name">Sort: Name (A–Z)</option>
+            </select>
+
+            {/* Page Size Selector */}
+            <select
+              value={recentPageSize}
+              onChange={(e) => setRecentPageSize(Number(e.target.value))}
+              className="px-2.5 py-1.5 text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+              title="Rows per page"
+            >
+              <option value={15}>15 / page</option>
+              <option value={25}>25 / page</option>
+              <option value={50}>50 / page</option>
+              <option value={0}>Show All ({filteredRecentUsers.length})</option>
+            </select>
+          </div>
         </div>
 
         <div className="overflow-x-auto -mx-6">
-          <table className="w-full text-left text-sm min-w-[740px]">
+          <table className="w-full text-left text-sm min-w-[820px]">
             <thead className="text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/50">
               <tr>
                 <th className="py-3 px-6 font-medium">User</th>
                 <th className="py-3 px-6 font-medium">Email & Account Status</th>
-                <th className="py-3 px-6 font-medium text-center">My Games</th>
-                <th className="py-3 px-6 font-medium text-right">Last Login</th>
+                <th className="py-3 px-6 font-medium">Recent Activity & My Games</th>
+                <th className="py-3 px-6 font-medium text-right">Last Seen / Login</th>
                 <th className="py-3 px-6 font-medium text-right">Admin Inspection</th>
               </tr>
             </thead>
             <tbody>
               {visibleRecentUsers.map((user: any) => {
-                const threat = examineUserThreat(user);
+                const threat = user._threat || examineUserThreat(user);
+                const summary = user._summary || resolveUserActivitySummary(user, games, activities);
                 const uid = user.uid || user.id;
-                const registered = isRegisteredUser(user);
-                const userCreatedGames = getUserCreatedGames(user, games, activities);
-                const loginMs = getTimestampMillis(user.lastLoginAt);
-                const activeMs = getTimestampMillis(user.lastActiveAt);
+                const registered = user._registered ?? isRegisteredUser(user);
                 const providerLabel = getAuthProviderBadgeLabel(user, threat.isSuperAdmin);
 
                 return (
@@ -601,7 +827,20 @@ const DashboardOverview = ({
                   >
                     <td className="py-3.5 px-6">
                       <div className="flex items-center gap-3">
-                        <Avatar src={user.photoURL} alt={user.displayName || user.email || 'Guest'} size="sm" />
+                        <div className="relative shrink-0">
+                          <Avatar src={user.photoURL} alt={user.displayName || user.email || 'Guest'} size="sm" />
+                          {summary.isOnlineNow ? (
+                            <span
+                              className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-800 animate-pulse"
+                              title="Online now (active within 15 minutes)"
+                            />
+                          ) : summary.isActiveToday ? (
+                            <span
+                              className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-white dark:ring-slate-800"
+                              title="Active today"
+                            />
+                          ) : null}
+                        </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <p className="font-semibold text-slate-800 dark:text-slate-200 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate max-w-[180px]">
@@ -612,6 +851,11 @@ const DashboardOverview = ({
                             )}
                             {!registered && (
                               <span className="text-[10px] bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 rounded font-bold shrink-0">Guest</span>
+                            )}
+                            {summary.isOnlineNow && (
+                              <span className="text-[10px] bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 rounded font-bold shrink-0">
+                                Online
+                              </span>
                             )}
                           </div>
                           <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5">
@@ -625,6 +869,21 @@ const DashboardOverview = ({
                         <span className="truncate max-w-[210px] font-medium text-slate-700 dark:text-slate-300">
                           {registered ? (user.email || 'No email') : 'Guest session (no email)'}
                         </span>
+                        {registered && user.email && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              navigator.clipboard.writeText(user.email);
+                              setCopiedEmail(user.email);
+                              setTimeout(() => setCopiedEmail(null), 2000);
+                            }}
+                            className="text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors cursor-pointer"
+                            title="Copy email"
+                          >
+                            {copiedEmail === user.email ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
+                          </button>
+                        )}
                         {threat.level === 'critical' || threat.level === 'high' ? (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300 flex items-center gap-1 whitespace-nowrap">
                             <ShieldAlert size={12} /> Threat: {threat.primaryThreat}
@@ -648,48 +907,60 @@ const DashboardOverview = ({
                         )}
                       </div>
                     </td>
-                    <td className="py-3.5 px-6 text-center whitespace-nowrap">
-                      {userCreatedGames.length > 0 ? (
-                        <span 
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300 whitespace-nowrap"
-                          title={`${userCreatedGames.length} games created by this user`}
-                        >
-                          <Gamepad2 size={12} />
-                          <span>{userCreatedGames.length} Game{userCreatedGames.length === 1 ? '' : 's'}</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs text-slate-500 dark:text-slate-400 bg-slate-100/80 dark:bg-slate-800 font-medium whitespace-nowrap">
-                          0 games
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-6 text-right whitespace-nowrap">
-                      {loginMs > 0 ? (
-                        <div className="inline-flex flex-col items-end">
-                          <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                            {formatRelativeTime(loginMs)}
-                          </span>
-                          <span className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
-                            {formatLastLogin(loginMs)}
-                          </span>
-                          {activeMs > loginMs + 60000 && (
-                            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
-                              Active {formatRelativeTime(activeMs)}
+                    <td className="py-3.5 px-6">
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {summary.gamesCount > 0 ? (
+                            <span 
+                              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300 whitespace-nowrap"
+                              title={`${summary.gamesCount} games created by this user`}
+                            >
+                              <Gamepad2 size={12} />
+                              <span>{summary.gamesCount} Game{summary.gamesCount === 1 ? '' : 's'}</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] text-slate-500 dark:text-slate-400 bg-slate-100/80 dark:bg-slate-800 font-medium whitespace-nowrap">
+                              0 games
+                            </span>
+                          )}
+                          {summary.eventsCount > 0 && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300 whitespace-nowrap">
+                              <Activity size={11} />
+                              <span>{summary.eventsCount} event{summary.eventsCount === 1 ? '' : 's'}</span>
                             </span>
                           )}
                         </div>
-                      ) : activeMs > 0 ? (
+                        {summary.lastActionTitle && (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[230px]" title={summary.lastActionTitle}>
+                            {summary.lastActionTitle}
+                          </p>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-6 text-right whitespace-nowrap">
+                      {summary.lastSeenMs > 0 ? (
                         <div className="inline-flex flex-col items-end">
-                          <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                            Active {formatRelativeTime(activeMs)}
-                          </span>
-                          <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                            No direct login recorded
+                          <div className="flex items-center gap-1.5">
+                            {summary.isOnlineNow ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                                Active Now
+                              </span>
+                            ) : summary.isActiveToday ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300">
+                                Today
+                              </span>
+                            ) : null}
+                            <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                              {formatRelativeTime(summary.lastSeenMs)}
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums mt-0.5">
+                            {formatLastLogin(summary.lastSeenMs)}
                           </span>
                         </div>
                       ) : (
                         <span className="text-xs text-slate-400 dark:text-slate-500">
-                          No login recorded
+                          Registered Account
                         </span>
                       )}
                     </td>
@@ -717,7 +988,7 @@ const DashboardOverview = ({
                         No users found. Click <span className="font-semibold text-indigo-600 dark:text-indigo-400">Sync Users</span> to refresh.
                       </>
                     ) : (
-                      <>No users match this filter.</>
+                      <>No users match this filter or search query.</>
                     )}
                   </td>
                 </tr>
@@ -725,6 +996,42 @@ const DashboardOverview = ({
             </tbody>
           </table>
         </div>
+
+        {/* Pagination Footer */}
+        {recentPageSize > 0 && filteredRecentUsers.length > recentPageSize && (
+          <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-700/60 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <span className="text-slate-500 dark:text-slate-400 font-medium">
+              Page <strong className="text-slate-800 dark:text-slate-200">{recentPage}</strong> of{' '}
+              <strong className="text-slate-800 dark:text-slate-200">{totalRecentPages}</strong> ·{' '}
+              {filteredRecentUsers.length} matching users
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={recentPage <= 1}
+                onClick={() => setRecentPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-lg font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-40 cursor-pointer transition-colors"
+              >
+                ← Previous
+              </button>
+              <button
+                type="button"
+                disabled={recentPage >= totalRecentPages}
+                onClick={() => setRecentPage((p) => Math.min(totalRecentPages, p + 1))}
+                className="px-3 py-1.5 rounded-lg font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-40 cursor-pointer transition-colors"
+              >
+                Next →
+              </button>
+              <button
+                type="button"
+                onClick={() => setRecentPageSize(0)}
+                className="px-3 py-1.5 rounded-lg font-bold bg-indigo-50 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100 transition-colors cursor-pointer"
+              >
+                Show All ({filteredRecentUsers.length})
+              </button>
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* Guest Names Modal */}
@@ -749,8 +1056,7 @@ const DashboardOverview = ({
             
             <div className="max-h-[60vh] overflow-y-auto custom-scrollbar pr-1 space-y-2">
               {guestUsersList.length > 0 ? guestUsersList.map((u: any, i: number) => {
-                const guestGamesCount = getUserCreatedGames(u, games, activities).length;
-                const guestLoginMs = getTimestampMillis(u.lastLoginAt) || getTimestampMillis(u.lastActiveAt);
+                const summary = u._summary || resolveUserActivitySummary(u, games, activities);
                 return (
                   <button
                     key={u.uid || u.id || i}
@@ -768,12 +1074,12 @@ const DashboardOverview = ({
                           {u.displayName || 'Guest Player'}
                         </p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {guestLoginMs > 0 ? `Seen ${formatRelativeTime(guestLoginMs)}` : 'Guest session'}
+                          {summary.lastSeenMs > 0 ? `Seen ${formatRelativeTime(summary.lastSeenMs)}` : 'Guest session'}
                         </p>
                       </div>
                     </div>
                     <span className="text-xs font-bold text-amber-700 dark:text-amber-300 whitespace-nowrap shrink-0">
-                      {guestGamesCount} game{guestGamesCount === 1 ? '' : 's'}
+                      {summary.gamesCount} game{summary.gamesCount === 1 ? '' : 's'}
                     </span>
                   </button>
                 );
@@ -815,13 +1121,19 @@ const UsersManagement = ({ users, onSync, isSyncing, initialFilter = 'all', game
     setTimeout(() => setToastMessage(null), 4000);
   };
 
-  // Analyze all users with the threat engine and memoize their created games once
+  // Analyze all users with the threat engine, activity summary, and sort by latest activity
   const analyzedUsers = useMemo(() => {
-    return users.map((u: any) => ({
-      ...u,
-      _threat: examineUserThreat(u),
-      _createdGames: getUserCreatedGames(u, games, activities),
-    }));
+    return users
+      .map((u: any) => {
+        const summary = resolveUserActivitySummary(u, games, activities);
+        return {
+          ...u,
+          _threat: examineUserThreat(u),
+          _summary: summary,
+          _createdGames: summary.createdGames,
+        };
+      })
+      .sort((a: any, b: any) => b._summary.lastSeenMs - a._summary.lastSeenMs);
   }, [users, games, activities]);
 
   // Threat categorizations
@@ -1424,26 +1736,30 @@ const UsersManagement = ({ users, onSync, isSyncing, initialFilter = 'all', game
                       )}
                     </td>
 
-                    {/* Last Login */}
+                    {/* Last Seen / Login */}
                     <td className="py-3.5 px-4 text-right text-slate-500 dark:text-slate-400 whitespace-nowrap text-xs">
-                      {getTimestampMillis(user.lastLoginAt) > 0 ? (
+                      {user._summary?.lastSeenMs > 0 ? (
                         <div className="inline-flex flex-col items-end">
-                          <span className="font-semibold text-slate-700 dark:text-slate-200">
-                            {formatRelativeTime(user.lastLoginAt)}
+                          <div className="flex items-center gap-1.5">
+                            {user._summary.isOnlineNow ? (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                                Active Now
+                              </span>
+                            ) : user._summary.isActiveToday ? (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300">
+                                Today
+                              </span>
+                            ) : null}
+                            <span className="font-semibold text-slate-700 dark:text-slate-200">
+                              {formatRelativeTime(user._summary.lastSeenMs)}
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-slate-400 tabular-nums mt-0.5">
+                            {formatLastLogin(user._summary.lastSeenMs)}
                           </span>
-                          <span className="text-[11px] text-slate-400 tabular-nums">
-                            {formatLastLogin(user.lastLoginAt)}
-                          </span>
-                        </div>
-                      ) : getTimestampMillis(user.lastActiveAt) > 0 ? (
-                        <div className="inline-flex flex-col items-end">
-                          <span className="font-semibold text-slate-600 dark:text-slate-300">
-                            Active {formatRelativeTime(user.lastActiveAt)}
-                          </span>
-                          <span className="text-[11px] text-slate-400">No login recorded</span>
                         </div>
                       ) : (
-                        <span>No login recorded</span>
+                        <span>Registered Account</span>
                       )}
                     </td>
 
@@ -1922,6 +2238,8 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
     const initialGames = mergeAdminGames([], currentUser);
     const initialActs = mergeAdminActivities([], initialGames);
     const initialUsers = mergePlatformUsers([], initialGames, initialActs, currentUser);
+    gamesRef.current = initialGames;
+    activitiesRef.current = initialActs;
     setGames(initialGames);
     setActivities(initialActs);
     setUsers(initialUsers);
@@ -1933,14 +2251,24 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
       activities: initialActs,
     }).then((serverData) => {
       if (serverData) {
-        const g = mergeAdminGames(serverData.games || [], currentUser, {
-          replaceCloudCache: Array.isArray(serverData.games) && serverData.games.length > 0,
-        });
-        const a = mergeAdminActivities(serverData.activities || [], g);
-        const u = mergePlatformUsers(serverData.users || [], g, a, currentUser);
+        const g = mergeAdminGames(
+          [...gamesRef.current, ...(serverData.games || [])],
+          currentUser,
+          {
+            replaceCloudCache: Array.isArray(serverData.games) && serverData.games.length > 0,
+          }
+        );
+        const a = mergeAdminActivities(
+          [...activitiesRef.current, ...(serverData.activities || [])],
+          g
+        );
+        gamesRef.current = g;
+        activitiesRef.current = a;
         setGames(g);
         setActivities(a);
-        setUsers(u);
+        setUsers((prev) =>
+          mergePlatformUsers([...prev, ...(serverData.users || [])], g, a, currentUser)
+        );
         if (serverData.pageVisits) {
           setPageVisits(setCachedPageVisits(serverData.pageVisits));
         }
@@ -1966,7 +2294,7 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
 
       setUsers((prev) =>
         mergePlatformUsers(
-          usersData.length > 0 ? usersData : prev,
+          [...prev, ...usersData],
           gamesRef.current,
           activitiesRef.current,
           currentUser

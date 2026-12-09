@@ -2,13 +2,13 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import {
   ArrowLeft,
   Camera,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Eye,
   EyeOff,
+  Maximize2,
+  Minimize2,
   Plus,
-  Printer,
   QrCode,
   RefreshCw,
   RotateCcw,
@@ -18,25 +18,39 @@ import {
   Volume2,
   VolumeX,
   Wifi,
-  Check,
   Edit3,
   BookOpen,
 } from "lucide-react";
 import Confetti from "react-confetti";
 import { doc, onSnapshot, setDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
+import { useAuth } from "../contexts/AuthContext";
+import {
+  scanAllLocalClassBackups,
+  readClassSnapshotFromIDB,
+  writeClassSnapshotToIDB,
+  saveClassesToLocalStorage,
+  fetchClassSnapshotFromServer,
+  fetchClassSnapshotFromFirestore,
+  pushClassSnapshotToServerReliable,
+  syncClassSnapshotToFirestore,
+  pickBestClassSnapshot,
+} from "../lib/classPersistence";
+import {
+  ADMIN_CLASSES,
+  DojoClass,
+  getBestSavedClasses,
+  isDefaultMockClasses,
+  sortClassesByName,
+} from "./ClassRecord";
 import { ViewState } from "../types";
 import {
   AnswerChoice,
   DetectedCardBox,
   HamScanClass,
   HamScanQuestion,
-  HamScanQuiz,
   HamScanStudent,
-  INITIAL_HAMSCAN_CLASSES,
   INITIAL_HAMSCAN_QUESTIONS,
-  INITIAL_HAMSCAN_QUIZZES,
-  INITIAL_HAMSCAN_STUDENTS,
   QuestionSessionResult,
   ScannedResponse,
   scanCanvasForHamTags,
@@ -52,11 +66,59 @@ interface HamScanProps {
 }
 
 const STORAGE_KEYS = {
-  classes: "hamscan_classes_v1",
-  students: "hamscan_students_v1",
+  selectedClassId: "hamscan_selected_class_id_v2",
   questions: "hamscan_questions_v1",
-  quizzes: "hamscan_quizzes_v1",
 };
+
+/**
+ * Converts Class Rewards (DojoClass[]) into HamScanClass[] and HamScanStudent[]
+ * so HamScan automatically uses the teacher's exact classes and students from Class Rewards.
+ */
+function convertDojoClassesToHamScan(dojoList: DojoClass[]): {
+  classes: HamScanClass[];
+  students: HamScanStudent[];
+} {
+  const activeDojo = sortClassesByName(
+    (Array.isArray(dojoList) ? dojoList : []).filter((c) => c && !c.deletedAt)
+  );
+  const hsClasses: HamScanClass[] = [];
+  const hsStudents: HamScanStudent[] = [];
+
+  activeDojo.forEach((cls) => {
+    const classId = String(cls.id);
+    hsClasses.push({
+      id: classId,
+      name: String(cls.name || "Class"),
+      grade: String(cls.grade || "Class"),
+      subject: "Class Rewards",
+      room: "",
+      color: "#2563EB",
+      createdAt: new Date().toISOString().slice(0, 10),
+    });
+
+    const rawStudents = Array.isArray(cls.students) ? cls.students : [];
+    rawStudents.forEach((stu, idx) => {
+      const cardNum = Math.min(60, idx + 1);
+      hsStudents.push({
+        id: String(stu.id || `stu-${classId}-${cardNum}`),
+        name: String(stu.name || `Student ${cardNum}`),
+        studentNumber: `S-${String(cardNum).padStart(2, "0")}`,
+        classId,
+        cardNumber: cardNum,
+        avatarColor: "#2563EB",
+        xp: (stu.dollars || 0) * 10,
+        streak: 0,
+        bestStreak: 0,
+        badges: [],
+        team: "Alpha Hamsters",
+        totalAnswered: 0,
+        totalCorrect: 0,
+      });
+    });
+  });
+
+  return { classes: hsClasses, students: hsStudents };
+}
 
 interface CloudRoomState {
   roomCode: string;
@@ -85,6 +147,8 @@ interface CloudRoomState {
 }
 
 export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) => {
+  const { user } = useAuth();
+
   // Detect if launched via QR code (?game=hamscan&scanRoom=XXXXXX)
   const initialUrlRoom = useMemo(() => {
     if (initialGame?.scanRoom) {
@@ -99,29 +163,170 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   }, [initialGame]);
 
   const [activeNav, setActiveNav] = useState<NavSection>("live-session");
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isPhoneScannerMode, setIsPhoneScannerMode] = useState<boolean>(Boolean(initialUrlRoom));
   const [phoneRoomInput, setPhoneRoomInput] = useState<string>(initialUrlRoom);
   const [activePhoneRoomCode, setActivePhoneRoomCode] = useState<string>(initialUrlRoom);
   const [showJoinPhoneModal, setShowJoinPhoneModal] = useState<boolean>(false);
 
-  // Persistent Host State
-  const [classes, setClasses] = useState<HamScanClass[]>(() => {
+  // Load initial Class Rewards classes synchronously
+  const initialDojoClasses = useMemo(() => {
+    const saved = getBestSavedClasses(user?.uid);
+    return saved.length > 0 ? saved : ADMIN_CLASSES;
+  }, [user?.uid]);
+
+  const dojoClassesRef = useRef<DojoClass[]>(initialDojoClasses);
+
+  const initialConverted = useMemo(
+    () => convertDojoClassesToHamScan(initialDojoClasses),
+    [initialDojoClasses]
+  );
+
+  const [classes, setClasses] = useState<HamScanClass[]>(initialConverted.classes);
+  const [students, setStudents] = useState<HamScanStudent[]>(initialConverted.students);
+
+  const [selectedClassId, setSelectedClassId] = useState<string>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEYS.classes);
-      return saved ? JSON.parse(saved) : INITIAL_HAMSCAN_CLASSES;
-    } catch {
-      return INITIAL_HAMSCAN_CLASSES;
-    }
+      const savedId = localStorage.getItem(STORAGE_KEYS.selectedClassId);
+      if (savedId && initialConverted.classes.some((c) => c.id === savedId)) {
+        return savedId;
+      }
+    } catch {}
+    return initialConverted.classes[0]?.id || "";
   });
 
-  const [students, setStudents] = useState<HamScanStudent[]>(() => {
+  // Synchronize with Class Rewards across LocalStorage, IndexedDB, Server, and Firestore
+  useEffect(() => {
+    let cancelled = false;
+
+    const syncFromClassRewards = async () => {
+      const uid = user?.uid;
+      const email = user?.email;
+
+      const localScan = scanAllLocalClassBackups<DojoClass>(uid, isDefaultMockClasses);
+      const localSnapshot =
+        localScan && Array.isArray(localScan.classes) && localScan.classes.length > 0
+          ? {
+              userId: uid || undefined,
+              email: email || undefined,
+              classes: localScan.classes,
+              updatedAt: localScan.updatedAt || 0,
+              intentionalEmptyReset: false,
+            }
+          : null;
+
+      const [idbSnap, serverSnap, cloudResult] = await Promise.all([
+        readClassSnapshotFromIDB(uid).catch(() => null),
+        uid || email ? fetchClassSnapshotFromServer(uid, email).catch(() => null) : Promise.resolve(null),
+        uid ? fetchClassSnapshotFromFirestore(uid, 3500).catch(() => null) : Promise.resolve(null),
+      ]);
+
+      if (cancelled) return;
+
+      const winner = pickBestClassSnapshot<DojoClass>(
+        [
+          { source: "firestore", snapshot: (cloudResult?.snapshot as any) || null },
+          { source: "server", snapshot: (serverSnap as any) || null },
+          { source: "idb", snapshot: (idbSnap as any) || null },
+          { source: "local", snapshot: localSnapshot },
+        ],
+        isDefaultMockClasses
+      );
+
+      const savedFallback = getBestSavedClasses(uid);
+      const resolvedDojo: DojoClass[] =
+        winner && Array.isArray(winner.snapshot.classes) && winner.snapshot.classes.length > 0
+          ? sortClassesByName<DojoClass>(winner.snapshot.classes)
+          : savedFallback.length > 0
+          ? savedFallback
+          : ADMIN_CLASSES;
+
+      dojoClassesRef.current = resolvedDojo;
+      const converted = convertDojoClassesToHamScan(resolvedDojo);
+
+      setClasses(converted.classes);
+      setStudents(converted.students);
+      setSelectedClassId((prev) => {
+        if (prev && converted.classes.some((c) => c.id === prev)) {
+          return prev;
+        }
+        try {
+          const savedId = localStorage.getItem(STORAGE_KEYS.selectedClassId);
+          if (savedId && converted.classes.some((c) => c.id === savedId)) {
+            return savedId;
+          }
+        } catch {}
+        return converted.classes[0]?.id || "";
+      });
+    };
+
+    syncFromClassRewards();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid, user?.email]);
+
+  useEffect(() => {
+    if (!selectedClassId) return;
     try {
-      const saved = localStorage.getItem(STORAGE_KEYS.students);
-      return saved ? JSON.parse(saved) : INITIAL_HAMSCAN_STUDENTS;
-    } catch {
-      return INITIAL_HAMSCAN_STUDENTS;
+      localStorage.setItem(STORAGE_KEYS.selectedClassId, selectedClassId);
+    } catch {}
+  }, [selectedClassId]);
+
+  // Persist any class/student additions or deletions made inside HamScan back to Class Rewards
+  const persistUpdatedDojoClasses = useCallback(
+    (nextDojoList: DojoClass[]) => {
+      const sorted = sortClassesByName<DojoClass>(nextDojoList);
+      dojoClassesRef.current = sorted;
+      const converted = convertDojoClassesToHamScan(sorted);
+      setClasses(converted.classes);
+      setStudents(converted.students);
+
+      const now = Date.now();
+      const uid = user?.uid;
+      const email = user?.email;
+      saveClassesToLocalStorage(sorted, uid, now, false);
+      writeClassSnapshotToIDB(uid, {
+        userId: uid || undefined,
+        email: email || undefined,
+        classes: sorted,
+        updatedAt: now,
+        intentionalEmptyReset: false,
+      }).catch(() => {});
+      if (uid && !user?.isAnonymous) {
+        pushClassSnapshotToServerReliable(uid, {
+          email,
+          classes: sorted,
+          updatedAt: now,
+          intentionalEmptyReset: false,
+        }).catch(() => {});
+        syncClassSnapshotToFirestore(uid, {
+          classes: sorted,
+          updatedAt: now,
+          intentionalEmptyReset: false,
+        }).catch(() => {});
+      }
+    },
+    [user?.uid, user?.email, user?.isAnonymous]
+  );
+
+  // Track native Fullscreen state
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
+
+  const toggleFullScreen = () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
     }
-  });
+  };
 
   const [questions, setQuestions] = useState<HamScanQuestion[]>(() => {
     try {
@@ -133,27 +338,6 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     }
   });
 
-  const [quizzes] = useState<HamScanQuiz[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.quizzes);
-      return saved ? JSON.parse(saved) : INITIAL_HAMSCAN_QUIZZES;
-    } catch {
-      return INITIAL_HAMSCAN_QUIZZES;
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.classes, JSON.stringify(classes));
-    } catch {}
-  }, [classes]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.students, JSON.stringify(students));
-    } catch {}
-  }, [students]);
-
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.questions, JSON.stringify(questions));
@@ -161,9 +345,6 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   }, [questions]);
 
   // Host Live Session State
-  const [selectedClassId, setSelectedClassId] = useState<string>(
-    () => classes[0]?.id || "cls-grade-4a"
-  );
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState<number>(0);
   const [hideNamesOnProjector, setHideNamesOnProjector] = useState<boolean>(false);
   const [allowRescanUpdate] = useState<boolean>(true);
@@ -294,7 +475,12 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         };
         const nextResponses = { ...existing.responses };
         batch.forEach((item) => {
-          nextResponses[item.studentId] = item;
+          const matchedStu = classStudents.find((s) => s.cardNumber === item.cardNumber);
+          const targetId = matchedStu ? matchedStu.id : item.studentId || `card_${item.cardNumber}`;
+          nextResponses[targetId] = {
+            ...item,
+            studentId: targetId,
+          };
         });
 
         return {
@@ -306,7 +492,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         };
       });
     },
-    [activeQuestion]
+    [activeQuestion, classStudents]
   );
 
   const handleToggleReveal = useCallback(
@@ -413,6 +599,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         }
 
         // Merge any new responses scanned by the phone for the active question
+        // Automatically connect universal cardNumber (1..60) to the matching student in classStudents
         if (
           data.activeQuestion?.id &&
           activeQuestion &&
@@ -431,9 +618,14 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
               let changed = false;
               const merged = { ...existing.responses };
               incomingList.forEach((item) => {
-                const curr = merged[item.studentId];
+                const matchedStu = classStudents.find((s) => s.cardNumber === item.cardNumber);
+                const key = matchedStu ? matchedStu.id : item.studentId || `card_${item.cardNumber}`;
+                const curr = merged[key];
                 if (!curr || curr.answer !== item.answer || curr.timestamp < item.timestamp) {
-                  merged[item.studentId] = item;
+                  merged[key] = {
+                    ...item,
+                    studentId: key,
+                  };
                   changed = true;
                 }
               });
@@ -478,28 +670,29 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     roomCode,
     activeQuestion,
     questions.length,
+    classStudents,
     handleToggleReveal,
     handleClearCurrentQuestionResponses,
   ]);
 
   // ============================================================================
-  // ROSTER & QUESTIONS MANAGEMENT HANDLERS
+  // ROSTER & QUESTIONS MANAGEMENT HANDLERS (Two-Way Synced with Class Rewards)
   // ============================================================================
   const handleAddClass = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newClassName.trim();
     if (!trimmed) return;
-    const created: HamScanClass = {
-      id: `cls-${Date.now()}`,
+    const newId = `class_${Date.now()}`;
+    const createdDojo: DojoClass = {
+      id: newId,
       name: trimmed,
+      icon: "🌟",
       grade: "Class",
-      subject: "General",
-      room: "",
-      color: "#2563EB",
-      createdAt: new Date().toISOString().slice(0, 10),
+      students: [],
     };
-    setClasses((prev) => [...prev, created]);
-    setSelectedClassId(created.id);
+    const nextDojo = [...dojoClassesRef.current, createdDojo];
+    persistUpdatedDojoClasses(nextDojo);
+    setSelectedClassId(newId);
     setNewClassName("");
   };
 
@@ -508,29 +701,25 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     const trimmed = newStudentName.trim();
     if (!trimmed || !activeClass) return;
 
-    const usedCards = new Set(classStudents.map((s) => s.cardNumber));
-    let nextCard = 1;
-    while (usedCards.has(nextCard) && nextCard < 60) {
-      nextCard++;
-    }
+    const nextDojo = dojoClassesRef.current.map((cls) => {
+      if (String(cls.id) !== activeClass.id) return cls;
+      const existingStudents = Array.isArray(cls.students) ? cls.students : [];
+      const nextNum = ((existingStudents.length) % 50) + 1;
+      return {
+        ...cls,
+        students: [
+          ...existingStudents,
+          {
+            id: `stu_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: trimmed,
+            dollars: 0,
+            number: nextNum,
+          },
+        ],
+      };
+    });
 
-    const created: HamScanStudent = {
-      id: `stu-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      name: trimmed,
-      studentNumber: `S-${String(nextCard).padStart(2, "0")}`,
-      classId: activeClass.id,
-      cardNumber: nextCard,
-      avatarColor: "#2563EB",
-      xp: 0,
-      streak: 0,
-      bestStreak: 0,
-      badges: [],
-      team: "Alpha Hamsters",
-      totalAnswered: 0,
-      totalCorrect: 0,
-    };
-
-    setStudents((prev) => [...prev, created]);
+    persistUpdatedDojoClasses(nextDojo);
     setNewStudentName("");
   };
 
@@ -542,39 +731,36 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       .filter(Boolean);
     if (lines.length === 0) return;
 
-    const usedCards = new Set(classStudents.map((s) => s.cardNumber));
-    let nextCard = 1;
-    const added: HamScanStudent[] = [];
-
-    lines.forEach((name, idx) => {
-      while (usedCards.has(nextCard) && nextCard < 60) {
-        nextCard++;
-      }
-      usedCards.add(nextCard);
-      added.push({
-        id: `stu-${Date.now()}-${idx}`,
+    const nextDojo = dojoClassesRef.current.map((cls) => {
+      if (String(cls.id) !== activeClass.id) return cls;
+      const existingStudents = Array.isArray(cls.students) ? cls.students : [];
+      const added = lines.map((name, idx) => ({
+        id: `stu_${Date.now()}_${idx}`,
         name,
-        studentNumber: `S-${String(nextCard).padStart(2, "0")}`,
-        classId: activeClass.id,
-        cardNumber: nextCard,
-        avatarColor: "#2563EB",
-        xp: 0,
-        streak: 0,
-        bestStreak: 0,
-        badges: [],
-        team: "Alpha Hamsters",
-        totalAnswered: 0,
-        totalCorrect: 0,
-      });
+        dollars: 0,
+        number: ((existingStudents.length + idx) % 50) + 1,
+      }));
+      return {
+        ...cls,
+        students: [...existingStudents, ...added],
+      };
     });
 
-    setStudents((prev) => [...prev, ...added]);
+    persistUpdatedDojoClasses(nextDojo);
     setBulkStudentsText("");
     setShowBulkAddStudents(false);
   };
 
   const handleDeleteStudent = (studentId: string) => {
-    setStudents((prev) => prev.filter((s) => s.id !== studentId));
+    if (!activeClass) return;
+    const nextDojo = dojoClassesRef.current.map((cls) => {
+      if (String(cls.id) !== activeClass.id) return cls;
+      return {
+        ...cls,
+        students: (cls.students || []).filter((s) => String(s.id) !== studentId),
+      };
+    });
+    persistUpdatedDojoClasses(nextDojo);
   };
 
   const handleSaveQuestion = (e: React.FormEvent) => {
@@ -632,15 +818,36 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     setCurrentQuestionIndex(0);
   };
 
+  // Connect any scanned card number (1..60) automatically to the student with that cardNumber in the active class
+  const getStudentResponse = useCallback(
+    (stu: HamScanStudent): ScannedResponse | undefined => {
+      const direct = currentQuestionResult.responses[stu.id];
+      if (direct) return direct;
+      return Object.values(currentQuestionResult.responses).find(
+        (r) => r.cardNumber === stu.cardNumber
+      );
+    },
+    [currentQuestionResult.responses]
+  );
+
+  const matchedClassResponses = useMemo(() => {
+    const list: ScannedResponse[] = [];
+    classStudents.forEach((stu) => {
+      const resp = getStudentResponse(stu);
+      if (resp) list.push(resp);
+    });
+    return list;
+  }, [classStudents, getStudentResponse]);
+
   const liveAnswerDistribution = useMemo(() => {
     const counts: Record<AnswerChoice, number> = { A: 0, B: 0, C: 0, D: 0 };
-    Object.values(currentQuestionResult.responses).forEach((r) => {
+    matchedClassResponses.forEach((r) => {
       counts[r.answer] = (counts[r.answer] || 0) + 1;
     });
     return counts;
-  }, [currentQuestionResult.responses]);
+  }, [matchedClassResponses]);
 
-  const totalLiveResponses = Object.keys(currentQuestionResult.responses).length;
+  const totalLiveResponses = matchedClassResponses.length;
 
   // ============================================================================
   // FULL-SCREEN MOBILE PHONE SCANNER MODE (When opened on Teacher's Smartphone)
@@ -660,7 +867,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   }
 
   return (
-    <div className="min-h-screen w-full bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans">
+    <div className="min-h-screen w-full bg-slate-100 text-slate-900 flex flex-col font-sans">
       {showConfetti && <Confetti recycle={false} numberOfPieces={220} />}
 
       {/* Camera & Phone QR Pairing Modal */}
@@ -722,24 +929,24 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         </div>
       )}
 
-      {/* CLEAN 3-ZONE TOP BAR CONTRACT */}
-      <header className="bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-8 print:hidden">
-        {/* Zone 1: Brand Title */}
+      {/* FULL-WIDTH 3-ZONE TOP BAR */}
+      <header className="bg-white border-b border-slate-200 px-5 sm:px-8 py-3 flex items-center justify-between gap-4 print:hidden shrink-0">
+        {/* Zone 1: Brand Title + Class Selector */}
         <div className="flex items-center gap-3 shrink-0">
           <button
             onClick={() => onViewChange("home")}
             title="Back to Home"
-            className="p-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer"
+            className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer"
           >
             <ArrowLeft size={18} />
           </button>
-          <span className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+          <span className="text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
             HamScan
           </span>
         </div>
 
         {/* Zone 2: 3 Essential Single-Line Navigation Links */}
-        <nav className="flex items-center gap-6 text-sm font-semibold">
+        <nav className="flex items-center gap-6 text-sm font-bold">
           <button
             onClick={() => setActiveNav("live-session")}
             className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -772,38 +979,51 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           </button>
         </nav>
 
-        {/* Zone 3: 1 Primary Action */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zone 3: Phone Scanner Pairing & Full-Screen Toggle */}
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
             onClick={() => {
               setActiveNav("live-session");
               setIsScannerModalOpen(true);
             }}
-            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0"
+            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
           >
             <QrCode size={15} />
             <span>Connect Phone Scanner ({roomCode})</span>
           </button>
+          <button
+            onClick={toggleFullScreen}
+            title={isFullscreen ? "Exit Full Screen" : "Full Screen Mode"}
+            className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+            <span className="hidden sm:inline">
+              {isFullscreen ? "Exit Full Screen" : "Full Screen"}
+            </span>
+          </button>
         </div>
       </header>
 
-      {/* MAIN WORKSPACE */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-5 sm:p-7">
+      {/* FULL-SCREEN MAIN WORKSPACE */}
+      <main className="flex-1 w-full px-4 sm:px-6 py-4 flex flex-col">
         {/* ====================================================================
-            TAB 1: LIVE QUIZ (Projector View + Phone Connection Bar + Roster)
+            TAB 1: LIVE QUIZ (Full-Screen Smartboard Stage + Live Class Roster)
            ==================================================================== */}
         {activeNav === "live-session" && activeQuestion && (
-          <div className="space-y-6">
-            {/* Top Controls & Phone Connection Bar */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex-1 flex flex-col gap-4">
+            {/* Top Controls & Class Rewards Class Selector Bar */}
+            <div className="bg-white border border-slate-200 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 shadow-2xs shrink-0">
               <div className="flex flex-wrap items-center gap-3">
-                {/* Class Selector */}
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-500">Class:</span>
+                {/* Class Rewards Class Selector */}
+                <div className="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5">
+                  <Users size={15} className="text-blue-600 shrink-0" />
+                  <span className="text-xs font-bold text-slate-600 whitespace-nowrap">
+                    Class:
+                  </span>
                   <select
-                    value={selectedClassId}
+                    value={activeClass?.id || ""}
                     onChange={(e) => setSelectedClassId(e.target.value)}
-                    className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-900 focus:outline-none"
+                    className="bg-transparent text-sm font-extrabold text-slate-900 focus:outline-none cursor-pointer pr-2"
                   >
                     {classes.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -811,9 +1031,12 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                       </option>
                     ))}
                   </select>
+                  <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 font-mono text-xs font-bold tabular-nums">
+                    {classStudents.length} students
+                  </span>
                 </div>
 
-                {/* Live Phone Connection Status + Join on Phone Button */}
+                {/* Live Phone Connection Status */}
                 <button
                   onClick={() => setIsScannerModalOpen(true)}
                   className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0"
@@ -847,13 +1070,13 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                 <button
                   onClick={() => setCurrentQuestionIndex((p) => Math.max(0, p - 1))}
                   disabled={currentQuestionIndex === 0}
-                  className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <ChevronLeft size={15} />
                   <span>Prev</span>
                 </button>
 
-                <span className="px-3 py-1.5 text-xs font-mono font-bold text-slate-700 tabular-nums">
+                <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-mono font-bold text-slate-800 tabular-nums">
                   Question {currentQuestionIndex + 1} / {questions.length}
                 </span>
 
@@ -862,7 +1085,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     setCurrentQuestionIndex((p) => Math.min(questions.length - 1, p + 1))
                   }
                   disabled={currentQuestionIndex >= questions.length - 1}
-                  className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <span>Next</span>
                   <ChevronRight size={15} />
@@ -892,192 +1115,226 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
               </div>
             </div>
 
-            {/* Classroom Projector Question Display Card */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="text-xs font-semibold text-slate-500">
-                  Question {currentQuestionIndex + 1} of {questions.length} · Hold your card with your chosen letter at the TOP edge
+            {/* FULL-VIEWPORT 12-COLUMN CLASSROOM STAGE */}
+            <div className="flex-1 grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+              {/* Left 8 Columns: Dominant Projector Question & 2x2 Answer Stage */}
+              <div className="xl:col-span-8 bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 lg:p-10 shadow-2xs flex flex-col justify-between gap-6">
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="px-3 py-1 rounded-lg bg-blue-50 text-blue-700 font-mono text-xs font-bold uppercase tracking-wider">
+                        Question {currentQuestionIndex + 1} of {questions.length}
+                      </span>
+                      {activeClass && (
+                        <span className="px-3 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold">
+                          Class {activeClass.name}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 font-mono text-sm font-bold text-slate-800 tabular-nums">
+                      <span>Scanned:</span>
+                      <span className="text-emerald-700 font-black">
+                        {totalLiveResponses} / {classStudents.length}
+                      </span>
+                    </div>
+                  </div>
+
+                  <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 leading-tight pt-1">
+                    {activeQuestion.text}
+                  </h2>
                 </div>
-                <div className="text-sm font-mono font-bold text-slate-700 tabular-nums">
-                  Scanned:{" "}
-                  <span className="text-emerald-600">
-                    {totalLiveResponses} / {classStudents.length}
-                  </span>
-                </div>
-              </div>
 
-              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 leading-snug">
-                {activeQuestion.text}
-              </h2>
+                {/* 4 Large Classroom Answer Choices Grid (Zero Card Orientation Clutter) */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-5 flex-1">
+                  {(["A", "B", "C", "D"] as AnswerChoice[]).map((letter) => {
+                    const isCorrect = activeQuestion.correctAnswer === letter;
+                    const count = liveAnswerDistribution[letter] || 0;
+                    const pct =
+                      totalLiveResponses > 0
+                        ? Math.round((count / totalLiveResponses) * 100)
+                        : 0;
 
-              {/* 4 Answer Choices Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {(["A", "B", "C", "D"] as AnswerChoice[]).map((letter) => {
-                  const isCorrect = activeQuestion.correctAnswer === letter;
-                  const count = liveAnswerDistribution[letter] || 0;
-                  const pct =
-                    totalLiveResponses > 0
-                      ? Math.round((count / totalLiveResponses) * 100)
-                      : 0;
+                    const badgeColor =
+                      currentQuestionResult.revealed && isCorrect
+                        ? "bg-emerald-600 text-white"
+                        : letter === "A"
+                        ? "bg-blue-600 text-white"
+                        : letter === "B"
+                        ? "bg-violet-600 text-white"
+                        : letter === "C"
+                        ? "bg-teal-600 text-white"
+                        : "bg-amber-600 text-white";
 
-                  const rotationHint =
-                    letter === "A"
-                      ? "0° Upright"
-                      : letter === "B"
-                      ? "90° Clockwise"
-                      : letter === "C"
-                      ? "180° Flipped"
-                      : "270° Clockwise";
+                    const cardStyle = currentQuestionResult.revealed
+                      ? isCorrect
+                        ? "border-emerald-500 bg-emerald-50/80 ring-2 ring-emerald-500/20"
+                        : "border-slate-200 bg-slate-50/70 opacity-75"
+                      : "border-slate-200 bg-slate-50/40 hover:bg-white hover:border-blue-300";
 
-                  const cardStyle = currentQuestionResult.revealed
-                    ? isCorrect
-                      ? "border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-500/20"
-                      : "border-slate-200 bg-slate-50/60 opacity-75"
-                    : "border-slate-200 bg-white hover:border-blue-300";
-
-                  return (
-                    <div
-                      key={letter}
-                      className={`rounded-2xl border-2 p-5 transition flex flex-col justify-between gap-3 ${cardStyle}`}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3.5">
-                          <span
-                            className={`w-11 h-11 rounded-xl font-mono text-lg font-black flex items-center justify-center shrink-0 ${
-                              currentQuestionResult.revealed && isCorrect
-                                ? "bg-emerald-600 text-white"
-                                : "bg-slate-900 text-white"
-                            }`}
-                          >
-                            {letter}
-                          </span>
-                          <div>
-                            <div className="text-lg sm:text-xl font-bold text-slate-900">
+                    return (
+                      <div
+                        key={letter}
+                        className={`rounded-2xl border-2 p-5 sm:p-6 transition flex flex-col justify-between gap-4 min-h-[128px] ${cardStyle}`}
+                      >
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="flex items-center gap-4 min-w-0">
+                            <span
+                              className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl font-mono text-xl sm:text-2xl font-black flex items-center justify-center shrink-0 shadow-2xs ${badgeColor}`}
+                            >
+                              {letter}
+                            </span>
+                            <div className="text-lg sm:text-xl lg:text-2xl font-bold text-slate-900 leading-snug break-words">
                               {activeQuestion.options[letter]}
                             </div>
-                            <div className="text-xs text-slate-500 font-mono mt-0.5">
-                              Card Orientation: {rotationHint}
-                            </div>
                           </div>
+
+                          {currentQuestionResult.revealed && (
+                            <div className="text-right font-mono shrink-0 tabular-nums">
+                              <div className="text-lg font-black text-slate-900">
+                                {count} ({pct}%)
+                              </div>
+                              {isCorrect && (
+                                <div className="text-xs font-bold text-emerald-700">
+                                  ✓ Correct
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
 
                         {currentQuestionResult.revealed && (
-                          <div className="text-right font-mono shrink-0 tabular-nums">
-                            <div className="text-base font-black text-slate-900">
-                              {count} ({pct}%)
-                            </div>
-                            {isCorrect && (
-                              <div className="text-xs font-bold text-emerald-600">
-                                ✓ Correct
-                              </div>
-                            )}
+                          <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full transition-all duration-500 ${
+                                isCorrect ? "bg-emerald-500" : "bg-slate-400"
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
                           </div>
                         )}
                       </div>
+                    );
+                  })}
+                </div>
+              </div>
 
-                      {currentQuestionResult.revealed && (
-                        <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full transition-all duration-500 ${
-                              isCorrect ? "bg-emerald-500" : "bg-slate-400"
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      )}
+              {/* Right 4 Columns: Live Student Roster & Clear Card Numbers */}
+              <div className="xl:col-span-4 bg-white border border-slate-200 rounded-3xl p-6 shadow-2xs flex flex-col justify-between gap-4">
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-base font-extrabold text-slate-900">
+                        {activeClass?.name || "Class"} Roster ({totalLiveResponses}/{classStudents.length})
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Cards #01–#60 automatically connect to student numbers.
+                      </p>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
 
-            {/* Live Student Card Lock Grid */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Student Card Responses ({totalLiveResponses}/{classStudents.length} Scanned)
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Cards turn green as soon as the phone or computer camera locks onto a student&apos;s card.
-                  </p>
-                </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => setHideNamesOnProjector(!hideNamesOnProjector)}
+                        className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        {hideNamesOnProjector ? <Eye size={14} /> : <EyeOff size={14} />}
+                        <span>{hideNamesOnProjector ? "Show Names" : "Hide Names"}</span>
+                      </button>
+                      <button
+                        onClick={() => setIsScannerModalOpen(true)}
+                        className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Camera size={14} />
+                        <span>Open Scanner</span>
+                      </button>
+                    </div>
+                  </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setHideNamesOnProjector(!hideNamesOnProjector)}
-                    className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {hideNamesOnProjector ? <Eye size={14} /> : <EyeOff size={14} />}
-                    <span>{hideNamesOnProjector ? "Show Student Names" : "Hide Names"}</span>
-                  </button>
-                  <button
-                    onClick={() => setIsScannerModalOpen(true)}
-                    className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Camera size={14} />
-                    <span>Open Scanner</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5">
-                {classStudents.map((stu) => {
-                  const resp = currentQuestionResult.responses[stu.id];
-                  const isCorrect =
-                    resp && resp.answer === activeQuestion.correctAnswer;
-
-                  const tileClass = !resp
-                    ? "bg-slate-50 border-slate-200 text-slate-500"
-                    : currentQuestionResult.revealed
-                    ? isCorrect
-                      ? "bg-emerald-50 border-emerald-500 text-emerald-900"
-                      : "bg-rose-50 border-rose-400 text-rose-900"
-                    : "bg-emerald-50/70 border-emerald-500 text-slate-900";
-
-                  return (
+                  {/* Live Scanned Progress Bar */}
+                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                     <div
-                      key={stu.id}
-                      className={`rounded-xl border-2 p-2.5 flex flex-col justify-between gap-1 transition ${tileClass}`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-xs font-bold tabular-nums">
-                          #{String(stu.cardNumber).padStart(2, "0")}
-                        </span>
-                        {resp ? (
-                          <span className="font-mono text-xs font-black px-1.5 py-0.5 rounded bg-white/90 border border-current/20">
-                            {currentQuestionResult.revealed ? resp.answer : "✓"}
-                          </span>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">•••</span>
-                        )}
-                      </div>
-                      <div className="text-xs font-bold truncate">
-                        {hideNamesOnProjector ? `Card #${stu.cardNumber}` : stu.name}
-                      </div>
-                    </div>
-                  );
-                })}
+                      className="h-full bg-emerald-500 transition-all duration-300"
+                      style={{
+                        width: `${
+                          classStudents.length > 0
+                            ? Math.round((totalLiveResponses / classStudents.length) * 100)
+                            : 0
+                        }%`,
+                      }}
+                    />
+                  </div>
+
+                  {/* Student Tiles Grid with Redesigned High-Clarity Card Numbers */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-2 2xl:grid-cols-3 gap-2.5 max-h-[540px] overflow-y-auto pr-1">
+                    {classStudents.map((stu) => {
+                      const resp = getStudentResponse(stu);
+                      const isCorrect =
+                        resp && resp.answer === activeQuestion.correctAnswer;
+                      const formattedCardNum = String(stu.cardNumber).padStart(2, "0");
+
+                      const tileClass = !resp
+                        ? "bg-slate-50 border-slate-200 text-slate-800"
+                        : currentQuestionResult.revealed
+                        ? isCorrect
+                          ? "bg-emerald-50 border-emerald-500 text-emerald-950"
+                          : "bg-rose-50 border-rose-400 text-rose-950"
+                        : "bg-emerald-50 border-emerald-500 text-slate-900";
+
+                      const numBadgeClass = !resp
+                        ? "bg-slate-900 text-white"
+                        : currentQuestionResult.revealed
+                        ? isCorrect
+                          ? "bg-emerald-600 text-white"
+                          : "bg-rose-600 text-white"
+                        : "bg-emerald-600 text-white";
+
+                      return (
+                        <div
+                          key={stu.id}
+                          className={`rounded-2xl border-2 p-3 flex flex-col justify-between gap-2 transition ${tileClass}`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span
+                              className={`px-2.5 py-1 rounded-lg font-mono text-sm sm:text-base font-black tabular-nums leading-none shadow-2xs ${numBadgeClass}`}
+                            >
+                              #{formattedCardNum}
+                            </span>
+                            {resp ? (
+                              <span className="font-mono text-sm font-black px-2 py-0.5 rounded-lg bg-white border border-current/20 shadow-2xs">
+                                {currentQuestionResult.revealed ? resp.answer : "✓"}
+                              </span>
+                            ) : (
+                              <span className="text-xs font-mono text-slate-400">•••</span>
+                            )}
+                          </div>
+                          <div className="text-xs sm:text-sm font-extrabold truncate">
+                            {hideNamesOnProjector ? `Student #${formattedCardNum}` : stu.name}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         )}
 
         {/* ====================================================================
-            TAB 2: SIMPLE ROSTER & QUESTIONS (Clean 2-Column Management)
+            TAB 2: SIMPLE ROSTER & QUESTIONS (Synced with Class Rewards)
            ==================================================================== */}
         {activeNav === "roster-questions" && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full">
             {/* Left 5 Cols: Class & Student Roster */}
             <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-5 h-fit">
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                     <Users size={18} className="text-blue-600" />
-                    <span>Class Roster & Card Numbers</span>
+                    <span>Class Rewards Roster & Card Numbers</span>
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Each student is automatically assigned a unique HamTag card (#01–#60).
+                    Synced with your classes in Class Rewards. Universal cards #01–#60 automatically connect to student numbers when scanning.
                   </p>
                 </div>
               </div>
@@ -1085,11 +1342,11 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
               {/* Class Selector + Quick Add Class */}
               <div className="space-y-2 pb-4 border-b border-slate-200">
                 <label className="text-xs font-bold text-slate-700 block">
-                  Active Class
+                  Choose Class (Synced with Class Rewards)
                 </label>
                 <div className="flex items-center gap-2">
                   <select
-                    value={selectedClassId}
+                    value={activeClass?.id || ""}
                     onChange={(e) => setSelectedClassId(e.target.value)}
                     className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-sm font-bold text-slate-900"
                   >
@@ -1106,7 +1363,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     type="text"
                     value={newClassName}
                     onChange={(e) => setNewClassName(e.target.value)}
-                    placeholder="New class name (e.g. Grade 5A)"
+                    placeholder="New class name (e.g. 6A1)"
                     className="flex-1 px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
                   />
                   <button
@@ -1171,30 +1428,38 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                 </div>
               )}
 
-              {/* Student List */}
-              <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl">
-                {classStudents.map((stu) => (
-                  <div
-                    key={stu.id}
-                    className="px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="px-2 py-0.5 rounded bg-slate-900 text-white font-mono text-xs font-bold tabular-nums">
-                        #{String(stu.cardNumber).padStart(2, "0")}
-                      </span>
-                      <span className="text-sm font-semibold text-slate-900 truncate">
-                        {stu.name}
-                      </span>
-                    </div>
-                    <button
-                      onClick={() => handleDeleteStudent(stu.id)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                      title="Remove student"
+              {/* Student List with Clear, Redesigned Card Number Badges */}
+              <div className="max-h-[520px] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-2xl">
+                {classStudents.map((stu) => {
+                  const formattedCardNum = String(stu.cardNumber).padStart(2, "0");
+                  return (
+                    <div
+                      key={stu.id}
+                      className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 transition"
                     >
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
-                ))}
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-11 h-11 rounded-xl bg-slate-950 text-white font-mono text-base font-black flex items-center justify-center shrink-0 tabular-nums shadow-2xs">
+                          #{formattedCardNum}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm sm:text-base font-extrabold text-slate-900 truncate">
+                            {stu.name}
+                          </div>
+                          <div className="text-[11px] font-mono font-semibold text-blue-600">
+                            Connected to Universal Card #{formattedCardNum}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => handleDeleteStudent(stu.id)}
+                        className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer shrink-0"
+                        title="Remove student"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -1302,7 +1567,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
               </form>
 
               {/* Questions List */}
-              <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
+              <div className="space-y-2.5 max-h-[480px] overflow-y-auto pr-1">
                 {questions.map((q, idx) => (
                   <div
                     key={q.id}
@@ -1583,11 +1848,16 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
         const validBatch: ScannedResponse[] = [];
         const now = Date.now();
         result.detections.forEach((d) => {
-          if (d.status === "recognized" && d.studentId) {
-            const existing = activeResponses[d.studentId];
+          if (d.status === "recognized") {
+            const matchedStu = activeStudents.find((s) => s.cardNumber === d.cardNumber);
+            const targetId = matchedStu?.id || d.studentId || `card_${d.cardNumber}`;
+            const targetName = matchedStu?.name || d.studentName || `Student #${d.cardNumber}`;
+            const existing =
+              activeResponses[targetId] ||
+              Object.values(activeResponses).find((r) => r.cardNumber === d.cardNumber);
             if (!existing || existing.answer !== d.answer) {
               validBatch.push({
-                studentId: d.studentId,
+                studentId: targetId,
                 cardNumber: d.cardNumber,
                 answer: d.answer,
                 confidence: d.confidence,
@@ -1595,7 +1865,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                 responseTimeMs: 1800,
               });
               setLastScannedBanner(
-                `#${String(d.cardNumber).padStart(2, "0")} ${d.studentName} → ${d.answer}`
+                `#${String(d.cardNumber).padStart(2, "0")} ${targetName} → ${d.answer}`
               );
             }
           }

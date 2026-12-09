@@ -38,30 +38,116 @@ export async function logUserActivity(event: Omit<UserActivityEvent, 'timestamp'
   try {
     if (!event.userId) return;
 
-    // Persist to local activity cache so admin dashboard shows immediate feedback
+    const nowMs =
+      typeof event.timestamp === 'number' && event.timestamp > 0
+        ? event.timestamp
+        : Date.now();
+    const resolvedAction = event.action || (event.actionType as ActivityAction) || 'play_game';
+    const newEntry: UserActivityEvent = {
+      ...event,
+      id: event.id || `act-${nowMs}-${Math.random().toString(36).substring(2, 7)}`,
+      action: resolvedAction,
+      actionType: event.actionType || resolvedAction,
+      timestamp: nowMs,
+      createdAtMs: nowMs,
+    };
+
+    // 1. Persist to local activity cache so admin dashboard shows immediate feedback
     try {
       const CACHE_KEY_ACTIVITIES = 'hamster_cached_activities_v2';
       const raw = localStorage.getItem(CACHE_KEY_ACTIVITIES);
       const list = raw ? JSON.parse(raw) : [];
-      const newEntry = {
-        ...event,
-        id: `act-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-        action: event.action || (event.actionType as ActivityAction) || 'play_game',
-        actionType: event.actionType || event.action || 'play_game',
-        timestamp: Date.now(),
-        createdAtMs: Date.now(),
-      };
       if (Array.isArray(list)) {
-        localStorage.setItem(CACHE_KEY_ACTIVITIES, JSON.stringify([newEntry, ...list].slice(0, 100)));
+        localStorage.setItem(CACHE_KEY_ACTIVITIES, JSON.stringify([newEntry, ...list].slice(0, 150)));
       }
     } catch {}
 
+    // 2. Also update the user's lastActiveAt / lastLoginAt in local admin users cache
+    try {
+      const CACHE_KEY_ADMIN_USERS = 'hamster_cached_admin_users_v2';
+      const rawUsers = localStorage.getItem(CACHE_KEY_ADMIN_USERS);
+      const userList = rawUsers ? JSON.parse(rawUsers) : [];
+      if (Array.isArray(userList)) {
+        let matched = false;
+        const emailLower = (event.userEmail || '').toLowerCase().trim();
+        const updatedUsers = userList.map((u: any) => {
+          if (!u) return u;
+          const uidMatch = String(u.uid || u.id || '') === String(event.userId);
+          const emailMatch =
+            emailLower &&
+            emailLower !== 'guest' &&
+            String(u.email || '').toLowerCase().trim() === emailLower;
+          if (uidMatch || emailMatch) {
+            matched = true;
+            const prevLogin = typeof u.lastLoginAt === 'number' ? u.lastLoginAt : 0;
+            const prevActive = typeof u.lastActiveAt === 'number' ? u.lastActiveAt : 0;
+            return {
+              ...u,
+              displayName: u.displayName || event.userName || u.email || 'Teacher',
+              photoURL: event.userPhoto || u.photoURL || null,
+              lastActiveAt: Math.max(prevActive, nowMs),
+              lastLoginAt: resolvedAction === 'login' ? Math.max(prevLogin, nowMs) : (prevLogin || nowMs),
+              lastActionTitle: event.title || event.gameTitle || u.lastActionTitle,
+              lastActionType: resolvedAction,
+              lastActionAt: nowMs,
+            };
+          }
+          return u;
+        });
+        if (!matched && event.userId !== 'local-user' && event.userId !== 'teacher-studio-user') {
+          updatedUsers.unshift({
+            id: event.userId,
+            uid: event.userId,
+            email: event.userEmail || (event.isAnonymous ? 'Guest' : ''),
+            displayName: event.userName || (event.isAnonymous ? 'Guest Player' : 'Teacher'),
+            photoURL: event.userPhoto || null,
+            isAnonymous: Boolean(event.isAnonymous),
+            lastLoginAt: nowMs,
+            lastActiveAt: nowMs,
+            lastActionTitle: event.title || event.gameTitle || 'Recent activity',
+            lastActionType: resolvedAction,
+            lastActionAt: nowMs,
+          });
+        }
+        localStorage.setItem(CACHE_KEY_ADMIN_USERS, JSON.stringify(updatedUsers));
+      }
+    } catch {}
+
+    // 3. Push activity & user presence to server `/api/platform-cache`
+    fetch('/api/platform-cache', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        activities: [newEntry],
+        users:
+          event.userId !== 'local-user' && event.userId !== 'teacher-studio-user'
+            ? [
+                {
+                  id: event.userId,
+                  uid: event.userId,
+                  email: event.userEmail || (event.isAnonymous ? 'Guest' : ''),
+                  displayName: event.userName || (event.isAnonymous ? 'Guest Player' : 'Teacher'),
+                  photoURL: event.userPhoto || null,
+                  isAnonymous: Boolean(event.isAnonymous),
+                  lastActiveAt: nowMs,
+                  ...(resolvedAction === 'login' ? { lastLoginAt: nowMs } : {}),
+                  lastActionTitle: event.title || event.gameTitle || undefined,
+                  lastActionType: resolvedAction,
+                  lastActionAt: nowMs,
+                },
+              ]
+            : [],
+      }),
+    }).catch(() => {});
+
+    // 4. Write to Firestore `userActivities`
     const col = collection(db, 'userActivities');
     await safeFirestoreWrite(() =>
       addDoc(col, {
         ...event,
         timestamp: event.timestamp || serverTimestamp(),
-        createdAtIso: new Date().toISOString()
+        createdAtMs: nowMs,
+        createdAtIso: new Date(nowMs).toISOString()
       })
     );
   } catch (err) {

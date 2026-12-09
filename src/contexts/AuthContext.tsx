@@ -76,15 +76,17 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [authError, setAuthError] = useState<string | null>(null);
   const isAuthenticatingRef = useRef(false);
 
-  const syncUserSessionRecord = async (currentUser: User, explicitMethod?: string) => {
+  const syncUserSessionRecord = async (currentUser: User, explicitMethod?: string, forceHeartbeat = false) => {
     const isGuest = Boolean(currentUser.isAnonymous);
-    const signInMs = getSignInMillis(currentUser);
-    const sessionKey = `hamster_session_auth_synced_${currentUser.uid}_${signInMs}`;
+    const nowMs = Date.now();
+    const signInMs = Math.max(nowMs, getSignInMillis(currentUser));
+    // Deduplicate full login logs within 15-minute windows per tab session
+    const windowBucket = Math.floor(nowMs / (15 * 60 * 1000));
+    const sessionKey = `hamster_session_auth_synced_${currentUser.uid}_${windowBucket}`;
     let alreadySynced = false;
     try {
-      alreadySynced = sessionStorage.getItem(sessionKey) === '1';
+      alreadySynced = !forceHeartbeat && sessionStorage.getItem(sessionKey) === '1';
     } catch {}
-    if (alreadySynced) return;
 
     const authProvider = explicitMethod || getProviderLabel(currentUser);
     const resolvedEmail = isGuest ? 'Guest' : (currentUser.email || 'User');
@@ -92,11 +94,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       currentUser.displayName ||
       (isGuest ? 'Guest Player' : currentUser.email ? currentUser.email.split('@')[0] : 'Teacher');
 
-    try {
-      sessionStorage.setItem(sessionKey, '1');
-    } catch {}
-
-    // Always push accurate login info to server platform cache so Admin Recent Users stays accurate even under quota limits
+    // Always push accurate live session timestamp to server platform cache so Admin Recent Users reflects active visits immediately
     fetch('/api/platform-cache', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -111,10 +109,17 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
             isAnonymous: isGuest,
             authProvider,
             lastLoginAt: signInMs,
+            lastActiveAt: nowMs,
           },
         ],
       }),
     }).catch(() => {});
+
+    if (alreadySynced) return;
+
+    try {
+      sessionStorage.setItem(sessionKey, '1');
+    } catch {}
 
     // Log login activity event (works for both registered users and guests)
     logUserActivity({
@@ -143,6 +148,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
             isAnonymous: isGuest,
             authProvider,
             lastLoginAt: serverTimestamp(),
+            lastActiveAt: nowMs,
           },
           { merge: true }
         )
@@ -169,11 +175,38 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         const localGuest = readStoredLocalGuest();
         setUser(localGuest);
         setLoading(false);
+        if (localGuest) {
+          window.setTimeout(() => {
+            syncUserSessionRecord(localGuest, 'guest').catch(() => {});
+          }, 120);
+        }
       }
     });
 
     return () => unsubscribe();
   }, []);
+
+  // Keep active user presence fresh when returning to tab or interacting after idle
+  useEffect(() => {
+    if (!user) return;
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncUserSessionRecord(user).catch(() => {});
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncUserSessionRecord(user).catch(() => {});
+      }
+    }, 5 * 60 * 1000);
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.clearInterval(interval);
+    };
+  }, [user]);
 
   const clearAuthError = () => {
     setAuthError(null);
