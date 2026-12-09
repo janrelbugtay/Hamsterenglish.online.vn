@@ -20,6 +20,9 @@ import {
   Wifi,
   Edit3,
   BookOpen,
+  Check,
+  GraduationCap,
+  X,
 } from "lucide-react";
 import Confetti from "react-confetti";
 import { doc, onSnapshot, setDoc } from "firebase/firestore";
@@ -37,7 +40,6 @@ import {
   pickBestClassSnapshot,
 } from "../lib/classPersistence";
 import {
-  ADMIN_CLASSES,
   DojoClass,
   getBestSavedClasses,
   isDefaultMockClasses,
@@ -70,6 +72,15 @@ const STORAGE_KEYS = {
   questions: "hamscan_questions_v1",
 };
 
+const PREMADE_QUESTION_IDS = new Set([
+  "q-esl-1",
+  "q-esl-2",
+  "q-sci-3",
+  "q-math-4",
+  "q-read-5",
+  "q-listen-6",
+]);
+
 /**
  * Converts Class Rewards (DojoClass[]) into HamScanClass[] and HamScanStudent[]
  * so HamScan automatically uses the teacher's exact classes and students from Class Rewards.
@@ -79,7 +90,9 @@ function convertDojoClassesToHamScan(dojoList: DojoClass[]): {
   students: HamScanStudent[];
 } {
   const activeDojo = sortClassesByName(
-    (Array.isArray(dojoList) ? dojoList : []).filter((c) => c && !c.deletedAt)
+    (Array.isArray(dojoList) ? dojoList : []).filter(
+      (c) => c && !c.deletedAt && !isDefaultMockClasses([c])
+    )
   );
   const hsClasses: HamScanClass[] = [];
   const hsStudents: HamScanStudent[] = [];
@@ -90,15 +103,29 @@ function convertDojoClassesToHamScan(dojoList: DojoClass[]): {
       id: classId,
       name: String(cls.name || "Class"),
       grade: String(cls.grade || "Class"),
-      subject: "Class Rewards",
+      subject: String(cls.icon || "🌐"),
       room: "",
       color: "#2563EB",
       createdAt: new Date().toISOString().slice(0, 10),
     });
 
     const rawStudents = Array.isArray(cls.students) ? cls.students : [];
+    const usedNums = new Set<number>();
     rawStudents.forEach((stu, idx) => {
-      const cardNum = Math.min(60, idx + 1);
+      let cardNum =
+        typeof stu.number === "number" && stu.number >= 1 && stu.number <= 60
+          ? stu.number
+          : Math.min(60, idx + 1);
+      if (usedNums.has(cardNum)) {
+        for (let candidate = 1; candidate <= 60; candidate++) {
+          if (!usedNums.has(candidate)) {
+            cardNum = candidate;
+            break;
+          }
+        }
+      }
+      usedNums.add(cardNum);
+
       hsStudents.push({
         id: String(stu.id || `stu-${classId}-${cardNum}`),
         name: String(stu.name || `Student ${cardNum}`),
@@ -169,12 +196,15 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const [activePhoneRoomCode, setActivePhoneRoomCode] = useState<string>(initialUrlRoom);
   const [showJoinPhoneModal, setShowJoinPhoneModal] = useState<boolean>(false);
 
-  // Load initial Class Rewards classes synchronously
+  // Load initial Class Rewards classes synchronously (never fall back to hardcoded 6A2/7A1/8B mock classes)
   const initialDojoClasses = useMemo(() => {
-    const saved = getBestSavedClasses(user?.uid);
-    return saved.length > 0 ? saved : ADMIN_CLASSES;
+    const saved = getBestSavedClasses(user?.uid).filter(
+      (c) => c && !c.deletedAt && !isDefaultMockClasses([c])
+    );
+    return saved;
   }, [user?.uid]);
 
+  const [dojoClassesList, setDojoClassesList] = useState<DojoClass[]>(initialDojoClasses);
   const dojoClassesRef = useRef<DojoClass[]>(initialDojoClasses);
 
   const initialConverted = useMemo(
@@ -194,6 +224,17 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     } catch {}
     return initialConverted.classes[0]?.id || "";
   });
+
+  // Player Roster Modal State (Matches Name Picker Player Roster)
+  const [isPlayerRosterModalOpen, setIsPlayerRosterModalOpen] = useState<boolean>(false);
+  const [rosterModalTab, setRosterModalTab] = useState<"manual" | "classes">("classes");
+  const [rosterManualInput, setRosterManualInput] = useState<string>("");
+  const [rosterModalClassId, setRosterModalClassId] = useState<string>("");
+  const [checkedStudentIdsByClass, setCheckedStudentIdsByClass] = useState<Record<string, string[]>>({});
+  const [customRosterOverride, setCustomRosterOverride] = useState<{
+    title: string;
+    students: HamScanStudent[];
+  } | null>(null);
 
   // Synchronize with Class Rewards across LocalStorage, IndexedDB, Server, and Firestore
   useEffect(() => {
@@ -234,14 +275,17 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       );
 
       const savedFallback = getBestSavedClasses(uid);
-      const resolvedDojo: DojoClass[] =
+      const rawResolved: DojoClass[] =
         winner && Array.isArray(winner.snapshot.classes) && winner.snapshot.classes.length > 0
           ? sortClassesByName<DojoClass>(winner.snapshot.classes)
-          : savedFallback.length > 0
-          ? savedFallback
-          : ADMIN_CLASSES;
+          : savedFallback;
+
+      const resolvedDojo = rawResolved.filter(
+        (c) => c && !c.deletedAt && !isDefaultMockClasses([c])
+      );
 
       dojoClassesRef.current = resolvedDojo;
+      setDojoClassesList(resolvedDojo);
       const converted = convertDojoClassesToHamScan(resolvedDojo);
 
       setClasses(converted.classes);
@@ -279,6 +323,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     (nextDojoList: DojoClass[]) => {
       const sorted = sortClassesByName<DojoClass>(nextDojoList);
       dojoClassesRef.current = sorted;
+      setDojoClassesList(sorted);
       const converted = convertDojoClassesToHamScan(sorted);
       setClasses(converted.classes);
       setStudents(converted.students);
@@ -332,7 +377,10 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.questions);
       const loaded = saved ? JSON.parse(saved) : INITIAL_HAMSCAN_QUESTIONS;
-      return Array.isArray(loaded) && loaded.length > 0 ? loaded : INITIAL_HAMSCAN_QUESTIONS;
+      if (!Array.isArray(loaded)) return INITIAL_HAMSCAN_QUESTIONS;
+      return loaded.filter(
+        (q: any) => q && typeof q.id === "string" && !PREMADE_QUESTION_IDS.has(q.id)
+      );
     } catch {
       return INITIAL_HAMSCAN_QUESTIONS;
     }
@@ -374,7 +422,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const [optD, setOptD] = useState("");
   const [correctAns, setCorrectAns] = useState<AnswerChoice>("A");
 
-  // Import custom questions if launched from Universal Game Creator / Library
+  // Import custom questions if launched from Universal Game Creator / Library / GameModeModal
   useEffect(() => {
     const rawCustom = initialGame?.customQuestions || initialGame?.questions;
     if (Array.isArray(rawCustom) && rawCustom.length > 0) {
@@ -391,8 +439,12 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           };
           const letters: AnswerChoice[] = ["A", "B", "C", "D"];
           let corr: AnswerChoice = "A";
-          if (typeof q?.correctIndex === "number" && letters[q.correctIndex]) {
+          if (typeof q?.answerIndex === "number" && letters[q.answerIndex]) {
+            corr = letters[q.answerIndex];
+          } else if (typeof q?.correctIndex === "number" && letters[q.correctIndex]) {
             corr = letters[q.correctIndex];
+          } else if (typeof q?.correct === "number" && letters[q.correct]) {
+            corr = letters[q.correct];
           } else if (typeof q?.correctAnswer === "string") {
             const up = q.correctAnswer.trim().toUpperCase();
             if (letters.includes(up as AnswerChoice)) {
@@ -403,6 +455,11 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
               );
               if (matchIdx >= 0 && letters[matchIdx]) corr = letters[matchIdx];
             }
+          } else if (typeof q?.correctAnswerText === "string" && q.correctAnswerText.trim()) {
+            const matchIdx = opts.findIndex(
+              (o: any) => String(typeof o === "string" ? o : o?.text || "").trim() === q.correctAnswerText.trim()
+            );
+            if (matchIdx >= 0 && letters[matchIdx]) corr = letters[matchIdx];
           }
           return {
             id: `q-custom-${idx}-${Date.now()}`,
@@ -418,7 +475,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
             correctAnswer: corr,
             explanation: "",
             difficulty: "Medium" as const,
-            topic: "Custom",
+            topic: String(initialGame?.title || initialGame?.name || initialGame?.topic || "Custom"),
             cefr: "B1" as const,
             timeLimit: 30,
             points: 100,
@@ -438,13 +495,39 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     [classes, selectedClassId]
   );
 
-  const classStudents = useMemo(
-    () =>
-      students
-        .filter((s) => s.classId === activeClass?.id)
-        .sort((a, b) => a.cardNumber - b.cardNumber),
-    [students, activeClass]
-  );
+  const classStudents = useMemo(() => {
+    if (customRosterOverride) {
+      return customRosterOverride.students;
+    }
+    const allInClass = students
+      .filter((s) => s.classId === activeClass?.id)
+      .sort((a, b) => a.cardNumber - b.cardNumber);
+    const checkedIds = activeClass?.id ? checkedStudentIdsByClass[activeClass.id] : undefined;
+    if (Array.isArray(checkedIds)) {
+      const idSet = new Set(checkedIds);
+      return allInClass.filter((s) => idSet.has(s.id));
+    }
+    return allInClass;
+  }, [students, activeClass, customRosterOverride, checkedStudentIdsByClass]);
+
+  const openPlayerRosterModal = useCallback(() => {
+    const initialClassId = activeClass?.id || dojoClassesList[0]?.id || "";
+    setRosterModalClassId(initialClassId);
+    setRosterModalTab(dojoClassesList.length > 0 ? "classes" : "manual");
+    setRosterManualInput(classStudents.map((s) => s.name).join("\n"));
+    setCheckedStudentIdsByClass((prev) => {
+      const next = { ...prev };
+      dojoClassesList.forEach((cls) => {
+        const cid = String(cls.id);
+        if (!next[cid]) {
+          const clsStudents = students.filter((s) => s.classId === cid);
+          next[cid] = clsStudents.map((s) => s.id);
+        }
+      });
+      return next;
+    });
+    setIsPlayerRosterModalOpen(true);
+  }, [activeClass?.id, dojoClassesList, classStudents, students]);
 
   const activeQuestion =
     questions[Math.min(currentQuestionIndex, Math.max(0, questions.length - 1))] || questions[0];
@@ -813,7 +896,6 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   };
 
   const handleDeleteQuestion = (id: string) => {
-    if (questions.length <= 1) return;
     setQuestions((prev) => prev.filter((q) => q.id !== id));
     setCurrentQuestionIndex(0);
   };
@@ -929,6 +1011,345 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         </div>
       )}
 
+      {/* Player Roster Modal (Matches Name Picker Player Roster — Enter Names & Choose from Classes) */}
+      {isPlayerRosterModalOpen && (() => {
+        const modalClass =
+          dojoClassesList.find((c) => String(c.id) === rosterModalClassId) ||
+          dojoClassesList[0] ||
+          null;
+        const modalClassAllStudents = modalClass
+          ? students
+              .filter((s) => s.classId === String(modalClass.id))
+              .sort((a, b) => a.cardNumber - b.cardNumber)
+          : [];
+        const currentClassCheckedIds = modalClass
+          ? checkedStudentIdsByClass[String(modalClass.id)] ??
+            modalClassAllStudents.map((s) => s.id)
+          : [];
+        const manualLinesCount = rosterManualInput
+          .split("\n")
+          .map((s) => s.trim())
+          .filter(Boolean).length;
+        const headerCount =
+          rosterModalTab === "manual" ? manualLinesCount : currentClassCheckedIds.length;
+
+        const handleSelectModalClass = (cls: DojoClass) => {
+          const cid = String(cls.id);
+          setRosterModalClassId(cid);
+          const clsStudents = students
+            .filter((s) => s.classId === cid)
+            .sort((a, b) => a.cardNumber - b.cardNumber);
+          const checkedIds =
+            checkedStudentIdsByClass[cid] ?? clsStudents.map((s) => s.id);
+          const checkedSet = new Set(checkedIds);
+          setRosterManualInput(
+            clsStudents
+              .filter((s) => checkedSet.has(s.id))
+              .map((s) => s.name)
+              .join("\n")
+          );
+        };
+
+        const handleToggleModalStudent = (stuId: string) => {
+          if (!modalClass) return;
+          const cid = String(modalClass.id);
+          const currentList =
+            checkedStudentIdsByClass[cid] ??
+            modalClassAllStudents.map((s) => s.id);
+          const exists = currentList.includes(stuId);
+          const updated = exists
+            ? currentList.filter((id) => id !== stuId)
+            : [...currentList, stuId];
+          setCheckedStudentIdsByClass((prev) => ({
+            ...prev,
+            [cid]: updated,
+          }));
+          const updatedSet = new Set(updated);
+          setRosterManualInput(
+            modalClassAllStudents
+              .filter((s) => updatedSet.has(s.id))
+              .map((s) => s.name)
+              .join("\n")
+          );
+        };
+
+        const handleSelectAllModalStudents = (selectAll: boolean) => {
+          if (!modalClass) return;
+          const cid = String(modalClass.id);
+          const updated = selectAll ? modalClassAllStudents.map((s) => s.id) : [];
+          setCheckedStudentIdsByClass((prev) => ({
+            ...prev,
+            [cid]: updated,
+          }));
+          setRosterManualInput(
+            selectAll ? modalClassAllStudents.map((s) => s.name).join("\n") : ""
+          );
+        };
+
+        const handleSavePlayerRoster = () => {
+          if (rosterModalTab === "classes" && modalClass) {
+            setCustomRosterOverride(null);
+            setSelectedClassId(String(modalClass.id));
+          } else {
+            const list = rosterManualInput
+              .split("\n")
+              .map((s) => s.trim())
+              .filter((s) => s.length > 0);
+            if (list.length > 0) {
+              const customStudents: HamScanStudent[] = list.map((name, idx) => {
+                const cardNum = Math.min(60, idx + 1);
+                return {
+                  id: `custom-stu-${cardNum}-${idx}`,
+                  name,
+                  studentNumber: `S-${String(cardNum).padStart(2, "0")}`,
+                  classId: "custom-roster",
+                  cardNumber: cardNum,
+                  avatarColor: "#2563EB",
+                  xp: 0,
+                  streak: 0,
+                  bestStreak: 0,
+                  badges: [],
+                  team: "Alpha Hamsters",
+                  totalAnswered: 0,
+                  totalCorrect: 0,
+                };
+              });
+              setCustomRosterOverride({
+                title: "Custom Roster",
+                students: customStudents,
+              });
+            }
+          }
+          setIsPlayerRosterModalOpen(false);
+        };
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md p-4 sm:p-6 flex flex-col items-center justify-center overflow-y-auto">
+            <div className="bg-slate-900 border-2 border-slate-700 p-5 sm:p-7 rounded-3xl w-full max-w-2xl shadow-2xl relative flex flex-col max-h-[90vh] text-white">
+              {/* HEADER */}
+              <div className="flex items-center justify-between pb-4 border-b border-slate-800 shrink-0">
+                <div className="flex items-center gap-3">
+                  <h2 className="text-2xl text-white font-bold tracking-tight">
+                    Player Roster
+                  </h2>
+                  <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-full bg-slate-800 text-emerald-400 border border-slate-700">
+                    {headerCount}
+                  </span>
+                </div>
+                <button
+                  onClick={() => setIsPlayerRosterModalOpen(false)}
+                  className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                  title="Close"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              {/* TABS: ENTER NAMES / CHOOSE FROM CLASSES */}
+              <div className="flex items-center gap-2 my-4 p-1 bg-slate-950 rounded-2xl border border-slate-800 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setRosterModalTab("manual")}
+                  className={`flex-1 py-2.5 px-4 rounded-xl font-bold text-sm transition-all cursor-pointer ${
+                    rosterModalTab === "manual"
+                      ? "bg-rose-600 text-white shadow-md"
+                      : "text-slate-400 hover:text-white hover:bg-slate-800/60"
+                  }`}
+                >
+                  Enter Names
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRosterModalTab("classes");
+                    if (modalClass) {
+                      handleSelectModalClass(modalClass);
+                    }
+                  }}
+                  className={`flex-1 py-2.5 px-4 rounded-xl font-bold text-sm transition-all cursor-pointer ${
+                    rosterModalTab === "classes"
+                      ? "bg-emerald-500 text-slate-950 shadow-md"
+                      : "text-slate-400 hover:text-white hover:bg-slate-800/60"
+                  }`}
+                >
+                  Choose from Classes
+                </button>
+              </div>
+
+              {/* TAB 1: ENTER NAMES */}
+              {rosterModalTab === "manual" && (
+                <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+                  <textarea
+                    className="w-full h-80 min-h-[220px] bg-slate-950 text-emerald-400 p-4 rounded-2xl border border-slate-800 focus:border-rose-500 outline-none font-mono text-sm leading-relaxed resize-none shadow-inner"
+                    value={rosterManualInput}
+                    onChange={(e) => setRosterManualInput(e.target.value)}
+                    placeholder="Enter student names (one per line)..."
+                    autoFocus
+                  />
+                </div>
+              )}
+
+              {/* TAB 2: CHOOSE FROM CLASSES */}
+              {rosterModalTab === "classes" && (
+                <div className="flex-1 flex flex-col min-h-0 overflow-hidden space-y-3">
+                  {dojoClassesList.length === 0 ? (
+                    <div className="flex-1 py-14 flex flex-col items-center justify-center text-center p-6 bg-slate-950/50 rounded-2xl border border-slate-800">
+                      <GraduationCap size={40} className="text-slate-500 mb-3" />
+                      <p className="text-base font-bold text-slate-200 mb-1">
+                        Please create classes on Class Rewards section.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsPlayerRosterModalOpen(false);
+                          onViewChange("class-rewards");
+                        }}
+                        className="mt-4 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-all cursor-pointer shadow-md"
+                      >
+                        Go to Class Rewards
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      {/* CLASS LIST SELECTION */}
+                      <div className="space-y-2 max-h-44 overflow-y-auto pr-1 shrink-0">
+                        {dojoClassesList.map((cls) => {
+                          const isSelected = String(cls.id) === String(modalClass?.id);
+                          return (
+                            <div
+                              key={cls.id}
+                              onClick={() => handleSelectModalClass(cls)}
+                              className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
+                                isSelected
+                                  ? "bg-emerald-950/40 border-emerald-500 shadow-xs"
+                                  : "bg-slate-950/60 border-slate-800 hover:border-slate-700"
+                              }`}
+                            >
+                              <div className="flex items-center gap-3">
+                                <span className="text-2xl">{cls.icon || "🌐"}</span>
+                                <div>
+                                  <h4 className="font-bold text-sm text-white">{cls.name}</h4>
+                                  <p className="text-xs text-slate-400">
+                                    {cls.grade || "Class"} • {(cls.students || []).length} students
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {isSelected ? (
+                                  <span className="text-xs font-bold text-emerald-400 px-3 py-1 rounded-xl bg-emerald-900/50 border border-emerald-700/50 flex items-center gap-1.5">
+                                    <Check size={14} className="stroke-[3]" /> Selected
+                                  </span>
+                                ) : (
+                                  <span className="text-xs font-bold text-slate-300 px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 hover:text-white transition-colors">
+                                    Select
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* STUDENTS WITH CHECKMARKS FOR SELECTED CLASS */}
+                      {modalClass && (
+                        <div className="flex-1 flex flex-col min-h-0 bg-slate-950/70 rounded-2xl border border-slate-800/80 p-3 overflow-hidden">
+                          <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800/60 shrink-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-slate-200">
+                                {modalClass.name} Students
+                              </span>
+                              <span className="text-[11px] font-mono font-bold text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-800/50">
+                                {currentClassCheckedIds.length} / {modalClassAllStudents.length}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleSelectAllModalStudents(true)}
+                                className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
+                              >
+                                Check all
+                              </button>
+                              <span className="text-slate-600 text-xs">•</span>
+                              <button
+                                type="button"
+                                onClick={() => handleSelectAllModalStudents(false)}
+                                className="text-[11px] font-semibold text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+                              >
+                                Uncheck all
+                              </button>
+                            </div>
+                          </div>
+
+                          {modalClassAllStudents.length === 0 ? (
+                            <p className="text-xs text-slate-500 text-center py-6">
+                              No students found in this class.
+                            </p>
+                          ) : (
+                            <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {modalClassAllStudents.map((student) => {
+                                const isChecked = currentClassCheckedIds.includes(student.id);
+                                return (
+                                  <div
+                                    key={student.id}
+                                    onClick={() => handleToggleModalStudent(student.id)}
+                                    className={`flex items-center gap-2.5 p-2 rounded-xl border cursor-pointer transition-all ${
+                                      isChecked
+                                        ? "bg-emerald-950/30 border-emerald-600/50 text-white"
+                                        : "bg-slate-900/40 border-slate-800/60 text-slate-400 hover:border-slate-700"
+                                    }`}
+                                  >
+                                    <div
+                                      className={`w-4 h-4 rounded-md border flex items-center justify-center transition-colors shrink-0 ${
+                                        isChecked
+                                          ? "bg-emerald-500 border-emerald-400 text-slate-950"
+                                          : "border-slate-600 bg-slate-950"
+                                      }`}
+                                    >
+                                      {isChecked && <Check size={12} className="stroke-[3]" />}
+                                    </div>
+                                    <span className="text-xs font-medium break-words flex-1 leading-snug">
+                                      {student.name}
+                                    </span>
+                                    <span className="text-[11px] font-mono font-normal text-slate-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800 shrink-0">
+                                      #{student.cardNumber}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* FOOTER */}
+              <div className="pt-4 mt-4 border-t border-slate-800 shrink-0 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setIsPlayerRosterModalOpen(false)}
+                  className="px-6 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-sm transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSavePlayerRoster}
+                  className="px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center gap-2 transition cursor-pointer shadow-md"
+                >
+                  <Check size={16} className="stroke-[3]" />
+                  <span>Update Roster</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* FULL-WIDTH 3-ZONE TOP BAR */}
       <header className="bg-white border-b border-slate-200 px-5 sm:px-8 py-3 flex items-center justify-between gap-4 print:hidden shrink-0">
         {/* Zone 1: Brand Title + Class Selector */}
@@ -1009,32 +1430,62 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         {/* ====================================================================
             TAB 1: LIVE QUIZ (Full-Screen Smartboard Stage + Live Class Roster)
            ==================================================================== */}
+        {activeNav === "live-session" && !activeQuestion && (
+          <div className="flex-1 bg-white border border-slate-200 rounded-3xl p-8 sm:p-12 shadow-2xs flex flex-col items-center justify-center text-center gap-6">
+            <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
+              <BookOpen size={32} />
+            </div>
+            <div className="max-w-lg space-y-2">
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
+                No Multiple-Choice Questions Loaded Yet
+              </h2>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Open any multiple-choice game from <strong>Games Library</strong> and click <strong>Play in HamScan</strong>, or create your own multiple-choice questions right here.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                onClick={() => onViewChange("games")}
+                className="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold flex items-center gap-2 transition cursor-pointer shadow-2xs"
+              >
+                <BookOpen size={16} />
+                <span>Choose a Multiple-Choice Game</span>
+              </button>
+              <button
+                onClick={() => setActiveNav("roster-questions")}
+                className="px-5 py-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-800 text-sm font-bold flex items-center gap-2 transition cursor-pointer"
+              >
+                <Plus size={16} />
+                <span>Add Questions Manually</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeNav === "live-session" && activeQuestion && (
           <div className="flex-1 flex flex-col gap-4">
-            {/* Top Controls & Class Rewards Class Selector Bar */}
+            {/* Top Controls & Player Roster Selector Bar */}
             <div className="bg-white border border-slate-200 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 shadow-2xs shrink-0">
               <div className="flex flex-wrap items-center gap-3">
-                {/* Class Rewards Class Selector */}
-                <div className="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5">
+                {/* Player Roster / Class Selector Button (Opens Name Picker-style Player Roster Modal) */}
+                <button
+                  type="button"
+                  onClick={openPlayerRosterModal}
+                  className="flex items-center gap-2.5 bg-slate-50 hover:bg-blue-50/70 border border-slate-200 hover:border-blue-300 rounded-xl px-3.5 py-2 transition cursor-pointer"
+                >
                   <Users size={15} className="text-blue-600 shrink-0" />
-                  <span className="text-xs font-bold text-slate-600 whitespace-nowrap">
+                  <span className="text-xs font-semibold text-slate-600 whitespace-nowrap">
                     Class:
                   </span>
-                  <select
-                    value={activeClass?.id || ""}
-                    onChange={(e) => setSelectedClassId(e.target.value)}
-                    className="bg-transparent text-sm font-extrabold text-slate-900 focus:outline-none cursor-pointer pr-2"
-                  >
-                    {classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 font-mono text-xs font-bold tabular-nums">
+                  <span className="text-sm font-extrabold text-slate-900 whitespace-nowrap">
+                    {customRosterOverride
+                      ? customRosterOverride.title
+                      : activeClass?.name || "Choose Class"}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 font-mono text-xs font-semibold tabular-nums">
                     {classStudents.length} students
                   </span>
-                </div>
+                </button>
 
                 {/* Live Phone Connection Status */}
                 <button
@@ -1117,22 +1568,28 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
             {/* FULL-VIEWPORT 12-COLUMN CLASSROOM STAGE */}
             <div className="flex-1 grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-              {/* Left 8 Columns: Dominant Projector Question & 2x2 Answer Stage */}
-              <div className="xl:col-span-8 bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 lg:p-10 shadow-2xs flex flex-col justify-between gap-6">
-                <div className="space-y-4">
+              {/* Left 8 Columns: Balanced Projector Question & Large 2x2 Answer Stage */}
+              <div className="xl:col-span-8 bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 lg:p-10 shadow-2xs flex flex-col justify-between gap-7">
+                <div className="space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
-                      <span className="px-3 py-1 rounded-lg bg-blue-50 text-blue-700 font-mono text-xs font-bold uppercase tracking-wider">
+                      <span className="px-3.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 font-mono text-xs sm:text-sm font-bold uppercase tracking-wider">
                         Question {currentQuestionIndex + 1} of {questions.length}
                       </span>
-                      {activeClass && (
-                        <span className="px-3 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold">
-                          Class {activeClass.name}
-                        </span>
+                      {(customRosterOverride || activeClass) && (
+                        <button
+                          type="button"
+                          onClick={openPlayerRosterModal}
+                          className="px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-bold transition cursor-pointer"
+                        >
+                          {customRosterOverride
+                            ? customRosterOverride.title
+                            : `Class ${activeClass?.name}`}
+                        </button>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 font-mono text-sm font-bold text-slate-800 tabular-nums">
+                    <div className="flex items-center gap-2 px-4 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 font-mono text-sm sm:text-base font-bold text-slate-800 tabular-nums">
                       <span>Scanned:</span>
                       <span className="text-emerald-700 font-black">
                         {totalLiveResponses} / {classStudents.length}
@@ -1140,13 +1597,16 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     </div>
                   </div>
 
-                  <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 leading-tight pt-1">
-                    {activeQuestion.text}
-                  </h2>
+                  {/* Enlarged, Balanced Question Prompt */}
+                  <div className="py-3 sm:py-5 px-2">
+                    <h2 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-slate-900 leading-tight tracking-tight">
+                      {activeQuestion.text}
+                    </h2>
+                  </div>
                 </div>
 
-                {/* 4 Large Classroom Answer Choices Grid (Zero Card Orientation Clutter) */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-5 flex-1">
+                {/* 4 Balanced, High-Visibility Classroom Answer Choices Grid */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-5 my-auto">
                   {(["A", "B", "C", "D"] as AnswerChoice[]).map((letter) => {
                     const isCorrect = activeQuestion.correctAnswer === letter;
                     const count = liveAnswerDistribution[letter] || 0;
@@ -1170,32 +1630,32 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                       ? isCorrect
                         ? "border-emerald-500 bg-emerald-50/80 ring-2 ring-emerald-500/20"
                         : "border-slate-200 bg-slate-50/70 opacity-75"
-                      : "border-slate-200 bg-slate-50/40 hover:bg-white hover:border-blue-300";
+                      : "border-slate-200 bg-slate-50/50 hover:bg-white hover:border-blue-300";
 
                     return (
                       <div
                         key={letter}
-                        className={`rounded-2xl border-2 p-5 sm:p-6 transition flex flex-col justify-between gap-4 min-h-[128px] ${cardStyle}`}
+                        className={`rounded-2xl border-2 px-6 py-6 sm:px-7 sm:py-7 transition flex flex-col justify-center gap-4 min-h-[140px] sm:min-h-[164px] ${cardStyle}`}
                       >
                         <div className="flex items-center justify-between gap-4">
-                          <div className="flex items-center gap-4 min-w-0">
+                          <div className="flex items-center gap-4 sm:gap-5 min-w-0">
                             <span
-                              className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl font-mono text-xl sm:text-2xl font-black flex items-center justify-center shrink-0 shadow-2xs ${badgeColor}`}
+                              className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl font-mono text-2xl sm:text-3xl font-black flex items-center justify-center shrink-0 shadow-2xs ${badgeColor}`}
                             >
                               {letter}
                             </span>
-                            <div className="text-lg sm:text-xl lg:text-2xl font-bold text-slate-900 leading-snug break-words">
+                            <div className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 leading-snug break-words">
                               {activeQuestion.options[letter]}
                             </div>
                           </div>
 
                           {currentQuestionResult.revealed && (
                             <div className="text-right font-mono shrink-0 tabular-nums">
-                              <div className="text-lg font-black text-slate-900">
+                              <div className="text-xl sm:text-2xl font-black text-slate-900">
                                 {count} ({pct}%)
                               </div>
                               {isCorrect && (
-                                <div className="text-xs font-bold text-emerald-700">
+                                <div className="text-xs sm:text-sm font-bold text-emerald-700">
                                   ✓ Correct
                                 </div>
                               )}
@@ -1219,16 +1679,28 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                 </div>
               </div>
 
-              {/* Right 4 Columns: Live Student Roster & Clear Card Numbers */}
-              <div className="xl:col-span-4 bg-white border border-slate-200 rounded-3xl p-6 shadow-2xs flex flex-col justify-between gap-4">
+              {/* Right 4 Columns: Live Student Roster with Full Student Names & Small Non-Bold Card Numbers */}
+              <div className="xl:col-span-4 bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-2xs flex flex-col justify-between gap-4">
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h3 className="text-base font-extrabold text-slate-900">
-                        {activeClass?.name || "Class"} Roster ({totalLiveResponses}/{classStudents.length})
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Cards #01–#60 automatically connect to student numbers.
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-base font-extrabold text-slate-900">
+                          {customRosterOverride
+                            ? customRosterOverride.title
+                            : activeClass?.name || "Class"}{" "}
+                          Roster ({totalLiveResponses}/{classStudents.length})
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={openPlayerRosterModal}
+                          className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition cursor-pointer"
+                        >
+                          Change Class
+                        </button>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Cards #1–#60 automatically connect to student numbers.
                       </p>
                     </div>
 
@@ -1264,56 +1736,59 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     />
                   </div>
 
-                  {/* Student Tiles Grid with Redesigned High-Clarity Card Numbers */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-2 2xl:grid-cols-3 gap-2.5 max-h-[540px] overflow-y-auto pr-1">
-                    {classStudents.map((stu) => {
-                      const resp = getStudentResponse(stu);
-                      const isCorrect =
-                        resp && resp.answer === activeQuestion.correctAnswer;
-                      const formattedCardNum = String(stu.cardNumber).padStart(2, "0");
+                  {/* Student Tiles Grid: Full Student Name Displayed + Small Non-Bold Card Number */}
+                  {classStudents.length === 0 ? (
+                    <div className="py-12 px-4 text-center rounded-2xl border border-dashed border-slate-200 space-y-3">
+                      <p className="text-sm font-semibold text-slate-700">
+                        No students selected in roster yet.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={openPlayerRosterModal}
+                        className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition cursor-pointer"
+                      >
+                        Choose from Classes / Enter Names
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[560px] overflow-y-auto pr-1">
+                      {classStudents.map((stu) => {
+                        const resp = getStudentResponse(stu);
+                        const isCorrect =
+                          resp && resp.answer === activeQuestion.correctAnswer;
 
-                      const tileClass = !resp
-                        ? "bg-slate-50 border-slate-200 text-slate-800"
-                        : currentQuestionResult.revealed
-                        ? isCorrect
-                          ? "bg-emerald-50 border-emerald-500 text-emerald-950"
-                          : "bg-rose-50 border-rose-400 text-rose-950"
-                        : "bg-emerald-50 border-emerald-500 text-slate-900";
+                        const tileClass = !resp
+                          ? "bg-slate-50/90 border-slate-200 text-slate-800"
+                          : currentQuestionResult.revealed
+                          ? isCorrect
+                            ? "bg-emerald-50 border-emerald-500 text-emerald-950"
+                            : "bg-rose-50 border-rose-400 text-rose-950"
+                          : "bg-emerald-50 border-emerald-500 text-slate-900";
 
-                      const numBadgeClass = !resp
-                        ? "bg-slate-900 text-white"
-                        : currentQuestionResult.revealed
-                        ? isCorrect
-                          ? "bg-emerald-600 text-white"
-                          : "bg-rose-600 text-white"
-                        : "bg-emerald-600 text-white";
+                        return (
+                          <div
+                            key={stu.id}
+                            className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2.5 transition ${tileClass}`}
+                          >
+                            <div className="text-xs sm:text-sm font-medium leading-snug break-words flex-1 min-w-0">
+                              {hideNamesOnProjector ? `Student #${stu.cardNumber}` : stu.name}
+                            </div>
 
-                      return (
-                        <div
-                          key={stu.id}
-                          className={`rounded-2xl border-2 p-3 flex flex-col justify-between gap-2 transition ${tileClass}`}
-                        >
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span
-                              className={`px-2.5 py-1 rounded-lg font-mono text-sm sm:text-base font-black tabular-nums leading-none shadow-2xs ${numBadgeClass}`}
-                            >
-                              #{formattedCardNum}
-                            </span>
-                            {resp ? (
-                              <span className="font-mono text-sm font-black px-2 py-0.5 rounded-lg bg-white border border-current/20 shadow-2xs">
-                                {currentQuestionResult.revealed ? resp.answer : "✓"}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {resp && (
+                                <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-white border border-current/20 shadow-2xs">
+                                  {currentQuestionResult.revealed ? resp.answer : "✓"}
+                                </span>
+                              )}
+                              <span className="text-[11px] font-mono font-normal text-slate-500 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200/90 tabular-nums">
+                                #{stu.cardNumber}
                               </span>
-                            ) : (
-                              <span className="text-xs font-mono text-slate-400">•••</span>
-                            )}
+                            </div>
                           </div>
-                          <div className="text-xs sm:text-sm font-extrabold truncate">
-                            {hideNamesOnProjector ? `Student #${formattedCardNum}` : stu.name}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1428,27 +1903,21 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                 </div>
               )}
 
-              {/* Student List with Clear, Redesigned Card Number Badges */}
+              {/* Student List with Full Names & Small Non-Bold Card Numbers */}
               <div className="max-h-[520px] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-2xl">
                 {classStudents.map((stu) => {
-                  const formattedCardNum = String(stu.cardNumber).padStart(2, "0");
                   return (
                     <div
                       key={stu.id}
                       className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 transition"
                     >
-                      <div className="flex items-center gap-3.5 min-w-0">
-                        <div className="w-11 h-11 rounded-xl bg-slate-950 text-white font-mono text-base font-black flex items-center justify-center shrink-0 tabular-nums shadow-2xs">
-                          #{formattedCardNum}
+                      <div className="flex items-center justify-between gap-3 flex-1 min-w-0">
+                        <div className="text-sm font-medium text-slate-900 break-words leading-snug">
+                          {stu.name}
                         </div>
-                        <div className="min-w-0">
-                          <div className="text-sm sm:text-base font-extrabold text-slate-900 truncate">
-                            {stu.name}
-                          </div>
-                          <div className="text-[11px] font-mono font-semibold text-blue-600">
-                            Connected to Universal Card #{formattedCardNum}
-                          </div>
-                        </div>
+                        <span className="text-xs font-mono font-normal text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 shrink-0 tabular-nums">
+                          #{stu.cardNumber}
+                        </span>
                       </div>
                       <button
                         onClick={() => handleDeleteStudent(stu.id)}
@@ -1567,52 +2036,63 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
               </form>
 
               {/* Questions List */}
-              <div className="space-y-2.5 max-h-[480px] overflow-y-auto pr-1">
-                {questions.map((q, idx) => (
-                  <div
-                    key={q.id}
-                    className="p-4 rounded-xl border border-slate-200 hover:border-slate-300 flex items-start justify-between gap-3"
-                  >
-                    <div className="space-y-1.5 min-w-0">
-                      <div className="text-sm font-bold text-slate-900">
-                        {idx + 1}. {q.text}
+              {questions.length === 0 ? (
+                <div className="p-8 rounded-2xl border border-dashed border-slate-200 text-center space-y-3">
+                  <p className="text-sm font-bold text-slate-700">
+                    No custom questions added yet.
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Use the form above to add multiple-choice questions, or launch any multiple-choice game from your Games Library in HamScan.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-[480px] overflow-y-auto pr-1">
+                  {questions.map((q, idx) => (
+                    <div
+                      key={q.id}
+                      className="p-4 rounded-xl border border-slate-200 hover:border-slate-300 flex items-start justify-between gap-3"
+                    >
+                      <div className="space-y-1.5 min-w-0">
+                        <div className="text-sm font-bold text-slate-900">
+                          {idx + 1}. {q.text}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                          {(["A", "B", "C", "D"] as AnswerChoice[]).map((l) => (
+                            <span
+                              key={l}
+                              className={
+                                q.correctAnswer === l
+                                  ? "font-bold text-emerald-700"
+                                  : "text-slate-500"
+                              }
+                            >
+                              {l}: {q.options[l]}
+                              {q.correctAnswer === l ? " ✓" : ""}
+                            </span>
+                          ))}
+                        </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                        {(["A", "B", "C", "D"] as AnswerChoice[]).map((l) => (
-                          <span
-                            key={l}
-                            className={
-                              q.correctAnswer === l
-                                ? "font-bold text-emerald-700"
-                                : "text-slate-500"
-                            }
-                          >
-                            {l}: {q.options[l]}
-                            {q.correctAnswer === l ? " ✓" : ""}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        onClick={() => handleEditQuestion(q)}
-                        className="p-2 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition cursor-pointer"
-                        title="Edit question"
-                      >
-                        <Edit3 size={15} />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteQuestion(q.id)}
-                        className="p-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                        title="Delete question"
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          onClick={() => handleEditQuestion(q)}
+                          className="p-2 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition cursor-pointer"
+                          title="Edit question"
+                        >
+                          <Edit3 size={15} />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteQuestion(q.id)}
+                          className="p-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                          title="Delete question"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

@@ -157,7 +157,6 @@ export const PLAYABLE_GAME_OPTIONS: GameOptionConfig[] = [
     accentText: 'text-amber-600 dark:text-amber-400',
   },
 
-  // 2. AR Camera Games
   {
     id: 'hamscan',
     title: 'HamScan',
@@ -165,7 +164,7 @@ export const PLAYABLE_GAME_OPTIONS: GameOptionConfig[] = [
     tagline: 'Optical Classroom Response System',
     description: 'Students hold up rotatable A/B/C/D HamTag cards while Professor Hammy scans the classroom in seconds!',
     players: 'Classroom · Optical Card Scanner',
-    category: 'ar-camera',
+    category: 'classroom-tools',
     emoji: '📱',
     image: hamscanCardImg,
     gradient: 'from-blue-600 via-indigo-600 to-violet-600',
@@ -175,6 +174,8 @@ export const PLAYABLE_GAME_OPTIONS: GameOptionConfig[] = [
     btnShadow: 'shadow-[0_4px_0_#1e40af]',
     accentText: 'text-blue-600 dark:text-blue-400',
   },
+
+  // 2. AR Camera Games
   {
     id: 'slap-and-chop',
     title: 'Mosquito Slap',
@@ -442,6 +443,7 @@ export function isFlashcardsOnlyData(gameData: any): boolean {
 }
 
 const EXPLICIT_NON_MYSTERY_BOX_MODES = new Set([
+  'hamscan',
   'bubblepop',
   'rollercoasterquiz',
   'coasterquiz',
@@ -521,6 +523,7 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
   for (const rawCandidate of candidates) {
     const normalized = String(rawCandidate).toLowerCase().trim().replace(/[-_ ]+/g, '');
     if (normalized === 'universalcreator' || normalized === 'universalgame') return 'mystery-box';
+    if (normalized === 'hamscan') return 'hamscan';
     if (normalized === 'bubblepop') return 'bubble-pop';
     if (normalized === 'rollercoasterquiz' || normalized === 'coasterquiz') return 'roller-coaster-quiz';
     if (normalized === 'hamsterpaintball' || normalized === 'paintball') return 'hamster-paintball';
@@ -544,6 +547,7 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
   }
 
   const title = (gameData.name || gameData.title || gameData.topic || '').toLowerCase();
+  if (title.includes('hamscan')) return 'hamscan';
   if (title.includes('bubble pop')) return 'bubble-pop';
   if (title.includes('roller coaster') || title.includes('coaster')) return 'roller-coaster-quiz';
   if (title.includes('paintball') || title.includes('speedball')) return 'hamster-paintball';
@@ -564,7 +568,7 @@ export function isGameModePublished(
   modeId: PlayableGameMode,
   publishedMap: Record<string, boolean>
 ): boolean {
-  if (modeId === 'hamster-paintball') return true;
+  if (modeId === 'hamscan' || modeId === 'hamster-paintball') return true;
   if (!publishedMap || Object.keys(publishedMap).length === 0) return true;
   if (publishedMap[modeId] === false) return false;
   if (modeId === 'sumo' && (publishedMap['sumo-tags'] === false || publishedMap['sumo-showdown'] === false)) {
