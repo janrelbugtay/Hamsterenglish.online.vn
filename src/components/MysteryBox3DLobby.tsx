@@ -75,7 +75,7 @@ export interface MysteryBox3DLobbyProps {
     badge?: string;
     swatches?: string[];
     renderAvatar: (teamIdx: number) => React.ReactNode;
-    renderShowcase?: (teamIdx: number) => React.ReactNode;
+    renderShowcase?: (teamIdx: number, actionTrigger?: number) => React.ReactNode;
   }>;
 }
 
@@ -1406,10 +1406,26 @@ export function MysteryBox3DLobby({
     setLocalAvatars(teamAvatars);
   }, [teamAvatars]);
 
+  // Show '?' (Question Mark) first on each team's stage until that team chooses a character
+  const [teamHasChosen, setTeamHasChosen] = useState<[boolean, boolean]>([false, false]);
+  const [teamActionTriggers, setTeamActionTriggers] = useState<[number, number]>([1, 1]);
+
   const effectiveAvatars = onChangeTeamAvatar ? teamAvatars : localAvatars;
 
   const handleAssignAvatar = (teamIdx: number, avatarId: number) => {
     if (!isMuted) playLobbySfx('select');
+    if (teamIdx === 0 || teamIdx === 1) {
+      setTeamHasChosen((prev) => {
+        const next: [boolean, boolean] = [...prev];
+        next[teamIdx] = true;
+        return next;
+      });
+      setTeamActionTriggers((prev) => {
+        const next: [number, number] = [...prev];
+        next[teamIdx] = prev[teamIdx] + 1;
+        return next;
+      });
+    }
     if (onChangeTeamAvatar) {
       onChangeTeamAvatar(teamIdx, avatarId);
     } else {
@@ -1427,6 +1443,8 @@ export function MysteryBox3DLobby({
 
   const handleRandomizeAllAvatars = () => {
     if (!isMuted) playLobbySfx('select');
+    setTeamHasChosen([true, true]);
+    setTeamActionTriggers((prev) => [prev[0] + 1, prev[1] + 1]);
     if (onRandomizeTeamAvatars) {
       onRandomizeTeamAvatars();
       return;
@@ -1511,10 +1529,12 @@ export function MysteryBox3DLobby({
 
         {isTekkenCharacterSelect && customCharacterOptions ? (
           (() => {
+            const leftPicked = teamHasChosen[0];
+            const rightPicked = teamHasChosen[1];
             const leftAvatarId =
-              ((Math.max(1, effectiveAvatars[0] || 1) - 1) % totalCharacterCount) + 1;
+              ((Math.max(1, effectiveAvatars[0] || 4) - 1) % totalCharacterCount) + 1;
             const rightAvatarId =
-              ((Math.max(1, effectiveAvatars[1] || 2) - 1) % totalCharacterCount) + 1;
+              ((Math.max(1, effectiveAvatars[1] || 3) - 1) % totalCharacterCount) + 1;
             const leftChar =
               customCharacterOptions.find((c) => c.id === leftAvatarId) ||
               customCharacterOptions[0];
@@ -1528,13 +1548,19 @@ export function MysteryBox3DLobby({
             const rightRoster = customCharacterOptions.slice(halfIndex);
 
             const renderRosterTile = (charOpt: NonNullable<typeof customCharacterOptions>[number]) => {
-              const is1P = leftAvatarId === charOpt.id;
-              const is2P = rightAvatarId === charOpt.id;
+              const is1P = leftPicked && leftAvatarId === charOpt.id;
+              const is2P = rightPicked && rightAvatarId === charOpt.id;
               return (
                 <div
                   key={charOpt.id}
                   onClick={() => {
-                    const targetTeam = editingTeamIdx === 1 ? 1 : 0;
+                    const targetTeam = !leftPicked
+                      ? 0
+                      : !rightPicked
+                        ? 1
+                        : editingTeamIdx === 1
+                          ? 1
+                          : 0;
                     handleAssignAvatar(targetTeam, charOpt.id);
                     setEditingTeamIdx(targetTeam === 0 ? 1 : 0);
                   }}
@@ -1543,35 +1569,41 @@ export function MysteryBox3DLobby({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      const targetTeam = editingTeamIdx === 1 ? 1 : 0;
+                      const targetTeam = !leftPicked
+                        ? 0
+                        : !rightPicked
+                          ? 1
+                          : editingTeamIdx === 1
+                            ? 1
+                            : 0;
                       handleAssignAvatar(targetTeam, charOpt.id);
                       setEditingTeamIdx(targetTeam === 0 ? 1 : 0);
                     }
                   }}
-                  className={`group relative w-[112px] sm:w-[138px] md:w-[158px] h-[142px] sm:h-[168px] md:h-[186px] bg-gradient-to-b from-[#1a243b] via-[#0e1526] to-[#070b14] border-[2.5px] transition-all duration-150 cursor-pointer select-none overflow-hidden flex flex-col justify-between ${
+                  className={`group relative w-[112px] sm:w-[138px] md:w-[158px] h-[146px] sm:h-[172px] md:h-[192px] bg-gradient-to-b from-[#1a243b] via-[#0e1526] to-[#070b14] border-[2.5px] transition-all duration-150 cursor-pointer select-none overflow-hidden flex flex-col justify-between ${
                     is1P && is2P
                       ? 'border-amber-400 ring-2 ring-amber-400/80 shadow-[0_0_28px_rgba(251,191,36,0.75)] -translate-y-1.5'
                       : is1P
-                        ? 'border-[#ef4444] ring-2 ring-[#ef4444]/80 shadow-[0_0_26px_rgba(239,68,68,0.75)] -translate-y-1.5'
+                        ? 'border-[#38bdf8] ring-2 ring-[#2563eb]/90 shadow-[0_0_28px_rgba(37,99,235,0.85)] -translate-y-1.5'
                         : is2P
-                          ? 'border-[#38bdf8] ring-2 ring-[#38bdf8]/80 shadow-[0_0_26px_rgba(56,189,248,0.75)] -translate-y-1.5'
+                          ? 'border-[#ef4444] ring-2 ring-[#dc2626]/90 shadow-[0_0_28px_rgba(239,68,68,0.85)] -translate-y-1.5'
                           : 'border-slate-500/50 hover:border-amber-300/90 hover:-translate-y-1 shadow-[0_10px_24px_rgba(0,0,0,0.75)]'
                   }`}
                 >
-                  {/* Background Metallic Grid & Diagonal Highlight */}
+                  {/* Background Metallic Grid & Team Color Aura */}
                   <div
-                    className="pointer-events-none absolute inset-0 opacity-45"
+                    className="pointer-events-none absolute inset-0 opacity-55"
                     style={{
                       background:
                         is1P
-                          ? 'radial-gradient(circle at 50% 35%, rgba(239,68,68,0.45) 0%, rgba(15,23,42,0) 72%)'
+                          ? 'radial-gradient(circle at 50% 38%, rgba(37,99,235,0.55) 0%, rgba(15,23,42,0) 72%)'
                           : is2P
-                            ? 'radial-gradient(circle at 50% 35%, rgba(56,189,248,0.45) 0%, rgba(15,23,42,0) 72%)'
-                            : 'radial-gradient(circle at 50% 35%, rgba(148,163,184,0.22) 0%, rgba(15,23,42,0) 72%)',
+                            ? 'radial-gradient(circle at 50% 38%, rgba(239,68,68,0.55) 0%, rgba(15,23,42,0) 72%)'
+                            : 'radial-gradient(circle at 50% 38%, rgba(148,163,184,0.22) 0%, rgba(15,23,42,0) 72%)',
                     }}
                   />
 
-                  {/* Top Corner Quick 1P / 2P Assign Badges */}
+                  {/* Top Corner Quick 1P (Blue) / 2P (Red) Assign Badges */}
                   <div className="relative z-20 flex items-center justify-between px-1.5 pt-1.5">
                     <button
                       type="button"
@@ -1580,11 +1612,11 @@ export function MysteryBox3DLobby({
                         setEditingTeamIdx(0);
                         handleAssignAvatar(0, charOpt.id);
                       }}
-                      title={`Assign ${charOpt.name} to 1P (${team1Name || 'Team 1'})`}
+                      title={`Assign ${charOpt.name} to ${team1Name || 'Team 1'}`}
                       className={`px-2 py-0.5 text-[10px] sm:text-[11px] font-black italic tracking-wider uppercase transition-all cursor-pointer ${
                         is1P
-                          ? 'bg-[#ef4444] text-white shadow-[0_0_12px_rgba(239,68,68,0.9)] border border-white/80'
-                          : 'bg-black/65 text-rose-300/80 hover:bg-[#ef4444] hover:text-white border border-rose-500/40'
+                          ? 'bg-[#2563eb] text-white shadow-[0_0_12px_rgba(37,99,235,0.95)] border border-sky-200'
+                          : 'bg-black/65 text-sky-300/85 hover:bg-[#2563eb] hover:text-white border border-sky-500/45'
                       }`}
                     >
                       1P
@@ -1597,29 +1629,29 @@ export function MysteryBox3DLobby({
                         setEditingTeamIdx(1);
                         handleAssignAvatar(1, charOpt.id);
                       }}
-                      title={`Assign ${charOpt.name} to 2P (${team2Name || 'Team 2'})`}
+                      title={`Assign ${charOpt.name} to ${team2Name || 'Team 2'}`}
                       className={`px-2 py-0.5 text-[10px] sm:text-[11px] font-black italic tracking-wider uppercase transition-all cursor-pointer ${
                         is2P
-                          ? 'bg-[#38bdf8] text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.9)] border border-white/80'
-                          : 'bg-black/65 text-sky-300/80 hover:bg-[#38bdf8] hover:text-slate-950 border border-sky-500/40'
+                          ? 'bg-[#ef4444] text-white shadow-[0_0_12px_rgba(239,68,68,0.95)] border border-rose-200'
+                          : 'bg-black/65 text-rose-300/85 hover:bg-[#ef4444] hover:text-white border border-rose-500/45'
                       }`}
                     >
                       2P
                     </button>
                   </div>
 
-                  {/* 3D Fighter Portrait Bust */}
-                  <div className="relative z-10 flex-1 w-full flex items-center justify-center overflow-hidden px-1 -my-1 group-hover:scale-105 transition-transform duration-150">
+                  {/* 3D Fighter Portrait Full-Body Render */}
+                  <div className="relative z-10 flex-1 w-full flex items-center justify-center overflow-visible px-1 group-hover:scale-105 transition-transform duration-150">
                     {charOpt.renderAvatar(0)}
                   </div>
 
-                  {/* Bottom Slanted Metallic Fighter Name Strip */}
+                  {/* Bottom Slanted Metallic Fighter Name Strip (Blue for 1P, Red for 2P) */}
                   <div
                     className={`relative z-20 w-full py-1.5 px-2.5 border-t text-center ${
                       is1P
-                        ? 'bg-gradient-to-r from-[#7f1d1d] via-[#dc2626] to-[#7f1d1d] border-rose-300/60'
+                        ? 'bg-gradient-to-r from-[#1e3a8a] via-[#2563eb] to-[#1e3a8a] border-sky-300/75'
                         : is2P
-                          ? 'bg-gradient-to-r from-[#0c4a6e] via-[#0284c7] to-[#0c4a6e] border-sky-300/60'
+                          ? 'bg-gradient-to-r from-[#7f1d1d] via-[#dc2626] to-[#7f1d1d] border-rose-300/75'
                           : 'bg-gradient-to-r from-[#090d16] via-[#1e293b] to-[#090d16] border-white/15'
                     }`}
                   >
@@ -1633,91 +1665,161 @@ export function MysteryBox3DLobby({
 
             return (
               <div
-                className="relative z-20 w-[98vw] max-w-[1720px] min-h-[84vh] mx-auto rounded-[28px] overflow-hidden border-[3px] border-cyan-400/45 shadow-[0_28px_80px_rgba(0,0,0,0.85)] flex flex-col justify-between text-white select-none"
+                className="relative z-20 w-[98vw] max-w-[1720px] min-h-[84vh] mx-auto rounded-[28px] overflow-hidden border-[3px] border-cyan-400/50 shadow-[0_28px_80px_rgba(0,0,0,0.9)] flex flex-col justify-between text-white select-none"
                 style={{
                   background:
-                    'radial-gradient(circle at 50% 48%, #102042 0%, #070d1d 52%, #02040a 100%)',
+                    'linear-gradient(90deg, #030d26 0%, #072056 26%, #0c3587 46%, #050a18 50%, #7f0d22 54%, #560714 74%, #240308 100%)',
                 }}
               >
                 {/* ============================================================
-                 * TEKKEN SHATTERED-GLASS & LASER HORIZON BACKDROP LAYER
+                 * RICH MULTI-LAYERED BLUE (LEFT) vs RED (RIGHT) CHAMPIONSHIP ARENA BACKDROP
                  * ============================================================ */}
                 <div className="pointer-events-none absolute inset-0 overflow-hidden z-0">
-                  {/* Left 1P Crimson Volumetric Spotlight */}
+                  {/* Left Electric Blue Stadium Diagonal Light Beams */}
                   <div
-                    className="absolute -left-24 top-6 w-[55%] h-[75%] opacity-60 blur-2xl"
+                    className="absolute inset-y-0 left-0 w-1/2 opacity-45"
                     style={{
-                      background:
-                        'radial-gradient(circle at 38% 45%, rgba(239,68,68,0.55) 0%, rgba(185,28,28,0.18) 45%, transparent 75%)',
+                      backgroundImage:
+                        'repeating-linear-gradient(-34deg, rgba(56,189,248,0.18) 0px, rgba(56,189,248,0.18) 22px, transparent 22px, transparent 66px), radial-gradient(circle at 28% 18%, rgba(56,189,248,0.52) 0%, rgba(37,99,235,0.24) 42%, transparent 72%)',
                     }}
                   />
-                  {/* Right 2P Electric Cyan Volumetric Spotlight */}
+                  {/* Right Blazing Red Stadium Diagonal Light Beams */}
                   <div
-                    className="absolute -right-24 top-6 w-[55%] h-[75%] opacity-60 blur-2xl"
+                    className="absolute inset-y-0 right-0 w-1/2 opacity-45"
                     style={{
-                      background:
-                        'radial-gradient(circle at 62% 45%, rgba(56,189,248,0.55) 0%, rgba(2,132,199,0.2) 45%, transparent 75%)',
+                      backgroundImage:
+                        'repeating-linear-gradient(34deg, rgba(251,113,133,0.18) 0px, rgba(251,113,133,0.18) 22px, transparent 22px, transparent 66px), radial-gradient(circle at 72% 18%, rgba(244,63,94,0.52) 0%, rgba(220,38,38,0.24) 42%, transparent 72%)',
                     }}
                   />
-                  {/* Center Anamorphic Horizontal Laser Beam */}
+
+                  {/* Left Blue Volumetric Spotlight & Cyber Halftone Grid */}
                   <div
-                    className="absolute inset-x-0 top-[56%] h-[3px] opacity-80"
+                    className="absolute left-0 top-0 w-1/2 h-full opacity-85"
                     style={{
                       background:
-                        'linear-gradient(90deg, transparent 0%, #ef4444 22%, #ffffff 50%, #38bdf8 78%, transparent 100%)',
-                      boxShadow: '0 0 28px 4px rgba(56,189,248,0.65)',
+                        'radial-gradient(circle at 46% 44%, rgba(37,99,235,0.68) 0%, rgba(14,165,233,0.32) 38%, rgba(3,13,38,0) 74%)',
                     }}
                   />
-                  {/* Decorative Tekken Shattered Crystalline Shards */}
+                  {/* Right Red Volumetric Spotlight & Cyber Halftone Grid */}
                   <div
-                    className="absolute top-[10%] left-[8%] w-28 h-20 bg-gradient-to-br from-cyan-300/25 to-transparent border border-cyan-300/30 rotate-12"
-                    style={{ clipPath: 'polygon(12% 0%, 100% 25%, 76% 100%, 0% 68%)' }}
+                    className="absolute right-0 top-0 w-1/2 h-full opacity-85"
+                    style={{
+                      background:
+                        'radial-gradient(circle at 54% 44%, rgba(239,68,68,0.68) 0%, rgba(225,29,72,0.32) 38%, rgba(36,3,8,0) 74%)',
+                    }}
                   />
+
+                  {/* Perspective Cyber-Grid Stadium Floor (Lower Arena Deck) */}
                   <div
-                    className="absolute top-[18%] left-[44%] w-20 h-14 bg-gradient-to-tr from-white/20 to-transparent rotate-[-18deg]"
-                    style={{ clipPath: 'polygon(0% 15%, 88% 0%, 100% 85%, 22% 100%)' }}
+                    className="absolute inset-x-0 top-[56%] bottom-0 opacity-45"
+                    style={{
+                      backgroundImage:
+                        'linear-gradient(180deg, rgba(255,255,255,0.22) 1px, transparent 1px), linear-gradient(90deg, rgba(56,189,248,0.18) 1px, transparent 1px)',
+                      backgroundSize: '56px 28px',
+                    }}
                   />
+
+                  {/* Left 3D Glowing Blue Neon Fighter Stage Pedestal */}
                   <div
-                    className="absolute top-[12%] right-[9%] w-32 h-20 bg-gradient-to-bl from-sky-300/25 to-transparent border border-sky-300/30 rotate-[-14deg]"
-                    style={{ clipPath: 'polygon(0% 20%, 92% 0%, 100% 78%, 18% 100%)' }}
+                    className="absolute left-[25%] top-[51%] -translate-x-1/2 w-[260px] sm:w-[360px] md:w-[430px] h-[54px] sm:h-[68px] rounded-[100%] border-2 border-cyan-300/80 opacity-90"
+                    style={{
+                      background:
+                        'radial-gradient(ellipse at center, rgba(56,189,248,0.65) 0%, rgba(37,99,235,0.38) 52%, rgba(15,23,42,0) 80%)',
+                      boxShadow:
+                        '0 0 42px 8px rgba(37,99,235,0.85), inset 0 0 24px rgba(125,211,252,0.85)',
+                    }}
                   />
+                  {/* Right 3D Glowing Red Neon Fighter Stage Pedestal */}
                   <div
-                    className="absolute top-[36%] left-[3%] w-20 h-16 bg-gradient-to-br from-rose-400/25 to-transparent rotate-45"
-                    style={{ clipPath: 'polygon(20% 0%, 100% 12%, 82% 100%, 0% 75%)' }}
+                    className="absolute left-[75%] top-[51%] -translate-x-1/2 w-[260px] sm:w-[360px] md:w-[430px] h-[54px] sm:h-[68px] rounded-[100%] border-2 border-rose-300/80 opacity-90"
+                    style={{
+                      background:
+                        'radial-gradient(ellipse at center, rgba(251,113,133,0.65) 0%, rgba(220,38,38,0.38) 52%, rgba(15,23,42,0) 80%)',
+                      boxShadow:
+                        '0 0 42px 8px rgba(239,68,68,0.85), inset 0 0 24px rgba(253,164,175,0.85)',
+                    }}
                   />
+
+                  {/* Center Vertical Energy Clash Rift + Glowing VS Lightning Core */}
                   <div
-                    className="absolute top-[34%] right-[4%] w-24 h-16 bg-gradient-to-bl from-cyan-400/25 to-transparent rotate-[-32deg]"
-                    style={{ clipPath: 'polygon(10% 0%, 100% 30%, 75% 100%, 0% 82%)' }}
+                    className="absolute left-1/2 top-0 bottom-[32%] w-[4px] -translate-x-1/2 opacity-90"
+                    style={{
+                      background:
+                        'linear-gradient(180deg, transparent 0%, #38bdf8 22%, #ffffff 50%, #ef4444 78%, transparent 100%)',
+                      boxShadow:
+                        '-8px 0 24px rgba(56,189,248,0.85), 8px 0 24px rgba(239,68,68,0.85)',
+                    }}
+                  />
+                  {/* Center VS Emblem Medallion at the Blue/Red Clash Point */}
+                  <div className="absolute left-1/2 top-[28%] -translate-x-1/2 -translate-y-1/2 w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-br from-[#2563eb] via-slate-950 to-[#ef4444] border-2 border-white/80 shadow-[0_0_32px_rgba(255,255,255,0.65)] flex items-center justify-center">
+                    <span className="font-black italic text-lg sm:text-xl tracking-tighter text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+                      VS
+                    </span>
+                  </div>
+
+                  {/* Center Anamorphic Horizontal Laser Horizon (Blue Left -> White Clash -> Red Right) */}
+                  <div
+                    className="absolute inset-x-0 top-[56%] h-[3px] opacity-95"
+                    style={{
+                      background:
+                        'linear-gradient(90deg, transparent 0%, #2563eb 15%, #38bdf8 38%, #ffffff 50%, #fb7185 62%, #ef4444 85%, transparent 100%)',
+                      boxShadow: '0 0 28px 4px rgba(255,255,255,0.55)',
+                    }}
                   />
                 </div>
 
                 {/* ============================================================
-                 * MAIN 1P & 2P 3D HERO STAGE + METALLIC TEKKEN NAMEPLATES
+                 * MAIN TEAM 1 (BLUE) & TEAM 2 (RED) 3D HERO STAGE + BIG TEAM NAMEPLATES
                  * ============================================================ */}
-                <div className="relative z-20 w-full flex-1 grid grid-cols-1 md:grid-cols-2 items-end px-4 sm:px-10 pt-4 pb-1 gap-4">
-                  {/* LEFT 1P STAGE & NAMEPLATE */}
+                <div className="relative z-20 w-full flex-1 grid grid-cols-1 md:grid-cols-2 items-end px-4 sm:px-10 pt-3 pb-1 gap-4">
+                  {/* LEFT TEAM 1 (BLUE) STAGE & NAMEPLATE */}
                   <div
-                    onClick={() => setEditingTeamIdx(0)}
+                    onClick={() => {
+                      setEditingTeamIdx(0);
+                      if (leftPicked) {
+                        setTeamActionTriggers((prev) => [prev[0] + 1, prev[1]]);
+                      }
+                    }}
                     className="relative flex flex-col items-center justify-end cursor-pointer group pb-1"
                   >
-                    {/* Large Full-Body 1P 3D Fighter Showcase */}
-                    <div className="relative z-10 w-full flex items-center justify-center">
-                      {leftChar
-                        ? (leftChar.renderShowcase || leftChar.renderAvatar)(0)
-                        : null}
+                    {/* Large Full-Body Team 1 3D Fighter Showcase OR Giant '?' Question Mark until Team 1 chooses */}
+                    <div className="relative z-10 w-full flex items-center justify-center overflow-visible">
+                      {leftPicked && leftChar ? (
+                        leftChar.renderShowcase
+                          ? leftChar.renderShowcase(0, teamActionTriggers[0])
+                          : leftChar.renderAvatar(0)
+                      ) : (
+                        <div className="w-[280px] h-[320px] sm:w-[350px] sm:h-[395px] md:w-[420px] md:h-[445px] flex flex-col items-center justify-center select-none">
+                          <div className="relative flex items-center justify-center w-44 h-44 sm:w-56 sm:h-56 rounded-full bg-gradient-to-b from-[#1e3a8a]/70 via-[#0f172a]/85 to-[#090d16]/90 border-[3px] border-[#38bdf8] shadow-[0_0_55px_rgba(37,99,235,0.9),inset_0_0_30px_rgba(56,189,248,0.55)] group-hover:scale-105 transition-transform duration-200">
+                            <span
+                              className="inline-block px-4 text-8xl sm:text-9xl font-black italic leading-none animate-pulse"
+                              style={{
+                                backgroundImage:
+                                  'linear-gradient(180deg, #ffffff 0%, #bae6fd 45%, #38bdf8 100%)',
+                                WebkitBackgroundClip: 'text',
+                                WebkitTextFillColor: 'transparent',
+                                filter:
+                                  'drop-shadow(0 6px 0 #090d16) drop-shadow(0 0 28px rgba(56,189,248,0.95))',
+                              }}
+                            >
+                              ?
+                            </span>
+                          </div>
+                          <span className="mt-3 text-xs sm:text-sm font-black uppercase tracking-[0.2em] text-sky-200/90 drop-shadow">
+                            CHOOSE A FIGHTER BELOW
+                          </span>
+                        </div>
+                      )}
                     </div>
 
-                    {/* Slanted Tekken Metallic Fighter Name + Click-to-Edit Team 1 Banner */}
-                    <div className="relative z-30 w-full flex flex-col items-start pl-1 sm:pl-4 -mt-4 pointer-events-auto">
-                      {/* Click-to-Edit Team 1 Nameplate */}
+                    {/* Slanted Tekken Metallic Fighter Name + Big Click-to-Edit Team 1 Banner (No '1P BLUE' label) */}
+                    <div className="relative z-30 w-full flex flex-col items-start pl-1 sm:pl-4 mt-0.5 pointer-events-auto">
+                      {/* Big Click-to-Edit Team 1 Nameplate */}
                       {inlineEditingNameIdx === 0 ? (
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className="mb-1 flex items-center gap-1.5 bg-[#1e293b] border-2 border-[#ef4444] px-2.5 py-1 rounded shadow-[0_0_16px_rgba(239,68,68,0.75)]"
+                          className="mb-1.5 flex items-center gap-2 bg-[#0f172a] border-2 border-[#38bdf8] px-3.5 py-1.5 rounded-xl shadow-[0_0_20px_rgba(56,189,248,0.85)]"
                         >
-                          <span className="px-1 text-[11px] font-black italic text-[#ef4444] uppercase">
-                            1P
-                          </span>
                           <input
                             type="text"
                             autoFocus
@@ -1740,7 +1842,7 @@ export function MysteryBox3DLobby({
                               }
                             }}
                             aria-label="Edit Team 1 name"
-                            className="w-32 sm:w-40 bg-black/80 text-white font-black text-sm sm:text-base px-2 py-0.5 rounded border border-rose-400/50 focus:outline-none"
+                            className="w-44 sm:w-56 bg-black/85 text-white font-black text-lg sm:text-2xl px-3 py-1 rounded-lg border border-sky-400/60 focus:outline-none"
                           />
                           <button
                             type="button"
@@ -1751,7 +1853,7 @@ export function MysteryBox3DLobby({
                               }
                               setInlineEditingNameIdx(null);
                             }}
-                            className="px-2 py-0.5 bg-[#ef4444] text-white font-black text-xs rounded cursor-pointer"
+                            className="px-3 py-1 bg-[#2563eb] text-white font-black text-sm sm:text-base rounded-lg cursor-pointer"
                           >
                             OK
                           </button>
@@ -1765,57 +1867,79 @@ export function MysteryBox3DLobby({
                             setInlineEditingNameIdx(0);
                           }}
                           title="Click to edit Team 1 name"
-                          className="mb-1 px-3.5 py-1 rounded bg-gradient-to-r from-[#dc2626] via-[#b91c1c] to-[#7f1d1d] border border-white/60 text-white font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
+                          className="mb-1.5 px-5 sm:px-7 py-1.5 sm:py-2 rounded-xl bg-gradient-to-r from-[#2563eb] via-[#1d4ed8] to-[#1e3a8a] border-2 border-sky-200/90 text-white font-black italic text-xl sm:text-2xl md:text-3xl uppercase tracking-wider flex items-center gap-3 cursor-pointer hover:brightness-115 transition-all shadow-[0_0_22px_rgba(37,99,235,0.8)]"
                         >
-                          <span className="px-1.5 py-0.5 bg-black/50 text-rose-200 text-[10px] rounded not-italic">
-                            1P
-                          </span>
-                          <span className="px-1">{team1Name || 'Team 1'}</span>
-                          <Edit3 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                          <span>{team1Name || 'Team 1'}</span>
+                          <Edit3 className="w-5 h-5 sm:w-6 sm:h-6 text-sky-200 shrink-0" />
                         </button>
                       )}
 
-                      {/* Giant Tekken Metallic Chrome Character Title (generous padding so slanted italic letters are never clipped) */}
+                      {/* Giant Tekken Metallic Chrome Character Title (Blue Glow) */}
                       <div
-                        className="inline-block pl-2 pr-6 py-1.5 text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tight leading-tight select-none overflow-visible whitespace-nowrap"
+                        className="inline-block pl-2 pr-6 py-1 text-2xl sm:text-4xl md:text-5xl font-black italic uppercase tracking-tight leading-tight select-none overflow-visible whitespace-nowrap"
                         style={{
                           backgroundImage:
-                            'linear-gradient(180deg, #ffffff 0%, #f1f5f9 45%, #94a3b8 55%, #e2e8f0 100%)',
+                            'linear-gradient(180deg, #ffffff 0%, #e0f2fe 45%, #7dd3fc 55%, #f0f9ff 100%)',
                           WebkitBackgroundClip: 'text',
                           WebkitTextFillColor: 'transparent',
                           filter:
-                            'drop-shadow(0 4px 0 #090d16) drop-shadow(0 0 18px rgba(239,68,68,0.75))',
+                            'drop-shadow(0 4px 0 #090d16) drop-shadow(0 0 20px rgba(37,99,235,0.9))',
                         }}
                       >
-                        {leftChar?.name || 'WARRIOR MOUSE'}
+                        {leftPicked ? leftChar?.name || 'MESSI GOAT' : '?'}
                       </div>
-                      <div className="w-48 sm:w-72 h-1 bg-gradient-to-r from-[#ef4444] via-amber-400 to-transparent mt-0.5 shadow-[0_0_12px_#ef4444]" />
+                      <div className="w-48 sm:w-72 h-1 bg-gradient-to-r from-[#2563eb] via-[#38bdf8] to-transparent mt-0.5 shadow-[0_0_14px_#38bdf8]" />
                     </div>
                   </div>
 
-                  {/* RIGHT 2P STAGE & NAMEPLATE */}
+                  {/* RIGHT TEAM 2 (RED) STAGE & NAMEPLATE */}
                   <div
-                    onClick={() => setEditingTeamIdx(1)}
+                    onClick={() => {
+                      setEditingTeamIdx(1);
+                      if (rightPicked) {
+                        setTeamActionTriggers((prev) => [prev[0], prev[1] + 1]);
+                      }
+                    }}
                     className="relative flex flex-col items-center justify-end cursor-pointer group pb-1"
                   >
-                    {/* Large Full-Body 2P 3D Fighter Showcase */}
-                    <div className="relative z-10 w-full flex items-center justify-center">
-                      {rightChar
-                        ? (rightChar.renderShowcase || rightChar.renderAvatar)(1)
-                        : null}
+                    {/* Large Full-Body Team 2 3D Fighter Showcase OR Giant '?' Question Mark until Team 2 chooses */}
+                    <div className="relative z-10 w-full flex items-center justify-center overflow-visible">
+                      {rightPicked && rightChar ? (
+                        rightChar.renderShowcase
+                          ? rightChar.renderShowcase(1, teamActionTriggers[1])
+                          : rightChar.renderAvatar(1)
+                      ) : (
+                        <div className="w-[280px] h-[320px] sm:w-[350px] sm:h-[395px] md:w-[420px] md:h-[445px] flex flex-col items-center justify-center select-none">
+                          <div className="relative flex items-center justify-center w-44 h-44 sm:w-56 sm:h-56 rounded-full bg-gradient-to-b from-[#7f1d1d]/70 via-[#1f090d]/85 to-[#090d16]/90 border-[3px] border-[#ef4444] shadow-[0_0_55px_rgba(239,68,68,0.9),inset_0_0_30px_rgba(251,113,133,0.55)] group-hover:scale-105 transition-transform duration-200">
+                            <span
+                              className="inline-block px-4 text-8xl sm:text-9xl font-black italic leading-none animate-pulse"
+                              style={{
+                                backgroundImage:
+                                  'linear-gradient(180deg, #ffffff 0%, #fecdd3 45%, #fb7185 100%)',
+                                WebkitBackgroundClip: 'text',
+                                WebkitTextFillColor: 'transparent',
+                                filter:
+                                  'drop-shadow(0 6px 0 #090d16) drop-shadow(0 0 28px rgba(239,68,68,0.95))',
+                              }}
+                            >
+                              ?
+                            </span>
+                          </div>
+                          <span className="mt-3 text-xs sm:text-sm font-black uppercase tracking-[0.2em] text-rose-200/90 drop-shadow">
+                            CHOOSE A FIGHTER BELOW
+                          </span>
+                        </div>
+                      )}
                     </div>
 
-                    {/* Slanted Tekken Metallic Fighter Name + Click-to-Edit Team 2 Banner */}
-                    <div className="relative z-30 w-full flex flex-col items-end pr-1 sm:pr-4 -mt-4 pointer-events-auto">
-                      {/* Click-to-Edit Team 2 Nameplate */}
+                    {/* Slanted Tekken Metallic Fighter Name + Big Click-to-Edit Team 2 Banner (No '2P RED' label) */}
+                    <div className="relative z-30 w-full flex flex-col items-end pr-1 sm:pr-4 mt-0.5 pointer-events-auto">
+                      {/* Big Click-to-Edit Team 2 Nameplate */}
                       {inlineEditingNameIdx === 1 ? (
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className="mb-1 flex items-center gap-1.5 bg-[#1e293b] border-2 border-[#38bdf8] px-2.5 py-1 rounded shadow-[0_0_16px_rgba(56,189,248,0.75)]"
+                          className="mb-1.5 flex items-center gap-2 bg-[#1e293b] border-2 border-[#ef4444] px-3.5 py-1.5 rounded-xl shadow-[0_0_20px_rgba(239,68,68,0.85)]"
                         >
-                          <span className="px-1 text-[11px] font-black italic text-[#38bdf8] uppercase">
-                            2P
-                          </span>
                           <input
                             type="text"
                             autoFocus
@@ -1838,7 +1962,7 @@ export function MysteryBox3DLobby({
                               }
                             }}
                             aria-label="Edit Team 2 name"
-                            className="w-32 sm:w-40 bg-black/80 text-white font-black text-sm sm:text-base px-2 py-0.5 rounded border border-sky-400/50 focus:outline-none text-right"
+                            className="w-44 sm:w-56 bg-black/85 text-white font-black text-lg sm:text-2xl px-3 py-1 rounded-lg border border-rose-400/60 focus:outline-none text-right"
                           />
                           <button
                             type="button"
@@ -1849,7 +1973,7 @@ export function MysteryBox3DLobby({
                               }
                               setInlineEditingNameIdx(null);
                             }}
-                            className="px-2 py-0.5 bg-[#38bdf8] text-slate-950 font-black text-xs rounded cursor-pointer"
+                            className="px-3 py-1 bg-[#ef4444] text-white font-black text-sm sm:text-base rounded-lg cursor-pointer"
                           >
                             OK
                           </button>
@@ -1863,49 +1987,73 @@ export function MysteryBox3DLobby({
                             setInlineEditingNameIdx(1);
                           }}
                           title="Click to edit Team 2 name"
-                          className="mb-1 px-3.5 py-1 rounded bg-gradient-to-l from-[#0284c7] via-[#0369a1] to-[#0c4a6e] border border-white/60 text-white font-black italic text-xs sm:text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_4px_14px_rgba(0,0,0,0.75)]"
+                          className="mb-1.5 px-5 sm:px-7 py-1.5 sm:py-2 rounded-xl bg-gradient-to-l from-[#dc2626] via-[#b91c1c] to-[#7f1d1d] border-2 border-rose-200/90 text-white font-black italic text-xl sm:text-2xl md:text-3xl uppercase tracking-wider flex items-center gap-3 cursor-pointer hover:brightness-115 transition-all shadow-[0_0_22px_rgba(239,68,68,0.8)]"
                         >
-                          <Edit3 className="w-3.5 h-3.5 text-cyan-200 shrink-0" />
-                          <span className="px-1">{team2Name || 'Team 2'}</span>
-                          <span className="px-1.5 py-0.5 bg-black/50 text-sky-200 text-[10px] rounded not-italic">
-                            2P
-                          </span>
+                          <Edit3 className="w-5 h-5 sm:w-6 sm:h-6 text-rose-200 shrink-0" />
+                          <span>{team2Name || 'Team 2'}</span>
                         </button>
                       )}
 
-                      {/* Giant Tekken Metallic Chrome Character Title (generous padding so slanted italic letters are never clipped) */}
+                      {/* Giant Tekken Metallic Chrome Character Title (Red Glow) */}
                       <div
-                        className="inline-block pl-3 pr-6 py-1.5 text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tight leading-tight text-right select-none overflow-visible whitespace-nowrap"
+                        className="inline-block pl-3 pr-6 py-1 text-2xl sm:text-4xl md:text-5xl font-black italic uppercase tracking-tight leading-tight text-right select-none overflow-visible whitespace-nowrap"
                         style={{
                           backgroundImage:
-                            'linear-gradient(180deg, #ffffff 0%, #e0f2fe 45%, #7dd3fc 55%, #f0f9ff 100%)',
+                            'linear-gradient(180deg, #ffffff 0%, #ffe4e6 45%, #fda4af 55%, #fff1f2 100%)',
                           WebkitBackgroundClip: 'text',
                           WebkitTextFillColor: 'transparent',
                           filter:
-                            'drop-shadow(0 4px 0 #090d16) drop-shadow(0 0 18px rgba(56,189,248,0.75))',
+                            'drop-shadow(0 4px 0 #090d16) drop-shadow(0 0 20px rgba(239,68,68,0.9))',
                         }}
                       >
-                        {rightChar?.name || 'FIGHTER'}
+                        {rightPicked ? rightChar?.name || 'RONALDO' : '?'}
                       </div>
-                      <div className="w-48 sm:w-72 h-1 bg-gradient-to-l from-[#38bdf8] via-cyan-300 to-transparent mt-0.5 shadow-[0_0_12px_#38bdf8]" />
+                      <div className="w-48 sm:w-72 h-1 bg-gradient-to-l from-[#ef4444] via-[#fb7185] to-transparent mt-0.5 shadow-[0_0_14px_#ef4444]" />
                     </div>
                   </div>
                 </div>
 
                 {/* ============================================================
-                 * LOWER STAGE: TEKKEN METALLIC ROSTER GRID WITH CENTER '?' RANDOM SLOT
+                 * LOWER STAGE: TEKKEN METALLIC ROSTER GRID WITH '?' FIRST
                  * ============================================================ */}
                 <div className="relative z-20 w-full px-3 sm:px-6 pb-2 flex flex-col items-center">
                   <div className="flex flex-wrap items-end justify-center gap-2.5 sm:gap-3.5">
-                    {leftRoster.map((charOpt) => renderRosterTile(charOpt))}
-
-                    {/* Central Tekken '?' Random Select Metallic Slot */}
+                    {/* First Tekken '?' Mystery / Random Select Metallic Slot (Active initially before teams choose!) */}
                     <button
                       type="button"
                       onClick={handleRandomizeAllAvatars}
                       title="Randomize Fighters"
-                      className="group relative w-[86px] sm:w-[104px] md:w-[116px] h-[152px] sm:h-[178px] md:h-[196px] bg-gradient-to-b from-[#273249] via-[#111827] to-[#060911] border-[2.5px] border-amber-400/70 hover:border-amber-300 shadow-[0_10px_28px_rgba(0,0,0,0.85),0_0_20px_rgba(251,191,36,0.25)] hover:shadow-[0_0_28px_rgba(251,191,36,0.65)] hover:-translate-y-1.5 transition-all duration-150 flex flex-col items-center justify-center py-2.5 cursor-pointer select-none"
+                      className={`group relative w-[86px] sm:w-[104px] md:w-[116px] h-[152px] sm:h-[178px] md:h-[196px] bg-gradient-to-b from-[#273249] via-[#111827] to-[#060911] border-[2.5px] transition-all duration-150 flex flex-col items-center justify-between py-2 px-1.5 cursor-pointer select-none ${
+                        !leftPicked && !rightPicked
+                          ? 'border-amber-300 ring-2 ring-amber-400/90 shadow-[0_0_32px_rgba(251,191,36,0.85)] -translate-y-1.5'
+                          : !leftPicked
+                            ? 'border-[#38bdf8] ring-2 ring-[#2563eb]/90 shadow-[0_0_28px_rgba(37,99,235,0.85)] -translate-y-1'
+                            : !rightPicked
+                              ? 'border-[#ef4444] ring-2 ring-[#dc2626]/90 shadow-[0_0_28px_rgba(239,68,68,0.85)] -translate-y-1'
+                              : 'border-amber-400/70 hover:border-amber-300 shadow-[0_10px_28px_rgba(0,0,0,0.85),0_0_20px_rgba(251,191,36,0.25)] hover:shadow-[0_0_28px_rgba(251,191,36,0.65)] hover:-translate-y-1.5'
+                      }`}
                     >
+                      <div className="w-full flex items-center justify-between">
+                        <span
+                          className={`px-1.5 py-0.5 text-[10px] font-black italic uppercase ${
+                            !leftPicked
+                              ? 'bg-[#2563eb] text-white border border-sky-200 shadow-[0_0_10px_rgba(37,99,235,0.9)]'
+                              : 'bg-black/50 text-slate-400 border border-white/10'
+                          }`}
+                        >
+                          1P
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 text-[10px] font-black italic uppercase ${
+                            !rightPicked
+                              ? 'bg-[#ef4444] text-white border border-rose-200 shadow-[0_0_10px_rgba(239,68,68,0.9)]'
+                              : 'bg-black/50 text-slate-400 border border-white/10'
+                          }`}
+                        >
+                          2P
+                        </span>
+                      </div>
+
                       <span
                         className="inline-block px-3 py-1 text-5xl sm:text-6xl font-black italic leading-none group-hover:scale-110 transition-transform"
                         style={{
@@ -1918,8 +2066,13 @@ export function MysteryBox3DLobby({
                       >
                         ?
                       </span>
+
+                      <span className="text-[10px] font-black italic uppercase tracking-wider text-amber-300/90">
+                        RANDOM
+                      </span>
                     </button>
 
+                    {leftRoster.map((charOpt) => renderRosterTile(charOpt))}
                     {rightRoster.map((charOpt) => renderRosterTile(charOpt))}
                   </div>
                 </div>

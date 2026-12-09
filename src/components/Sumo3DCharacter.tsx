@@ -606,21 +606,31 @@ interface CombatAnimState {
   isWinner: boolean;
   previewAnim: SumoAnimPreset;
   pushLatchUntil: number;
+  kickLatchUntil: number;
   recoilLatchUntil: number;
 }
 
-function mapPresetToClipName(state: CombatAnimState, nowMs: number): string {
+function mapPresetToClipName(
+  state: CombatAnimState,
+  nowMs: number,
+  viewMode: 'library' | 'side' | 'tekken_hero',
+  elapsed: number
+): string {
+  const inLatchPunch = nowMs < state.pushLatchUntil;
+  const inLatchKick = !inLatchPunch && nowMs < state.kickLatchUntil;
+
   const activeAttack =
     state.isPushing ||
-    nowMs < state.pushLatchUntil ||
+    inLatchPunch ||
     state.previewAnim === 'push' ||
     state.previewAnim === 'fight' ||
     state.previewAnim === 'attack';
-  const activeHurt = !activeAttack && (state.isOpponentPushing || nowMs < state.recoilLatchUntil);
+  const activeHurt =
+    !activeAttack && !inLatchKick && (state.isOpponentPushing || nowMs < state.recoilLatchUntil);
 
   if (state.hasLost) return 'Hurt';
   if (state.isWinner || state.previewAnim === 'victory') return 'Victory';
-  if (state.previewAnim === 'kick') return 'Kick';
+  if (inLatchKick || state.previewAnim === 'kick') return 'Kick';
   if (state.previewAnim === 'run') return 'Run';
   if (state.previewAnim === 'walk') return 'Walk';
   if (state.previewAnim === 'jump' || state.previewAnim === 'bounce') return 'Jump';
@@ -628,6 +638,15 @@ function mapPresetToClipName(state: CombatAnimState, nowMs: number): string {
   if (state.previewAnim === 'dance') return 'Dance';
   if (state.previewAnim === 'hurt' || state.isStunned || activeHurt) return 'Hurt';
   if (activeAttack) return 'Attack';
+
+  // In Tekken Character Select showcase ('tekken_hero') with default 'auto' preset,
+  // periodically perform signature Punch ('Attack') and Kick ('Kick') actions so fighters showcase their moves!
+  if (viewMode === 'tekken_hero' && state.previewAnim === 'auto') {
+    const cycle = elapsed % 5.2;
+    if (cycle < 0.85) return 'Attack';
+    if (cycle >= 0.85 && cycle < 1.75) return 'Kick';
+  }
+
   return 'Idle';
 }
 
@@ -640,10 +659,10 @@ function updateFighterPreviewPose(
   dt: number,
   nowMs: number
 ) {
-  const desiredClip = mapPresetToClipName(state, nowMs);
+  const desiredClip = mapPresetToClipName(state, nowMs, viewMode, elapsed);
   playNormalizedFighterClip(inst, desiredClip, {
-    fadeDuration: 0.16,
-    timeScale: desiredClip === 'Attack' || desiredClip === 'Kick' ? 1.15 : 1,
+    fadeDuration: 0.14,
+    timeScale: desiredClip === 'Attack' || desiredClip === 'Kick' ? 1.22 : 1,
   });
 
   if (inst.mixer) {
@@ -670,6 +689,11 @@ function updateFighterPreviewPose(
     targetPosY = 0.08;
   } else if (state.isWinner || state.previewAnim === 'victory') {
     targetRotY = Math.sin(elapsed * 2.4) * 0.18;
+  } else if (desiredClip === 'Attack') {
+    targetRotY = baseYaw + dir * 0.14;
+  } else if (desiredClip === 'Kick') {
+    targetRotY = baseYaw - dir * 0.1;
+    targetPosY = 0.05;
   }
 
   inst.root.position.y += (targetPosY - inst.root.position.y) * smooth;
@@ -728,7 +752,7 @@ export async function renderSumo3DSnapshotAsync(
   viewMode: 'library' | 'side' | 'tekken_hero'
 ): Promise<string> {
   const fighterKey = resolveSumoFighterKey(character, team);
-  const cacheKey = `${fighterKey}__${team}__${viewMode}__v3`;
+  const cacheKey = `${fighterKey}__${team}__${viewMode}__v6`;
   const cached = snapshotCache.get(cacheKey);
   if (cached) return cached;
 
@@ -771,13 +795,13 @@ export async function renderSumo3DSnapshotAsync(
             : dir * 0.16;
       scene.add(inst.root);
 
-      const camera = new THREE.PerspectiveCamera(viewMode === 'tekken_hero' ? 34 : 32, 1, 0.1, 40);
+      const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 40);
       if (viewMode === 'tekken_hero') {
-        camera.position.set(0, 1.24, 3.82);
-        camera.lookAt(0, 1.16, 0);
+        camera.position.set(0, 1.24, 4.65);
+        camera.lookAt(0, 1.18, 0);
       } else {
-        camera.position.set(0, 1.28, 4.65);
-        camera.lookAt(0, 1.2, 0);
+        camera.position.set(0, 1.24, 5.05);
+        camera.lookAt(0, 1.18, 0);
       }
 
       ctx.renderer.clear();
@@ -848,6 +872,7 @@ export interface Sumo3DCharacterProps {
   size?: 'icon' | 'card' | 'library' | 'compact' | 'normal' | 'hero';
   viewMode?: 'library' | 'side' | 'tekken_hero';
   previewAnim?: SumoAnimPreset;
+  actionTrigger?: number;
   className?: string;
 }
 
@@ -864,6 +889,7 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
   size,
   viewMode,
   previewAnim = 'auto',
+  actionTrigger = 0,
   className = '',
 }) => {
   const fighterKey = resolveSumoFighterKey(character, team);
@@ -879,11 +905,12 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [useStaticSnapshot, setUseStaticSnapshot] = useState<boolean>(!wantsLiveWebGL);
   const [snapshotUrl, setSnapshotUrl] = useState<string>(() => {
-    const key = `${fighterKey}__${team}__${resolvedViewMode}__v5`;
+    const key = `${fighterKey}__${team}__${resolvedViewMode}__v6`;
     return snapshotCache.get(key) || '';
   });
   const [modelReady, setModelReady] = useState<boolean>(false);
 
+  const initialNow = typeof performance !== 'undefined' ? performance.now() : 0;
   const animStateRef = useRef<CombatAnimState>({
     isPushing,
     isOpponentPushing,
@@ -892,7 +919,9 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     hasLost,
     isWinner,
     previewAnim,
-    pushLatchUntil: 0,
+    // When mounted in tekken_hero mode, immediately perform Punch (0..820ms) -> Kick (820..1680ms)!
+    pushLatchUntil: resolvedViewMode === 'tekken_hero' ? initialNow + 820 : 0,
+    kickLatchUntil: resolvedViewMode === 'tekken_hero' ? initialNow + 1680 : 0,
     recoilLatchUntil: 0,
   });
 
@@ -910,10 +939,26 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     s.previewAnim = previewAnim;
   }, [isPushing, isOpponentPushing, isStunned, isFrozen, hasLost, isWinner, previewAnim]);
 
+  // Whenever fighterKey or actionTrigger changes on the character select stage, unleash a Punch + Kick combo!
+  useEffect(() => {
+    if (resolvedViewMode === 'tekken_hero') {
+      const now = performance.now();
+      const s = animStateRef.current;
+      if (actionTrigger % 2 === 1) {
+        // Alternate leading with Kick or Punch->Kick combo on repeated clicks
+        s.pushLatchUntil = now + 780;
+        s.kickLatchUntil = now + 1650;
+      } else {
+        s.pushLatchUntil = now + 820;
+        s.kickLatchUntil = now + 1680;
+      }
+    }
+  }, [fighterKey, actionTrigger, resolvedViewMode]);
+
   useEffect(() => {
     if (!wantsLiveWebGL || useStaticSnapshot) {
       let cancelled = false;
-      const cacheKey = `${fighterKey}__${team}__${resolvedViewMode}__v5`;
+      const cacheKey = `${fighterKey}__${team}__${resolvedViewMode}__v6`;
       const cached = snapshotCache.get(cacheKey);
       if (cached) {
         setSnapshotUrl(cached);
@@ -948,17 +993,17 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     const isSoftwareGl = detectSoftwareWebGL();
     const isTekkenHero = resolvedViewMode === 'tekken_hero';
     const w = Math.max(240, container.clientWidth || (isTekkenHero ? 380 : 280));
-    const h = Math.max(240, container.clientHeight || (isTekkenHero ? 380 : 280));
+    const h = Math.max(240, container.clientHeight || (isTekkenHero ? 420 : 280));
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 40);
+    const camera = new THREE.PerspectiveCamera(36, w / h, 0.1, 40);
     if (isTekkenHero) {
-      // Large full-body 3D showcase framing without clipping head or boots
-      camera.position.set(0, 1.24, 3.82);
-      camera.lookAt(0, 1.16, 0);
+      // Generous full-body 3D showcase framing with plenty of headroom above hair & below boots
+      camera.position.set(0, 1.24, 4.65);
+      camera.lookAt(0, 1.18, 0);
     } else {
-      camera.position.set(0, 1.32, 4.85);
-      camera.lookAt(0, 1.24, 0);
+      camera.position.set(0, 1.24, 5.05);
+      camera.lookAt(0, 1.18, 0);
     }
 
     let renderer: THREE.WebGLRenderer;
@@ -1105,7 +1150,7 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
       : resolvedSize === 'library'
         ? 'w-full h-full'
         : resolvedSize === 'hero' || resolvedViewMode === 'tekken_hero'
-          ? 'w-[270px] h-[270px] sm:w-[340px] sm:h-[340px] md:w-[400px] md:h-[400px]'
+          ? 'w-[280px] h-[320px] sm:w-[350px] sm:h-[395px] md:w-[420px] md:h-[445px]'
           : resolvedSize === 'card'
             ? 'w-[130px] h-[130px] sm:w-[150px] sm:h-[150px] md:w-[168px] md:h-[168px]'
             : resolvedSize === 'compact'

@@ -3,7 +3,7 @@ import { Wrench, Camera, Gamepad2, Users } from "lucide-react";
 import { Game, GameCategoryId } from "../types";
 import noiseControlCardImg from "../assets/images/noise_control_card_1795022921714.jpg";
 import hamscanCardImg from "../assets/images/hamscan_classroom_banner_1796363160201.jpg";
-import hamsterCombatCardImg from "../assets/images/hamster_combat_lobby_banner_1796662494045.jpg";
+import hamsterCombatCardImg from "../assets/images/hamster_combat_card_1796549898053.jpg";
 
 const mosquitoSlapCardImg = "/images/mosquito-slap-card.jpg?v=3";
 const hamsterPaintballCardImg = "/images/hamster-paintball-card.jpg?v=3";
@@ -208,6 +208,22 @@ export const STUDIO_GAMES: Game[] = [
 
   // 3. Board Trivia & Team Games (6)
   {
+    id: "sumo",
+    title: "Hamster Combat",
+    description:
+      "3D Beach Fighting Arena! Pick Warrior Mouse or Fighter, chain 2x–3x attack combos, and knock out your rival!",
+    difficulty: "Medium",
+    players: "2 Teams",
+    time: "10m",
+    subject: "Grammar",
+    grade: "All",
+    imageUrl: hamsterCombatCardImg,
+    isAI: false,
+    color: "from-indigo-600 to-red-600",
+    icon: "⚔️",
+    category: "board-trivia",
+  },
+  {
     id: "mystery-box",
     title: "Mystery Box",
     description:
@@ -284,22 +300,6 @@ export const STUDIO_GAMES: Game[] = [
     isAI: false,
     color: "from-yellow-400 to-orange-500",
     icon: "👨‍👩‍👧‍👦",
-    category: "board-trivia",
-  },
-  {
-    id: "sumo",
-    title: "Hamster Combat",
-    description:
-      "3D Beach Fighting Arena! Pick Warrior Mouse or Fighter, chain 2x–3x attack combos, and knock out your rival!",
-    difficulty: "Medium",
-    players: "2 Teams",
-    time: "10m",
-    subject: "Grammar",
-    grade: "All",
-    imageUrl: hamsterCombatCardImg,
-    isAI: false,
-    color: "from-indigo-600 to-red-600",
-    icon: "⚔️",
     category: "board-trivia",
   },
 

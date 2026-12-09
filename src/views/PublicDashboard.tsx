@@ -501,6 +501,7 @@ export function PublicDashboard({
   };
 
   const allGameTemplates = [
+    { id: "sumo", title: "Hamster Combat", color: "text-red-600", icon: "/images/hamster-combat-card.jpg?v=4" },
     { id: "mystery-box", title: "Mystery Box", color: "text-orange-600", icon: "/images/mystery-box-card.jpg?v=3" },
     { id: "bubble-pop", title: "Bubble Pop", color: "text-blue-600", icon: "/images/bubble-pop-card.jpg?v=3" },
     { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", color: "text-amber-600", icon: "/images/roller-coaster-quiz-card.jpg?v=3" },
@@ -511,7 +512,6 @@ export function PublicDashboard({
     { id: "bubble-sentence-pro", title: "Bubble Island", color: "text-sky-600", icon: "/images/bubble-island-card.jpg?v=3" },
     { id: "yoga-quiz", title: "Yoga Quiz", color: "text-emerald-600", icon: "/images/yoga-quiz-card.jpg?v=3" },
     { id: "family-feud", title: "Family Feud", color: "text-yellow-600", icon: "/images/family-feud-card.jpg?v=3" },
-    { id: "sumo", title: "Hamster Combat", color: "text-red-600", icon: "/images/hamster-combat-card.jpg?v=4" },
     { id: "hamster-pop-quiz", title: "Video Quiz", color: "text-pink-600", icon: "/images/video-quiz-card-v3.jpg?v=3" },
     { id: "squid-game-picker", title: "Name Picker", color: "text-rose-600", icon: "/images/name-picker-card-v3.png?v=3" },
     { id: "neon-chain", title: "Neon Chain", color: "text-cyan-600", icon: "/images/neon-chain-card.jpg?v=3" },

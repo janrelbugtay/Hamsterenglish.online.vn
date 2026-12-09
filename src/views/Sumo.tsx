@@ -35,6 +35,7 @@ import { preloadSumoModels } from "../components/Sumo3DCharacter";
 import { SumoRoyaleMultiplayer } from "../components/SumoRoyaleMultiplayer";
 import {
   announceTekkenVoice,
+  playFighterBattleCry,
   playFightingSFX,
   setFightingAudioMuted,
   setFightingAudioVolume,
@@ -155,8 +156,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   );
   const [showModeModal, setShowModeModal] = useState(false);
   const [showCharacterModal, setShowCharacterModal] = useState(false);
-  const [leftCharacter, setLeftCharacter] = useState<SumoCharacterType>('warrior_mouse');
-  const [rightCharacter, setRightCharacter] = useState<SumoCharacterType>('fighter');
+  const [leftCharacter, setLeftCharacter] = useState<SumoCharacterType>('messi');
+  const [rightCharacter, setRightCharacter] = useState<SumoCharacterType>('ronaldo');
   const [cameraMode, setCameraMode] = useState<SumoCameraMode>('dynamic');
 
   useEffect(() => {
@@ -303,7 +304,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
   const [timerMinutes, setTimerMinutes] = useState<number>(0);
   const [playerNames, setPlayerNames] = useState<string[]>(['Team 1', 'Team 2']);
-  const [teamAvatars, setTeamAvatars] = useState<number[]>([1, 2]);
+  const [teamAvatars, setTeamAvatars] = useState<number[]>([4, 3]);
   const [lobbyDifficulty, setLobbyDifficulty] = useState<BoxDifficultyMode>('medium');
   const [answerBonusPoints, setAnswerBonusPoints] = useState<boolean>(true);
   const [wrongAnswerPenalty, setWrongAnswerPenalty] = useState<boolean>(true);
@@ -1662,12 +1663,13 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                   viewMode="library"
                 />
               ),
-              renderShowcase: (teamIdx: number) => (
+              renderShowcase: (teamIdx: number, actionTrigger?: number) => (
                 <SumoCharacter
                   team={teamIdx === 0 ? 'left' : 'right'}
                   character={opt.id}
                   size="hero"
                   viewMode="tekken_hero"
+                  actionTrigger={actionTrigger}
                 />
               ),
             };
@@ -1684,6 +1686,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               if (teamIndex === 0) setLeftCharacter(mappedEntry.id);
               if (teamIndex === 1) setRightCharacter(mappedEntry.id);
               if (!soundMuted) {
+                playFightingSFX('kick');
+                playFighterBattleCry(mappedEntry.id as SumoCharacterType, 'kick');
                 announceTekkenVoice(mappedEntry.name, 'combo');
               }
             }
@@ -2228,26 +2232,26 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               </div>
             </div>
 
-            {/* TEKKEN-STYLE DUAL HEALTH BAR FIGHTING HUD */}
+            {/* TEKKEN-STYLE DUAL HEALTH BAR FIGHTING HUD (BLUE 1P LEFT vs RED 2P RIGHT) */}
             <div className="w-full max-w-[1320px] mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4 px-1 sm:px-2">
-              {/* LEFT FIGHTER HEALTH BAR (Drains toward center) */}
+              {/* LEFT FIGHTER (1P BLUE TEAM) HEALTH BAR */}
               <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                 <button
                   onClick={() => setShowCharacterModal(true)}
-                  className="shrink-0 w-11 h-11 sm:w-14 sm:h-14 rounded-lg bg-gradient-to-br from-blue-600 to-slate-950 border-2 border-amber-300 shadow-lg flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer"
-                  title="Change Left Fighter"
+                  className="shrink-0 w-11 h-11 sm:w-14 sm:h-14 rounded-lg bg-gradient-to-br from-[#2563eb] via-[#1d4ed8] to-[#0f172a] border-2 border-[#38bdf8] shadow-[0_0_14px_rgba(37,99,235,0.75)] flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer"
+                  title="Change Blue Team (1P) Fighter"
                 >
                   <SumoCharacter team="left" character={leftCharacter} size="icon" />
                 </button>
 
                 <div className="flex-1 min-w-0 flex flex-col gap-1">
-                  {/* Name, HP & Round Win Orbs */}
+                  {/* Blue Team Name, HP & Round Win Orbs */}
                   <div className="flex items-center justify-between gap-2 px-1">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-black italic text-xs sm:text-sm md:text-base text-white uppercase tracking-wider truncate drop-shadow-[0_2px_2px_rgba(0,0,0,0.9)]">
+                      <span className="font-black italic text-sm sm:text-lg md:text-xl text-sky-100 uppercase tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]">
                         {blueDisplayName}
                       </span>
-                      <span className="text-[11px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-slate-950/85 text-amber-300 border border-amber-400/50">
+                      <span className="text-[11px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-sky-300 border border-[#38bdf8]/60">
                         {leftHp} HP
                       </span>
                     </div>
@@ -2257,7 +2261,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                           key={`l-orb-${orb}`}
                           className={`w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 rounded-full border ${
                             orb < leftTeam.wins
-                              ? 'bg-amber-400 border-white shadow-[0_0_8px_#facc15]'
+                              ? 'bg-[#38bdf8] border-white shadow-[0_0_8px_#38bdf8]'
                               : 'bg-slate-950/80 border-white/40'
                           }`}
                         />
@@ -2265,19 +2269,19 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                     </div>
                   </div>
 
-                  {/* Slanted Health Bar Track */}
-                  <div className="relative h-5 sm:h-6 md:h-7 w-full bg-slate-950/90 border-2 border-amber-300/90 -skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(0,0,0,0.45)]">
+                  {/* Blue Team Slanted Health Bar Track */}
+                  <div className="relative h-5 sm:h-6 md:h-7 w-full bg-slate-950/90 border-2 border-[#38bdf8] -skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(37,99,235,0.45)]">
                     {/* Delayed Damage Trail Bar */}
                     <div
-                      className="absolute inset-y-0 right-0 bg-gradient-to-l from-red-500 via-orange-500 to-rose-600 transition-all duration-700 ease-out"
+                      className="absolute inset-y-0 right-0 bg-gradient-to-l from-amber-400 via-yellow-400 to-orange-500 transition-all duration-700 ease-out"
                       style={{ width: `${Math.max(0, Math.min(100, leftHp))}%` }}
                     />
-                    {/* Crisp Instant Remaining HP Bar */}
+                    {/* Crisp Instant Remaining HP Bar (Vibrant Blue Gradient) */}
                     <div
                       className={`absolute inset-y-0 right-0 transition-all duration-200 ease-out ${
                         leftHp <= 30
-                          ? 'bg-gradient-to-l from-rose-500 via-red-500 to-orange-500'
-                          : 'bg-gradient-to-l from-amber-300 via-yellow-400 to-emerald-400'
+                          ? 'bg-gradient-to-l from-sky-400 via-blue-500 to-indigo-600 animate-pulse'
+                          : 'bg-gradient-to-l from-[#38bdf8] via-[#2563eb] to-[#1d4ed8]'
                       }`}
                       style={{ width: `${Math.max(0, Math.min(100, leftHp))}%` }}
                     />
@@ -2291,11 +2295,11 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                     const leftRageReady = leftRageVal >= 100 || (leftHp > 0 && leftHp <= 25) || (leftTeam.streak || 0) >= 3;
                     return (
                       <div className="flex items-center gap-1.5 px-0.5">
-                        <div className="relative h-2 flex-1 bg-slate-950/90 border border-white/25 -skew-x-12 overflow-hidden">
+                        <div className="relative h-2 flex-1 bg-slate-950/90 border border-sky-300/35 -skew-x-12 overflow-hidden">
                           <div
                             className={`absolute inset-y-0 right-0 transition-all duration-300 ${
                               leftRageReady
-                                ? 'bg-gradient-to-l from-red-500 via-orange-400 to-yellow-300 animate-pulse'
+                                ? 'bg-gradient-to-l from-sky-300 via-blue-400 to-cyan-300 animate-pulse'
                                 : 'bg-gradient-to-l from-cyan-400 to-blue-500'
                             }`}
                             style={{ width: `${leftRageReady ? 100 : leftRageVal}%` }}
@@ -2304,7 +2308,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                         <span
                           className={`text-[9px] sm:text-[10px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded border shrink-0 ${
                             leftRageReady
-                              ? 'bg-red-600 text-white border-amber-300 shadow-[0_0_8px_rgba(239,68,68,0.8)]'
+                              ? 'bg-[#2563eb] text-white border-sky-200 shadow-[0_0_8px_rgba(56,189,248,0.85)]'
                               : leftTeam.shield
                                 ? 'bg-emerald-600 text-white border-emerald-200'
                                 : 'bg-slate-950/80 text-cyan-300 border-cyan-400/40'
@@ -2313,7 +2317,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                           {leftTeam.shield
                             ? '🛡️ GUARD'
                             : leftRageReady
-                              ? '🔥 RAGE ART'
+                              ? '⚡ RAGE ART'
                               : `RAGE ${leftRageVal}%`}
                         </span>
                       </div>
@@ -2323,7 +2327,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                   {/* Clean Live Score & Combo Strip */}
                   <div className="flex items-center justify-between gap-2 px-1 text-[11px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
                     <div className="flex items-center gap-2">
-                      <span className="text-amber-300">{(leftTeam.points || 0).toLocaleString()} PTS</span>
+                      <span className="text-sky-300">{(leftTeam.points || 0).toLocaleString()} PTS</span>
                       {scoreDeltaFlash.left && (
                         <span
                           key={scoreDeltaFlash.left.key}
@@ -2340,7 +2344,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                       {(leftTeam.streak || 0) >= 2 && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="text-amber-300">{leftTeam.streak}x Combo</span>
+                          <span className="text-sky-300">{leftTeam.streak}x Combo</span>
                         </>
                       )}
                     </div>
@@ -2373,10 +2377,10 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 );
               })()}
 
-              {/* RIGHT FIGHTER HEALTH BAR (Drains toward center) */}
+              {/* RIGHT FIGHTER (2P RED TEAM) HEALTH BAR */}
               <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                 <div className="flex-1 min-w-0 flex flex-col gap-1">
-                  {/* Round Win Orbs, HP & Name */}
+                  {/* Red Team Round Win Orbs, HP & Name */}
                   <div className="flex items-center justify-between gap-2 px-1">
                     <div className="flex items-center gap-1 shrink-0" title={`${rightTeam.wins} / 2 Round Wins (Best of 3)`}>
                       {[0, 1].map((orb) => (
@@ -2384,35 +2388,35 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                           key={`r-orb-${orb}`}
                           className={`w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 rounded-full border ${
                             orb < rightTeam.wins
-                              ? 'bg-amber-400 border-white shadow-[0_0_8px_#facc15]'
+                              ? 'bg-[#ef4444] border-white shadow-[0_0_8px_#ef4444]'
                               : 'bg-slate-950/80 border-white/40'
                           }`}
                         />
                       ))}
                     </div>
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-[11px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-slate-950/85 text-amber-300 border border-amber-400/50">
+                      <span className="text-[11px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-rose-300 border border-[#ef4444]/60">
                         {rightHp} HP
                       </span>
-                      <span className="font-black italic text-xs sm:text-sm md:text-base text-white uppercase tracking-wider truncate drop-shadow-[0_2px_2px_rgba(0,0,0,0.9)]">
+                      <span className="font-black italic text-sm sm:text-lg md:text-xl text-rose-100 uppercase tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]">
                         {redDisplayName}
                       </span>
                     </div>
                   </div>
 
-                  {/* Slanted Health Bar Track */}
-                  <div className="relative h-5 sm:h-6 md:h-7 w-full bg-slate-950/90 border-2 border-amber-300/90 skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(0,0,0,0.45)]">
+                  {/* Red Team Slanted Health Bar Track */}
+                  <div className="relative h-5 sm:h-6 md:h-7 w-full bg-slate-950/90 border-2 border-[#ef4444] skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(239,68,68,0.45)]">
                     {/* Delayed Damage Trail Bar */}
                     <div
-                      className="absolute inset-y-0 left-0 bg-gradient-to-r from-red-500 via-orange-500 to-rose-600 transition-all duration-700 ease-out"
+                      className="absolute inset-y-0 left-0 bg-gradient-to-r from-amber-400 via-yellow-400 to-orange-500 transition-all duration-700 ease-out"
                       style={{ width: `${Math.max(0, Math.min(100, rightHp))}%` }}
                     />
-                    {/* Crisp Instant Remaining HP Bar */}
+                    {/* Crisp Instant Remaining HP Bar (Vibrant Red Gradient) */}
                     <div
                       className={`absolute inset-y-0 left-0 transition-all duration-200 ease-out ${
                         rightHp <= 30
-                          ? 'bg-gradient-to-r from-rose-500 via-red-500 to-orange-500'
-                          : 'bg-gradient-to-r from-amber-300 via-yellow-400 to-emerald-400'
+                          ? 'bg-gradient-to-r from-rose-500 via-red-600 to-orange-600 animate-pulse'
+                          : 'bg-gradient-to-r from-[#fb7185] via-[#ef4444] to-[#dc2626]'
                       }`}
                       style={{ width: `${Math.max(0, Math.min(100, rightHp))}%` }}
                     />
@@ -2429,10 +2433,10 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                         <span
                           className={`text-[9px] sm:text-[10px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded border shrink-0 ${
                             rightRageReady
-                              ? 'bg-red-600 text-white border-amber-300 shadow-[0_0_8px_rgba(239,68,68,0.8)]'
+                              ? 'bg-[#ef4444] text-white border-rose-200 shadow-[0_0_8px_rgba(239,68,68,0.85)]'
                               : rightTeam.shield
                                 ? 'bg-emerald-600 text-white border-emerald-200'
-                                : 'bg-slate-950/80 text-cyan-300 border-cyan-400/40'
+                                : 'bg-slate-950/80 text-rose-300 border-rose-400/40'
                           }`}
                         >
                           {rightTeam.shield
@@ -2441,12 +2445,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                               ? '🔥 RAGE ART'
                               : `RAGE ${rightRageVal}%`}
                         </span>
-                        <div className="relative h-2 flex-1 bg-slate-950/90 border border-white/25 skew-x-12 overflow-hidden">
+                        <div className="relative h-2 flex-1 bg-slate-950/90 border border-rose-300/35 skew-x-12 overflow-hidden">
                           <div
                             className={`absolute inset-y-0 left-0 transition-all duration-300 ${
                               rightRageReady
                                 ? 'bg-gradient-to-r from-red-500 via-orange-400 to-yellow-300 animate-pulse'
-                                : 'bg-gradient-to-r from-cyan-400 to-blue-500'
+                                : 'bg-gradient-to-r from-rose-500 to-red-600'
                             }`}
                             style={{ width: `${rightRageReady ? 100 : rightRageVal}%` }}
                           />
@@ -2460,7 +2464,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                     <div className="flex items-center gap-1.5 text-slate-100/90 font-bold">
                       {(rightTeam.streak || 0) >= 2 && (
                         <>
-                          <span className="text-amber-300">{rightTeam.streak}x Combo</span>
+                          <span className="text-rose-300">{rightTeam.streak}x Combo</span>
                           <span aria-hidden="true">·</span>
                         </>
                       )}
@@ -2477,15 +2481,15 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                           {scoreDeltaFlash.right.val >= 0 ? `+${scoreDeltaFlash.right.val}` : scoreDeltaFlash.right.val}
                         </span>
                       )}
-                      <span className="text-amber-300">{(rightTeam.points || 0).toLocaleString()} PTS</span>
+                      <span className="text-rose-300">{(rightTeam.points || 0).toLocaleString()} PTS</span>
                     </div>
                   </div>
                 </div>
 
                 <button
                   onClick={() => setShowCharacterModal(true)}
-                  className="shrink-0 w-11 h-11 sm:w-14 sm:h-14 rounded-lg bg-gradient-to-br from-red-600 to-slate-950 border-2 border-amber-300 shadow-lg flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer"
-                  title="Change Right Fighter"
+                  className="shrink-0 w-11 h-11 sm:w-14 sm:h-14 rounded-lg bg-gradient-to-br from-[#ef4444] via-[#dc2626] to-[#0f172a] border-2 border-[#fb7185] shadow-[0_0_14px_rgba(239,68,68,0.75)] flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer"
+                  title="Change Red Team (2P) Fighter"
                 >
                   <SumoCharacter team="right" character={rightCharacter} size="icon" />
                 </button>

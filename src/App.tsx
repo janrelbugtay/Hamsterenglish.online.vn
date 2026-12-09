@@ -161,9 +161,38 @@ export default function App() {
     }
   };
 
+  // Synchronously detect direct HamScan phone scanner join links (?game=hamscan&scanRoom=XXXXXX)
+  const getUrlHamScanParams = (): { roomCode?: string } | null => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const searchParams = new URLSearchParams(window.location.search);
+      let gameParam = searchParams.get('game');
+      let roomParam = searchParams.get('scanRoom') || (gameParam === 'hamscan' ? searchParams.get('room') : null);
+
+      if (!gameParam && !roomParam && window.location.hash) {
+        const rawHash = window.location.hash;
+        if (rawHash.includes('game=hamscan') || rawHash.includes('scanRoom=')) {
+          const qPart = rawHash.includes('?') ? rawHash.split('?')[1] : rawHash.replace(/^#\/?/, '');
+          const hashParams = new URLSearchParams(qPart);
+          gameParam = hashParams.get('game') || (rawHash.includes('hamscan') ? 'hamscan' : null);
+          roomParam = hashParams.get('scanRoom') || hashParams.get('room');
+        }
+      }
+
+      if (gameParam === 'hamscan' || searchParams.get('scanRoom')) {
+        const cleanRoom = (roomParam || '').trim().replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 6);
+        return { roomCode: cleanRoom || undefined };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
   const initialHwPin = getUrlHwPin();
   const initialPaintball = !initialHwPin ? getUrlPaintballParams() : null;
   const initialSumo = !initialHwPin && !initialPaintball ? getUrlSumoParams() : null;
+  const initialHamScan = !initialHwPin && !initialPaintball && !initialSumo ? getUrlHamScanParams() : null;
   const [isLockedHomeworkLink, setIsLockedHomeworkLink] = useState<boolean>(Boolean(initialHwPin));
 
   const [currentView, setCurrentView] = useState<ViewState>(
@@ -173,6 +202,8 @@ export default function App() {
       ? "hamster-paintball"
       : initialSumo
       ? "sumo"
+      : initialHamScan
+      ? "hamscan"
       : "home"
   );
   const [selectedGame, setSelectedGame] = useState<any>(
@@ -182,6 +213,8 @@ export default function App() {
       ? { roomCode: initialPaintball.roomCode }
       : initialSumo
       ? { roomCode: initialSumo.roomCode, isStudentJoin: true }
+      : initialHamScan
+      ? { scanRoom: initialHamScan.roomCode, isPhoneScanner: Boolean(initialHamScan.roomCode) }
       : null
   );
   const [isTabLaunchPending, setIsTabLaunchPending] = useState<boolean>(() => hasTabLaunchUrlParams());
@@ -243,6 +276,7 @@ export default function App() {
         const hasHwInUrl = Boolean(activePin) || isLockedHomeworkLink;
         const activePb = getUrlPaintballParams();
         const activeSumo = getUrlSumoParams();
+        const activeHamScan = getUrlHamScanParams();
         const hasSlideInUrl =
           typeof window !== 'undefined' &&
           new URLSearchParams(window.location.search).has('slideId');
@@ -257,6 +291,10 @@ export default function App() {
           setSelectedGame((prev: any) =>
             prev?.roomCode ? prev : { roomCode: activeSumo.roomCode, isStudentJoin: true }
           );
+        } else if (activeHamScan) {
+          setSelectedGame((prev: any) =>
+            prev?.scanRoom ? prev : { scanRoom: activeHamScan.roomCode, isPhoneScanner: Boolean(activeHamScan.roomCode) }
+          );
         }
 
         setCurrentView((prev) => {
@@ -264,6 +302,7 @@ export default function App() {
           if (prev === 'homework' || hasHwInUrl) return 'homework';
           if (prev === 'hamster-paintball' || activePb) return 'hamster-paintball';
           if (prev === 'sumo' && activeSumo) return 'sumo';
+          if (prev === 'hamscan' || activeHamScan) return 'hamscan';
           if (prev === 'my-slides' || hasSlideInUrl) return 'my-slides';
           if (prev !== 'home') return prev;
           return 'home';

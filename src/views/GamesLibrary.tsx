@@ -276,12 +276,12 @@ export const GamesLibrary = ({
     { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", icon: "/images/roller-coaster-quiz-card.jpg?v=3", color: "bg-amber-100 text-amber-600", category: "ar-camera" },
     { id: "yoga-quiz", title: "Yoga Quiz", icon: "/images/yoga-quiz-card.jpg?v=3", color: "bg-emerald-100 text-emerald-600", category: "ar-camera" },
     // Board Trivia & Team Games
+    { id: "sumo", title: "Hamster Combat", icon: "/images/hamster-combat-card.jpg?v=4", color: "bg-red-100 text-red-600", category: "board-trivia" },
     { id: "mystery-box", title: "Mystery Box", icon: "/images/mystery-box-card.jpg?v=3", color: "bg-orange-100 text-orange-600", category: "board-trivia" },
     { id: "neon-chain", title: "Neon Chain", icon: "/images/neon-chain-card.jpg?v=3", color: "bg-cyan-100 text-cyan-600", category: "board-trivia" },
     { id: "bubble-sentence-pro", title: "Bubble Island", icon: "/images/bubble-island-card.jpg?v=3", color: "bg-sky-100 text-sky-600", category: "board-trivia" },
     { id: "shark-attack", title: "Shark Attack", icon: "/images/shark-attack-card.jpg?v=4", color: "bg-cyan-100 text-cyan-600", category: "board-trivia" },
     { id: "family-feud", title: "Family Feud", icon: "/images/family-feud-card.jpg?v=3", color: "bg-yellow-100 text-yellow-600", category: "board-trivia" },
-    { id: "sumo", title: "Hamster Combat", icon: "/images/hamster-combat-card.jpg?v=4", color: "bg-red-100 text-red-600", category: "board-trivia" },
     // Multiplayer Games
     { id: "hamster-paintball", title: "Hamster Paintball", icon: hamsterPaintballCardImg, color: "bg-lime-100 text-lime-700", category: "multiplayer-games" },
     { id: "tic-tac-toe", title: "Tic Tac Toe Battle", icon: "/images/tic-tac-toe-card.jpg?v=3", color: "bg-gray-100 text-gray-800", category: "multiplayer-games" },

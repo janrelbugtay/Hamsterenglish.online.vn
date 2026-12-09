@@ -212,12 +212,12 @@ const APP_GAMES = [
   { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", category: "AR Camera Games", imageUrl: "/images/roller-coaster-quiz-card.jpg?v=3", icon: "🎢" },
   { id: "yoga-quiz", title: "Yoga Quiz", category: "AR Camera Games", imageUrl: "/images/yoga-quiz-card.jpg?v=3", icon: "🧘" },
   // Board Trivia & Team Games
+  { id: "sumo", title: "Hamster Combat", category: "Board Trivia & Team Games", imageUrl: "/images/hamster-combat-card.jpg?v=4", icon: "⚔️" },
   { id: "mystery-box", title: "Mystery Box", category: "Board Trivia & Team Games", imageUrl: "/images/mystery-box-card.jpg?v=3", icon: "🎁" },
   { id: "neon-chain", title: "Neon Chain", category: "Board Trivia & Team Games", imageUrl: "/images/neon-chain-card.jpg?v=3", icon: "⚡" },
   { id: "bubble-sentence-pro", title: "Bubble Island", category: "Board Trivia & Team Games", imageUrl: "/images/bubble-island-card.jpg?v=3", icon: "🏝️" },
   { id: "shark-attack", title: "Shark Attack", category: "Board Trivia & Team Games", imageUrl: "/images/shark-attack-card.jpg?v=4", icon: "🦈" },
   { id: "family-feud", title: "Family Feud", category: "Board Trivia & Team Games", imageUrl: "/images/family-feud-card.jpg?v=3", icon: "👨‍👩‍👧‍👦" },
-  { id: "sumo", title: "Hamster Combat", category: "Board Trivia & Team Games", imageUrl: "/images/hamster-combat-card.jpg?v=4", icon: "⚔️" },
   // Multiplayer Games
   { id: "hamster-paintball", title: "Hamster Paintball", category: "Multiplayer Games", imageUrl: "/images/hamster-paintball-card.jpg?v=3", icon: "🎯" },
   { id: "tic-tac-toe", title: "Tic Tac Toe Battle", category: "Multiplayer Games", imageUrl: "/images/tic-tac-toe-card.jpg?v=3", icon: "❌" },

@@ -330,7 +330,7 @@ export function announceTekkenVoice(
  * routed through the stadium echo bus with distinct vocal formants per fighter AND per attack move.
  */
 export function playFighterBattleCry(
-  fighter: 'warrior_mouse' | 'fighter' | 'ronaldo' | 'messi',
+  fighter: 'warrior_mouse' | 'fighter' | 'ronaldo' | 'messi' | (string & {}),
   kind: FighterBattleCryKind
 ): void {
   if (mutedState || masterVolume <= 0.01) return;

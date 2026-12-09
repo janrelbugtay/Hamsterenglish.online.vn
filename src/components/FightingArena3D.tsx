@@ -111,10 +111,10 @@ interface ActiveAttackSequence {
   ballFlightDur: number;
 }
 
-// Closer home stance & larger fighter scale for bold Tekken-style proportions
-const LEFT_HOME_X = -2.22;
-const RIGHT_HOME_X = 2.22;
-const FIGHTER_TARGET_HEIGHT = 3.42;
+// Balanced home stance & fighter scale with generous vertical/horizontal headroom so jumps & attacks never clip
+const LEFT_HOME_X = -2.12;
+const RIGHT_HOME_X = 2.12;
+const FIGHTER_TARGET_HEIGHT = 2.92;
 
 function easeOutCubic(t: number): number {
   const u = Math.max(0, Math.min(1, t));
@@ -206,8 +206,8 @@ function createLightningBoltGeometry(seed: number): THREE.BufferGeometry {
 }
 
 export const FightingArena3D: React.FC<FightingArena3DProps> = ({
-  leftCharacter = 'warrior_mouse',
-  rightCharacter = 'fighter',
+  leftCharacter = 'messi',
+  rightCharacter = 'ronaldo',
   attackEvent = null,
   leftStunned = false,
   rightStunned = false,
@@ -225,8 +225,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
   leftStreak = 0,
   rightStreak = 0,
   winner = null,
-  leftName = 'Warrior Mouse',
-  rightName = 'Fighter',
+  leftName = 'Messi GOAT',
+  rightName = 'Ronaldo',
   compact = false,
   mini = false,
 }) => {
@@ -321,9 +321,12 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     const h = Math.max(180, container.clientHeight || 480);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(32, w / h, 0.1, 60);
-    const baseCamPos = new THREE.Vector3(0, 2.08, 7.12);
-    const baseLookAt = new THREE.Vector3(0, 1.72, 0);
+    const initialAspect = w / h;
+    const computeBaseCamZ = (aspect: number) =>
+      8.15 * Math.max(1, Math.min(1.32, 1.55 / Math.max(0.85, aspect)));
+    const camera = new THREE.PerspectiveCamera(36, initialAspect, 0.1, 60);
+    const baseCamPos = new THREE.Vector3(0, 1.86, computeBaseCamZ(initialAspect));
+    const baseLookAt = new THREE.Vector3(0, 1.54, 0);
     const curCamPos = baseCamPos.clone();
     const curLookAt = baseLookAt.clone();
     const targetCamPos = baseCamPos.clone();
@@ -455,8 +458,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     const auraTex = createAuraRingTexture();
     disposables.textures.push(slashTex, auraTex);
 
-    // Primary Slash Ribbon
-    const slashGeo = new THREE.PlaneGeometry(3.8, 3.8);
+    // Primary Slash Ribbon (proportioned to stay 100% inside the arena frustum)
+    const slashGeo = new THREE.PlaneGeometry(2.85, 2.85);
     const slashMat = new THREE.MeshBasicMaterial({
       map: slashTex,
       color: new THREE.Color('#ffaa22'),
@@ -471,7 +474,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     vfxGroup.add(slashMesh);
 
     // Secondary X-Cross Slash Ribbon (for Jump Kick / 2x / 3x+ combos!)
-    const crossSlashGeo = new THREE.PlaneGeometry(3.6, 3.6);
+    const crossSlashGeo = new THREE.PlaneGeometry(2.7, 2.7);
     const crossSlashMat = new THREE.MeshBasicMaterial({
       map: slashTex,
       color: new THREE.Color('#38bdf8'),
@@ -486,7 +489,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     vfxGroup.add(crossSlashMesh);
 
     // White-Hot Inner Core Slash
-    const slashCoreGeo = new THREE.PlaneGeometry(2.9, 2.9);
+    const slashCoreGeo = new THREE.PlaneGeometry(2.15, 2.15);
     const slashCoreMat = new THREE.MeshBasicMaterial({
       map: slashTex,
       color: new THREE.Color('#ffffff'),
@@ -1060,10 +1063,10 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     ) => {
       const impactY =
         style === 'jump_kick'
-          ? 2.15
+          ? 1.72
           : style === 'kick'
-            ? 1.52
-            : 1.85;
+            ? 1.36
+            : 1.54;
       const impactZ = 0.38;
 
       const isMega = isKO || (comboTier >= 3 && isFinisher) || (style === 'super_combo' && isFinisher);
@@ -1241,7 +1244,9 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       if (!container || disposed) return;
       const nw = Math.max(180, container.clientWidth);
       const nh = Math.max(140, container.clientHeight);
-      camera.aspect = nw / nh;
+      const nextAspect = nw / nh;
+      baseCamPos.z = computeBaseCamZ(nextAspect);
+      camera.aspect = nextAspect;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
     });
@@ -1773,9 +1778,9 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
               if (style === 'jump_kick') {
                 moveClip = 'Kick';
-                lunge = Math.sin(stageU * Math.PI) * 0.44;
-                hopY = Math.sin(stageU * Math.PI) * 0.62;
-                bodyTiltZ = -dir * Math.sin(stageU * Math.PI) * 0.2;
+                lunge = Math.sin(stageU * Math.PI) * 0.42;
+                hopY = Math.sin(stageU * Math.PI) * 0.42;
+                bodyTiltZ = -dir * Math.sin(stageU * Math.PI) * 0.18;
 
                 if (!activeAttack.hit1Fired && strikeTime >= stageDur * 0.4) {
                   activeAttack.hit1Fired = true;
@@ -2025,9 +2030,9 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                 const u3 = Math.max(0, Math.min(1, s3Time / s3Dur));
                 moveClip = 'Kick';
                 clipTimeScale = activeAttack.stage3TimeScale;
-                lunge = Math.sin(u3 * Math.PI) * 0.56;
-                hopY = Math.sin(u3 * Math.PI) * 0.65;
-                bodyTiltZ = -dir * Math.sin(u3 * Math.PI) * 0.24;
+                lunge = Math.sin(u3 * Math.PI) * 0.48;
+                hopY = Math.sin(u3 * Math.PI) * 0.44;
+                bodyTiltZ = -dir * Math.sin(u3 * Math.PI) * 0.2;
 
                 if (!activeAttack.stage3Started) {
                   activeAttack.stage3Started = true;
@@ -2326,9 +2331,9 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         const ease = easeOutCubic(progress);
         const fade = Math.max(0, 1 - Math.pow(progress, 1.5));
 
-        const scale = 0.75 + ease * 1.6;
+        const scale = 0.62 + ease * 1.08;
         slashMesh.scale.set(slashDirection * scale, scale, 1);
-        slashCoreMesh.scale.set(slashDirection * scale * 0.9, scale * 0.9, 1);
+        slashCoreMesh.scale.set(slashDirection * scale * 0.88, scale * 0.88, 1);
 
         // Distinct 3D geometry orientation per strike style (Punch diagonal slash vs Kick horizontal wave vs Jump Kick downward slam)
         const baseRoll =
@@ -2351,35 +2356,35 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         slashCoreMat.opacity = Math.max(0, 1 - progress * 2.0) * 0.95;
 
         if (slashShowCross) {
-          crossSlashMesh.scale.set(-slashDirection * scale * 1.08, scale * 1.08, 1);
+          crossSlashMesh.scale.set(-slashDirection * scale * 1.02, scale * 1.02, 1);
           crossSlashMesh.rotation.set(-0.22, 0, -sweepRot + 0.65);
           crossSlashMat.opacity = fade * 0.92;
         }
 
         if (slashShowVortex) {
-          const vortexScale = 0.65 + ease * 2.4;
+          const vortexScale = 0.55 + ease * 1.45;
           aerialVortexRing1.scale.setScalar(vortexScale);
-          aerialVortexRing2.scale.setScalar(vortexScale * 1.15);
+          aerialVortexRing2.scale.setScalar(vortexScale * 1.12);
           aerialVortexRing1.rotation.z += rawDt * 14;
           aerialVortexRing2.rotation.z -= rawDt * 16;
           vortexMat1.opacity = fade * 0.9;
           vortexMat2.opacity = fade * 0.85;
         }
 
-        const ringScale = 0.5 + ease * 2.95;
+        const ringScale = 0.45 + ease * 1.85;
         shockRing.scale.setScalar(ringScale);
         shockMat.opacity = fade * 0.88;
 
-        groundRing.scale.setScalar(0.6 + ease * 3.35);
+        groundRing.scale.setScalar(0.5 + ease * 2.2);
         groundRingMat.opacity = fade * 0.8;
 
         if (slashShowDome) {
-          energyDome.scale.setScalar(0.55 + ease * 2.4);
+          energyDome.scale.setScalar(0.45 + ease * 1.6);
           domeMat.opacity = Math.max(0, 1 - progress * 1.65) * 0.44;
         }
 
         const flashFade = Math.max(0, 1 - progress * 3.2);
-        flashMesh.scale.setScalar(0.7 + (1 - flashFade) * 1.45);
+        flashMesh.scale.setScalar(0.65 + (1 - flashFade) * 1.15);
         flashMat.opacity = flashFade * 0.98;
 
         if (slashTimer <= 0) {
@@ -2446,12 +2451,13 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       // =======================================================================
       zoomPulse *= Math.exp(-5.2 * rawDt);
       cameraRollZ *= Math.exp(-6.5 * rawDt);
+      const cappedZoom = Math.min(0.62, zoomPulse * 0.36);
       targetCamPos.set(
-        zoomFocusX * zoomPulse * 0.34,
-        baseCamPos.y - zoomPulse * 0.16,
-        baseCamPos.z - zoomPulse * 0.92
+        zoomFocusX * cappedZoom * 0.28,
+        baseCamPos.y - cappedZoom * 0.06,
+        baseCamPos.z - cappedZoom
       );
-      targetLookAt.set(zoomFocusX * zoomPulse * 0.42, baseLookAt.y, 0);
+      targetLookAt.set(zoomFocusX * cappedZoom * 0.32, baseLookAt.y, 0);
 
       curCamPos.lerp(targetCamPos, 1 - Math.exp(-10 * rawDt));
       curLookAt.lerp(targetLookAt, 1 - Math.exp(-10 * rawDt));
