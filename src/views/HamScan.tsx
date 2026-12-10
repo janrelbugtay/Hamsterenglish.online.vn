@@ -81,6 +81,52 @@ const PREMADE_QUESTION_IDS = new Set([
   "q-listen-6",
 ]);
 
+function isMediaUrlValue(val: any): boolean {
+  if (!val || typeof val !== "string") return false;
+  const t = val.trim();
+  if (!t) return false;
+  if (
+    t.startsWith("http://") ||
+    t.startsWith("https://") ||
+    t.startsWith("data:image") ||
+    t.startsWith("blob:") ||
+    t.startsWith("/assets/") ||
+    t.startsWith("/images/")
+  ) {
+    return true;
+  }
+  return /\.(png|jpe?g|gif|webp|svg)(\?.*)?$/i.test(t);
+}
+
+function splitEmbeddedMediaString(rawVal: any): { text: string; media: string } {
+  if (!rawVal || typeof rawVal !== "string") return { text: "", media: "" };
+  const trimmed = rawVal.trim();
+  if (!trimmed) return { text: "", media: "" };
+
+  if (trimmed.includes("|||")) {
+    const parts = trimmed
+      .split("|||")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    let textPart = "";
+    let mediaPart = "";
+    for (const p of parts) {
+      if (isMediaUrlValue(p)) {
+        mediaPart = p;
+      } else if (!textPart) {
+        textPart = p;
+      }
+    }
+    return { text: textPart, media: mediaPart };
+  }
+
+  if (isMediaUrlValue(trimmed)) {
+    return { text: "", media: trimmed };
+  }
+
+  return { text: trimmed, media: "" };
+}
+
 /**
  * Converts Class Rewards (DojoClass[]) into HamScanClass[] and HamScanStudent[]
  * so HamScan automatically uses the teacher's exact classes and students from Class Rewards.
@@ -225,17 +271,6 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     return initialConverted.classes[0]?.id || "";
   });
 
-  // Player Roster Modal State (Matches Name Picker Player Roster)
-  const [isPlayerRosterModalOpen, setIsPlayerRosterModalOpen] = useState<boolean>(false);
-  const [rosterModalTab, setRosterModalTab] = useState<"manual" | "classes">("classes");
-  const [rosterManualInput, setRosterManualInput] = useState<string>("");
-  const [rosterModalClassId, setRosterModalClassId] = useState<string>("");
-  const [checkedStudentIdsByClass, setCheckedStudentIdsByClass] = useState<Record<string, string[]>>({});
-  const [customRosterOverride, setCustomRosterOverride] = useState<{
-    title: string;
-    students: HamScanStudent[];
-  } | null>(null);
-
   // Synchronize with Class Rewards across LocalStorage, IndexedDB, Server, and Firestore
   useEffect(() => {
     let cancelled = false;
@@ -373,6 +408,38 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     }
   };
 
+  // Interactive Middle Split Slider between Questions Panel and Student Roster Panel (32% to 78%)
+  const [questionSplitPct, setQuestionSplitPct] = useState<number>(62);
+  const [isDraggingSplit, setIsDraggingSplit] = useState<boolean>(false);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isDraggingSplit) return;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const container = splitContainerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const rawPct = ((e.clientX - rect.left) / rect.width) * 100;
+      const clamped = Math.min(78, Math.max(32, Math.round(rawPct * 2) / 2));
+      setQuestionSplitPct(clamped);
+    };
+
+    const handlePointerUp = () => {
+      setIsDraggingSplit(false);
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+    };
+  }, [isDraggingSplit]);
+
   const [questions, setQuestions] = useState<HamScanQuestion[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.questions);
@@ -428,16 +495,66 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     if (Array.isArray(rawCustom) && rawCustom.length > 0) {
       const converted: HamScanQuestion[] = rawCustom
         .map((q: any, idx: number) => {
-          const text = String(q?.question || q?.text || q?.prompt || "").trim();
-          if (!text) return null;
-          const opts = Array.isArray(q?.options) ? q.options : [];
-          const getOpt = (i: number, fallback: string) => {
-            const raw = opts[i];
-            if (typeof raw === "string" && raw.trim()) return raw.trim();
-            if (raw && typeof raw === "object" && raw.text) return String(raw.text).trim();
-            return fallback;
-          };
+          const rawPrompt = String(q?.question || q?.text || q?.prompt || "").trim();
+          const parsedPrompt = splitEmbeddedMediaString(rawPrompt);
+          const promptImage =
+            (typeof q?.image === "string" && q.image.trim()) ||
+            (typeof q?.imageUrl === "string" && q.imageUrl.trim()) ||
+            (typeof q?.mediaUrl === "string" && q.mediaUrl.trim()) ||
+            (typeof q?.gifUrl === "string" && q.gifUrl.trim()) ||
+            parsedPrompt.media ||
+            "";
+          const text = parsedPrompt.text || (promptImage ? `Question ${idx + 1}` : "");
+
+          const rawOpts =
+            Array.isArray(q?.rawOptions) && q.rawOptions.length > 0
+              ? q.rawOptions
+              : Array.isArray(q?.options)
+              ? q.options
+              : [];
+          const optImgsArr = Array.isArray(q?.optionImages) ? q.optionImages : [];
+
           const letters: AnswerChoice[] = ["A", "B", "C", "D"];
+          const optionsMap: Record<AnswerChoice, string> = { A: "", B: "", C: "", D: "" };
+          const optionImagesMap: Partial<Record<AnswerChoice, string>> = {};
+
+          letters.forEach((letter, i) => {
+            const rawOpt = rawOpts[i];
+            let rawText = "";
+            let explicitImg = typeof optImgsArr[i] === "string" ? optImgsArr[i].trim() : "";
+
+            if (typeof rawOpt === "string") {
+              rawText = rawOpt.trim();
+            } else if (rawOpt && typeof rawOpt === "object") {
+              rawText = String(rawOpt.text || "").trim();
+              if (!explicitImg) {
+                explicitImg = String(
+                  rawOpt.image || rawOpt.imageUrl || rawOpt.media || rawOpt.gifUrl || ""
+                ).trim();
+              }
+            }
+
+            const parsedOpt = splitEmbeddedMediaString(rawText);
+            const finalImg = explicitImg || parsedOpt.media || "";
+            const finalText = parsedOpt.text || "";
+
+            if (finalImg) {
+              optionImagesMap[letter] = finalImg;
+            }
+            optionsMap[letter] = finalText;
+          });
+
+          if (
+            !text &&
+            !promptImage &&
+            !optionsMap.A &&
+            !optionsMap.B &&
+            !optionImagesMap.A &&
+            !optionImagesMap.B
+          ) {
+            return null;
+          }
+
           let corr: AnswerChoice = "A";
           if (typeof q?.answerIndex === "number" && letters[q.answerIndex]) {
             corr = letters[q.answerIndex];
@@ -450,28 +567,30 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
             if (letters.includes(up as AnswerChoice)) {
               corr = up as AnswerChoice;
             } else {
-              const matchIdx = opts.findIndex(
-                (o: any) => String(typeof o === "string" ? o : o?.text || "").trim() === q.correctAnswer.trim()
+              const matchIdx = rawOpts.findIndex(
+                (o: any) =>
+                  String(typeof o === "string" ? o : o?.text || "").trim() ===
+                  q.correctAnswer.trim()
               );
               if (matchIdx >= 0 && letters[matchIdx]) corr = letters[matchIdx];
             }
           } else if (typeof q?.correctAnswerText === "string" && q.correctAnswerText.trim()) {
-            const matchIdx = opts.findIndex(
-              (o: any) => String(typeof o === "string" ? o : o?.text || "").trim() === q.correctAnswerText.trim()
+            const matchIdx = rawOpts.findIndex(
+              (o: any) =>
+                String(typeof o === "string" ? o : o?.text || "").trim() ===
+                q.correctAnswerText.trim()
             );
             if (matchIdx >= 0 && letters[matchIdx]) corr = letters[matchIdx];
           }
+
           return {
             id: `q-custom-${idx}-${Date.now()}`,
             folderId: "General",
             type: "Multiple Choice" as const,
             text,
-            options: {
-              A: getOpt(0, "Option A"),
-              B: getOpt(1, "Option B"),
-              C: getOpt(2, "Option C"),
-              D: getOpt(3, "Option D"),
-            },
+            imageUrl: promptImage || undefined,
+            options: optionsMap,
+            optionImages: Object.keys(optionImagesMap).length > 0 ? optionImagesMap : undefined,
             correctAnswer: corr,
             explanation: "",
             difficulty: "Medium" as const,
@@ -495,39 +614,13 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     [classes, selectedClassId]
   );
 
-  const classStudents = useMemo(() => {
-    if (customRosterOverride) {
-      return customRosterOverride.students;
-    }
-    const allInClass = students
-      .filter((s) => s.classId === activeClass?.id)
-      .sort((a, b) => a.cardNumber - b.cardNumber);
-    const checkedIds = activeClass?.id ? checkedStudentIdsByClass[activeClass.id] : undefined;
-    if (Array.isArray(checkedIds)) {
-      const idSet = new Set(checkedIds);
-      return allInClass.filter((s) => idSet.has(s.id));
-    }
-    return allInClass;
-  }, [students, activeClass, customRosterOverride, checkedStudentIdsByClass]);
-
-  const openPlayerRosterModal = useCallback(() => {
-    const initialClassId = activeClass?.id || dojoClassesList[0]?.id || "";
-    setRosterModalClassId(initialClassId);
-    setRosterModalTab(dojoClassesList.length > 0 ? "classes" : "manual");
-    setRosterManualInput(classStudents.map((s) => s.name).join("\n"));
-    setCheckedStudentIdsByClass((prev) => {
-      const next = { ...prev };
-      dojoClassesList.forEach((cls) => {
-        const cid = String(cls.id);
-        if (!next[cid]) {
-          const clsStudents = students.filter((s) => s.classId === cid);
-          next[cid] = clsStudents.map((s) => s.id);
-        }
-      });
-      return next;
-    });
-    setIsPlayerRosterModalOpen(true);
-  }, [activeClass?.id, dojoClassesList, classStudents, students]);
+  const classStudents = useMemo(
+    () =>
+      students
+        .filter((s) => s.classId === activeClass?.id)
+        .sort((a, b) => a.cardNumber - b.cardNumber),
+    [students, activeClass]
+  );
 
   const activeQuestion =
     questions[Math.min(currentQuestionIndex, Math.max(0, questions.length - 1))] || questions[0];
@@ -850,17 +943,32 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     e.preventDefault();
     if (!qText.trim()) return;
 
+    const parsedPrompt = splitEmbeddedMediaString(qText.trim());
+    const rawInputs: Record<AnswerChoice, string> = {
+      A: optA.trim(),
+      B: optB.trim(),
+      C: optC.trim(),
+      D: optD.trim(),
+    };
+    const optionsMap: Record<AnswerChoice, string> = { A: "", B: "", C: "", D: "" };
+    const optionImagesMap: Partial<Record<AnswerChoice, string>> = {};
+
+    (["A", "B", "C", "D"] as AnswerChoice[]).forEach((letter) => {
+      const parsedOpt = splitEmbeddedMediaString(rawInputs[letter]);
+      if (parsedOpt.media) {
+        optionImagesMap[letter] = parsedOpt.media;
+      }
+      optionsMap[letter] = parsedOpt.text;
+    });
+
     const payload: HamScanQuestion = {
       id: editingQuestionId || `q-${Date.now()}`,
       folderId: "General",
       type: "Multiple Choice",
-      text: qText.trim(),
-      options: {
-        A: optA.trim() || "Option A",
-        B: optB.trim() || "Option B",
-        C: optC.trim() || "Option C",
-        D: optD.trim() || "Option D",
-      },
+      text: parsedPrompt.text || (parsedPrompt.media ? "Question" : qText.trim()),
+      imageUrl: parsedPrompt.media || undefined,
+      options: optionsMap,
+      optionImages: Object.keys(optionImagesMap).length > 0 ? optionImagesMap : undefined,
       correctAnswer: correctAns,
       explanation: "",
       difficulty: "Medium",
@@ -888,10 +996,10 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const handleEditQuestion = (q: HamScanQuestion) => {
     setEditingQuestionId(q.id);
     setQText(q.text);
-    setOptA(q.options.A);
-    setOptB(q.options.B);
-    setOptC(q.options.C);
-    setOptD(q.options.D);
+    setOptA(q.optionImages?.A ? (q.options.A ? `${q.options.A} ||| ${q.optionImages.A}` : q.optionImages.A) : q.options.A);
+    setOptB(q.optionImages?.B ? (q.options.B ? `${q.options.B} ||| ${q.optionImages.B}` : q.optionImages.B) : q.options.B);
+    setOptC(q.optionImages?.C ? (q.options.C ? `${q.options.C} ||| ${q.optionImages.C}` : q.optionImages.C) : q.options.C);
+    setOptD(q.optionImages?.D ? (q.options.D ? `${q.options.D} ||| ${q.optionImages.D}` : q.optionImages.D) : q.options.D);
     setCorrectAns(q.correctAnswer);
   };
 
@@ -1011,348 +1119,9 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         </div>
       )}
 
-      {/* Player Roster Modal (Matches Name Picker Player Roster — Enter Names & Choose from Classes) */}
-      {isPlayerRosterModalOpen && (() => {
-        const modalClass =
-          dojoClassesList.find((c) => String(c.id) === rosterModalClassId) ||
-          dojoClassesList[0] ||
-          null;
-        const modalClassAllStudents = modalClass
-          ? students
-              .filter((s) => s.classId === String(modalClass.id))
-              .sort((a, b) => a.cardNumber - b.cardNumber)
-          : [];
-        const currentClassCheckedIds = modalClass
-          ? checkedStudentIdsByClass[String(modalClass.id)] ??
-            modalClassAllStudents.map((s) => s.id)
-          : [];
-        const manualLinesCount = rosterManualInput
-          .split("\n")
-          .map((s) => s.trim())
-          .filter(Boolean).length;
-        const headerCount =
-          rosterModalTab === "manual" ? manualLinesCount : currentClassCheckedIds.length;
-
-        const handleSelectModalClass = (cls: DojoClass) => {
-          const cid = String(cls.id);
-          setRosterModalClassId(cid);
-          const clsStudents = students
-            .filter((s) => s.classId === cid)
-            .sort((a, b) => a.cardNumber - b.cardNumber);
-          const checkedIds =
-            checkedStudentIdsByClass[cid] ?? clsStudents.map((s) => s.id);
-          const checkedSet = new Set(checkedIds);
-          setRosterManualInput(
-            clsStudents
-              .filter((s) => checkedSet.has(s.id))
-              .map((s) => s.name)
-              .join("\n")
-          );
-        };
-
-        const handleToggleModalStudent = (stuId: string) => {
-          if (!modalClass) return;
-          const cid = String(modalClass.id);
-          const currentList =
-            checkedStudentIdsByClass[cid] ??
-            modalClassAllStudents.map((s) => s.id);
-          const exists = currentList.includes(stuId);
-          const updated = exists
-            ? currentList.filter((id) => id !== stuId)
-            : [...currentList, stuId];
-          setCheckedStudentIdsByClass((prev) => ({
-            ...prev,
-            [cid]: updated,
-          }));
-          const updatedSet = new Set(updated);
-          setRosterManualInput(
-            modalClassAllStudents
-              .filter((s) => updatedSet.has(s.id))
-              .map((s) => s.name)
-              .join("\n")
-          );
-        };
-
-        const handleSelectAllModalStudents = (selectAll: boolean) => {
-          if (!modalClass) return;
-          const cid = String(modalClass.id);
-          const updated = selectAll ? modalClassAllStudents.map((s) => s.id) : [];
-          setCheckedStudentIdsByClass((prev) => ({
-            ...prev,
-            [cid]: updated,
-          }));
-          setRosterManualInput(
-            selectAll ? modalClassAllStudents.map((s) => s.name).join("\n") : ""
-          );
-        };
-
-        const handleSavePlayerRoster = () => {
-          if (rosterModalTab === "classes" && modalClass) {
-            setCustomRosterOverride(null);
-            setSelectedClassId(String(modalClass.id));
-          } else {
-            const list = rosterManualInput
-              .split("\n")
-              .map((s) => s.trim())
-              .filter((s) => s.length > 0);
-            if (list.length > 0) {
-              const customStudents: HamScanStudent[] = list.map((name, idx) => {
-                const cardNum = Math.min(60, idx + 1);
-                return {
-                  id: `custom-stu-${cardNum}-${idx}`,
-                  name,
-                  studentNumber: `S-${String(cardNum).padStart(2, "0")}`,
-                  classId: "custom-roster",
-                  cardNumber: cardNum,
-                  avatarColor: "#2563EB",
-                  xp: 0,
-                  streak: 0,
-                  bestStreak: 0,
-                  badges: [],
-                  team: "Alpha Hamsters",
-                  totalAnswered: 0,
-                  totalCorrect: 0,
-                };
-              });
-              setCustomRosterOverride({
-                title: "Custom Roster",
-                students: customStudents,
-              });
-            }
-          }
-          setIsPlayerRosterModalOpen(false);
-        };
-
-        return (
-          <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md p-4 sm:p-6 flex flex-col items-center justify-center overflow-y-auto">
-            <div className="bg-slate-900 border-2 border-slate-700 p-5 sm:p-7 rounded-3xl w-full max-w-2xl shadow-2xl relative flex flex-col max-h-[90vh] text-white">
-              {/* HEADER */}
-              <div className="flex items-center justify-between pb-4 border-b border-slate-800 shrink-0">
-                <div className="flex items-center gap-3">
-                  <h2 className="text-2xl text-white font-bold tracking-tight">
-                    Player Roster
-                  </h2>
-                  <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded-full bg-slate-800 text-emerald-400 border border-slate-700">
-                    {headerCount}
-                  </span>
-                </div>
-                <button
-                  onClick={() => setIsPlayerRosterModalOpen(false)}
-                  className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-                  title="Close"
-                >
-                  <X size={20} />
-                </button>
-              </div>
-
-              {/* TABS: ENTER NAMES / CHOOSE FROM CLASSES */}
-              <div className="flex items-center gap-2 my-4 p-1 bg-slate-950 rounded-2xl border border-slate-800 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setRosterModalTab("manual")}
-                  className={`flex-1 py-2.5 px-4 rounded-xl font-bold text-sm transition-all cursor-pointer ${
-                    rosterModalTab === "manual"
-                      ? "bg-rose-600 text-white shadow-md"
-                      : "text-slate-400 hover:text-white hover:bg-slate-800/60"
-                  }`}
-                >
-                  Enter Names
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRosterModalTab("classes");
-                    if (modalClass) {
-                      handleSelectModalClass(modalClass);
-                    }
-                  }}
-                  className={`flex-1 py-2.5 px-4 rounded-xl font-bold text-sm transition-all cursor-pointer ${
-                    rosterModalTab === "classes"
-                      ? "bg-emerald-500 text-slate-950 shadow-md"
-                      : "text-slate-400 hover:text-white hover:bg-slate-800/60"
-                  }`}
-                >
-                  Choose from Classes
-                </button>
-              </div>
-
-              {/* TAB 1: ENTER NAMES */}
-              {rosterModalTab === "manual" && (
-                <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-                  <textarea
-                    className="w-full h-80 min-h-[220px] bg-slate-950 text-emerald-400 p-4 rounded-2xl border border-slate-800 focus:border-rose-500 outline-none font-mono text-sm leading-relaxed resize-none shadow-inner"
-                    value={rosterManualInput}
-                    onChange={(e) => setRosterManualInput(e.target.value)}
-                    placeholder="Enter student names (one per line)..."
-                    autoFocus
-                  />
-                </div>
-              )}
-
-              {/* TAB 2: CHOOSE FROM CLASSES */}
-              {rosterModalTab === "classes" && (
-                <div className="flex-1 flex flex-col min-h-0 overflow-hidden space-y-3">
-                  {dojoClassesList.length === 0 ? (
-                    <div className="flex-1 py-14 flex flex-col items-center justify-center text-center p-6 bg-slate-950/50 rounded-2xl border border-slate-800">
-                      <GraduationCap size={40} className="text-slate-500 mb-3" />
-                      <p className="text-base font-bold text-slate-200 mb-1">
-                        Please create classes on Class Rewards section.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsPlayerRosterModalOpen(false);
-                          onViewChange("class-rewards");
-                        }}
-                        className="mt-4 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-all cursor-pointer shadow-md"
-                      >
-                        Go to Class Rewards
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      {/* CLASS LIST SELECTION */}
-                      <div className="space-y-2 max-h-44 overflow-y-auto pr-1 shrink-0">
-                        {dojoClassesList.map((cls) => {
-                          const isSelected = String(cls.id) === String(modalClass?.id);
-                          return (
-                            <div
-                              key={cls.id}
-                              onClick={() => handleSelectModalClass(cls)}
-                              className={`p-3 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
-                                isSelected
-                                  ? "bg-emerald-950/40 border-emerald-500 shadow-xs"
-                                  : "bg-slate-950/60 border-slate-800 hover:border-slate-700"
-                              }`}
-                            >
-                              <div className="flex items-center gap-3">
-                                <span className="text-2xl">{cls.icon || "🌐"}</span>
-                                <div>
-                                  <h4 className="font-bold text-sm text-white">{cls.name}</h4>
-                                  <p className="text-xs text-slate-400">
-                                    {cls.grade || "Class"} • {(cls.students || []).length} students
-                                  </p>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                {isSelected ? (
-                                  <span className="text-xs font-bold text-emerald-400 px-3 py-1 rounded-xl bg-emerald-900/50 border border-emerald-700/50 flex items-center gap-1.5">
-                                    <Check size={14} className="stroke-[3]" /> Selected
-                                  </span>
-                                ) : (
-                                  <span className="text-xs font-bold text-slate-300 px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 hover:text-white transition-colors">
-                                    Select
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {/* STUDENTS WITH CHECKMARKS FOR SELECTED CLASS */}
-                      {modalClass && (
-                        <div className="flex-1 flex flex-col min-h-0 bg-slate-950/70 rounded-2xl border border-slate-800/80 p-3 overflow-hidden">
-                          <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800/60 shrink-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-bold text-slate-200">
-                                {modalClass.name} Students
-                              </span>
-                              <span className="text-[11px] font-mono font-bold text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-800/50">
-                                {currentClassCheckedIds.length} / {modalClassAllStudents.length}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleSelectAllModalStudents(true)}
-                                className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
-                              >
-                                Check all
-                              </button>
-                              <span className="text-slate-600 text-xs">•</span>
-                              <button
-                                type="button"
-                                onClick={() => handleSelectAllModalStudents(false)}
-                                className="text-[11px] font-semibold text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
-                              >
-                                Uncheck all
-                              </button>
-                            </div>
-                          </div>
-
-                          {modalClassAllStudents.length === 0 ? (
-                            <p className="text-xs text-slate-500 text-center py-6">
-                              No students found in this class.
-                            </p>
-                          ) : (
-                            <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                              {modalClassAllStudents.map((student) => {
-                                const isChecked = currentClassCheckedIds.includes(student.id);
-                                return (
-                                  <div
-                                    key={student.id}
-                                    onClick={() => handleToggleModalStudent(student.id)}
-                                    className={`flex items-center gap-2.5 p-2 rounded-xl border cursor-pointer transition-all ${
-                                      isChecked
-                                        ? "bg-emerald-950/30 border-emerald-600/50 text-white"
-                                        : "bg-slate-900/40 border-slate-800/60 text-slate-400 hover:border-slate-700"
-                                    }`}
-                                  >
-                                    <div
-                                      className={`w-4 h-4 rounded-md border flex items-center justify-center transition-colors shrink-0 ${
-                                        isChecked
-                                          ? "bg-emerald-500 border-emerald-400 text-slate-950"
-                                          : "border-slate-600 bg-slate-950"
-                                      }`}
-                                    >
-                                      {isChecked && <Check size={12} className="stroke-[3]" />}
-                                    </div>
-                                    <span className="text-xs font-medium break-words flex-1 leading-snug">
-                                      {student.name}
-                                    </span>
-                                    <span className="text-[11px] font-mono font-normal text-slate-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800 shrink-0">
-                                      #{student.cardNumber}
-                                    </span>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
-
-              {/* FOOTER */}
-              <div className="pt-4 mt-4 border-t border-slate-800 shrink-0 flex items-center justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsPlayerRosterModalOpen(false)}
-                  className="px-6 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-sm transition cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSavePlayerRoster}
-                  className="px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center gap-2 transition cursor-pointer shadow-md"
-                >
-                  <Check size={16} className="stroke-[3]" />
-                  <span>Update Roster</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
-
       {/* FULL-WIDTH 3-ZONE TOP BAR */}
       <header className="bg-white border-b border-slate-200 px-5 sm:px-8 py-3 flex items-center justify-between gap-4 print:hidden shrink-0">
-        {/* Zone 1: Brand Title + Class Selector */}
+        {/* Zone 1: Brand Title */}
         <div className="flex items-center gap-3 shrink-0">
           <button
             onClick={() => onViewChange("home")}
@@ -1462,338 +1231,521 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           </div>
         )}
 
-        {activeNav === "live-session" && activeQuestion && (
-          <div className="flex-1 flex flex-col gap-4">
-            {/* Top Controls & Player Roster Selector Bar */}
-            <div className="bg-white border border-slate-200 rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 shadow-2xs shrink-0">
-              <div className="flex flex-wrap items-center gap-3">
-                {/* Player Roster / Class Selector Button (Opens Name Picker-style Player Roster Modal) */}
-                <button
-                  type="button"
-                  onClick={openPlayerRosterModal}
-                  className="flex items-center gap-2.5 bg-slate-50 hover:bg-blue-50/70 border border-slate-200 hover:border-blue-300 rounded-xl px-3.5 py-2 transition cursor-pointer"
-                >
-                  <Users size={15} className="text-blue-600 shrink-0" />
-                  <span className="text-xs font-semibold text-slate-600 whitespace-nowrap">
-                    Class:
-                  </span>
-                  <span className="text-sm font-extrabold text-slate-900 whitespace-nowrap">
-                    {customRosterOverride
-                      ? customRosterOverride.title
-                      : activeClass?.name || "Choose Class"}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 font-mono text-xs font-semibold tabular-nums">
-                    {classStudents.length} students
-                  </span>
-                </button>
+        {activeNav === "live-session" && activeQuestion && (() => {
+          const qHasMediaUrl = isMediaUrlValue(activeQuestion.text);
+          const qParsed = splitEmbeddedMediaString(activeQuestion.text);
+          const questionImgUrl =
+            activeQuestion.imageUrl ||
+            (qHasMediaUrl ? activeQuestion.text.trim() : qParsed.media);
+          const questionPromptText = qHasMediaUrl
+            ? ""
+            : qParsed.media
+            ? qParsed.text
+            : activeQuestion.text;
 
-                {/* Live Phone Connection Status */}
-                <button
-                  onClick={() => setIsScannerModalOpen(true)}
-                  className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Wifi
-                    size={14}
-                    className={phoneConnected ? "text-emerald-400" : "text-amber-400"}
-                  />
-                  <span>
-                    {phoneConnected
-                      ? `Phone Connected (Room ${roomCode})`
-                      : `Pair Phone Scanner • Room ${roomCode}`}
-                  </span>
-                </button>
+          const allLetters: AnswerChoice[] = ["A", "B", "C", "D"];
+          const nonEmptyLetters = allLetters.filter((letter) => {
+            const rawText = (activeQuestion.options[letter] || "").trim();
+            const rawImg = (activeQuestion.optionImages?.[letter] || "").trim();
+            return Boolean(rawText || rawImg);
+          });
+          const visibleLetters =
+            nonEmptyLetters.length > 0 ? nonEmptyLetters : allLetters;
 
-                <button
-                  onClick={() => {
-                    setPhoneRoomInput("");
-                    setShowJoinPhoneModal(true);
-                  }}
-                  className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
-                  title="On your phone? Enter a Room Code here to turn this device into the camera scanner"
-                >
-                  <Smartphone size={14} />
-                  <span>Enter Room Code on Phone</span>
-                </button>
-              </div>
+          // Calculate dynamic scaling based on middle slider position (questionSplitPct: 32..78)
+          const studentPanelPct = 100 - questionSplitPct; // 22..68
+          // questionScale: 0.76 at 32%, ~1.0 at 62%, up to 1.28 at 78%
+          const questionScale = Math.max(
+            0.76,
+            Math.min(1.28, 0.76 + ((questionSplitPct - 32) / 46) * 0.52)
+          );
+          // studentScale: 0.72 at 22% width, ~1.0 at 38% width, up to 1.48 at 68% width
+          const studentScale = Math.max(
+            0.72,
+            Math.min(1.48, 0.72 + ((studentPanelPct - 22) / 46) * 0.76)
+          );
 
-              {/* Question Navigation & Reveal Controls */}
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => setCurrentQuestionIndex((p) => Math.max(0, p - 1))}
-                  disabled={currentQuestionIndex === 0}
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <ChevronLeft size={15} />
-                  <span>Prev</span>
-                </button>
+          const stuCount = classStudents.length;
+          const studentGridCols =
+            stuCount <= 10
+              ? studentPanelPct >= 46
+                ? 2
+                : 1
+              : stuCount <= 22
+              ? studentPanelPct >= 52
+                ? 3
+                : 2
+              : stuCount <= 34
+              ? studentPanelPct >= 54
+                ? 4
+                : studentPanelPct >= 34
+                ? 3
+                : 2
+              : studentPanelPct >= 48
+              ? 4
+              : 3;
 
-                <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-mono font-bold text-slate-800 tabular-nums">
-                  Question {currentQuestionIndex + 1} / {questions.length}
-                </span>
+          const baseStuFontPx =
+            stuCount <= 14
+              ? 15.5
+              : stuCount <= 24
+              ? 13.5
+              : stuCount <= 34
+              ? 12.2
+              : 11;
+          const studentNameFontPx = Math.round(baseStuFontPx * studentScale * 10) / 10;
+          const studentCardNumFontPx = Math.max(
+            9.5,
+            Math.round((baseStuFontPx - 2) * studentScale * 10) / 10
+          );
+          const studentTilePadY = Math.max(4, Math.round(7 * studentScale));
+          const studentTilePadX = Math.max(6, Math.round(10 * studentScale));
 
-                <button
-                  onClick={() =>
-                    setCurrentQuestionIndex((p) => Math.min(questions.length - 1, p + 1))
-                  }
-                  disabled={currentQuestionIndex >= questions.length - 1}
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <span>Next</span>
-                  <ChevronRight size={15} />
-                </button>
+          const promptFontPx = Math.round(38 * questionScale);
+          const optionFontPx = Math.round(28 * questionScale);
+          const optionBadgeSizePx = Math.round(56 * questionScale);
+          const optionBadgeFontPx = Math.round(25 * questionScale);
+          const optionCardPadPx = Math.round(22 * questionScale);
+          const optionCardMinHeightPx = Math.round(145 * questionScale);
 
-                <button
-                  onClick={() => handleToggleReveal()}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
-                    currentQuestionResult.revealed
-                      ? "bg-emerald-600 text-white"
-                      : "bg-amber-500 hover:bg-amber-400 text-slate-950"
-                  }`}
-                >
-                  {currentQuestionResult.revealed ? <EyeOff size={15} /> : <Eye size={15} />}
-                  <span>
-                    {currentQuestionResult.revealed ? "Hide Answer" : "Reveal Answer"}
-                  </span>
-                </button>
+          return (
+            <div className="flex-1 flex flex-col gap-4">
+              {/* Top Controls Bar (Phone Room Code & Panel Size Slider on Left, Question Navigation on Right) */}
+              <div className="bg-white border border-slate-200 rounded-2xl px-5 py-3 flex flex-wrap items-center justify-between gap-4 shadow-2xs shrink-0">
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    onClick={() => {
+                      setPhoneRoomInput("");
+                      setShowJoinPhoneModal(true);
+                    }}
+                    className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                    title="On your phone? Enter a Room Code here to turn this device into the camera scanner"
+                  >
+                    <Smartphone size={14} />
+                    <span>Enter Room Code on Phone</span>
+                  </button>
 
-                <button
-                  onClick={handleClearCurrentQuestionResponses}
-                  title="Reset scanned answers for this question"
-                  className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
-                >
-                  <RotateCcw size={15} />
-                </button>
-              </div>
-            </div>
-
-            {/* FULL-VIEWPORT 12-COLUMN CLASSROOM STAGE */}
-            <div className="flex-1 grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-              {/* Left 8 Columns: Balanced Projector Question & Large 2x2 Answer Stage */}
-              <div className="xl:col-span-8 bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 lg:p-10 shadow-2xs flex flex-col justify-between gap-7">
-                <div className="space-y-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <span className="px-3.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 font-mono text-xs sm:text-sm font-bold uppercase tracking-wider">
-                        Question {currentQuestionIndex + 1} of {questions.length}
-                      </span>
-                      {(customRosterOverride || activeClass) && (
-                        <button
-                          type="button"
-                          onClick={openPlayerRosterModal}
-                          className="px-3.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-bold transition cursor-pointer"
-                        >
-                          {customRosterOverride
-                            ? customRosterOverride.title
-                            : `Class ${activeClass?.name}`}
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 px-4 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 font-mono text-sm sm:text-base font-bold text-slate-800 tabular-nums">
-                      <span>Scanned:</span>
-                      <span className="text-emerald-700 font-black">
-                        {totalLiveResponses} / {classStudents.length}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Enlarged, Balanced Question Prompt */}
-                  <div className="py-3 sm:py-5 px-2">
-                    <h2 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-slate-900 leading-tight tracking-tight">
-                      {activeQuestion.text}
-                    </h2>
+                  {/* Quick Size Balance Slider synced with the Middle Divider */}
+                  <div className="hidden md:flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-1.5">
+                    <span className="text-[11px] font-bold text-slate-600 whitespace-nowrap">
+                      Students Bigger
+                    </span>
+                    <input
+                      type="range"
+                      min={32}
+                      max={78}
+                      step={1}
+                      value={questionSplitPct}
+                      onChange={(e) => setQuestionSplitPct(Number(e.target.value))}
+                      className="w-28 accent-blue-600 cursor-pointer"
+                      title="Slide left to make Student Names bigger, or slide right to make Questions bigger"
+                    />
+                    <span className="text-[11px] font-bold text-slate-600 whitespace-nowrap">
+                      Questions Bigger
+                    </span>
                   </div>
                 </div>
 
-                {/* 4 Balanced, High-Visibility Classroom Answer Choices Grid */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-5 my-auto">
-                  {(["A", "B", "C", "D"] as AnswerChoice[]).map((letter) => {
-                    const isCorrect = activeQuestion.correctAnswer === letter;
-                    const count = liveAnswerDistribution[letter] || 0;
-                    const pct =
-                      totalLiveResponses > 0
-                        ? Math.round((count / totalLiveResponses) * 100)
-                        : 0;
+                {/* Question Navigation & Reveal Controls */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => setCurrentQuestionIndex((p) => Math.max(0, p - 1))}
+                    disabled={currentQuestionIndex === 0}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <ChevronLeft size={15} />
+                    <span>Prev</span>
+                  </button>
 
-                    const badgeColor =
-                      currentQuestionResult.revealed && isCorrect
+                  <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-mono font-bold text-slate-800 tabular-nums">
+                    Question {currentQuestionIndex + 1} / {questions.length}
+                  </span>
+
+                  <button
+                    onClick={() =>
+                      setCurrentQuestionIndex((p) => Math.min(questions.length - 1, p + 1))
+                    }
+                    disabled={currentQuestionIndex >= questions.length - 1}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <span>Next</span>
+                    <ChevronRight size={15} />
+                  </button>
+
+                  <button
+                    onClick={() => handleToggleReveal()}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                      currentQuestionResult.revealed
                         ? "bg-emerald-600 text-white"
-                        : letter === "A"
-                        ? "bg-blue-600 text-white"
-                        : letter === "B"
-                        ? "bg-violet-600 text-white"
-                        : letter === "C"
-                        ? "bg-teal-600 text-white"
-                        : "bg-amber-600 text-white";
+                        : "bg-amber-500 hover:bg-amber-400 text-slate-950"
+                    }`}
+                  >
+                    {currentQuestionResult.revealed ? <EyeOff size={15} /> : <Eye size={15} />}
+                    <span>
+                      {currentQuestionResult.revealed ? "Hide Answer" : "Reveal Answer"}
+                    </span>
+                  </button>
 
-                    const cardStyle = currentQuestionResult.revealed
-                      ? isCorrect
-                        ? "border-emerald-500 bg-emerald-50/80 ring-2 ring-emerald-500/20"
-                        : "border-slate-200 bg-slate-50/70 opacity-75"
-                      : "border-slate-200 bg-slate-50/50 hover:bg-white hover:border-blue-300";
+                  <button
+                    onClick={handleClearCurrentQuestionResponses}
+                    title="Reset scanned answers for this question"
+                    className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
+                  >
+                    <RotateCcw size={15} />
+                  </button>
+                </div>
+              </div>
 
-                    return (
-                      <div
-                        key={letter}
-                        className={`rounded-2xl border-2 px-6 py-6 sm:px-7 sm:py-7 transition flex flex-col justify-center gap-4 min-h-[140px] sm:min-h-[164px] ${cardStyle}`}
-                      >
-                        <div className="flex items-center justify-between gap-4">
-                          <div className="flex items-center gap-4 sm:gap-5 min-w-0">
-                            <span
-                              className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl font-mono text-2xl sm:text-3xl font-black flex items-center justify-center shrink-0 shadow-2xs ${badgeColor}`}
-                            >
-                              {letter}
-                            </span>
-                            <div className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 leading-snug break-words">
-                              {activeQuestion.options[letter]}
+              {/* FULL-VIEWPORT RESIZABLE SPLIT STAGE (QUESTIONS ON LEFT • SLIDER IN MIDDLE • STUDENTS ON RIGHT) */}
+              <div
+                ref={splitContainerRef}
+                className={`flex-1 flex flex-col xl:flex-row items-stretch gap-3 xl:gap-0 ${
+                  isDraggingSplit ? "select-none cursor-col-resize" : ""
+                }`}
+              >
+                {/* Left Panel: Dynamically Scaled Projector Question & Answer Stage */}
+                <div
+                  style={{ width: `${questionSplitPct}%` }}
+                  className="max-xl:!w-full bg-white border border-slate-200 rounded-3xl p-5 sm:p-7 lg:p-9 shadow-2xs flex flex-col justify-between gap-6 transition-[padding] duration-150 min-w-0"
+                >
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="px-3.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 font-mono text-xs sm:text-sm font-bold uppercase tracking-wider">
+                          Question {currentQuestionIndex + 1} of {questions.length}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 px-4 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 font-mono text-sm sm:text-base font-bold text-slate-800 tabular-nums">
+                        <span>Scanned:</span>
+                        <span className="text-emerald-700 font-black">
+                          {totalLiveResponses} / {classStudents.length}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Dynamically Scaled Question Prompt + Image/GIF Support */}
+                    <div className="py-2 sm:py-3 px-1 space-y-4">
+                      {questionImgUrl && (
+                        <div className="flex justify-center">
+                          <img
+                            src={questionImgUrl}
+                            alt={questionPromptText || `Question ${currentQuestionIndex + 1}`}
+                            style={{ maxHeight: `${Math.round(250 * questionScale)}px` }}
+                            className="max-w-full object-contain rounded-2xl border border-slate-100 bg-slate-50/60 p-2 shadow-2xs select-none"
+                          />
+                        </div>
+                      )}
+                      {questionPromptText && (
+                        <h2
+                          style={{
+                            fontSize: `clamp(1.35rem, ${promptFontPx}px, 3.6rem)`,
+                            lineHeight: 1.18,
+                          }}
+                          className="font-extrabold text-slate-900 tracking-tight break-words"
+                        >
+                          {questionPromptText}
+                        </h2>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Dynamically Scaled Classroom Answer Choices Grid */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-5 my-auto">
+                    {visibleLetters.map((letter) => {
+                      const isCorrect = activeQuestion.correctAnswer === letter;
+                      const count = liveAnswerDistribution[letter] || 0;
+                      const pct =
+                        totalLiveResponses > 0
+                          ? Math.round((count / totalLiveResponses) * 100)
+                          : 0;
+
+                      const rawOptVal = (activeQuestion.options[letter] || "").trim();
+                      const parsedOpt = splitEmbeddedMediaString(rawOptVal);
+                      const optImageUrl =
+                        (activeQuestion.optionImages?.[letter] || "").trim() ||
+                        (isMediaUrlValue(rawOptVal) ? rawOptVal : parsedOpt.media);
+                      const optDisplayText = isMediaUrlValue(rawOptVal)
+                        ? ""
+                        : parsedOpt.media
+                        ? parsedOpt.text
+                        : rawOptVal;
+
+                      const badgeColor =
+                        currentQuestionResult.revealed && isCorrect
+                          ? "bg-emerald-600 text-white"
+                          : letter === "A"
+                          ? "bg-blue-600 text-white"
+                          : letter === "B"
+                          ? "bg-violet-600 text-white"
+                          : letter === "C"
+                          ? "bg-teal-600 text-white"
+                          : "bg-amber-600 text-white";
+
+                      const cardStyle = currentQuestionResult.revealed
+                        ? isCorrect
+                          ? "border-emerald-500 bg-emerald-50/80 ring-2 ring-emerald-500/20"
+                          : "border-slate-200 bg-slate-50/70 opacity-75"
+                        : "border-slate-200 bg-slate-50/50 hover:bg-white hover:border-blue-300";
+
+                      return (
+                        <div
+                          key={letter}
+                          style={{
+                            padding: `${optionCardPadPx}px`,
+                            minHeight: `${optionCardMinHeightPx}px`,
+                          }}
+                          className={`rounded-2xl border-2 transition flex flex-col justify-center gap-3.5 ${cardStyle}`}
+                        >
+                          <div className="flex items-center justify-between gap-3.5">
+                            <div className="flex items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
+                              <span
+                                style={{
+                                  width: `${optionBadgeSizePx}px`,
+                                  height: `${optionBadgeSizePx}px`,
+                                  fontSize: `${optionBadgeFontPx}px`,
+                                }}
+                                className={`rounded-2xl font-mono font-black flex items-center justify-center shrink-0 shadow-2xs ${badgeColor}`}
+                              >
+                                {letter}
+                              </span>
+
+                              <div className="flex-1 min-w-0 flex flex-col sm:flex-row items-center gap-3">
+                                {optImageUrl && (
+                                  <div className="flex items-center justify-center bg-white/90 border border-slate-200/80 rounded-2xl p-2 shadow-2xs shrink-0">
+                                    <img
+                                      src={optImageUrl}
+                                      alt={optDisplayText || `Option ${letter}`}
+                                      style={{
+                                        height: `${Math.round(112 * questionScale)}px`,
+                                        width: `${Math.round(112 * questionScale)}px`,
+                                      }}
+                                      className="object-contain select-none"
+                                    />
+                                  </div>
+                                )}
+                                {optDisplayText && (
+                                  <div
+                                    style={{
+                                      fontSize: `clamp(1.15rem, ${optionFontPx}px, 2.75rem)`,
+                                      lineHeight: 1.22,
+                                    }}
+                                    className="font-extrabold text-slate-900 break-words"
+                                  >
+                                    {optDisplayText}
+                                  </div>
+                                )}
+                              </div>
                             </div>
+
+                            {currentQuestionResult.revealed && (
+                              <div className="text-right font-mono shrink-0 tabular-nums">
+                                <div className="text-lg sm:text-xl font-black text-slate-900">
+                                  {count} ({pct}%)
+                                </div>
+                                {isCorrect && (
+                                  <div className="text-xs font-bold text-emerald-700">
+                                    ✓ Correct
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
 
                           {currentQuestionResult.revealed && (
-                            <div className="text-right font-mono shrink-0 tabular-nums">
-                              <div className="text-xl sm:text-2xl font-black text-slate-900">
-                                {count} ({pct}%)
-                              </div>
-                              {isCorrect && (
-                                <div className="text-xs sm:text-sm font-bold text-emerald-700">
-                                  ✓ Correct
-                                </div>
-                              )}
+                            <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full transition-all duration-500 ${
+                                  isCorrect ? "bg-emerald-500" : "bg-slate-400"
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
                             </div>
                           )}
                         </div>
-
-                        {currentQuestionResult.revealed && (
-                          <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
-                            <div
-                              className={`h-full transition-all duration-500 ${
-                                isCorrect ? "bg-emerald-500" : "bg-slate-400"
-                              }`}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
 
-              {/* Right 4 Columns: Live Student Roster with Full Student Names & Small Non-Bold Card Numbers */}
-              <div className="xl:col-span-4 bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 shadow-2xs flex flex-col justify-between gap-4">
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-base font-extrabold text-slate-900">
-                          {customRosterOverride
-                            ? customRosterOverride.title
-                            : activeClass?.name || "Class"}{" "}
-                          Roster ({totalLiveResponses}/{classStudents.length})
-                        </h3>
+                {/* MIDDLE INTERACTIVE SLIDER DIVIDER (Slide Left/Right to Resize Questions vs Student Names) */}
+                <div
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    setIsDraggingSplit(true);
+                  }}
+                  onDoubleClick={() => setQuestionSplitPct(62)}
+                  title="Drag left or right to make Questions bigger or Student Names bigger (Double-click to reset)"
+                  className="hidden xl:flex w-6 shrink-0 flex-col items-center justify-center cursor-col-resize group select-none relative"
+                >
+                  <div
+                    className={`w-1.5 h-full rounded-full transition-colors ${
+                      isDraggingSplit
+                        ? "bg-blue-500"
+                        : "bg-slate-200/80 group-hover:bg-blue-400/70"
+                    }`}
+                  />
+                  <div
+                    className={`absolute top-1/2 -translate-y-1/2 w-6 h-16 rounded-full border shadow-sm flex flex-col items-center justify-center gap-0.5 transition-all ${
+                      isDraggingSplit
+                        ? "bg-blue-600 border-blue-600 text-white scale-110"
+                        : "bg-white border-slate-300 text-slate-500 group-hover:border-blue-500 group-hover:text-blue-600"
+                    }`}
+                  >
+                    <div className="flex items-center -space-x-1">
+                      <ChevronLeft size={12} />
+                      <ChevronRight size={12} />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Panel: Bigger Top-Right Class Selector Box + All Students Displayed (No Vertical Scrollbar, Scales with Middle Slider) */}
+                <div
+                  style={{ width: `${studentPanelPct}%` }}
+                  className="max-xl:!w-full bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-2xs flex flex-col justify-between gap-3.5 min-w-0"
+                >
+                  <div className="space-y-3 flex-1 flex flex-col">
+                    {/* BIGGER TOP-RIGHT CLASS SELECTOR BOX ABOVE STUDENT NAMES */}
+                    <div className="p-3.5 rounded-2xl bg-slate-50/90 border-2 border-blue-200/80 space-y-2 shrink-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-xs sm:text-sm font-extrabold text-slate-800 flex items-center gap-2">
+                          <Users size={16} className="text-blue-600 shrink-0" />
+                          <span>Choose Class</span>
+                        </label>
                         <button
-                          type="button"
-                          onClick={openPlayerRosterModal}
-                          className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition cursor-pointer"
+                          onClick={() => setHideNamesOnProjector(!hideNamesOnProjector)}
+                          className="px-2.5 py-1 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                         >
-                          Change Class
+                          {hideNamesOnProjector ? <Eye size={13} /> : <EyeOff size={13} />}
+                          <span>{hideNamesOnProjector ? "Show Names" : "Hide Names"}</span>
                         </button>
                       </div>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Cards #1–#60 automatically connect to student numbers.
-                      </p>
+
+                      <select
+                        value={activeClass?.id || ""}
+                        onChange={(e) => setSelectedClassId(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-300 hover:border-blue-400 focus:border-blue-600 bg-white text-base sm:text-lg font-extrabold text-slate-900 focus:outline-none cursor-pointer transition shadow-2xs"
+                      >
+                        {classes.length === 0 ? (
+                          <option value="">No classes available</option>
+                        ) : (
+                          classes.map((c) => {
+                            const count = students.filter((s) => s.classId === c.id).length;
+                            return (
+                              <option key={c.id} value={c.id}>
+                                {c.name} ({count} students)
+                              </option>
+                            );
+                          })
+                        )}
+                      </select>
+
+                      <div className="flex items-center justify-between text-xs text-slate-600 pt-0.5">
+                        <span className="font-semibold text-slate-700">
+                          {activeClass?.name || "Class"} Roster ({totalLiveResponses}/{classStudents.length} scanned)
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          Cards #1–#60 auto-linked
+                        </span>
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => setHideNamesOnProjector(!hideNamesOnProjector)}
-                        className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        {hideNamesOnProjector ? <Eye size={14} /> : <EyeOff size={14} />}
-                        <span>{hideNamesOnProjector ? "Show Names" : "Hide Names"}</span>
-                      </button>
-                      <button
-                        onClick={() => setIsScannerModalOpen(true)}
-                        className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        <Camera size={14} />
-                        <span>Open Scanner</span>
-                      </button>
+                    {/* Live Scanned Progress Bar */}
+                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden shrink-0">
+                      <div
+                        className="h-full bg-emerald-500 transition-all duration-300"
+                        style={{
+                          width: `${
+                            classStudents.length > 0
+                              ? Math.round((totalLiveResponses / classStudents.length) * 100)
+                              : 0
+                          }%`,
+                        }}
+                      />
                     </div>
-                  </div>
 
-                  {/* Live Scanned Progress Bar */}
-                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-emerald-500 transition-all duration-300"
-                      style={{
-                        width: `${
-                          classStudents.length > 0
-                            ? Math.round((totalLiveResponses / classStudents.length) * 100)
-                            : 0
-                        }%`,
-                      }}
-                    />
-                  </div>
-
-                  {/* Student Tiles Grid: Full Student Name Displayed + Small Non-Bold Card Number */}
-                  {classStudents.length === 0 ? (
-                    <div className="py-12 px-4 text-center rounded-2xl border border-dashed border-slate-200 space-y-3">
-                      <p className="text-sm font-semibold text-slate-700">
-                        No students selected in roster yet.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={openPlayerRosterModal}
-                        className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition cursor-pointer"
+                    {/* All Students Displayed at Once (No Vertical Scrollbar • Size & Columns Adjust with Middle Slider) */}
+                    {classStudents.length === 0 ? (
+                      <div className="py-12 px-4 text-center rounded-2xl border border-dashed border-slate-200 space-y-3">
+                        <p className="text-sm font-semibold text-slate-700">
+                          No students in this class yet.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setActiveNav("roster-questions")}
+                          className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition cursor-pointer"
+                        >
+                          Manage Roster & Classes
+                        </button>
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          gridTemplateColumns: `repeat(${studentGridCols}, minmax(0, 1fr))`,
+                        }}
+                        className="grid gap-1.5 content-start flex-1"
                       >
-                        Choose from Classes / Enter Names
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[560px] overflow-y-auto pr-1">
-                      {classStudents.map((stu) => {
-                        const resp = getStudentResponse(stu);
-                        const isCorrect =
-                          resp && resp.answer === activeQuestion.correctAnswer;
+                        {classStudents.map((stu) => {
+                          const resp = getStudentResponse(stu);
+                          const isCorrect =
+                            resp && resp.answer === activeQuestion.correctAnswer;
 
-                        const tileClass = !resp
-                          ? "bg-slate-50/90 border-slate-200 text-slate-800"
-                          : currentQuestionResult.revealed
-                          ? isCorrect
-                            ? "bg-emerald-50 border-emerald-500 text-emerald-950"
-                            : "bg-rose-50 border-rose-400 text-rose-950"
-                          : "bg-emerald-50 border-emerald-500 text-slate-900";
+                          const tileClass = !resp
+                            ? "bg-slate-50/90 border-slate-200 text-slate-800"
+                            : currentQuestionResult.revealed
+                            ? isCorrect
+                              ? "bg-emerald-50 border-emerald-500 text-emerald-950"
+                              : "bg-rose-50 border-rose-400 text-rose-950"
+                            : "bg-emerald-50 border-emerald-500 text-slate-900";
 
-                        return (
-                          <div
-                            key={stu.id}
-                            className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2.5 transition ${tileClass}`}
-                          >
-                            <div className="text-xs sm:text-sm font-medium leading-snug break-words flex-1 min-w-0">
-                              {hideNamesOnProjector ? `Student #${stu.cardNumber}` : stu.name}
-                            </div>
+                          return (
+                            <div
+                              key={stu.id}
+                              style={{
+                                paddingTop: `${studentTilePadY}px`,
+                                paddingBottom: `${studentTilePadY}px`,
+                                paddingLeft: `${studentTilePadX}px`,
+                                paddingRight: `${studentTilePadX}px`,
+                              }}
+                              className={`rounded-xl border flex items-center justify-between gap-2 transition ${tileClass}`}
+                            >
+                              <div
+                                style={{
+                                  fontSize: `${studentNameFontPx}px`,
+                                  lineHeight: 1.25,
+                                }}
+                                className="font-medium break-words flex-1 min-w-0"
+                              >
+                                {hideNamesOnProjector ? `Student #${stu.cardNumber}` : stu.name}
+                              </div>
 
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {resp && (
-                                <span className="font-mono text-xs font-bold px-2 py-0.5 rounded-md bg-white border border-current/20 shadow-2xs">
-                                  {currentQuestionResult.revealed ? resp.answer : "✓"}
+                              <div className="flex items-center gap-1 shrink-0">
+                                {resp && (
+                                  <span
+                                    style={{ fontSize: `${studentCardNumFontPx}px` }}
+                                    className="font-mono font-bold px-1.5 py-0.5 rounded bg-white border border-current/20 shadow-2xs"
+                                  >
+                                    {currentQuestionResult.revealed ? resp.answer : "✓"}
+                                  </span>
+                                )}
+                                <span
+                                  style={{ fontSize: `${studentCardNumFontPx}px` }}
+                                  className="font-mono font-normal text-slate-500 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200/90 tabular-nums"
+                                >
+                                  #{stu.cardNumber}
                                 </span>
-                              )}
-                              <span className="text-[11px] font-mono font-normal text-slate-500 bg-white/90 px-1.5 py-0.5 rounded border border-slate-200/90 tabular-nums">
-                                #{stu.cardNumber}
-                              </span>
+                              </div>
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* ====================================================================
             TAB 2: SIMPLE ROSTER & QUESTIONS (Synced with Class Rewards)
@@ -1814,24 +1766,29 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                 </div>
               </div>
 
-              {/* Class Selector + Quick Add Class */}
-              <div className="space-y-2 pb-4 border-b border-slate-200">
-                <label className="text-xs font-bold text-slate-700 block">
+              {/* Bigger Class Selector Box + Quick Add Class (Same Function as Live Quiz Top-Right Box) */}
+              <div className="p-4 rounded-2xl bg-slate-50/90 border-2 border-blue-200/80 space-y-3">
+                <label className="text-xs sm:text-sm font-extrabold text-slate-800 block">
                   Choose Class (Synced with Class Rewards)
                 </label>
-                <div className="flex items-center gap-2">
-                  <select
-                    value={activeClass?.id || ""}
-                    onChange={(e) => setSelectedClassId(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-sm font-bold text-slate-900"
-                  >
-                    {classes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <select
+                  value={activeClass?.id || ""}
+                  onChange={(e) => setSelectedClassId(e.target.value)}
+                  className="w-full px-4 py-3 rounded-xl border-2 border-slate-300 hover:border-blue-400 focus:border-blue-600 bg-white text-base sm:text-lg font-extrabold text-slate-900 focus:outline-none cursor-pointer transition shadow-2xs"
+                >
+                  {classes.length === 0 ? (
+                    <option value="">No classes available</option>
+                  ) : (
+                    classes.map((c) => {
+                      const count = students.filter((s) => s.classId === c.id).length;
+                      return (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({count} students)
+                        </option>
+                      );
+                    })
+                  )}
+                </select>
 
                 <form onSubmit={handleAddClass} className="flex items-center gap-2 pt-1">
                   <input
@@ -1839,11 +1796,11 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     value={newClassName}
                     onChange={(e) => setNewClassName(e.target.value)}
                     placeholder="New class name (e.g. 6A1)"
-                    className="flex-1 px-3 py-1.5 rounded-xl border border-slate-200 text-xs"
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
                   />
                   <button
                     type="submit"
-                    className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+                    className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
                   >
                     + Add Class
                   </button>
@@ -1976,17 +1933,17 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   required
                   value={qText}
                   onChange={(e) => setQText(e.target.value)}
-                  placeholder="Enter question prompt..."
+                  placeholder="Enter question prompt (or image/GIF URL)..."
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-600"
                 />
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {(
                     [
-                      { letter: "A" as AnswerChoice, val: optA, set: setOptA },
-                      { letter: "B" as AnswerChoice, val: optB, set: setOptB },
-                      { letter: "C" as AnswerChoice, val: optC, set: setOptC },
-                      { letter: "D" as AnswerChoice, val: optD, set: setOptD },
+                      { letter: "A" as AnswerChoice, val: optA, set: setOptA, req: true },
+                      { letter: "B" as AnswerChoice, val: optB, set: setOptB, req: true },
+                      { letter: "C" as AnswerChoice, val: optC, set: setOptC, req: false },
+                      { letter: "D" as AnswerChoice, val: optD, set: setOptD, req: false },
                     ] as const
                   ).map((item) => (
                     <div
@@ -2011,10 +1968,14 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                       </button>
                       <input
                         type="text"
-                        required
+                        required={item.req}
                         value={item.val}
                         onChange={(e) => item.set(e.target.value)}
-                        placeholder={`Option ${item.letter}`}
+                        placeholder={
+                          item.req
+                            ? `Option ${item.letter} (text or image/GIF URL)`
+                            : `Option ${item.letter} (optional)`
+                        }
                         className="flex-1 text-xs font-medium text-slate-900 focus:outline-none"
                       />
                     </div>
@@ -2035,7 +1996,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                 </div>
               </form>
 
-              {/* Questions List */}
+              {/* Questions List with Clean Photo / GIF Previews */}
               {questions.length === 0 ? (
                 <div className="p-8 rounded-2xl border border-dashed border-slate-200 text-center space-y-3">
                   <p className="text-sm font-bold text-slate-700">
@@ -2047,50 +2008,103 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                 </div>
               ) : (
                 <div className="space-y-2.5 max-h-[480px] overflow-y-auto pr-1">
-                  {questions.map((q, idx) => (
-                    <div
-                      key={q.id}
-                      className="p-4 rounded-xl border border-slate-200 hover:border-slate-300 flex items-start justify-between gap-3"
-                    >
-                      <div className="space-y-1.5 min-w-0">
-                        <div className="text-sm font-bold text-slate-900">
-                          {idx + 1}. {q.text}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                          {(["A", "B", "C", "D"] as AnswerChoice[]).map((l) => (
-                            <span
-                              key={l}
-                              className={
-                                q.correctAnswer === l
-                                  ? "font-bold text-emerald-700"
-                                  : "text-slate-500"
-                              }
-                            >
-                              {l}: {q.options[l]}
-                              {q.correctAnswer === l ? " ✓" : ""}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
+                  {questions.map((q, idx) => {
+                    const qIsMedia = isMediaUrlValue(q.text);
+                    const qParsed = splitEmbeddedMediaString(q.text);
+                    const qImg =
+                      q.imageUrl || (qIsMedia ? q.text.trim() : qParsed.media);
+                    const qLabel = qIsMedia
+                      ? ""
+                      : qParsed.media
+                      ? qParsed.text
+                      : q.text;
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          onClick={() => handleEditQuestion(q)}
-                          className="p-2 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition cursor-pointer"
-                          title="Edit question"
-                        >
-                          <Edit3 size={15} />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteQuestion(q.id)}
-                          className="p-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                          title="Delete question"
-                        >
-                          <Trash2 size={15} />
-                        </button>
+                    const activeOptionLetters = (
+                      ["A", "B", "C", "D"] as AnswerChoice[]
+                    ).filter((l) => {
+                      const t = (q.options[l] || "").trim();
+                      const img = (q.optionImages?.[l] || "").trim();
+                      return Boolean(t || img);
+                    });
+
+                    return (
+                      <div
+                        key={q.id}
+                        className="p-4 rounded-xl border border-slate-200 hover:border-slate-300 flex items-start justify-between gap-3"
+                      >
+                        <div className="space-y-2 min-w-0 flex-1">
+                          <div className="flex items-center gap-2.5 flex-wrap">
+                            <span className="text-sm font-bold text-slate-900">
+                              {idx + 1}. {qLabel}
+                            </span>
+                            {qImg && (
+                              <img
+                                src={qImg}
+                                alt={qLabel || `Question ${idx + 1}`}
+                                className="h-10 w-10 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1"
+                              />
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-600">
+                            {activeOptionLetters.map((l) => {
+                              const rawOpt = (q.options[l] || "").trim();
+                              const parsedOpt = splitEmbeddedMediaString(rawOpt);
+                              const optImg =
+                                (q.optionImages?.[l] || "").trim() ||
+                                (isMediaUrlValue(rawOpt)
+                                  ? rawOpt
+                                  : parsedOpt.media);
+                              const optTxt = isMediaUrlValue(rawOpt)
+                                ? ""
+                                : parsedOpt.media
+                                ? parsedOpt.text
+                                : rawOpt;
+
+                              return (
+                                <span
+                                  key={l}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${
+                                    q.correctAnswer === l
+                                      ? "font-bold text-emerald-800 bg-emerald-50 border-emerald-300"
+                                      : "text-slate-600 bg-slate-50 border-slate-200"
+                                  }`}
+                                >
+                                  <span>{l}:</span>
+                                  {optImg && (
+                                    <img
+                                      src={optImg}
+                                      alt={optTxt || `Option ${l}`}
+                                      className="h-6 w-6 object-contain rounded bg-white p-0.5 border border-slate-200"
+                                    />
+                                  )}
+                                  {optTxt && <span>{optTxt}</span>}
+                                  {q.correctAnswer === l && <span>✓</span>}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            onClick={() => handleEditQuestion(q)}
+                            className="p-2 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition cursor-pointer"
+                            title="Edit question"
+                          >
+                            <Edit3 size={15} />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteQuestion(q.id)}
+                            className="p-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                            title="Delete question"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

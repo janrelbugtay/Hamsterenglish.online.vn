@@ -1185,7 +1185,9 @@ export function GameModeModal({
       effectiveTarget === 'family-feud';
     const finalQuestions: any[] = normalizedQuestions.map((q: any) => {
       const baseOptions =
-        effectiveTarget === 'slap-and-chop' && Array.isArray(q.rawOptions) && q.rawOptions.length > 0
+        (effectiveTarget === 'slap-and-chop' || effectiveTarget === 'hamscan') &&
+        Array.isArray(q.rawOptions) &&
+        q.rawOptions.length > 0
           ? q.rawOptions
           : q.options;
       const baseQ =

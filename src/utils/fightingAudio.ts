@@ -38,6 +38,13 @@ let sharedStadiumEchoNode: GainNode | null = null;
 let mutedState = false;
 let masterVolume = 0.85;
 let preferredVoice: SpeechSynthesisVoice | null = null;
+let hasUnlockedWebAudio = false;
+let hasUnlockedSpeech = false;
+let globalUnlockListenersAttached = false;
+
+export function getSharedFightingAudioContext(): AudioContext | null {
+  return getAudioContext();
+}
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -45,14 +52,80 @@ function getAudioContext(): AudioContext | null {
     window.AudioContext ||
     (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx) return null;
-  if (!sharedAudioCtx) {
+  if (!sharedAudioCtx || (sharedAudioCtx.state as string) === 'closed') {
     sharedAudioCtx = new AudioCtx();
+    sharedStadiumEchoNode = null;
   }
-  if (sharedAudioCtx.state === 'suspended') {
+  if (sharedAudioCtx.state !== 'running') {
     sharedAudioCtx.resume().catch(() => {});
   }
   return sharedAudioCtx;
 }
+
+/**
+ * Unlocks Web Audio API and SpeechSynthesis on iOS Safari, iPadOS, and Android Chrome/tablets.
+ * Must be called synchronously inside a user gesture (touchstart, touchend, pointerdown, click, keydown).
+ */
+export function unlockFightingAudio(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const ctx = getAudioContext();
+    if (ctx) {
+      if (ctx.state !== 'running') {
+        ctx.resume().catch(() => {});
+      }
+      if (!hasUnlockedWebAudio || ctx.state !== 'running') {
+        const silentBuffer = ctx.createBuffer(1, 1, 22050);
+        const source = ctx.createBufferSource();
+        source.buffer = silentBuffer;
+        const silentGain = ctx.createGain();
+        silentGain.gain.value = 0.0001;
+        source.connect(silentGain);
+        silentGain.connect(ctx.destination);
+        source.start(0);
+        if (ctx.state === 'running') {
+          hasUnlockedWebAudio = true;
+        }
+      }
+    }
+  } catch {}
+
+  try {
+    if (!hasUnlockedSpeech && 'speechSynthesis' in window) {
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+      const warmUp = new SpeechSynthesisUtterance('');
+      warmUp.volume = 0;
+      window.speechSynthesis.speak(warmUp);
+      hasUnlockedSpeech = true;
+    }
+  } catch {}
+}
+
+function attachGlobalAudioUnlockListeners(): void {
+  if (typeof window === 'undefined' || globalUnlockListenersAttached) return;
+  globalUnlockListenersAttached = true;
+
+  const handleUserGesture = () => {
+    unlockFightingAudio();
+  };
+
+  const events = ['touchstart', 'touchend', 'pointerdown', 'mousedown', 'click', 'keydown'];
+  events.forEach((evt) => {
+    window.addEventListener(evt, handleUserGesture, { passive: true, capture: true });
+  });
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && sharedAudioCtx && sharedAudioCtx.state !== 'running') {
+        sharedAudioCtx.resume().catch(() => {});
+      }
+    });
+  }
+}
+
+attachGlobalAudioUnlockListeners();
 
 /**
  * Creates a reusable Tekken tournament stadium slapback delay + stereo arena reverb bus
@@ -291,8 +364,12 @@ export function announceTekkenVoice(
 
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
-    // Cancel older overlapping chatter so Tekken callouts stay immediate and commanding
-    window.speechSynthesis.cancel();
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+    }
+    if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+      window.speechSynthesis.cancel();
+    }
 
     const voice = pickAnnouncerVoice();
     const utter = new SpeechSynthesisUtterance(phrase);

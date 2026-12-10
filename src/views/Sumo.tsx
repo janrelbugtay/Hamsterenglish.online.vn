@@ -39,6 +39,7 @@ import {
   playFightingSFX,
   setFightingAudioMuted,
   setFightingAudioVolume,
+  unlockFightingAudio,
 } from "../utils/fightingAudio";
 import {
   FlashcardWordCombatArena,
@@ -50,6 +51,7 @@ let soundMutedGlobal = false;
 
 const playSFX = (type: 'push' | 'stun' | 'win' | 'taiko' | 'clack' | 'freeze' | 'combo' | 'heavy' | 'shield' | 'slash' | 'kick' | 'ko') => {
   if (soundMutedGlobal) return;
+  unlockFightingAudio();
   if (type === 'slash' || type === 'kick' || type === 'ko' || type === 'stun' || type === 'freeze' || type === 'win' || type === 'clack') {
     playFightingSFX(type);
     return;
@@ -661,6 +663,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   }, [blueDisplayName, redDisplayName]);
 
   const handleAnswer = useCallback((teamStr: string, selectedIndex: number) => {
+    unlockFightingAudio();
     const state = stateRef.current;
     if (state.screen !== 'playing' || matchOverRef.current) return;
 

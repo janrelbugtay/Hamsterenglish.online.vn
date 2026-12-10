@@ -31,6 +31,14 @@ import {
   SumoCharacterType
 } from './SumoStadiumEnvironment';
 import { preloadSumoModels } from './Sumo3DCharacter';
+import { FullscreenButton } from './FullscreenButton';
+import {
+  announceTekkenVoice,
+  playFighterBattleCry,
+  playFightingSFX,
+  setFightingAudioMuted,
+  unlockFightingAudio
+} from '../utils/fightingAudio';
 import { parseOptionContent } from '../utils/mediaAndPresets';
 import { db, isFirestoreQuotaExhausted } from '../lib/firebase';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
@@ -228,7 +236,45 @@ function playRoyaleSFX(
   type: 'horn' | 'taiko' | 'clash' | 'shatter' | 'lock' | 'victory' | 'stun' | 'combo' | 'heavy' | 'shield',
   muted: boolean
 ) {
+  setFightingAudioMuted(muted);
   if (muted) return;
+  unlockFightingAudio();
+
+  try {
+    if (type === 'taiko' || type === 'clash') {
+      playFightingSFX('punch');
+      return;
+    }
+    if (type === 'combo') {
+      playFightingSFX('kick');
+      return;
+    }
+    if (type === 'heavy') {
+      playFightingSFX('combo3_super');
+      return;
+    }
+    if (type === 'shield') {
+      playFightingSFX('parry');
+      return;
+    }
+    if (type === 'stun' || type === 'shatter') {
+      playFightingSFX('stun');
+      return;
+    }
+    if (type === 'horn') {
+      playFightingSFX('round_start');
+      return;
+    }
+    if (type === 'victory') {
+      playFightingSFX('win');
+      return;
+    }
+    if (type === 'lock') {
+      playFightingSFX('clack');
+      return;
+    }
+  } catch {}
+
   try {
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
     if (!AudioCtx) return;
@@ -236,8 +282,8 @@ function playRoyaleSFX(
       sharedRoyaleAudioCtx = new AudioCtx();
     }
     const ctx = sharedRoyaleAudioCtx;
-    if (ctx.state === 'suspended') {
-      ctx.resume();
+    if (ctx.state !== 'running') {
+      ctx.resume().catch(() => {});
     }
     const now = ctx.currentTime;
 
@@ -427,6 +473,302 @@ function EnergyBar({
   );
 }
 
+// Single-Player Tekken-Style Dual Slanted Health & Rage HUD (Blue 1P Left vs Red 2P Right)
+function SinglePlayerTekkenHud({
+  leftName,
+  rightName,
+  leftCharacter,
+  rightCharacter,
+  battlePos = 50,
+  leftPushes = 0,
+  rightPushes = 0,
+  leftStreak = 0,
+  rightStreak = 0,
+  leftShield = false,
+  rightShield = false,
+  leftEnergy = 5,
+  leftMaxEnergy = 5,
+  rightEnergy = 5,
+  rightMaxEnergy = 5,
+  leftWon = false,
+  rightWon = false,
+  leftLostEnergy = false,
+  rightLostEnergy = false,
+  roundNumber = 1,
+  secondsLeft = 60,
+  arenaLabel,
+  compact = false
+}: {
+  leftName: string;
+  rightName: string;
+  leftCharacter: SumoCharacterType;
+  rightCharacter: SumoCharacterType;
+  battlePos?: number;
+  leftPushes?: number;
+  rightPushes?: number;
+  leftStreak?: number;
+  rightStreak?: number;
+  leftShield?: boolean;
+  rightShield?: boolean;
+  leftEnergy?: number;
+  leftMaxEnergy?: number;
+  rightEnergy?: number;
+  rightMaxEnergy?: number;
+  leftWon?: boolean;
+  rightWon?: boolean;
+  leftLostEnergy?: boolean;
+  rightLostEnergy?: boolean;
+  roundNumber?: number;
+  secondsLeft?: number;
+  arenaLabel?: string;
+  compact?: boolean;
+}) {
+  const leftHp = rightWon
+    ? 0
+    : leftWon
+    ? 100
+    : battlePos < 50
+    ? Math.max(0, Math.min(100, Math.round(100 - ((50 - battlePos) / 35) * 100)))
+    : 100;
+  const rightHp = leftWon
+    ? 0
+    : rightWon
+    ? 100
+    : battlePos > 50
+    ? Math.max(0, Math.min(100, Math.round(100 - ((battlePos - 50) / 35) * 100)))
+    : 100;
+
+  const leftRageVal = Math.max(0, Math.min(100, (leftStreak || 0) * 35));
+  const rightRageVal = Math.max(0, Math.min(100, (rightStreak || 0) * 35));
+  const leftRageReady = leftRageVal >= 100 || (leftHp > 0 && leftHp <= 25) || (leftStreak || 0) >= 3;
+  const rightRageReady = rightRageVal >= 100 || (rightHp > 0 && rightHp <= 25) || (rightStreak || 0) >= 3;
+  const isUrgent = secondsLeft <= 15 && !leftWon && !rightWon;
+
+  return (
+    <div
+      className={`w-full ${
+        compact ? 'max-w-full px-2 py-1.5' : 'max-w-[1320px] mx-auto px-1 sm:px-2'
+      } grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-3 z-30`}
+    >
+      {/* LEFT FIGHTER (1P BLUE TEAM) HEALTH BAR */}
+      <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+        <div
+          className={`shrink-0 ${
+            compact ? 'w-9 h-9 sm:w-11 sm:h-11' : 'w-11 h-11 sm:w-14 sm:h-14'
+          } rounded-lg bg-gradient-to-br from-[#2563eb] via-[#1d4ed8] to-[#0f172a] border-2 ${
+            leftWon ? 'border-amber-300 ring-2 ring-amber-300' : 'border-[#38bdf8]'
+          } shadow-[0_0_14px_rgba(37,99,235,0.75)] flex items-center justify-center overflow-hidden`}
+        >
+          <SumoCharacter team="left" character={leftCharacter} size="icon" />
+        </div>
+
+        <div className="flex-1 min-w-0 flex flex-col gap-0.5 sm:gap-1">
+          {/* Blue Fighter Name, HP & Energy */}
+          <div className="flex items-center justify-between gap-1.5 px-0.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className={`font-black italic ${
+                  compact ? 'text-xs sm:text-sm' : 'text-sm sm:text-lg md:text-xl'
+                } text-sky-100 uppercase tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]`}
+              >
+                {leftWon ? '🏆 ' : ''}
+                {leftName}
+              </span>
+              <span className="text-[10px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-sky-300 border border-[#38bdf8]/60 shrink-0">
+                {leftHp} HP
+              </span>
+            </div>
+            <div className="shrink-0 scale-90 sm:scale-100 origin-right">
+              <EnergyBar
+                energy={leftEnergy}
+                maxEnergy={leftMaxEnergy}
+                side="left"
+                size="sm"
+                justLostEnergy={leftLostEnergy}
+              />
+            </div>
+          </div>
+
+          {/* Blue Fighter Slanted Health Bar Track */}
+          <div
+            className={`relative ${
+              compact ? 'h-4 sm:h-5' : 'h-5 sm:h-6 md:h-7'
+            } w-full bg-slate-950/90 border-2 border-[#38bdf8] -skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(37,99,235,0.45)]`}
+          >
+            <div
+              className="absolute inset-y-0 right-0 bg-gradient-to-l from-amber-400 via-yellow-400 to-orange-500 transition-all duration-700 ease-out"
+              style={{ width: `${Math.max(0, Math.min(100, leftHp))}%` }}
+            />
+            <div
+              className={`absolute inset-y-0 right-0 transition-all duration-200 ease-out ${
+                leftHp <= 30
+                  ? 'bg-gradient-to-l from-sky-400 via-blue-500 to-indigo-600 animate-pulse'
+                  : 'bg-gradient-to-l from-[#38bdf8] via-[#2563eb] to-[#1d4ed8]'
+              }`}
+              style={{ width: `${Math.max(0, Math.min(100, leftHp))}%` }}
+            />
+            <div className="absolute inset-x-0 top-0 h-1.5 bg-white/30 pointer-events-none" />
+          </div>
+
+          {/* Sleek Rage / Super Gauge + Guard Parry & Hits Strip */}
+          <div className="flex items-center justify-between gap-1.5 px-0.5">
+            <div className="flex items-center gap-1.5 flex-1 min-w-0">
+              <div className="relative h-1.5 sm:h-2 flex-1 bg-slate-950/90 border border-sky-300/35 -skew-x-12 overflow-hidden">
+                <div
+                  className={`absolute inset-y-0 right-0 transition-all duration-300 ${
+                    leftRageReady
+                      ? 'bg-gradient-to-l from-sky-300 via-blue-400 to-cyan-300 animate-pulse'
+                      : 'bg-gradient-to-l from-cyan-400 to-blue-500'
+                  }`}
+                  style={{ width: `${leftRageReady ? 100 : leftRageVal}%` }}
+                />
+              </div>
+              <span
+                className={`text-[9px] sm:text-[10px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded border shrink-0 ${
+                  leftRageReady
+                    ? 'bg-[#2563eb] text-white border-sky-200 shadow-[0_0_8px_rgba(56,189,248,0.85)]'
+                    : leftShield
+                    ? 'bg-emerald-600 text-white border-emerald-200'
+                    : 'bg-slate-950/80 text-cyan-300 border-cyan-400/40'
+                }`}
+              >
+                {leftShield
+                  ? '🛡️ GUARD'
+                  : leftRageReady
+                  ? '⚡ RAGE ART'
+                  : `RAGE ${leftRageVal}%`}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 text-[10px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] shrink-0">
+              <span className="text-sky-300">{leftPushes} Hits</span>
+              {leftStreak >= 2 && <span className="text-amber-300">· {leftStreak}x</span>}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* CENTER BOLD ARCADE TIMER */}
+      <div
+        className={`${
+          compact ? 'px-2.5 py-1 min-w-[64px]' : 'px-3 sm:px-4 py-1 sm:py-1.5 min-w-[74px] sm:min-w-[90px]'
+        } rounded-xl border-2 shadow-xl flex flex-col items-center justify-center ${
+          isUrgent
+            ? 'bg-red-600 text-white border-amber-300'
+            : 'bg-slate-950/90 text-white border-amber-400'
+        }`}
+      >
+        <span className="text-[8px] sm:text-[9px] font-black uppercase tracking-widest text-amber-300 leading-none">
+          {arenaLabel ? arenaLabel : `R${roundNumber} · TIME`}
+        </span>
+        <span
+          className={`font-black tabular-nums ${
+            compact ? 'text-sm sm:text-base' : 'text-base sm:text-xl md:text-2xl'
+          } leading-tight tracking-tight`}
+        >
+          {leftWon || rightWon ? 'K.O.!' : formatMatchTimer(secondsLeft)}
+        </span>
+      </div>
+
+      {/* RIGHT FIGHTER (2P RED TEAM) HEALTH BAR */}
+      <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+        <div className="flex-1 min-w-0 flex flex-col gap-0.5 sm:gap-1">
+          {/* Red Fighter Energy, HP & Name */}
+          <div className="flex items-center justify-between gap-1.5 px-0.5">
+            <div className="shrink-0 scale-90 sm:scale-100 origin-left">
+              <EnergyBar
+                energy={rightEnergy}
+                maxEnergy={rightMaxEnergy}
+                side="right"
+                size="sm"
+                justLostEnergy={rightLostEnergy}
+              />
+            </div>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-[10px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-rose-300 border border-[#ef4444]/60 shrink-0">
+                {rightHp} HP
+              </span>
+              <span
+                className={`font-black italic ${
+                  compact ? 'text-xs sm:text-sm' : 'text-sm sm:text-lg md:text-xl'
+                } text-rose-100 uppercase tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]`}
+              >
+                {rightWon ? '🏆 ' : ''}
+                {rightName}
+              </span>
+            </div>
+          </div>
+
+          {/* Red Fighter Slanted Health Bar Track */}
+          <div
+            className={`relative ${
+              compact ? 'h-4 sm:h-5' : 'h-5 sm:h-6 md:h-7'
+            } w-full bg-slate-950/90 border-2 border-[#ef4444] skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(239,68,68,0.45)]`}
+          >
+            <div
+              className="absolute inset-y-0 left-0 bg-gradient-to-r from-amber-400 via-yellow-400 to-orange-500 transition-all duration-700 ease-out"
+              style={{ width: `${Math.max(0, Math.min(100, rightHp))}%` }}
+            />
+            <div
+              className={`absolute inset-y-0 left-0 transition-all duration-200 ease-out ${
+                rightHp <= 30
+                  ? 'bg-gradient-to-r from-rose-500 via-red-600 to-orange-600 animate-pulse'
+                  : 'bg-gradient-to-r from-[#fb7185] via-[#ef4444] to-[#dc2626]'
+              }`}
+              style={{ width: `${Math.max(0, Math.min(100, rightHp))}%` }}
+            />
+            <div className="absolute inset-x-0 top-0 h-1.5 bg-white/30 pointer-events-none" />
+          </div>
+
+          {/* Sleek Rage / Super Gauge + Guard Parry & Hits Strip */}
+          <div className="flex items-center justify-between gap-1.5 px-0.5">
+            <div className="flex items-center gap-1 text-[10px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] shrink-0">
+              {rightStreak >= 2 && <span className="text-amber-300">{rightStreak}x ·</span>}
+              <span className="text-rose-300">{rightPushes} Hits</span>
+            </div>
+            <div className="flex items-center gap-1.5 flex-1 min-w-0 justify-end">
+              <span
+                className={`text-[9px] sm:text-[10px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded border shrink-0 ${
+                  rightRageReady
+                    ? 'bg-[#ef4444] text-white border-rose-200 shadow-[0_0_8px_rgba(239,68,68,0.85)]'
+                    : rightShield
+                    ? 'bg-emerald-600 text-white border-emerald-200'
+                    : 'bg-slate-950/80 text-rose-300 border-rose-400/40'
+                }`}
+              >
+                {rightShield
+                  ? '🛡️ GUARD'
+                  : rightRageReady
+                  ? '🔥 RAGE ART'
+                  : `RAGE ${rightRageVal}%`}
+              </span>
+              <div className="relative h-1.5 sm:h-2 flex-1 bg-slate-950/90 border border-rose-300/35 skew-x-12 overflow-hidden">
+                <div
+                  className={`absolute inset-y-0 left-0 transition-all duration-300 ${
+                    rightRageReady
+                      ? 'bg-gradient-to-r from-red-500 via-orange-400 to-yellow-300 animate-pulse'
+                      : 'bg-gradient-to-r from-rose-500 to-red-600'
+                  }`}
+                  style={{ width: `${rightRageReady ? 100 : rightRageVal}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div
+          className={`shrink-0 ${
+            compact ? 'w-9 h-9 sm:w-11 sm:h-11' : 'w-11 h-11 sm:w-14 sm:h-14'
+          } rounded-lg bg-gradient-to-br from-[#ef4444] via-[#dc2626] to-[#0f172a] border-2 ${
+            rightWon ? 'border-amber-300 ring-2 ring-amber-300' : 'border-[#fb7185]'
+          } shadow-[0_0_14px_rgba(239,68,68,0.75)] flex items-center justify-center overflow-hidden`}
+        >
+          <SumoCharacter team="right" character={rightCharacter} size="icon" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function SumoRoyaleMultiplayer({
   role: initialRole,
   initialRoomCode,
@@ -470,6 +812,15 @@ export function SumoRoyaleMultiplayer({
 
   const [copiedLink, setCopiedLink] = useState(false);
   const [showLargeQR, setShowLargeQR] = useState(false);
+  const [focusedArenaId, setFocusedArenaId] = useState<string>('all');
+
+  useEffect(() => {
+    setFightingAudioMuted(soundMuted);
+  }, [soundMuted]);
+
+  useEffect(() => {
+    setFocusedArenaId('all');
+  }, [roundNumber]);
 
   // ============================================================================
   // STUDENT LOCAL STATE (Continuous 1-Minute Dohyo Tug-of-War Arena)
@@ -950,11 +1301,22 @@ export function SumoRoyaleMultiplayer({
 
           // If in active 1-minute QUESTION arena bout, recompute live Dohyo battlePos and broadcast
           if (phaseRef.current === 'QUESTION') {
+            const prevTotalPushes = matchupsRef.current.reduce(
+              (sum, m) => sum + (m.leftPushes || 0) + (m.rightPushes || 0),
+              0
+            );
             const updatedMatchups = recomputeLiveMatchups(
               matchupsRef.current,
               mergedPlayers,
               roundNumberRef.current
             );
+            const nextTotalPushes = updatedMatchups.reduce(
+              (sum, m) => sum + (m.leftPushes || 0) + (m.rightPushes || 0),
+              0
+            );
+            if (nextTotalPushes > prevTotalPushes) {
+              playRoyaleSFX('taiko', soundMuted);
+            }
             setMatchups(updatedMatchups);
             pushHostStateToServer({ matchups: updatedMatchups }, mergedPlayers);
           }
@@ -1798,6 +2160,7 @@ export function SumoRoyaleMultiplayer({
   // ============================================================================
   const handleStudentJoin = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    unlockFightingAudio();
     const cleanName = studentName.trim();
     const cleanCode = studentRoomInput.replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 6);
 
@@ -1903,6 +2266,7 @@ export function SumoRoyaleMultiplayer({
     myContenderId: string | null,
     canPlay: boolean
   ) => {
+    unlockFightingAudio();
     const hasOpenBout = myMatchupsList.some((m) => !m.isBye && !m.ringOutWinnerId);
     if (
       phase !== 'QUESTION' ||
@@ -1934,15 +2298,19 @@ export function SumoRoyaleMultiplayer({
 
       if (nextStreak >= 4) {
         playRoyaleSFX('heavy', soundMuted);
+        playFighterBattleCry(studentCharacter, 'heavy');
         setStudentPowerCallout(`⚡ ${nextStreak}x YOKOZUNA SHOCKWAVE FURY! (+3 PUSHES!)`);
       } else if (nextStreak === 3) {
         playRoyaleSFX('heavy', soundMuted);
+        playFighterBattleCry(studentCharacter, 'jump_kick');
         setStudentPowerCallout('🛡️ 3x STREAK! 2X HEAVY PUSH + IRON MAWASHI SHIELD!');
       } else if (nextStreak === 2) {
         playRoyaleSFX('combo', soundMuted);
+        playFighterBattleCry(studentCharacter, 'kick');
         setStudentPowerCallout('🔥 2x COMBO! TSUPPARI HEAVY PUSH (+2 PUSHES!)');
       } else {
         playRoyaleSFX('taiko', soundMuted);
+        playFighterBattleCry(studentCharacter, 'punch');
         setStudentPowerCallout(null);
       }
 
@@ -2561,124 +2929,84 @@ export function SumoRoyaleMultiplayer({
           };
 
       return (
-        <div className="w-full h-full min-h-screen flex-1 relative overflow-hidden select-none">
+        <div
+          id="sumo-royale-container"
+          className="w-full h-screen max-h-screen flex-1 relative overflow-hidden select-none flex flex-col"
+        >
           <SumoStadiumEnvironment
             battlePos={liveBattlePos}
             winner={isDoubleArena ? null : ringOutWinnerName}
             isRumbling={isLeftPushingNow || isRightPushingNow}
           >
-            {/* TOP BAR: Fighter Banners + 1:00 Match Countdown */}
-            <div className="w-full flex flex-wrap items-center justify-between gap-2 px-1 sm:px-3 pt-1 z-30 shrink-0">
-              <button
-                type="button"
-                onClick={onExit}
-                className="p-2 rounded-full bg-white/90 hover:bg-white text-slate-700 shadow-md border border-amber-900/15 cursor-pointer"
-                title="Leave Game"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
+            {/* TOP FIGHTING ARENA HUD: Single-Player Tekken Dual Slanted Health Bars, Portraits & Timer */}
+            <div className="w-full flex flex-col gap-1 shrink-0 z-50 relative px-1 sm:px-2">
+              <div className="w-full flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={onExit}
+                  className="p-1.5 sm:p-2 rounded-lg bg-slate-950/80 hover:bg-slate-900 text-white shadow-md border border-white/20 transition-all cursor-pointer"
+                  title="Leave Game"
+                >
+                  <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+                </button>
 
-              {isDoubleArena && canStudentPlay ? (
-                <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
-                  <div className="bg-slate-900/95 border-2 border-amber-400 rounded-2xl px-3 py-1 flex items-center gap-2 shadow-lg">
-                    <SumoCharacter
-                      team={amILeft ? 'left' : 'right'}
-                      character={myContender?.character || studentCharacter}
-                      size="icon"
-                    />
-                    <div className="text-left">
-                      <div className="font-black text-xs sm:text-sm text-white uppercase">
-                        {myContender?.name || studentName} • 2 Arenas
-                      </div>
-                      <div className="text-[10px] font-black text-amber-300 uppercase">
-                        Each Push Powers Both Arenas!
-                      </div>
-                    </div>
-                    <EnergyBar
-                      energy={myContender?.energy ?? startingEnergy}
-                      maxEnergy={myContender?.maxEnergy ?? startingEnergy}
-                      side="left"
-                      size="sm"
-                    />
-                  </div>
-
-                  <div className="px-3.5 py-1.5 rounded-2xl bg-slate-950/90 border-2 border-amber-400 text-amber-300 font-black text-sm sm:text-lg tabular-nums shadow-xl flex items-center gap-1.5">
-                    <Clock className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400" />
-                    <span>{formatMatchTimer(secondsLeft)}</span>
-                  </div>
+                <div className="flex items-center gap-1.5 bg-slate-950/80 px-2.5 py-1 rounded-lg shadow-md border border-white/20 text-white">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-amber-300">
+                    Round {roundNumber}
+                  </span>
+                  <span className="text-white/30">•</span>
+                  <span className="text-[11px] font-bold text-sky-200">
+                    Dojo {roomCode}
+                  </span>
+                  <FullscreenButton
+                    targetId="sumo-royale-container"
+                    className="!p-1.5 !rounded-md !bg-white/15 hover:!bg-white/25 !text-white !border-0 !shadow-none cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockFightingAudio();
+                      setSoundMuted((m) => !m);
+                    }}
+                    className="p-1.5 rounded-md hover:bg-white/15 text-white transition-all cursor-pointer"
+                    title={soundMuted ? 'Unmute Sound' : 'Mute Sound'}
+                  >
+                    {soundMuted ? (
+                      <VolumeX className="w-4 h-4 text-rose-400" />
+                    ) : (
+                      <Volume2 className="w-4 h-4 text-emerald-400" />
+                    )}
+                  </button>
                 </div>
-              ) : (
-                <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
-                  {/* LEFT (BLUE) FIGHTER BANNER */}
-                  <div className="bg-[#0055fe] rounded-2xl sm:rounded-3xl px-2.5 sm:px-4 py-1 sm:py-1.5 flex items-center gap-1.5 sm:gap-2.5 shadow-lg border-b-4 border-[#0038b3]">
-                    <div className="bg-white/95 rounded-full p-0.5 shadow-xs">
-                      <SumoCharacter
-                        team="left"
-                        character={arenaLeft?.character || 'hamster_blue'}
-                        size="icon"
-                      />
-                    </div>
-                    <div className="text-left">
-                      <div className="font-black italic text-xs sm:text-base text-white uppercase tracking-wide truncate max-w-[110px] sm:max-w-[160px]">
-                        {arenaLeft?.name || 'Blue Fighter'}
-                      </div>
-                      <div className="text-[10px] font-black text-blue-100 uppercase">
-                        {displayMatchup?.leftPushes || 0} Pushes
-                      </div>
-                    </div>
-                    <EnergyBar
-                      energy={arenaLeft?.energy ?? startingEnergy}
-                      maxEnergy={arenaLeft?.maxEnergy ?? startingEnergy}
-                      side="left"
-                      size="sm"
-                    />
-                  </div>
+              </div>
 
-                  {/* 1-MINUTE MATCH COUNTDOWN TIMER */}
-                  <div className="px-3.5 py-1.5 rounded-2xl bg-slate-950/90 border-2 border-amber-400 text-amber-300 font-black text-sm sm:text-lg tabular-nums shadow-xl flex items-center gap-1.5">
-                    <Clock className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400" />
-                    <span>{formatMatchTimer(secondsLeft)}</span>
-                  </div>
-
-                  {/* RIGHT (RED) FIGHTER BANNER */}
-                  <div className="bg-[#cc0000] rounded-2xl sm:rounded-3xl px-2.5 sm:px-4 py-1 sm:py-1.5 flex items-center gap-1.5 sm:gap-2.5 shadow-lg border-b-4 border-[#990000]">
-                    <EnergyBar
-                      energy={arenaRight?.energy ?? startingEnergy}
-                      maxEnergy={arenaRight?.maxEnergy ?? startingEnergy}
-                      side="right"
-                      size="sm"
-                    />
-                    <div className="text-right">
-                      <div className="font-black italic text-xs sm:text-base text-white uppercase tracking-wide truncate max-w-[110px] sm:max-w-[160px]">
-                        {arenaRight?.name || 'Red Fighter'}
-                      </div>
-                      <div className="text-[10px] font-black text-red-100 uppercase">
-                        {displayMatchup?.rightPushes || 0} Pushes
-                      </div>
-                    </div>
-                    <div className="bg-white/95 rounded-full p-0.5 shadow-xs">
-                      <SumoCharacter
-                        team="right"
-                        character={arenaRight?.character || 'hamster_red'}
-                        size="icon"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setSoundMuted((m) => !m)}
-                className="p-2 rounded-full bg-white/90 hover:bg-white text-slate-700 shadow-md cursor-pointer"
-                title={soundMuted ? 'Unmute' : 'Mute'}
-              >
-                {soundMuted ? (
-                  <VolumeX className="w-5 h-5 text-rose-500" />
-                ) : (
-                  <Volume2 className="w-5 h-5 text-emerald-600" />
+              <SinglePlayerTekkenHud
+                leftName={arenaLeft?.name || 'Blue Fighter'}
+                rightName={arenaRight?.name || 'Red Fighter'}
+                leftCharacter={arenaLeft?.character || 'warrior_mouse'}
+                rightCharacter={arenaRight?.character || 'fighter'}
+                battlePos={liveBattlePos}
+                leftPushes={displayMatchup?.leftPushes || 0}
+                rightPushes={displayMatchup?.rightPushes || 0}
+                leftStreak={arenaLeft?.streak || 0}
+                rightStreak={arenaRight?.streak || 0}
+                leftShield={Boolean(arenaLeft?.shield)}
+                rightShield={Boolean(arenaRight?.shield)}
+                leftEnergy={arenaLeft?.energy ?? startingEnergy}
+                leftMaxEnergy={arenaLeft?.maxEnergy ?? startingEnergy}
+                rightEnergy={arenaRight?.energy ?? startingEnergy}
+                rightMaxEnergy={arenaRight?.maxEnergy ?? startingEnergy}
+                leftWon={Boolean(
+                  displayMatchup?.ringOutWinnerId &&
+                    displayMatchup.ringOutWinnerId === displayMatchup.leftId
                 )}
-              </button>
+                rightWon={Boolean(
+                  displayMatchup?.ringOutWinnerId &&
+                    displayMatchup.ringOutWinnerId === displayMatchup.rightId
+                )}
+                roundNumber={roundNumber}
+                secondsLeft={secondsLeft}
+              />
             </div>
 
             {/* CENTER: LIVE-ACTION CIRCULAR SUMO DOHYO ARENA(S) + QUESTION CARD */}
@@ -2921,23 +3249,65 @@ export function SumoRoyaleMultiplayer({
         : null;
 
       return (
-        <div className="w-full h-full min-h-screen flex-1 relative overflow-hidden select-none">
+        <div
+          id="sumo-royale-container"
+          className="w-full h-screen max-h-screen flex-1 relative overflow-hidden select-none flex flex-col"
+        >
           <SumoStadiumEnvironment
             battlePos={showcaseMatchup?.battlePos ?? 50}
             winner={isDoubleArena ? null : winnerDisplay?.name || null}
             isRumbling={false}
           >
-            {/* Top Status Header */}
-            <div className="w-full flex items-center justify-between px-3 pt-2 z-30">
-              <div className="px-4 py-1.5 rounded-2xl bg-slate-950/90 border-2 border-amber-400 text-amber-300 font-black text-xs sm:text-sm uppercase tracking-wider">
-                Round {roundNumber} • Arena Winner Showcase
+            {/* Top Status Header + Single-Player Tekken Dual Fighter HUD */}
+            <div className="w-full flex flex-col gap-1 shrink-0 z-30 px-1 sm:px-2">
+              <div className="w-full flex items-center justify-between gap-2">
+                <div className="px-3.5 py-1 rounded-xl bg-slate-950/90 border border-amber-400 text-amber-300 font-black text-xs uppercase tracking-wider">
+                  Round {roundNumber} • Arena Winner Showcase
+                </div>
+                <div className="flex items-center gap-1.5 bg-slate-950/80 px-2 py-1 rounded-lg border border-white/20">
+                  <FullscreenButton
+                    targetId="sumo-royale-container"
+                    className="!p-1.5 !rounded-md !bg-white/15 hover:!bg-white/25 !text-white !border-0 !shadow-none cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockFightingAudio();
+                      setSoundMuted((m) => !m);
+                    }}
+                    className="p-1.5 rounded-md hover:bg-white/15 text-white transition-all cursor-pointer"
+                  >
+                    {soundMuted ? (
+                      <VolumeX className="w-4 h-4 text-rose-400" />
+                    ) : (
+                      <Volume2 className="w-4 h-4 text-emerald-400" />
+                    )}
+                  </button>
+                </div>
               </div>
-              <EnergyBar
-                energy={myContender?.energy ?? 0}
-                maxEnergy={myContender?.maxEnergy ?? startingEnergy}
-                side={amILeft ? 'left' : 'right'}
-                size="md"
-                justLostEnergy={didILose}
+
+              <SinglePlayerTekkenHud
+                leftName={leftFighter?.name || 'Blue Fighter'}
+                rightName={rightFighter?.name || 'Red Fighter'}
+                leftCharacter={leftFighter?.character || 'warrior_mouse'}
+                rightCharacter={rightFighter?.character || 'fighter'}
+                battlePos={showcaseMatchup?.battlePos ?? 50}
+                leftPushes={showcaseMatchup?.leftPushes || 0}
+                rightPushes={showcaseMatchup?.rightPushes || 0}
+                leftStreak={leftFighter?.streak || 0}
+                rightStreak={rightFighter?.streak || 0}
+                leftShield={Boolean(leftFighter?.shield)}
+                rightShield={Boolean(rightFighter?.shield)}
+                leftEnergy={leftFighter?.energy ?? startingEnergy}
+                leftMaxEnergy={leftFighter?.maxEnergy ?? startingEnergy}
+                rightEnergy={rightFighter?.energy ?? startingEnergy}
+                rightMaxEnergy={rightFighter?.maxEnergy ?? startingEnergy}
+                leftWon={Boolean(showcaseMatchup?.winnerId && showcaseMatchup.winnerId === leftFighter?.id)}
+                rightWon={Boolean(showcaseMatchup?.winnerId && showcaseMatchup.winnerId === rightFighter?.id)}
+                leftLostEnergy={Boolean(showcaseMatchup?.loserId && showcaseMatchup.loserId === leftFighter?.id)}
+                rightLostEnergy={Boolean(showcaseMatchup?.loserId && showcaseMatchup.loserId === rightFighter?.id)}
+                roundNumber={roundNumber}
+                secondsLeft={0}
               />
             </div>
 
@@ -3125,7 +3495,10 @@ export function SumoRoyaleMultiplayer({
         : 'Grand Yokozuna Marathon';
 
     return (
-      <div className="w-full min-h-full flex-1 bg-gradient-to-br from-slate-950 via-[#2a080c] to-[#431407] flex flex-col items-center justify-center p-4 sm:p-6 select-none relative overflow-y-auto">
+      <div
+        id="sumo-royale-container"
+        className="w-full h-screen max-h-screen flex-1 bg-gradient-to-br from-slate-950 via-[#2a080c] to-[#431407] flex flex-col items-center justify-center p-4 sm:p-6 select-none relative overflow-y-auto"
+      >
         <div className="pointer-events-none fixed inset-0 flex items-center justify-center opacity-20">
           <div className="w-[620px] h-[620px] rounded-full border-[18px] border-amber-500/40" />
           <div className="absolute w-[780px] h-[780px] rounded-full border-4 border-dashed border-rose-500/30" />
@@ -3152,11 +3525,17 @@ export function SumoRoyaleMultiplayer({
                 </h1>
               </div>
 
-              <div className="hidden sm:flex items-center gap-1 bg-black/25 px-3 py-1.5 rounded-2xl border border-amber-300/30 shrink-0">
-                <Trophy className="w-4 h-4 text-amber-300" />
-                <span className="text-xs font-black text-amber-200 uppercase">
-                  {normalizedQuestions.length} Qs
-                </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="hidden sm:flex items-center gap-1 bg-black/25 px-3 py-1.5 rounded-2xl border border-amber-300/30">
+                  <Trophy className="w-4 h-4 text-amber-300" />
+                  <span className="text-xs font-black text-amber-200 uppercase">
+                    {normalizedQuestions.length} Qs
+                  </span>
+                </div>
+                <FullscreenButton
+                  targetId="sumo-royale-container"
+                  className="!p-2 !rounded-xl !bg-black/30 hover:!bg-black/45 !text-white !border !border-white/20 !shadow-none cursor-pointer"
+                />
               </div>
             </div>
 
@@ -3374,7 +3753,10 @@ export function SumoRoyaleMultiplayer({
     const neededMore = Math.max(0, 2 - players.length);
 
     return (
-      <div className="w-full min-h-full flex-1 bg-gradient-to-br from-slate-950 via-[#2a080c] to-[#431407] text-white flex flex-col select-none relative overflow-hidden">
+      <div
+        id="sumo-royale-container"
+        className="w-full h-screen max-h-screen flex-1 bg-gradient-to-br from-slate-950 via-[#2a080c] to-[#431407] text-white flex flex-col select-none relative overflow-hidden"
+      >
         <div className="bg-gradient-to-r from-[#7f1d1d] via-[#991b1b] to-[#9a3412] border-b-[6px] border-amber-400 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-4 shadow-2xl z-20">
           <div className="flex items-center gap-4 sm:gap-6">
             <button
@@ -3425,9 +3807,17 @@ export function SumoRoyaleMultiplayer({
               )}
             </button>
 
+            <FullscreenButton
+              targetId="sumo-royale-container"
+              className="!p-2.5 !rounded-xl !bg-black/30 hover:!bg-black/45 !text-white !border !border-white/20 !shadow-none cursor-pointer"
+            />
+
             <button
               type="button"
-              onClick={() => setSoundMuted((m) => !m)}
+              onClick={() => {
+                unlockFightingAudio();
+                setSoundMuted((m) => !m);
+              }}
               className="p-2.5 rounded-xl bg-black/30 hover:bg-black/45 border border-white/20 text-white cursor-pointer"
               title={soundMuted ? 'Unmute Sound' : 'Mute Sound'}
             >
@@ -3656,7 +4046,7 @@ export function SumoRoyaleMultiplayer({
   }
 
   // ============================================================================
-  // RENDER 4: HOST ACTIVE TOURNAMENT (LIVE MINI-ARENAS & WINNER SHOWCASE + CONTINUE)
+  // RENDER 4: HOST ACTIVE TOURNAMENT (SINGLE-PLAYER BEACH STADIUM DESIGN + ADAPTIVE MULTI-ARENA)
   // ============================================================================
   if (phase === 'VS_INTRO' || phase === 'QUESTION' || phase === 'CLASH_RESULT') {
     const aliveCount =
@@ -3664,311 +4054,509 @@ export function SumoRoyaleMultiplayer({
         ? players.filter((p) => !p.eliminated && p.energy > 0).length
         : teams.filter((t) => !t.eliminated && t.energy > 0).length;
 
+    const activeBouts = matchups.filter((m) => !m.isBye && Boolean(m.rightId));
+    const byeMatchups = matchups.filter((m) => m.isBye || !m.rightId);
+
+    const displayedBouts =
+      focusedArenaId !== 'all' && activeBouts.some((m) => m.id === focusedArenaId)
+        ? activeBouts.filter((m) => m.id === focusedArenaId)
+        : activeBouts;
+
+    // Single-Player Full-Screen Arena Mode when there are only 2 players (1 matchup) OR teacher focused on 1 arena
+    const isSingleFullArena = displayedBouts.length === 1;
+    const primaryBout = displayedBouts[0] || activeBouts[0] || matchups[0];
+    const primaryLeft = primaryBout ? getContenderDisplay(primaryBout.leftId) : null;
+    const primaryRight = primaryBout ? getContenderDisplay(primaryBout.rightId) : null;
+
+    const primaryLeftWon = Boolean(
+      primaryBout &&
+        primaryLeft &&
+        ((phase === 'CLASH_RESULT' && primaryBout.winnerId === primaryLeft.id) ||
+          primaryBout.ringOutWinnerId === primaryLeft.id)
+    );
+    const primaryRightWon = Boolean(
+      primaryBout &&
+        primaryRight &&
+        ((phase === 'CLASH_RESULT' && primaryBout.winnerId === primaryRight.id) ||
+          primaryBout.ringOutWinnerId === primaryRight.id)
+    );
+    const primaryWinnerName = primaryLeftWon
+      ? primaryLeft?.name || null
+      : primaryRightWon
+      ? primaryRight?.name || null
+      : phase === 'CLASH_RESULT' && primaryBout?.isDraw
+      ? 'Draw'
+      : null;
+
+    const primaryPushAge = Date.now() - (primaryBout?.lastPushAt || 0);
+    const primaryLeftPushing =
+      phase === 'QUESTION' && primaryBout?.lastPusher === 'left' && primaryPushAge < 650;
+    const primaryRightPushing =
+      phase === 'QUESTION' && primaryBout?.lastPusher === 'right' && primaryPushAge < 650;
+
     return (
-      <div className="w-full min-h-full flex-1 bg-gradient-to-br from-slate-950 via-[#2a080c] to-slate-900 text-white flex flex-col justify-between select-none relative overflow-hidden">
-        {/* Top Host Tournament Control Bar */}
-        <div className="bg-gradient-to-r from-[#7f1d1d] via-[#991b1b] to-[#9a3412] border-b-4 border-amber-400 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 z-20">
-          <div className="flex items-center gap-3">
-            <div className="px-3.5 py-1.5 rounded-xl bg-black/30 border border-amber-300/30 font-black text-xs sm:text-sm uppercase tracking-wider text-amber-300">
-              Round {roundNumber}
-            </div>
-            <div className="px-3.5 py-1.5 rounded-xl bg-amber-400/20 border border-amber-300/40 font-black text-xs sm:text-sm text-amber-100">
-              {aliveCount} Contender{aliveCount === 1 ? '' : 's'} Alive
-            </div>
-            <div className="hidden md:block text-xs font-bold text-amber-200">
-              Dojo ID: <span className="font-black text-white tabular-nums">{roomCode}</span>
-            </div>
-          </div>
+      <div
+        id="sumo-royale-container"
+        className="w-full h-screen max-h-screen select-none overflow-hidden font-sans relative flex flex-col"
+      >
+        <SumoStadiumEnvironment
+          battlePos={primaryBout?.battlePos ?? 50}
+          winner={isSingleFullArena ? primaryWinnerName : null}
+          isRumbling={primaryLeftPushing || primaryRightPushing}
+        >
+          {/* TOP FIGHTING ARENA HUD: Single-Player Corner Controls Strip + Tekken Slanted Dual Health Bars */}
+          <div className="w-full flex flex-col gap-1.5 shrink-0 z-50 relative px-1 sm:px-2">
+            {/* Compact Corner Controls Strip (Matches Single Player Sumo.tsx) */}
+            <div className="w-full flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    pushHostStateToServer({ hostClosed: true });
+                    onExit();
+                  }}
+                  className="p-1.5 sm:p-2 rounded-lg bg-slate-950/85 hover:bg-slate-900 text-white shadow-md border border-white/20 transition-all cursor-pointer"
+                  title="Exit to Combat Menu"
+                >
+                  <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+                </button>
 
-          {/* Center 1:00 Live Match Timer OR Winner Showcase Continue Banner */}
-          {phase === 'QUESTION' && (
-            <div className="flex items-center gap-2 px-5 py-1.5 rounded-2xl bg-amber-400 text-slate-950 font-black text-lg sm:text-xl tabular-nums shadow-lg border-2 border-white">
-              <Clock className="w-5 h-5" />
-              <span>{formatMatchTimer(secondsLeft)}</span>
-            </div>
-          )}
+                <div className="flex items-center gap-1.5 bg-slate-950/85 px-2.5 py-1 rounded-lg shadow-md border border-white/20 text-white">
+                  <span className="font-black text-[11px] sm:text-xs uppercase tracking-wider text-amber-300">
+                    Round {roundNumber}
+                  </span>
+                  <span className="text-white/30">•</span>
+                  <span className="font-black text-[11px] sm:text-xs text-sky-200">
+                    {aliveCount} Contender{aliveCount === 1 ? '' : 's'} Alive
+                  </span>
+                  <span className="hidden md:inline text-white/30">•</span>
+                  <span className="hidden md:inline font-bold text-[11px] text-amber-100">
+                    Dojo ID: <strong className="text-white tabular-nums">{roomCode}</strong>
+                  </span>
+                </div>
 
-          {phase === 'CLASH_RESULT' && (
-            <div className="flex items-center gap-3">
-              <span className="hidden sm:inline text-xs sm:text-sm font-black uppercase tracking-wider text-amber-200">
-                All Players Seeing Arena Winners
-              </span>
-              <button
-                type="button"
-                onClick={handleHostContinueAfterWinner}
-                className="px-6 py-2.5 rounded-2xl bg-gradient-to-r from-emerald-400 via-amber-400 to-orange-500 hover:from-emerald-300 hover:to-amber-300 text-slate-950 font-black text-sm sm:text-base uppercase tracking-wider border-2 border-white border-b-4 border-b-amber-700 shadow-xl flex items-center gap-2 cursor-pointer animate-pulse"
-              >
-                <span>
-                  {aliveCount <= 1 ? '🏆 Crown Grand Yokozuna' : 'Continue to Next Round'}
-                </span>
-                <ArrowRight className="w-5 h-5" />
-              </button>
-            </div>
-          )}
-
-          <div className="flex items-center gap-2">
-            {phase === 'QUESTION' && (
-              <button
-                type="button"
-                onClick={resolveRoundClashes}
-                className="px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs uppercase cursor-pointer"
-                title="End 1-minute match early and show winners"
-              >
-                Show Winners Now →
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setSoundMuted((m) => !m)}
-              className="p-2 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer"
-            >
-              {soundMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPhase('CHAMPION');
-                playRoyaleSFX('victory', soundMuted);
-                pushHostStateToServer({ phase: 'CHAMPION' });
-              }}
-              className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs uppercase cursor-pointer"
-            >
-              End Tournament
-            </button>
-          </div>
-        </div>
-
-        {/* Main Host Body: Live Mini-Dohyo Arenas & Winner Showcase */}
-        <div className="flex-1 max-w-7xl w-full mx-auto px-4 py-4 overflow-y-auto z-10 flex flex-col justify-center">
-          {phase === 'VS_INTRO' && (
-            <div className="text-center mb-4">
-              <div className="inline-block px-6 py-2 rounded-2xl bg-gradient-to-r from-amber-400 via-orange-500 to-rose-600 text-slate-950 font-black text-xl sm:text-3xl uppercase tracking-wider shadow-xl border-2 border-white">
-                ⚔️ Round {roundNumber} — Entering 1-Minute Live Dohyo Arenas!
+                {/* Dojo Bye Badge if an odd player auto-advanced */}
+                {byeMatchups.map((bm) => {
+                  const byeContender = getContenderDisplay(bm.leftId);
+                  if (!byeContender) return null;
+                  return (
+                    <div
+                      key={bm.id}
+                      className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-900/90 border border-emerald-400 text-emerald-100 text-[11px] font-black shadow"
+                    >
+                      <span>🛡️ Bye: {byeContender.name}</span>
+                    </div>
+                  );
+                })}
               </div>
-            </div>
-          )}
 
-          {phase === 'CLASH_RESULT' && (
-            <div className="text-center mb-4">
-              <div className="inline-flex flex-wrap items-center justify-center gap-3 px-6 py-2.5 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-500 text-slate-950 font-black text-lg sm:text-2xl uppercase tracking-wider shadow-xl border-2 border-white">
-                <Trophy className="w-6 h-6 text-rose-700" />
-                <span>Round {roundNumber} Arena Winners — Click Continue When Ready!</span>
-              </div>
-            </div>
-          )}
-
-          <div
-            className={`grid gap-5 ${
-              matchups.length === 1
-                ? 'grid-cols-1 max-w-4xl mx-auto w-full'
-                : 'grid-cols-1 lg:grid-cols-2'
-            }`}
-          >
-            {matchups.map((m) => {
-              const left = getContenderDisplay(m.leftId);
-              const right = getContenderDisplay(m.rightId);
-              if (!left) return null;
-
-              if (m.isBye || !right) {
-                return (
-                  <div
-                    key={m.id}
-                    className="bg-gradient-to-r from-emerald-800 to-teal-900 border-4 border-emerald-400 rounded-3xl p-5 flex items-center justify-between shadow-xl"
+              {/* Multi-Arena Screen Switcher (Shown when there are > 2 players / multiple arenas) */}
+              {activeBouts.length > 1 && (
+                <div className="flex items-center gap-1 bg-slate-950/85 p-1 rounded-lg border border-amber-400/50 shadow-md overflow-x-auto max-w-full">
+                  <button
+                    type="button"
+                    onClick={() => setFocusedArenaId('all')}
+                    className={`px-2.5 py-1 rounded-md font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
+                      focusedArenaId === 'all'
+                        ? 'bg-amber-400 text-slate-950 shadow'
+                        : 'text-white/80 hover:bg-white/15 hover:text-white'
+                    }`}
                   >
-                    <div className="flex items-center gap-3">
-                      <SumoCharacter
-                        team="left"
-                        character={left.character}
-                        size="card"
-                      />
-                      <div>
-                        <div className="text-xs font-black uppercase text-emerald-300">
-                          🛡️ Dojo Bye — Automatically Advances
-                        </div>
-                        <div className="text-xl sm:text-2xl font-black text-white">
-                          {left.name}
-                        </div>
+                    All Arenas ({activeBouts.length})
+                  </button>
+                  {activeBouts.map((m, idx) => {
+                    const bL = getContenderDisplay(m.leftId);
+                    const bR = getContenderDisplay(m.rightId);
+                    const isActive = focusedArenaId === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setFocusedArenaId(m.id)}
+                        className={`px-2.5 py-1 rounded-md font-black text-[11px] uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
+                          isActive
+                            ? 'bg-gradient-to-r from-sky-500 to-rose-500 text-white shadow ring-1 ring-white'
+                            : 'text-white/80 hover:bg-white/15 hover:text-white'
+                        }`}
+                        title={`${bL?.name || 'Blue'} vs ${bR?.name || 'Red'}`}
+                      >
+                        Arena {idx + 1}: {(bL?.name || '1P').slice(0, 8)} vs {(bR?.name || '2P').slice(0, 8)}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Right Utility Controls Strip (Matches Single Player Sumo.tsx) */}
+              <div className="flex items-center gap-1.5 bg-slate-950/85 px-2 py-1 rounded-lg shadow-md border border-white/20 text-white">
+                {phase === 'QUESTION' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockFightingAudio();
+                      resolveRoundClashes();
+                    }}
+                    className="px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] uppercase tracking-wider cursor-pointer transition-all whitespace-nowrap"
+                    title="End 1-minute match early and show winners"
+                  >
+                    Show Winners Now →
+                  </button>
+                )}
+
+                {phase === 'CLASH_RESULT' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockFightingAudio();
+                      handleHostContinueAfterWinner();
+                    }}
+                    className="px-3 py-1 rounded-md bg-gradient-to-r from-emerald-400 via-amber-400 to-orange-500 hover:from-emerald-300 hover:to-amber-300 text-slate-950 font-black text-[11px] sm:text-xs uppercase tracking-wider shadow flex items-center gap-1 cursor-pointer animate-pulse whitespace-nowrap"
+                  >
+                    <span>
+                      {aliveCount <= 1 ? '🏆 Crown Champion' : `Next Round ${roundNumber + 1}`}
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                <FullscreenButton
+                  targetId="sumo-royale-container"
+                  className="!p-1.5 !rounded-md !bg-white/15 hover:!bg-white/25 !text-white !border-0 !shadow-none cursor-pointer"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockFightingAudio();
+                    setSoundMuted((m) => !m);
+                  }}
+                  className="p-1.5 rounded-md hover:bg-white/15 text-white transition-all cursor-pointer"
+                  title={soundMuted ? 'Unmute Sound' : 'Mute Sound'}
+                >
+                  {soundMuted ? (
+                    <VolumeX className="w-4 h-4 text-rose-400" />
+                  ) : (
+                    <Volume2 className="w-4 h-4 text-emerald-400" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockFightingAudio();
+                    setPhase('CHAMPION');
+                    playRoyaleSFX('victory', soundMuted);
+                    pushHostStateToServer({ phase: 'CHAMPION' });
+                  }}
+                  className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] flex items-center gap-1 shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Trophy className="w-3.5 h-3.5" />
+                  <span>End Match</span>
+                </button>
+              </div>
+            </div>
+
+            {/* When 2 players (1 active bout) or 1 focused arena: Render Full-Width Single-Player Tekken Dual Health Bar HUD */}
+            {isSingleFullArena && primaryBout && primaryLeft && primaryRight && (
+              <SinglePlayerTekkenHud
+                leftName={primaryLeft.name}
+                rightName={primaryRight.name}
+                leftCharacter={primaryLeft.character}
+                rightCharacter={primaryRight.character}
+                battlePos={primaryBout.battlePos ?? 50}
+                leftPushes={primaryBout.leftPushes || 0}
+                rightPushes={primaryBout.rightPushes || 0}
+                leftStreak={primaryLeft.streak || 0}
+                rightStreak={primaryRight.streak || 0}
+                leftShield={Boolean(primaryLeft.shield)}
+                rightShield={Boolean(primaryRight.shield)}
+                leftEnergy={primaryLeft.energy}
+                leftMaxEnergy={primaryLeft.maxEnergy}
+                rightEnergy={primaryRight.energy}
+                rightMaxEnergy={primaryRight.maxEnergy}
+                leftWon={primaryLeftWon}
+                rightWon={primaryRightWon}
+                leftLostEnergy={phase === 'CLASH_RESULT' && primaryBout.loserId === primaryLeft.id}
+                rightLostEnergy={phase === 'CLASH_RESULT' && primaryBout.loserId === primaryRight.id}
+                roundNumber={roundNumber}
+                secondsLeft={secondsLeft}
+              />
+            )}
+          </div>
+
+          {/* CENTER ARENA STAGE: Full-Screen Single Player Arena (for 2 Players) OR Adaptive Multi-Arena Grid (for >2 Players) */}
+          {isSingleFullArena && primaryBout && primaryLeft && primaryRight ? (
+            <>
+              {/* 3D TROPICAL BEACH FIGHTING ARENA: EXACT SINGLE-PLAYER FULL-SCREEN STAGE */}
+              <div className="flex-1 w-full max-w-[1440px] mx-auto flex items-center justify-center -mt-2 -mb-1 relative min-h-0 overflow-visible">
+                <CircularSumoArena
+                  battlePos={primaryBout.battlePos ?? 50}
+                  winner={primaryWinnerName}
+                  isRumbling={primaryLeftPushing || primaryRightPushing}
+                  leftPushing={primaryLeftPushing}
+                  rightPushing={primaryRightPushing}
+                  leftCharacter={primaryLeft.character}
+                  rightCharacter={primaryRight.character}
+                  leftName={primaryLeft.name}
+                  rightName={primaryRight.name}
+                  leftStreak={primaryLeft.streak || 0}
+                  rightStreak={primaryRight.streak || 0}
+                  leftShield={Boolean(primaryLeft.shield)}
+                  rightShield={Boolean(primaryRight.shield)}
+                  leftRage={Math.min(100, (primaryLeft.streak || 0) * 35)}
+                  rightRage={Math.min(100, (primaryRight.streak || 0) * 35)}
+                  leftRageActive={(primaryLeft.streak || 0) >= 3}
+                  rightRageActive={(primaryRight.streak || 0) >= 3}
+                  currentRound={roundNumber}
+                />
+
+                {phase === 'VS_INTRO' && (
+                  <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-none animate-in fade-in zoom-in-75 duration-150">
+                    <div
+                      className="font-black italic uppercase tracking-tight leading-none text-5xl sm:text-7xl md:text-8xl text-amber-300 drop-shadow-[0_6px_0_rgba(15,23,42,0.95)]"
+                      style={{ WebkitTextStroke: '3.5px #991b1b' }}
+                    >
+                      ROUND {roundNumber} · FIGHT!
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* BOTTOM SINGLE-PLAYER-STYLED LIVE ARENA STATUS / CONTINUE BAR */}
+              <div className="w-full max-w-5xl mx-auto pb-1.5 px-2 sm:px-4 z-30 shrink-0">
+                {phase === 'CLASH_RESULT' ? (
+                  <div className="bg-slate-950/90 backdrop-blur-md border-2 border-amber-400 rounded-2xl sm:rounded-3xl px-4 py-3 shadow-2xl flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {primaryBout.isDraw ? (
+                        <span className="px-3.5 py-1 rounded-xl bg-sky-400 text-slate-950 font-black text-xs sm:text-sm uppercase">
+                          🤝 Center Ring Draw — 0 Energy Lost
+                        </span>
+                      ) : (
+                        <>
+                          <span className="px-3.5 py-1 rounded-xl bg-amber-400 text-slate-950 font-black text-xs sm:text-sm uppercase">
+                            🏆 WINNER: {primaryLeftWon ? primaryLeft.name : primaryRight.name}
+                          </span>
+                          <span className="text-xs sm:text-sm font-bold text-amber-100">
+                            {primaryBout.reason === 'ring_out'
+                              ? `Oshidashi Knockout! (${
+                                  primaryBout.loserId === primaryLeft.id
+                                    ? primaryLeft.name
+                                    : primaryRight.name
+                                } -1⚡)`
+                              : `1-Minute Arena Dominance (${
+                                  primaryBout.loserId === primaryLeft.id
+                                    ? primaryLeft.name
+                                    : primaryRight.name
+                                } -1⚡)`}
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        unlockFightingAudio();
+                        handleHostContinueAfterWinner();
+                      }}
+                      className="px-6 py-2.5 rounded-2xl bg-gradient-to-r from-emerald-400 via-amber-400 to-orange-500 hover:from-emerald-300 hover:to-amber-300 text-slate-950 font-black text-sm sm:text-base uppercase tracking-wider border-2 border-white border-b-4 border-b-amber-800 shadow-xl flex items-center gap-2 cursor-pointer hover:scale-105 active:scale-95 transition-all"
+                    >
+                      <span>
+                        {aliveCount <= 1
+                          ? '🏆 Crown Grand Yokozuna Champion'
+                          : `Continue to Round ${roundNumber + 1}`}
+                      </span>
+                      <ArrowRight className="w-5 h-5" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="w-full grid grid-cols-2 gap-2 sm:gap-4">
+                    <div className="bg-[#0055fe]/95 border-b-4 border-[#0038b3] rounded-2xl px-4 py-2 text-white shadow-xl flex items-center justify-between">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="px-2 py-0.5 rounded-md bg-white text-[#0055fe] font-black text-[10px] sm:text-xs uppercase shrink-0">
+                          1P BLUE
+                        </span>
+                        <span className="font-black text-xs sm:text-sm uppercase truncate">
+                          {primaryLeft.name}
+                        </span>
+                      </div>
+                      <span className="font-black text-xs sm:text-sm text-amber-300 tabular-nums shrink-0">
+                        {primaryBout.leftPushes || 0} Hits
+                      </span>
+                    </div>
+
+                    <div className="bg-[#cc0000]/95 border-b-4 border-[#990000] rounded-2xl px-4 py-2 text-white shadow-xl flex items-center justify-between">
+                      <span className="font-black text-xs sm:text-sm text-amber-300 tabular-nums shrink-0">
+                        {primaryBout.rightPushes || 0} Hits
+                      </span>
+                      <div className="flex items-center gap-2 min-w-0 justify-end">
+                        <span className="font-black text-xs sm:text-sm uppercase truncate">
+                          {primaryRight.name}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-white text-[#cc0000] font-black text-[10px] sm:text-xs uppercase shrink-0">
+                          2P RED
+                        </span>
                       </div>
                     </div>
-                    <EnergyBar
-                      energy={left.energy}
-                      maxEnergy={left.maxEnergy}
-                      side="left"
-                      size="md"
-                    />
                   </div>
-                );
-              }
+                )}
+              </div>
+            </>
+          ) : (
+            /* MULTI-PLAYER / MULTI-ARENA SCREEN (3+ Players / 2+ Simultaneous Arenas) */
+            <div className="flex-1 w-full max-w-[1600px] mx-auto px-2 py-1.5 min-h-0 flex flex-col justify-between overflow-y-auto z-20">
+              <div
+                className={`grid gap-3 flex-1 min-h-0 items-stretch ${
+                  displayedBouts.length === 2
+                    ? 'grid-cols-1 lg:grid-cols-2'
+                    : displayedBouts.length <= 4
+                    ? 'grid-cols-1 md:grid-cols-2'
+                    : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
+                }`}
+              >
+                {displayedBouts.map((m, idx) => {
+                  const left = getContenderDisplay(m.leftId);
+                  const right = getContenderDisplay(m.rightId);
+                  if (!left || !right) return null;
 
-              const leftWon =
-                (phase === 'CLASH_RESULT' && m.winnerId === left.id) ||
-                m.ringOutWinnerId === left.id;
-              const rightWon =
-                (phase === 'CLASH_RESULT' && m.winnerId === right.id) ||
-                m.ringOutWinnerId === right.id;
-              const leftLost = phase === 'CLASH_RESULT' && m.loserId === left.id;
-              const rightLost = phase === 'CLASH_RESULT' && m.loserId === right.id;
+                  const leftWon =
+                    (phase === 'CLASH_RESULT' && m.winnerId === left.id) ||
+                    m.ringOutWinnerId === left.id;
+                  const rightWon =
+                    (phase === 'CLASH_RESULT' && m.winnerId === right.id) ||
+                    m.ringOutWinnerId === right.id;
+                  const leftLost = phase === 'CLASH_RESULT' && m.loserId === left.id;
+                  const rightLost = phase === 'CLASH_RESULT' && m.loserId === right.id;
 
-              const winnerName = leftWon
-                ? left.name
-                : rightWon
-                ? right.name
-                : null;
+                  const winnerName = leftWon
+                    ? left.name
+                    : rightWon
+                    ? right.name
+                    : phase === 'CLASH_RESULT' && m.isDraw
+                    ? 'Draw'
+                    : null;
 
-              const recentPushAge = Date.now() - (m.lastPushAt || 0);
-              const leftPushingNow =
-                phase === 'QUESTION' && m.lastPusher === 'left' && recentPushAge < 650;
-              const rightPushingNow =
-                phase === 'QUESTION' && m.lastPusher === 'right' && recentPushAge < 650;
+                  const recentPushAge = Date.now() - (m.lastPushAt || 0);
+                  const leftPushingNow =
+                    phase === 'QUESTION' && m.lastPusher === 'left' && recentPushAge < 650;
+                  const rightPushingNow =
+                    phase === 'QUESTION' && m.lastPusher === 'right' && recentPushAge < 650;
 
-              return (
-                <div
-                  key={m.id}
-                  className={`relative rounded-[2rem] overflow-hidden border-4 shadow-2xl transition-all ${
-                    phase === 'CLASH_RESULT'
-                      ? 'border-amber-400 bg-gradient-to-b from-sky-200 via-emerald-100 to-emerald-700'
-                      : 'border-amber-300 bg-gradient-to-b from-sky-200 via-sky-100 to-emerald-600'
-                  }`}
-                >
-                  {/* Top Arena Fighter Header Bar (Blue vs Red with Live Pushes & Energy) */}
-                  <div className="bg-slate-950/85 backdrop-blur-xs px-4 py-2.5 flex items-center justify-between gap-2 border-b-2 border-amber-400/50">
-                    {/* Left Contender Header */}
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={`px-2.5 py-0.5 rounded-lg font-black text-xs sm:text-sm uppercase truncate ${
-                          leftWon
-                            ? 'bg-amber-400 text-slate-950 ring-2 ring-white'
-                            : 'bg-[#0055fe] text-white'
-                        }`}
-                      >
-                        {leftWon ? '🏆 ' : ''}
-                        {left.name}
-                      </span>
-                      <span className="text-xs font-black text-cyan-300 tabular-nums shrink-0">
-                        {m.leftPushes || 0} Push{(m.leftPushes || 0) === 1 ? '' : 'es'}
-                      </span>
-                      <EnergyBar
-                        energy={left.energy}
-                        maxEnergy={left.maxEnergy}
-                        side="left"
-                        size="sm"
-                        justLostEnergy={leftLost}
-                      />
-                    </div>
+                  return (
+                    <div
+                      key={m.id}
+                      onClick={() => setFocusedArenaId(m.id)}
+                      className="group relative rounded-3xl overflow-hidden border-2 border-white/40 hover:border-amber-300 bg-slate-950/25 backdrop-blur-[2px] shadow-2xl flex flex-col justify-between transition-all cursor-pointer"
+                      title="Click to expand this arena to full screen"
+                    >
+                      {/* Single-Player Tekken Dual Slanted Health Bar HUD for This Arena */}
+                      <div className="bg-slate-950/65 backdrop-blur-xs border-b border-white/15 pt-1">
+                        <SinglePlayerTekkenHud
+                          leftName={left.name}
+                          rightName={right.name}
+                          leftCharacter={left.character}
+                          rightCharacter={right.character}
+                          battlePos={m.battlePos ?? 50}
+                          leftPushes={m.leftPushes || 0}
+                          rightPushes={m.rightPushes || 0}
+                          leftStreak={left.streak || 0}
+                          rightStreak={right.streak || 0}
+                          leftShield={Boolean(left.shield)}
+                          rightShield={Boolean(right.shield)}
+                          leftEnergy={left.energy}
+                          leftMaxEnergy={left.maxEnergy}
+                          rightEnergy={right.energy}
+                          rightMaxEnergy={right.maxEnergy}
+                          leftWon={leftWon}
+                          rightWon={rightWon}
+                          leftLostEnergy={leftLost}
+                          rightLostEnergy={rightLost}
+                          roundNumber={roundNumber}
+                          secondsLeft={secondsLeft}
+                          arenaLabel={`ARENA ${idx + 1}`}
+                          compact
+                        />
+                      </div>
 
-                    <div className="px-2.5 py-0.5 rounded-lg bg-amber-400 text-slate-950 font-black italic text-xs shrink-0">
-                      VS
-                    </div>
+                      {/* 3D Fighting Stage */}
+                      <div className="flex-1 flex items-center justify-center py-1 px-1 relative min-h-0">
+                        <CircularSumoArena
+                          battlePos={m.battlePos ?? 50}
+                          winner={winnerName}
+                          isRumbling={leftPushingNow || rightPushingNow}
+                          leftPushing={leftPushingNow}
+                          rightPushing={rightPushingNow}
+                          leftCharacter={left.character}
+                          rightCharacter={right.character}
+                          leftName={left.name}
+                          rightName={right.name}
+                          leftStreak={left.streak || 0}
+                          rightStreak={right.streak || 0}
+                          leftShield={Boolean(left.shield)}
+                          rightShield={Boolean(right.shield)}
+                          leftRage={Math.min(100, (left.streak || 0) * 35)}
+                          rightRage={Math.min(100, (right.streak || 0) * 35)}
+                          leftRageActive={(left.streak || 0) >= 3}
+                          rightRageActive={(right.streak || 0) >= 3}
+                          compact
+                          mini={displayedBouts.length > 4}
+                        />
+                      </div>
 
-                    {/* Right Contender Header */}
-                    <div className="flex items-center gap-2 min-w-0 justify-end">
-                      <EnergyBar
-                        energy={right.energy}
-                        maxEnergy={right.maxEnergy}
-                        side="right"
-                        size="sm"
-                        justLostEnergy={rightLost}
-                      />
-                      <span className="text-xs font-black text-orange-300 tabular-nums shrink-0">
-                        {m.rightPushes || 0} Push{(m.rightPushes || 0) === 1 ? '' : 'es'}
-                      </span>
-                      <span
-                        className={`px-2.5 py-0.5 rounded-lg font-black text-xs sm:text-sm uppercase truncate ${
-                          rightWon
-                            ? 'bg-amber-400 text-slate-950 ring-2 ring-white'
-                            : 'bg-[#cc0000] text-white'
-                        }`}
-                      >
-                        {rightWon ? '🏆 ' : ''}
-                        {right.name}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* LIVE CIRCULAR SUMO DOHYO ARENA */}
-                  <div className="py-2 px-2 relative">
-                    <CircularSumoArena
-                      battlePos={m.battlePos ?? 50}
-                      winner={winnerName}
-                      isRumbling={leftPushingNow || rightPushingNow}
-                      leftPushing={leftPushingNow}
-                      rightPushing={rightPushingNow}
-                      leftCharacter={left.character}
-                      rightCharacter={right.character}
-                      leftName={left.name}
-                      rightName={right.name}
-                      leftStreak={left.streak || 0}
-                      rightStreak={right.streak || 0}
-                      leftShield={Boolean(left.shield)}
-                      rightShield={Boolean(right.shield)}
-                      compact
-                    />
-                  </div>
-
-                  {/* Bottom Winner Showcase / Live Tug-of-War Footer */}
-                  <div className="bg-slate-950/90 px-4 py-2.5 text-center border-t-2 border-amber-400/40">
-                    {phase === 'CLASH_RESULT' ? (
-                      <div className="flex flex-wrap items-center justify-center gap-2">
-                        {m.isDraw ? (
-                          <span className="text-xs sm:text-sm font-black uppercase text-amber-300">
-                            🤝 Center Ring Draw — 0 Energy Lost
-                          </span>
+                      {/* Bottom Arena Status Strip */}
+                      <div className="bg-slate-950/80 px-3 py-1.5 text-center border-t border-white/15 flex items-center justify-between text-[11px] font-black uppercase text-white">
+                        {phase === 'CLASH_RESULT' ? (
+                          m.isDraw ? (
+                            <span className="w-full text-amber-300">
+                              🤝 Center Ring Draw — 0 Energy Lost
+                            </span>
+                          ) : (
+                            <span className="w-full text-amber-300">
+                              🏆 Winner: {leftWon ? left.name : right.name} (
+                              {leftLost ? left.name : right.name} -1⚡)
+                            </span>
+                          )
                         ) : (
                           <>
-                            <span className="px-3 py-0.5 rounded-full bg-amber-400 text-slate-950 font-black text-xs sm:text-sm uppercase">
-                              🏆 WINNER: {leftWon ? left.name : right.name}
+                            <span className="text-sky-300 truncate max-w-[40%]">
+                              {left.name} ({m.leftPushes || 0})
                             </span>
-                            <span className="text-xs font-bold text-amber-100">
-                              {m.reason === 'ring_out'
-                                ? `Oshidashi Ring-Out! (${leftLost ? left.name : right.name} -1⚡)`
-                                : `1-Min Ring Dominance (${leftLost ? left.name : right.name} -1⚡)`}
+                            <span className="text-amber-300 text-[10px]">
+                              Click to Full-Focus Arena
                             </span>
-                            {((leftLost && left.energy <= 0) ||
-                              (rightLost && right.energy <= 0)) && (
-                              <span className="px-2.5 py-0.5 rounded-full bg-rose-600 text-white font-black text-[11px] uppercase">
-                                Eliminated!
-                              </span>
-                            )}
+                            <span className="text-rose-300 truncate max-w-[40%]">
+                              ({m.rightPushes || 0}) {right.name}
+                            </span>
                           </>
                         )}
                       </div>
-                    ) : m.ringOutWinnerId ? (
-                      <span className="text-xs sm:text-sm font-black uppercase text-amber-300">
-                        🏆 OSHIDASHI RING-OUT! {winnerName} Won This Arena!
-                      </span>
-                    ) : (
-                      <div className="flex items-center justify-between text-xs font-black uppercase text-amber-200">
-                        <span>← {left.name} Pushing</span>
-                        <span className="text-amber-400 tabular-nums">
-                          Ring Balance: {Math.round(m.battlePos ?? 50)}%
-                        </span>
-                        <span>{right.name} Pushing →</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                    </div>
+                  );
+                })}
+              </div>
 
-          {/* Prominent Bottom Host "Continue" Bar During Winner Showcase */}
-          {phase === 'CLASH_RESULT' && (
-            <div className="mt-6 flex justify-center">
-              <button
-                type="button"
-                onClick={handleHostContinueAfterWinner}
-                className="px-10 py-4 rounded-2xl bg-gradient-to-r from-emerald-400 via-amber-400 to-orange-500 hover:from-emerald-300 hover:to-amber-300 text-slate-950 font-black text-xl sm:text-2xl uppercase tracking-wider border-2 border-white border-b-[6px] border-b-amber-800 shadow-2xl flex items-center gap-3 cursor-pointer hover:scale-105 active:scale-95 transition-all"
-              >
-                <span>
-                  {aliveCount <= 1
-                    ? '🏆 Crown Grand Yokozuna Champion'
-                    : `Continue to Round ${roundNumber + 1}`}
-                </span>
-                <ArrowRight className="w-6 h-6" />
-              </button>
+              {phase === 'CLASH_RESULT' && (
+                <div className="mt-2 flex justify-center shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockFightingAudio();
+                      handleHostContinueAfterWinner();
+                    }}
+                    className="px-8 py-3 rounded-2xl bg-gradient-to-r from-emerald-400 via-amber-400 to-orange-500 hover:from-emerald-300 hover:to-amber-300 text-slate-950 font-black text-lg sm:text-xl uppercase tracking-wider border-2 border-white border-b-4 border-b-amber-800 shadow-2xl flex items-center gap-2.5 cursor-pointer hover:scale-105 active:scale-95 transition-all"
+                  >
+                    <span>
+                      {aliveCount <= 1
+                        ? '🏆 Crown Grand Yokozuna Champion'
+                        : `Continue to Round ${roundNumber + 1}`}
+                    </span>
+                    <ArrowRight className="w-5 h-5" />
+                  </button>
+                </div>
+              )}
             </div>
           )}
-        </div>
+        </SumoStadiumEnvironment>
       </div>
     );
   }

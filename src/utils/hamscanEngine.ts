@@ -65,6 +65,7 @@ export interface HamScanQuestion {
     C: string;
     D: string;
   };
+  optionImages?: Partial<Record<AnswerChoice, string>>;
   correctAnswer: AnswerChoice;
   explanation: string;
   imageUrl?: string;

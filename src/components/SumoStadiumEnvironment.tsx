@@ -114,6 +114,7 @@ export interface CircularSumoArenaProps {
 }
 
 export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
+  battlePos = 50,
   winner,
   leftPushing,
   rightPushing,
@@ -135,8 +136,8 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
   rightRageActive = false,
   roundWinnerSide = null,
   currentRound = 1,
-  leftHp = 100,
-  rightHp = 100,
+  leftHp,
+  rightHp,
   leftPoints,
   rightPoints,
   finishReason = null,
@@ -145,14 +146,31 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
   compact = false,
   mini = false,
 }) => {
-  // Fallback synthesized attack events for callers (like Multiplayer Royale) that only pass leftPushing/rightPushing
+  const effectiveLeftHp =
+    typeof leftHp === 'number'
+      ? leftHp
+      : battlePos < 50
+        ? Math.max(0, Math.min(100, Math.round(100 - ((50 - battlePos) / 35) * 100)))
+        : 100;
+  const effectiveRightHp =
+    typeof rightHp === 'number'
+      ? rightHp
+      : battlePos > 50
+        ? Math.max(0, Math.min(100, Math.round(100 - ((battlePos - 50) / 35) * 100)))
+        : 100;
+
+  // Fallback synthesized attack events for callers (like Multiplayer Royale) that pass battlePos / leftPushing / rightPushing
   const [derivedEvent, setDerivedEvent] = useState<FightingAttackEvent | null>(null);
-  const prevPushRef = useRef({ left: false, right: false, seq: 1 });
+  const prevPushRef = useRef({ left: false, right: false, battlePos: 50, seq: 1 });
 
   useEffect(() => {
     if (attackEvent) return;
     const prev = prevPushRef.current;
-    if (leftPushing && !prev.left) {
+    const posDelta = battlePos - prev.battlePos;
+    const triggerLeft = (leftPushing && !prev.left) || posDelta > 0.5;
+    const triggerRight = (rightPushing && !prev.right) || posDelta < -0.5;
+
+    if (triggerLeft) {
       const id = prev.seq++;
       const cycleStyles: FightingStrikeStyle[] = ['punch', 'kick', 'jump_kick', 'super_combo'];
       const strikeStyle: FightingStrikeStyle =
@@ -167,7 +185,7 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
         isCrit: leftStreak >= 2,
         targetDefeated: Boolean(winner && (winner === 'Blue Team' || winner === leftName)),
       });
-    } else if (rightPushing && !prev.right) {
+    } else if (triggerRight) {
       const id = prev.seq++;
       const cycleStyles: FightingStrikeStyle[] = ['punch', 'kick', 'jump_kick', 'super_combo'];
       const strikeStyle: FightingStrikeStyle =
@@ -185,7 +203,8 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
     }
     prev.left = leftPushing;
     prev.right = rightPushing;
-  }, [attackEvent, leftPushing, rightPushing, leftStreak, rightStreak, winner, leftName, rightName]);
+    prev.battlePos = battlePos;
+  }, [attackEvent, battlePos, leftPushing, rightPushing, leftStreak, rightStreak, winner, leftName, rightName]);
 
   const effectiveAttack = attackEvent || derivedEvent;
   const leftIsWinner = Boolean(winner && (winner === 'Blue Team' || winner === leftName));
@@ -208,8 +227,8 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
         rightRage={rightRage}
         leftRageActive={leftRageActive}
         rightRageActive={rightRageActive}
-        leftHp={leftHp}
-        rightHp={rightHp}
+        leftHp={effectiveLeftHp}
+        rightHp={effectiveRightHp}
         leftStreak={leftStreak}
         rightStreak={rightStreak}
         winner={winner}
@@ -221,12 +240,12 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
       />
 
       {/* Low-HP Danger Callout (Blue for Left 1P, Red for Right 2P) */}
-      {!winner && !roundWinnerSide && !mini && leftHp > 0 && leftHp <= 25 && (
+      {!winner && !roundWinnerSide && !mini && effectiveLeftHp > 0 && effectiveLeftHp <= 25 && (
         <div className="absolute top-1 left-4 sm:left-10 bg-blue-600 text-white font-black text-[10px] sm:text-xs px-3 py-1 rounded-md shadow-xl border-2 border-sky-200 z-30 uppercase tracking-wider">
           {leftName} RAGE DANGER!
         </div>
       )}
-      {!winner && !roundWinnerSide && !mini && rightHp > 0 && rightHp <= 25 && (
+      {!winner && !roundWinnerSide && !mini && effectiveRightHp > 0 && effectiveRightHp <= 25 && (
         <div className="absolute top-1 right-4 sm:right-10 bg-red-600 text-white font-black text-[10px] sm:text-xs px-3 py-1 rounded-md shadow-xl border-2 border-rose-200 z-30 uppercase tracking-wider">
           {rightName} RAGE DANGER!
         </div>
@@ -264,7 +283,7 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
         const isDraw = winner === 'Draw';
         const winFighterName = (leftIsWinner ? leftName : rightName).toUpperCase();
         const winPoints = leftIsWinner ? leftPoints : rightPoints;
-        const isPerfect = !isDraw && (finishReason === 'perfect' || (leftIsWinner ? leftHp === 100 : rightHp === 100));
+        const isPerfect = !isDraw && (finishReason === 'perfect' || (leftIsWinner ? effectiveLeftHp === 100 : effectiveRightHp === 100));
         const bannerKicker = isDraw
           ? 'TIME OVER · EVEN MATCH'
           : isPerfect
