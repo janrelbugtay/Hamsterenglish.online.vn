@@ -41,7 +41,14 @@ import {
 } from '../utils/fightingAudio';
 import { parseOptionContent } from '../utils/mediaAndPresets';
 import { db, isFirestoreQuotaExhausted } from '../lib/firebase';
-import { doc, setDoc, getDoc } from 'firebase/firestore';
+import { doc, setDoc } from 'firebase/firestore';
+import {
+  GameBackground,
+  GameLogo,
+  MainGamePanel,
+  BaamboozleBlueButton,
+  BaamboozleSlider
+} from './MysteryBox3DLobby';
 
 export interface SumoRoyaleQuestion {
   id: number | string;
@@ -1207,6 +1214,31 @@ export function SumoRoyaleMultiplayer({
       if (!msg) return;
       if (role === 'host' && msg.type === 'ping_host') {
         bc.postMessage({ type: 'pong_host', roomCode });
+      } else if (role === 'host' && msg.type === 'student_join' && msg.player?.id) {
+        const rp = msg.player as SumoRoyalePlayer;
+        const exists = playersRef.current.some((p) => p.id === rp.id);
+        const nextList = exists
+          ? playersRef.current.map((p) =>
+              p.id === rp.id
+                ? { ...p, name: rp.name || p.name, character: rp.character || p.character }
+                : p
+            )
+          : [
+              ...playersRef.current,
+              {
+                ...rp,
+                energy: startingEnergy,
+                maxEnergy: startingEnergy,
+                eliminated: false,
+                wins: 0,
+                correctCount: 0,
+                totalTimeMs: 0,
+                roundPushes: 0,
+                roundWrong: 0
+              }
+            ];
+        setPlayers(nextList);
+        pushHostStateToServer(undefined, nextList);
       } else if (role === 'student' && msg.type === 'host_state_update') {
         if (msg.room) {
           setPhase(msg.room.phase || 'LOBBY');
@@ -1233,11 +1265,11 @@ export function SumoRoyaleMultiplayer({
       } catch {}
       broadcastChannelRef.current = null;
     };
-  }, [roomCode, role]);
+  }, [roomCode, role, startingEnergy, pushHostStateToServer]);
 
-  // Host polling loop: fetch joined students & live arena pushes every 350ms
+  // Host polling loop: register room immediately on mount & fetch joined students every 350ms
   useEffect(() => {
-    if (role !== 'host' || phase === 'SETTINGS') return;
+    if (role !== 'host') return;
 
     pushHostStateToServer();
 
@@ -2181,6 +2213,22 @@ export function SumoRoyaleMultiplayer({
       localStorage.setItem('paintball_saved_nickname', cleanName);
     } catch {}
 
+    // Broadcast to local host tab immediately if in same browser
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const bc = new BroadcastChannel(`sumo_royale_net_${cleanCode}`);
+        bc.postMessage({
+          type: 'student_join',
+          player: {
+            id: studentId,
+            name: cleanName,
+            character: studentCharacter
+          }
+        });
+        bc.close();
+      }
+    } catch {}
+
     try {
       const res = await fetch(`/api/sumo/room/${encodeURIComponent(cleanCode)}/player`, {
         method: 'POST',
@@ -2195,22 +2243,13 @@ export function SumoRoyaleMultiplayer({
       });
 
       if (!res.ok) {
-        let existsInFirestore = false;
-        if (!isFirestoreQuotaExhausted()) {
-          try {
-            const snap = await getDoc(doc(db, 'ttt_rooms', `sumo_room_${cleanCode}`));
-            existsInFirestore = Boolean(
-              snap.exists() && !snap.data()?.hostClosed && !snap.data()?.isUninitialized
-            );
-          } catch {}
-        }
-        if (!existsInFirestore) {
-          setJoinError(
+        const errData = await res.json().catch(() => ({}));
+        setJoinError(
+          errData?.error ||
             `Game ID "${cleanCode}" was not found. Make sure your teacher clicked Host Now!`
-          );
-          setIsJoining(false);
-          return;
-        }
+        );
+        setIsJoining(false);
+        return;
       } else {
         const data = await res.json();
         if (data?.room) {
@@ -2234,7 +2273,7 @@ export function SumoRoyaleMultiplayer({
       setHasJoinedRoom(true);
       playRoyaleSFX('lock', soundMuted);
     } catch {
-      setJoinError('Could not connect to the Dojo server. Please try again.');
+      setJoinError('Could not connect to the server. Please check your connection and try again.');
     } finally {
       setIsJoining(false);
     }
@@ -2243,6 +2282,16 @@ export function SumoRoyaleMultiplayer({
   const handleStudentCharacterChange = async (newChar: SumoCharacterType) => {
     setStudentCharacter(newChar);
     if (!hasJoinedRoom) return;
+    try {
+      broadcastChannelRef.current?.postMessage({
+        type: 'student_join',
+        player: {
+          id: studentId,
+          name: studentName.trim(),
+          character: newChar
+        }
+      });
+    } catch {}
     try {
       await fetch(`/api/sumo/room/${encodeURIComponent(roomCode)}/player`, {
         method: 'POST',
@@ -2522,117 +2571,143 @@ export function SumoRoyaleMultiplayer({
     const leftFighter = amILeft ? myContender : opponentContender;
     const rightFighter = amILeft ? opponentContender : myContender;
 
-    // 1A. Student Pre-Join Screen
+    // 1A. Student Pre-Join Screen (Blue Single-Player Hamster Combat Design — Compact & Always Visible Enter Button)
     if (!hasJoinedRoom) {
       return (
-        <div className="w-full min-h-full flex-1 bg-gradient-to-br from-slate-950 via-red-950 to-amber-950 text-white flex flex-col items-center justify-center p-4 sm:p-6 select-none relative overflow-hidden">
-          <div className="w-full max-w-lg bg-white text-slate-900 rounded-[2rem] shadow-2xl border-4 border-amber-400 overflow-hidden relative z-10">
-            <div className="bg-gradient-to-r from-red-900 via-rose-800 to-amber-700 border-b-4 border-amber-400 px-6 py-5 text-white flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shadow border-2 border-white">
-                  <Swords className="w-6 h-6" />
-                </div>
-                <div>
-                  <div className="text-[11px] font-black uppercase tracking-widest text-amber-200">
-                    3D Fighting Arena
-                  </div>
-                  <h1 className="text-xl sm:text-2xl font-black tracking-tight">
-                    Hamster Combat Royale
-                  </h1>
-                </div>
-              </div>
-              <button
-                onClick={onExit}
-                className="p-2 rounded-xl bg-black/25 hover:bg-black/40 text-white cursor-pointer"
-                title="Exit"
-              >
-                <X className="w-5 h-5" />
-              </button>
+        <GameBackground>
+          {/* Top Bar */}
+          <div className="relative z-30 w-[95%] sm:w-[92%] max-w-[920px] mx-auto pt-2.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onExit}
+              className="relative px-4 py-1.5 rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:from-white hover:to-[#e0f2fe] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1,0_6px_12px_rgba(3,105,161,0.28)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5"
+            >
+              <ArrowLeft className="w-4 h-4 stroke-[3]" />
+              <span>Back</span>
+            </button>
+
+            <div className="px-4 py-1.5 rounded-full bg-gradient-to-b from-[#38bdf8] via-[#0284c7] to-[#0369a1] text-white font-black text-xs sm:text-sm border-[2.5px] border-[#bae6fd] shadow-[0_4px_0_#075985] flex items-center gap-1.5">
+              <Swords className="w-4 h-4" />
+              <span>Hamster Combat • Live Arena</span>
+            </div>
+          </div>
+
+          <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center py-2 px-3">
+            <div className="w-full max-w-[360px] sm:max-w-[440px] -mb-3">
+              <GameLogo
+                src="/images/mb3d/hamster-combat-banner-cutout.png"
+                alt="Hamster Combat"
+              />
             </div>
 
-            <form onSubmit={handleStudentJoin} className="p-6 space-y-5">
-              {joinError && (
-                <div className="p-3.5 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-700 text-xs sm:text-sm font-bold text-center">
-                  {joinError}
+            <div
+              className="relative z-20 w-full max-w-[680px] mx-auto rounded-[32px] sm:rounded-[40px] p-4 sm:p-6 border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_22px_55px_rgba(7,48,94,0.42),0_8px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)]"
+              style={{
+                background:
+                  'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
+              }}
+            >
+              <form onSubmit={handleStudentJoin} className="space-y-3.5">
+                {joinError && (
+                  <div className="p-2.5 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-700 text-xs sm:text-sm font-black text-center">
+                    {joinError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-black uppercase tracking-wider text-[#0c2d57] mb-1">
+                      Arena Room ID (6 Digits)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={studentRoomInput}
+                      onChange={(e) =>
+                        setStudentRoomInput(
+                          e.target.value.replace(/[^0-9A-Za-z]/g, '').toUpperCase()
+                        )
+                      }
+                      placeholder="800803"
+                      className="w-full px-3.5 py-2.5 text-xl sm:text-2xl font-black tracking-widest text-center uppercase rounded-2xl border-[3px] border-[#0284c7] focus:border-[#0c2d57] focus:outline-none bg-white text-[#0c2d57] shadow-inner tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-black uppercase tracking-wider text-[#0c2d57] mb-1">
+                      Your Fighter Nickname
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={18}
+                      value={studentName}
+                      onChange={(e) => setStudentName(e.target.value)}
+                      placeholder="Enter your name..."
+                      className="w-full px-3.5 py-2.5 text-lg sm:text-xl font-black text-center rounded-2xl border-[3px] border-[#0284c7] focus:border-[#0c2d57] focus:outline-none bg-white text-[#0c2d57] shadow-inner"
+                    />
+                  </div>
                 </div>
-              )}
 
-              <div>
-                <label className="block text-xs font-black uppercase tracking-wider text-slate-500 mb-1.5">
-                  Arena Room ID (6 Digits)
-                </label>
-                <input
-                  type="text"
-                  maxLength={6}
-                  value={studentRoomInput}
-                  onChange={(e) =>
-                    setStudentRoomInput(
-                      e.target.value.replace(/[^0-9A-Za-z]/g, '').toUpperCase()
-                    )
-                  }
-                  placeholder="800803"
-                  className="w-full px-4 py-3 text-2xl font-black tracking-widest text-center uppercase rounded-2xl border-2 border-amber-300 focus:border-rose-600 focus:outline-none bg-amber-50/50 tabular-nums"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-black uppercase tracking-wider text-slate-500 mb-1.5">
-                  Your Fighter Nickname
-                </label>
-                <input
-                  type="text"
-                  maxLength={18}
-                  value={studentName}
-                  onChange={(e) => setStudentName(e.target.value)}
-                  placeholder="Enter your name..."
-                  className="w-full px-4 py-3 text-lg font-black rounded-2xl border-2 border-slate-300 focus:border-rose-600 focus:outline-none bg-slate-50"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-black uppercase tracking-wider text-slate-500 mb-2">
-                  Pick Your Fighter
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  {SUMO_CHARACTER_OPTIONS.map((opt) => {
-                    const selected = studentCharacter === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setStudentCharacter(opt.id)}
-                        className={`p-2 rounded-2xl border-2 border-b-4 flex flex-col items-center transition-all cursor-pointer ${
-                          selected
-                            ? 'bg-gradient-to-b from-amber-400 to-orange-500 text-slate-950 border-amber-200 border-b-orange-700 -translate-y-0.5 shadow-md'
-                            : 'bg-slate-50 hover:bg-amber-50 text-slate-800 border-slate-200 border-b-slate-300'
-                        }`}
-                      >
-                        <div className="scale-75 -my-2">
-                          <SumoCharacter team="left" character={opt.id} size="card" />
-                        </div>
-                        <span className="text-[11px] font-black uppercase truncate w-full text-center mt-1">
-                          {opt.name}
-                        </span>
-                      </button>
-                    );
-                  })}
+                <div>
+                  <label className="block text-xs font-black uppercase tracking-wider text-[#0c2d57] mb-1.5 text-center">
+                    Pick Your Fighter
+                  </label>
+                  <div className="grid grid-cols-4 gap-2 sm:gap-2.5">
+                    {SUMO_CHARACTER_OPTIONS.map((opt) => {
+                      const selected = studentCharacter === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            unlockFightingAudio();
+                            setStudentCharacter(opt.id);
+                          }}
+                          className={`p-1.5 sm:p-2 rounded-2xl border-[3px] flex flex-col items-center justify-between transition-all cursor-pointer ${
+                            selected
+                              ? 'bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] text-white border-[#0c2d57] ring-2 ring-[#fde047] shadow-[0_5px_0_#0c2d57] -translate-y-0.5'
+                              : 'bg-white/95 hover:bg-sky-50 text-[#0c2d57] border-[#7dd3fc] shadow-[0_4px_0_#38bdf8]'
+                          }`}
+                        >
+                          <div className="h-20 sm:h-24 flex items-center justify-center overflow-visible">
+                            <div className="scale-75">
+                              <SumoCharacter team="left" character={opt.id} size="card" />
+                            </div>
+                          </div>
+                          <span
+                            className={`text-[10px] sm:text-xs font-black uppercase truncate w-full text-center mt-0.5 ${
+                              selected ? 'text-white drop-shadow-[0_1px_0_#0c2d57]' : 'text-[#0c2d57]'
+                            }`}
+                          >
+                            {opt.name}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
 
-              <button
-                type="submit"
-                disabled={isJoining}
-                className="w-full py-4 rounded-2xl bg-gradient-to-r from-rose-600 via-red-600 to-amber-500 hover:from-rose-500 hover:to-amber-400 active:translate-y-0.5 text-white font-black text-xl uppercase tracking-wider border-b-[6px] border-red-900 shadow-lg transition-all cursor-pointer"
-              >
-                {isJoining ? 'Entering Dojo...' : '⚔️ Enter Dojo Showdown'}
-              </button>
-            </form>
+                <div className="pt-1 flex justify-center">
+                  <button
+                    type="submit"
+                    disabled={isJoining}
+                    className="group relative w-full sm:w-auto min-w-[260px] rounded-2xl px-8 py-3.5 bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] border-[3px] border-[#0c2d57] shadow-[0_6px_0_#0c2d57,0_10px_18px_rgba(12,45,87,0.28)] hover:brightness-105 hover:-translate-y-0.5 active:translate-y-1 active:shadow-[0_2px_0_#0c2d57] transition-all duration-150 flex items-center justify-center gap-2.5 cursor-pointer text-white font-black tracking-wide"
+                  >
+                    <div className="pointer-events-none absolute inset-x-3 top-1 h-2.5 rounded-full bg-gradient-to-b from-white/70 to-transparent" />
+                    <ArrowRight className="w-6 h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[3.2]" />
+                    <span className="text-xl sm:text-2xl font-black text-white uppercase drop-shadow-[0_2px_0_#035388]">
+                      {isJoining ? 'Entering...' : 'Enter Arena'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
+        </GameBackground>
       );
     }
 
-    // 1B. Student Waiting Lobby
+    // 1B. Student Waiting Lobby (Blue Single-Player Hamster Combat Theme)
     if (phase === 'LOBBY' || phase === 'SETTINGS') {
       const myTeam =
         matchType === 'teams' && me?.teamId
@@ -2640,14 +2715,13 @@ export function SumoRoyaleMultiplayer({
           : null;
 
       return (
-        <div className="w-full min-h-full flex-1 bg-gradient-to-br from-slate-950 via-red-950 to-amber-950 text-white flex flex-col justify-between p-4 sm:p-6 select-none">
-          <div className="flex items-center justify-between bg-gradient-to-r from-red-900 via-rose-800 to-amber-700 border-b-4 border-amber-400 px-5 py-3.5 rounded-2xl shadow-lg">
-            <div className="flex items-center gap-2.5">
-              <span className="font-black text-sm sm:text-base uppercase tracking-wider">
-                Dojo ID: {roomCode}
-              </span>
+        <GameBackground>
+          <div className="relative z-30 w-[95%] sm:w-[92%] max-w-[920px] mx-auto pt-3 flex items-center justify-between gap-2">
+            <div className="px-4 py-2 rounded-full bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white font-black text-xs sm:text-sm border-[2.5px] border-white shadow-[0_4px_0_rgba(12,45,87,0.35)] flex items-center gap-2">
+              <span>ROOM ID: {roomCode}</span>
             </div>
-            <div className="flex items-center gap-3">
+
+            <div className="flex items-center gap-2.5">
               <EnergyBar
                 energy={me?.energy ?? startingEnergy}
                 maxEnergy={me?.maxEnergy ?? startingEnergy}
@@ -2656,217 +2730,231 @@ export function SumoRoyaleMultiplayer({
               />
               <button
                 onClick={onExit}
-                className="p-2 rounded-xl bg-black/25 hover:bg-black/40 text-white cursor-pointer"
+                className="px-4 py-1.5 rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1] flex items-center gap-1 cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4 stroke-[3]" />
+                <span>Leave</span>
               </button>
             </div>
           </div>
 
-          <div className="my-auto flex flex-col items-center text-center max-w-md mx-auto w-full bg-white text-slate-900 rounded-[2rem] p-6 shadow-2xl border-4 border-amber-400">
-            <div className="text-xs font-black uppercase tracking-widest text-rose-600 mb-1">
-              {matchType === 'teams' ? 'Dojo Squad Battle Royale' : 'Solo 1v1 Battle Royale'}
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-black text-slate-900 mb-2">
-              {me?.name || studentName}
-            </h2>
-
-            {myTeam && (
-              <div className="mb-3 px-4 py-1.5 rounded-xl bg-amber-100 border-2 border-amber-400 text-amber-950 font-black text-xs uppercase tracking-wider">
-                Squad: {myTeam.name}
+          <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center py-2 px-3">
+            <div
+              className="w-full max-w-[540px] mx-auto rounded-[34px] p-5 sm:p-6 border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_22px_55px_rgba(7,48,94,0.42),0_8px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] flex flex-col items-center text-center"
+              style={{
+                background:
+                  'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
+              }}
+            >
+              <div className="px-3.5 py-1 rounded-full bg-[#0284c7]/15 border border-[#0284c7]/30 text-[#0369a1] text-xs font-black uppercase tracking-widest mb-1.5">
+                {matchType === 'teams' ? 'Combat Squad Battle' : 'Solo 1v1 Live Arena'}
               </div>
-            )}
+              <h2 className="text-2xl sm:text-3xl font-black text-[#0c2d57] mb-2">
+                {me?.name || studentName}
+              </h2>
 
-            <div className="my-2 p-4 rounded-3xl bg-gradient-to-b from-amber-50 to-orange-50 border-2 border-amber-300">
-              <SumoCharacter team="left" character={studentCharacter} compact />
+              {myTeam && (
+                <div className="mb-2 px-4 py-1 rounded-xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-2 border-white text-white font-black text-xs uppercase tracking-wider shadow">
+                  Squad: {myTeam.name}
+                </div>
+              )}
+
+              <div className="my-1.5 p-3 rounded-3xl bg-white/90 border-[3px] border-[#7dd3fc] shadow-inner">
+                <SumoCharacter team="left" character={studentCharacter} compact />
+              </div>
+
+              <div className="my-2">
+                <EnergyBar
+                  energy={me?.energy ?? startingEnergy}
+                  maxEnergy={me?.maxEnergy ?? startingEnergy}
+                  side="left"
+                  size="md"
+                />
+              </div>
+
+              <p className="text-xs font-extrabold text-[#0369a1] mb-2">
+                Switch your Fighter while waiting for the host:
+              </p>
+              <div className="grid grid-cols-4 gap-2 w-full">
+                {SUMO_CHARACTER_OPTIONS.map((opt) => {
+                  const active = studentCharacter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleStudentCharacterChange(opt.id)}
+                      className={`px-2 py-2 rounded-xl border-[2.5px] font-black text-[11px] uppercase truncate cursor-pointer transition-all ${
+                        active
+                          ? 'bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] text-white border-[#0c2d57] shadow-[0_3px_0_#0c2d57]'
+                          : 'bg-white hover:bg-sky-50 text-[#0c2d57] border-[#7dd3fc]'
+                      }`}
+                    >
+                      {opt.name}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="my-3">
-              <EnergyBar
-                energy={me?.energy ?? startingEnergy}
-                maxEnergy={me?.maxEnergy ?? startingEnergy}
-                side="left"
-                size="md"
-              />
-            </div>
-
-            <p className="text-xs font-bold text-slate-500 mb-3">
-              Switch your Fighter while waiting for the host:
-            </p>
-            <div className="grid grid-cols-2 gap-2.5 w-full">
-              {SUMO_CHARACTER_OPTIONS.map((opt) => {
-                const active = studentCharacter === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => handleStudentCharacterChange(opt.id)}
-                    className={`px-2 py-2 rounded-xl border-2 font-black text-[11px] uppercase truncate cursor-pointer transition-all ${
-                      active
-                        ? 'bg-rose-600 text-white border-rose-800 shadow-sm'
-                        : 'bg-slate-100 hover:bg-amber-50 text-slate-700 border-slate-200'
-                    }`}
-                  >
-                    {opt.name}
-                  </button>
-                );
-              })}
+            <div className="mt-4 px-5 py-2 rounded-full bg-white/90 border-2 border-[#7dd3fc] text-[#0c2d57] font-black text-sm sm:text-base shadow">
+              Waiting for host to start the battle... ({players.length} fighter{players.length === 1 ? '' : 's'} ready)
             </div>
           </div>
-
-          <div className="text-center font-black text-amber-300 text-base sm:text-lg drop-shadow">
-            Waiting for teacher to start the 1-Minute Dohyo Arena... ({players.length} in Dojo)
-          </div>
-        </div>
+        </GameBackground>
       );
     }
 
-    // 1C. Student VS_INTRO Screen
+    // 1C. Student VS_INTRO Screen (Blue Single-Player Hamster Combat Theme)
     if (phase === 'VS_INTRO') {
       return (
-        <div className="w-full min-h-full flex-1 relative overflow-hidden bg-slate-950 flex flex-col justify-between p-4 sm:p-6 select-none text-white">
-          <div className="absolute inset-0 flex pointer-events-none">
-            <div className="w-1/2 h-full bg-gradient-to-br from-blue-700 via-indigo-800 to-blue-950" />
-            <div className="w-1/2 h-full bg-gradient-to-bl from-orange-500 via-amber-600 to-red-800" />
-          </div>
-
-          <div className="relative z-10 text-center pt-2">
-            <div className="inline-block px-5 py-1.5 rounded-2xl bg-amber-400 text-slate-950 font-black text-sm uppercase tracking-widest border-2 border-white shadow-lg">
-              Round {roundNumber} •{' '}
-              {isDoubleArena
-                ? 'Double-Arena Challenger (2 Simultaneous Bouts!)'
-                : '1:00 Live Dohyo Match'}
+        <GameBackground>
+          <div className="relative z-20 w-full flex-1 flex flex-col justify-between p-4 sm:p-6 select-none">
+            <div className="text-center pt-2">
+              <div className="inline-block px-5 py-1.5 rounded-2xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white font-black text-sm uppercase tracking-widest border-[3px] border-white shadow-lg">
+                Round {roundNumber} •{' '}
+                {isDoubleArena
+                  ? 'Double-Arena Challenger (2 Simultaneous Bouts!)'
+                  : '1:00 Live Arena Match'}
+              </div>
             </div>
-          </div>
 
-          {!canStudentPlay ? (
-            <div className="relative z-10 my-auto max-w-md mx-auto bg-slate-900/90 border-4 border-rose-500 rounded-3xl p-6 text-center shadow-2xl">
-              <Eye className="w-12 h-12 text-amber-400 mx-auto mb-2" />
-              <h2 className="text-2xl font-black uppercase mb-1">
-                Out of Energy — Eliminated
-              </h2>
-              <p className="text-sm text-slate-300 font-semibold">
-                Your fighter has 0 energy and cannot play anymore. Spectate the remaining Dohyo battles!
-              </p>
-            </div>
-          ) : isDoubleArena ? (
-            <div className="relative z-10 my-auto grid grid-cols-1 md:grid-cols-2 gap-4 max-w-5xl mx-auto w-full">
-              {myMatchups.map((m, bIdx) => {
-                const bLeft = getContenderDisplay(m.leftId);
-                const bRight = getContenderDisplay(m.rightId);
-                return (
-                  <div
-                    key={m.id}
-                    className="bg-slate-900/90 border-4 border-amber-400 rounded-3xl p-4 shadow-2xl flex flex-col items-center"
-                  >
-                    <div className="px-3 py-0.5 rounded-full bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-widest mb-3">
-                      Arena {bIdx + 1} of {myMatchups.length}
-                    </div>
-                    <div className="grid grid-cols-11 items-center gap-2 w-full">
-                      <div className="col-span-5 flex flex-col items-center">
-                        <div className="bg-[#0055fe] border border-white px-2.5 py-0.5 rounded-lg font-black text-xs uppercase truncate max-w-full mb-1.5">
-                          {bLeft?.name || 'Blue'} {m.leftId === myContenderId ? '(YOU)' : ''}
-                        </div>
-                        <SumoCharacter
-                          team="left"
-                          character={bLeft?.character || studentCharacter}
-                          size="card"
-                        />
-                        <div className="mt-1.5">
-                          <EnergyBar
-                            energy={bLeft?.energy ?? startingEnergy}
-                            maxEnergy={bLeft?.maxEnergy ?? startingEnergy}
-                            side="left"
-                            size="sm"
+            {!canStudentPlay ? (
+              <div className="my-auto max-w-md mx-auto bg-white/95 border-[5px] border-white ring-4 ring-[#6bc2ff] rounded-3xl p-6 text-center shadow-2xl text-[#0c2d57]">
+                <Eye className="w-12 h-12 text-[#0284c7] mx-auto mb-2" />
+                <h2 className="text-2xl font-black uppercase mb-1">
+                  Out of Energy — Eliminated
+                </h2>
+                <p className="text-sm text-[#0369a1] font-bold">
+                  Your fighter has 0 energy and cannot play anymore. Spectate the remaining battles!
+                </p>
+              </div>
+            ) : isDoubleArena ? (
+              <div className="my-auto grid grid-cols-1 md:grid-cols-2 gap-4 max-w-5xl mx-auto w-full">
+                {myMatchups.map((m, bIdx) => {
+                  const bLeft = getContenderDisplay(m.leftId);
+                  const bRight = getContenderDisplay(m.rightId);
+                  return (
+                    <div
+                      key={m.id}
+                      className="rounded-3xl p-4 border-[5px] border-white ring-4 ring-[#6bc2ff] shadow-2xl flex flex-col items-center text-[#0c2d57]"
+                      style={{
+                        background:
+                          'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
+                      }}
+                    >
+                      <div className="px-3 py-0.5 rounded-full bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white font-black text-xs uppercase tracking-widest mb-3 border border-white">
+                        Arena {bIdx + 1} of {myMatchups.length}
+                      </div>
+                      <div className="grid grid-cols-11 items-center gap-2 w-full">
+                        <div className="col-span-5 flex flex-col items-center">
+                          <div className="bg-[#0055fe] text-white border border-white px-2.5 py-0.5 rounded-lg font-black text-xs uppercase truncate max-w-full mb-1.5">
+                            {bLeft?.name || 'Blue'} {m.leftId === myContenderId ? '(YOU)' : ''}
+                          </div>
+                          <SumoCharacter
+                            team="left"
+                            character={bLeft?.character || studentCharacter}
+                            size="card"
                           />
+                          <div className="mt-1.5">
+                            <EnergyBar
+                              energy={bLeft?.energy ?? startingEnergy}
+                              maxEnergy={bLeft?.maxEnergy ?? startingEnergy}
+                              side="left"
+                              size="sm"
+                            />
+                          </div>
                         </div>
-                      </div>
-                      <div className="col-span-1 flex justify-center">
-                        <div className="w-10 h-10 rounded-xl bg-amber-400 text-slate-950 font-black italic text-base flex items-center justify-center border-2 border-white">
-                          VS
+                        <div className="col-span-1 flex justify-center">
+                          <div className="w-10 h-10 rounded-xl bg-gradient-to-b from-[#ffd166] via-[#ff8c42] to-[#e04819] text-white font-black italic text-base flex items-center justify-center border-2 border-white shadow">
+                            VS
+                          </div>
                         </div>
-                      </div>
-                      <div className="col-span-5 flex flex-col items-center">
-                        <div className="bg-[#cc0000] border border-white px-2.5 py-0.5 rounded-lg font-black text-xs uppercase truncate max-w-full mb-1.5">
-                          {bRight?.name || 'Red'} {m.rightId === myContenderId ? '(YOU)' : ''}
-                        </div>
-                        <SumoCharacter
-                          team="right"
-                          character={bRight?.character || 'hamster_red'}
-                          size="card"
-                        />
-                        <div className="mt-1.5">
-                          <EnergyBar
-                            energy={bRight?.energy ?? startingEnergy}
-                            maxEnergy={bRight?.maxEnergy ?? startingEnergy}
-                            side="right"
-                            size="sm"
+                        <div className="col-span-5 flex flex-col items-center">
+                          <div className="bg-[#cc0000] text-white border border-white px-2.5 py-0.5 rounded-lg font-black text-xs uppercase truncate max-w-full mb-1.5">
+                            {bRight?.name || 'Red'} {m.rightId === myContenderId ? '(YOU)' : ''}
+                          </div>
+                          <SumoCharacter
+                            team="right"
+                            character={bRight?.character || 'hamster_red'}
+                            size="card"
                           />
+                          <div className="mt-1.5">
+                            <EnergyBar
+                              energy={bRight?.energy ?? startingEnergy}
+                              maxEnergy={bRight?.maxEnergy ?? startingEnergy}
+                              side="right"
+                              size="sm"
+                            />
+                          </div>
                         </div>
                       </div>
                     </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div
+                className="my-auto grid grid-cols-1 sm:grid-cols-11 items-center gap-4 max-w-4xl mx-auto w-full rounded-[36px] p-6 border-[6px] border-white ring-4 ring-[#6bc2ff] shadow-2xl"
+                style={{
+                  background:
+                    'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
+                }}
+              >
+                <div className="sm:col-span-5 flex flex-col items-center">
+                  <div className="bg-[#0055fe] text-white border-2 border-white px-5 py-1 rounded-xl font-black text-base sm:text-lg uppercase tracking-wide shadow-md mb-3">
+                    {leftFighter?.name || 'Blue Fighter'} {amILeft ? '(YOU)' : ''}
                   </div>
-                );
-              })}
+                  <div className="p-4 rounded-3xl bg-white/95 border-[3px] border-[#38bdf8] shadow-md">
+                    <SumoCharacter
+                      team="left"
+                      character={leftFighter?.character || studentCharacter}
+                      compact
+                    />
+                  </div>
+                  <div className="mt-3">
+                    <EnergyBar
+                      energy={leftFighter?.energy ?? startingEnergy}
+                      maxEnergy={leftFighter?.maxEnergy ?? startingEnergy}
+                      side="left"
+                      size="lg"
+                    />
+                  </div>
+                </div>
+
+                <div className="sm:col-span-1 flex items-center justify-center">
+                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-b from-[#ffd166] via-[#ff8c42] to-[#e04819] border-4 border-white shadow-xl flex items-center justify-center font-black italic text-3xl text-white">
+                    VS
+                  </div>
+                </div>
+
+                <div className="sm:col-span-5 flex flex-col items-center">
+                  <div className="bg-[#cc0000] text-white border-2 border-white px-5 py-1 rounded-xl font-black text-base sm:text-lg uppercase tracking-wide shadow-md mb-3">
+                    {rightFighter?.name || 'Red Fighter'} {!amILeft ? '(YOU)' : ''}
+                  </div>
+                  <div className="p-4 rounded-3xl bg-white/95 border-[3px] border-rose-400 shadow-md">
+                    <SumoCharacter
+                      team="right"
+                      character={rightFighter?.character || 'hamster_red'}
+                      compact
+                    />
+                  </div>
+                  <div className="mt-3">
+                    <EnergyBar
+                      energy={rightFighter?.energy ?? startingEnergy}
+                      maxEnergy={rightFighter?.maxEnergy ?? startingEnergy}
+                      side="right"
+                      size="lg"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="text-center font-black text-[#0c2d57] uppercase tracking-widest text-sm drop-shadow-[0_1px_0_rgba(255,255,255,0.9)]">
+              1-Minute Live Arena Clash! Answer Fast to Strike Your Opponent!
             </div>
-          ) : (
-            <div className="relative z-10 my-auto grid grid-cols-1 sm:grid-cols-11 items-center gap-4 max-w-4xl mx-auto w-full">
-              <div className="sm:col-span-5 flex flex-col items-center">
-                <div className="bg-[#0055fe] border-2 border-white px-5 py-1 rounded-xl font-black text-base sm:text-lg uppercase tracking-wide shadow-md -rotate-2 mb-3">
-                  {leftFighter?.name || 'Blue Fighter'}{' '}
-                  {amILeft ? '(YOU)' : ''}
-                </div>
-                <div className="p-4 rounded-3xl bg-slate-900/80 border-4 border-blue-400 shadow-[0_10px_30px_rgba(59,130,246,0.5)] -rotate-2">
-                  <SumoCharacter
-                    team="left"
-                    character={leftFighter?.character || studentCharacter}
-                    compact
-                  />
-                </div>
-                <div className="mt-3">
-                  <EnergyBar
-                    energy={leftFighter?.energy ?? startingEnergy}
-                    maxEnergy={leftFighter?.maxEnergy ?? startingEnergy}
-                    side="left"
-                    size="lg"
-                  />
-                </div>
-              </div>
-
-              <div className="sm:col-span-1 flex items-center justify-center">
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-b from-amber-300 to-orange-500 border-4 border-white shadow-2xl flex items-center justify-center font-black italic text-3xl text-slate-950 rotate-3">
-                  VS
-                </div>
-              </div>
-
-              <div className="sm:col-span-5 flex flex-col items-center">
-                <div className="bg-[#cc0000] border-2 border-white px-5 py-1 rounded-xl font-black text-base sm:text-lg uppercase tracking-wide shadow-md rotate-2 mb-3">
-                  {rightFighter?.name || 'Red Fighter'}{' '}
-                  {!amILeft ? '(YOU)' : ''}
-                </div>
-                <div className="p-4 rounded-3xl bg-slate-900/80 border-4 border-red-400 shadow-[0_10px_30px_rgba(239,68,68,0.5)] rotate-2">
-                  <SumoCharacter
-                    team="right"
-                    character={rightFighter?.character || 'hamster_red'}
-                    compact
-                  />
-                </div>
-                <div className="mt-3">
-                  <EnergyBar
-                    energy={rightFighter?.energy ?? startingEnergy}
-                    maxEnergy={rightFighter?.maxEnergy ?? startingEnergy}
-                    side="right"
-                    size="lg"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="relative z-10 text-center font-black text-amber-300 uppercase tracking-widest text-sm">
-            1-Minute Live Dohyo Tug-of-War! Answer Fast to Push Your Opponent Out!
           </div>
-        </div>
+        </GameBackground>
       );
     }
 
@@ -3444,306 +3532,244 @@ export function SumoRoyaleMultiplayer({
       );
     }
 
-    // 1F. Student CHAMPION Screen
+    // 1F. Student CHAMPION Screen (Blue Single-Player Hamster Combat Theme)
     if (phase === 'CHAMPION') {
       const isGrandChampion =
         myContender && !myContender.eliminated && myContender.energy > 0;
       return (
-        <div className="w-full min-h-full flex-1 bg-gradient-to-b from-amber-500 via-orange-600 to-slate-950 text-white flex flex-col items-center justify-center p-4 sm:p-6 select-none">
-          <div className="max-w-md w-full bg-white text-slate-900 rounded-[2.5rem] p-6 sm:p-8 text-center shadow-2xl border-4 border-amber-300">
-            <Crown className="w-14 h-14 text-amber-500 fill-amber-400 mx-auto mb-2" />
-            <h1 className="text-2xl sm:text-3xl font-black uppercase mb-1">
-              {isGrandChampion ? '🏆 GRAND YOKOZUNA CHAMPION!' : 'Tournament Complete!'}
-            </h1>
-            <p className="text-xs sm:text-sm font-bold text-slate-500 mb-4">
-              {isGrandChampion
-                ? 'You conquered the Dojo Showdown!'
-                : `You won ${me?.wins || 0} arena match${(me?.wins || 0) === 1 ? '' : 'es'} in the Dojo!`}
-            </p>
-            <div className="my-4 flex justify-center">
-              <SumoCharacter
-                team="left"
-                character={myContender?.character || studentCharacter}
-                compact
+        <GameBackground>
+          <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center p-4 sm:p-6 select-none">
+            <div
+              className="max-w-md w-full rounded-[36px] p-6 sm:p-8 text-center border-[6px] border-white ring-4 ring-[#6bc2ff] shadow-[0_26px_65px_rgba(7,48,94,0.46),0_10px_0_#4ca6ee]"
+              style={{
+                background:
+                  'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
+              }}
+            >
+              <Crown className="w-14 h-14 text-amber-500 fill-amber-400 mx-auto mb-2 drop-shadow" />
+              <h1 className="text-2xl sm:text-3xl font-black text-[#0c2d57] uppercase mb-1">
+                {isGrandChampion ? '🏆 GRAND CHAMPION!' : 'Tournament Complete!'}
+              </h1>
+              <p className="text-xs sm:text-sm font-extrabold text-[#0369a1] mb-4">
+                {isGrandChampion
+                  ? 'You conquered the Hamster Combat Arena!'
+                  : `You won ${me?.wins || 0} arena match${(me?.wins || 0) === 1 ? '' : 'es'}!`}
+              </p>
+              <div className="my-4 p-4 rounded-3xl bg-white/95 border-[3px] border-[#7dd3fc] flex justify-center shadow-inner">
+                <SumoCharacter
+                  team="left"
+                  character={myContender?.character || studentCharacter}
+                  compact
+                />
+              </div>
+              <EnergyBar
+                energy={myContender?.energy ?? 0}
+                maxEnergy={myContender?.maxEnergy ?? startingEnergy}
+                side="left"
+                size="lg"
               />
             </div>
-            <EnergyBar
-              energy={myContender?.energy ?? 0}
-              maxEnergy={myContender?.maxEnergy ?? startingEnergy}
-              side="left"
-              size="lg"
-            />
           </div>
-        </div>
+        </GameBackground>
       );
     }
   }
 
   // ============================================================================
-  // RENDER 2: HOST SETTINGS VIEW (Imperial Sumo Dojo Control Deck + Slider)
+  // RENDER 2: HOST SETTINGS VIEW (Blue Single-Player Hamster Combat Design + "Host Now")
   // ============================================================================
   if (phase === 'SETTINGS') {
     const energyPaceLabel =
       startingEnergy <= 2
-        ? 'Sudden Death Showdown'
+        ? 'Sudden Death'
         : startingEnergy <= 4
-        ? 'Fast-Paced Dojo Blitz'
+        ? 'Fast Blitz'
         : startingEnergy <= 6
-        ? 'Balanced Championship'
+        ? 'Balanced'
         : startingEnergy <= 8
-        ? 'Endurance Clash'
-        : 'Grand Yokozuna Marathon';
+        ? 'Endurance'
+        : 'Marathon';
 
     return (
-      <div
-        id="sumo-royale-container"
-        className="w-full h-screen max-h-screen flex-1 bg-gradient-to-br from-slate-950 via-[#2a080c] to-[#431407] flex flex-col items-center justify-center p-4 sm:p-6 select-none relative overflow-y-auto"
-      >
-        <div className="pointer-events-none fixed inset-0 flex items-center justify-center opacity-20">
-          <div className="w-[620px] h-[620px] rounded-full border-[18px] border-amber-500/40" />
-          <div className="absolute w-[780px] h-[780px] rounded-full border-4 border-dashed border-rose-500/30" />
-        </div>
-
-        <div className="w-full max-w-3xl bg-[#fffdf7] text-slate-900 rounded-[2.25rem] shadow-[0_25px_70px_rgba(0,0,0,0.65)] border-4 border-amber-400 overflow-hidden relative z-10 my-auto">
-          <div className="bg-gradient-to-r from-[#7f1d1d] via-[#b91c1c] to-[#9a3412] border-b-4 border-amber-400 px-5 sm:px-8 py-5 text-white relative overflow-hidden">
-            <div className="flex items-center justify-between gap-3 relative z-10">
-              <button
-                onClick={onExit}
-                className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-black/30 hover:bg-black/45 border border-amber-300/40 text-amber-100 font-black text-xs sm:text-sm cursor-pointer transition shrink-0"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Back</span>
-              </button>
-
-              <div className="text-center min-w-0">
-                <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-amber-400 text-slate-950 font-black text-[10px] sm:text-xs uppercase tracking-widest mb-1 shadow">
-                  <Swords className="w-3.5 h-3.5" />
-                  <span>Hamster Combat Royale • 1-Min Live Arena</span>
-                </div>
-                <h1 className="text-xl sm:text-3xl font-black tracking-tight text-white truncate drop-shadow">
-                  {gameTitle || 'Hamster Combat Royale'}
-                </h1>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <div className="hidden sm:flex items-center gap-1 bg-black/25 px-3 py-1.5 rounded-2xl border border-amber-300/30">
-                  <Trophy className="w-4 h-4 text-amber-300" />
-                  <span className="text-xs font-black text-amber-200 uppercase">
-                    {normalizedQuestions.length} Qs
-                  </span>
-                </div>
-                <FullscreenButton
-                  targetId="sumo-royale-container"
-                  className="!p-2 !rounded-xl !bg-black/30 hover:!bg-black/45 !text-white !border !border-white/20 !shadow-none cursor-pointer"
-                />
-              </div>
-            </div>
-
-            <div className="mt-3 pt-3 border-t border-white/15 flex items-center justify-center gap-6">
-              <div className="flex items-center gap-2">
-                <div className="scale-75 -my-4">
-                  <SumoCharacter team="left" character="warrior_mouse" size="card" />
-                </div>
-                <span className="text-xs font-black uppercase tracking-wider text-amber-200 hidden sm:inline">
-                  Warrior Mouse
-                </span>
-              </div>
-
-              <div className="w-9 h-9 rounded-xl bg-amber-400 text-slate-950 font-black italic text-sm flex items-center justify-center border-2 border-white shadow">
-                VS
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-black uppercase tracking-wider text-amber-200 hidden sm:inline">
-                  Fighter
-                </span>
-                <div className="scale-75 -my-4">
-                  <SumoCharacter team="right" character="fighter" size="card" />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="p-5 sm:p-7 space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="bg-white rounded-3xl p-4 sm:p-5 border-2 border-amber-200 shadow-sm flex flex-col justify-between">
-                <div className="mb-3">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-black uppercase tracking-widest text-rose-700">
-                      01. Match Format
-                    </span>
-                    <span className="text-xs font-black text-amber-700 bg-amber-100 px-2.5 py-0.5 rounded-lg">
-                      {matchType === 'solo' ? '1v1 Free-For-All' : 'Auto-Balanced'}
-                    </span>
-                  </div>
-                  <h3 className="text-lg font-black text-slate-900">
-                    {matchType === 'solo' ? 'Solo 1v1 Combat' : 'Combat Team Squads'}
-                  </h3>
-                  <p className="text-xs font-semibold text-slate-500 mt-0.5">
-                    {matchType === 'solo'
-                      ? 'Every student battles in a 1-minute live 3D beach fighting arena.'
-                      : 'Students are grouped into balanced combat squads fighting together.'}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  {([
-                    { id: 'solo', label: 'Solo (1v1)', icon: Swords },
-                    { id: 'teams', label: 'Combat Teams', icon: Users }
-                  ] as const).map((item) => {
-                    const Icon = item.icon;
-                    const active = matchType === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setMatchType(item.id)}
-                        className={`py-2.5 px-3 rounded-2xl font-black text-xs sm:text-sm border-2 border-b-4 flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                          active
-                            ? 'bg-gradient-to-b from-rose-600 to-red-700 text-white border-rose-400 border-b-red-950 shadow-md -translate-y-0.5'
-                            : 'bg-slate-50 hover:bg-amber-50 text-slate-600 border-slate-200 border-b-slate-300'
-                        }`}
-                      >
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span>{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="bg-white rounded-3xl p-4 sm:p-5 border-2 border-amber-200 shadow-sm flex flex-col justify-between">
-                <div className="mb-3">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-black uppercase tracking-widest text-rose-700">
-                      02. Question Flow
-                    </span>
-                    <span className="text-xs font-black text-amber-700 bg-amber-100 px-2.5 py-0.5 rounded-lg">
-                      {questionOrder === 'random' ? 'Shuffled Deck' : '1 → End'}
-                    </span>
-                  </div>
-                  <h3 className="text-lg font-black text-slate-900">
-                    {questionOrder === 'random' ? 'Random Shuffle' : 'Sequential Order'}
-                  </h3>
-                  <p className="text-xs font-semibold text-slate-500 mt-0.5">
-                    {questionOrder === 'random'
-                      ? 'Shuffles questions during each 1-minute arena match.'
-                      : 'Presents questions in exact curriculum order during each match.'}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  {([
-                    { id: 'random', label: 'Random', icon: Shuffle },
-                    { id: 'ordered', label: 'Ordered', icon: Check }
-                  ] as const).map((item) => {
-                    const Icon = item.icon;
-                    const active = questionOrder === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setQuestionOrder(item.id)}
-                        className={`py-2.5 px-3 rounded-2xl font-black text-xs sm:text-sm border-2 border-b-4 flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                          active
-                            ? 'bg-gradient-to-b from-amber-500 to-orange-600 text-slate-950 border-amber-300 border-b-orange-800 shadow-md -translate-y-0.5'
-                            : 'bg-slate-50 hover:bg-amber-50 text-slate-600 border-slate-200 border-b-slate-300'
-                        }`}
-                      >
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span>{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-gradient-to-br from-amber-50/90 via-white to-orange-50/80 rounded-3xl p-5 sm:p-6 border-2 border-amber-300 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-                <div>
-                  <div className="text-xs font-black uppercase tracking-widest text-rose-700 mb-0.5">
-                    03. Starting Energy Slider
-                  </div>
-                  <h3 className="text-lg sm:text-xl font-black text-slate-900 flex items-center gap-2">
-                    <span>
-                      Starting Energy per {matchType === 'solo' ? 'Fighter' : 'Dojo Team'}
-                    </span>
-                    <span className="text-xs font-black px-2.5 py-0.5 rounded-lg bg-rose-100 text-rose-800 border border-rose-200">
-                      {energyPaceLabel}
-                    </span>
-                  </h3>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <EnergyBar
-                    energy={startingEnergy}
-                    maxEnergy={startingEnergy}
-                    side="right"
-                    size="md"
-                  />
-                  <div className="px-4 py-1.5 rounded-2xl bg-gradient-to-b from-amber-400 to-orange-500 text-slate-950 font-black text-lg sm:text-xl border-2 border-amber-700 shadow tabular-nums">
-                    {startingEnergy} ⚡
-                  </div>
-                </div>
-              </div>
-
-              <div className="px-1">
-                <input
-                  type="range"
-                  min={1}
-                  max={10}
-                  step={1}
-                  value={startingEnergy}
-                  onChange={(e) => setStartingEnergy(Number(e.target.value))}
-                  aria-label="Starting Energy per Player"
-                  className="w-full h-3.5 bg-slate-200 rounded-full appearance-none cursor-pointer accent-rose-600 focus:outline-none"
-                />
-
-                <div className="grid grid-cols-10 gap-1 mt-2.5">
-                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => {
-                    const isSelected = startingEnergy === num;
-                    const isFilled = num <= startingEnergy;
-                    return (
-                      <button
-                        key={num}
-                        type="button"
-                        onClick={() => setStartingEnergy(num)}
-                        className={`py-1.5 rounded-xl font-black text-xs sm:text-sm tabular-nums transition-all cursor-pointer border ${
-                          isSelected
-                            ? 'bg-rose-600 text-white border-rose-800 shadow scale-110'
-                            : isFilled
-                            ? 'bg-amber-100 text-amber-950 border-amber-300 hover:bg-amber-200'
-                            : 'bg-white text-slate-400 border-slate-200 hover:text-slate-700'
-                        }`}
-                      >
-                        {num}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
+      <div id="sumo-royale-container" className="w-full min-h-screen flex-1 flex flex-col select-none">
+        <GameBackground>
+          {/* Top Utility Controls (Matches Blue Single-Player Lobby) */}
+          <div className="relative z-30 w-[95%] sm:w-[92%] max-w-[1080px] mx-auto pt-3 flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => {
-                setPhase('LOBBY');
-                playRoyaleSFX('lock', soundMuted);
-              }}
-              className="w-full py-4 sm:py-5 rounded-2xl bg-gradient-to-r from-rose-600 via-red-600 to-amber-500 hover:from-rose-500 hover:to-amber-400 active:translate-y-0.5 text-white font-black text-xl sm:text-2xl uppercase tracking-wider border-b-[6px] border-red-950 shadow-xl transition-all cursor-pointer flex items-center justify-center gap-3"
+              onClick={onExit}
+              className="relative px-4 sm:px-5 py-2 rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:from-white hover:to-[#e0f2fe] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1,0_6px_12px_rgba(3,105,161,0.28)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5"
             >
-              <Swords className="w-6 h-6 text-amber-300" />
-              <span>Open Dojo Lobby • Host Now</span>
+              <ArrowLeft className="w-4 h-4 stroke-[3]" />
+              <span>Back</span>
             </button>
+
+            <div className="flex items-center gap-2.5">
+              <div className="px-4 sm:px-5 py-2 rounded-full bg-gradient-to-b from-[#38bdf8] via-[#0284c7] to-[#0369a1] text-white font-black text-xs sm:text-sm border-[2.5px] border-[#bae6fd] shadow-[0_4px_0_#075985,0_6px_12px_rgba(3,105,161,0.32)] flex items-center gap-1.5">
+                <Trophy className="w-4 h-4" />
+                <span>{normalizedQuestions.length} Questions</span>
+              </div>
+
+              <FullscreenButton
+                targetId="sumo-royale-container"
+                className="!px-3.5 !py-2 !rounded-full !bg-gradient-to-b !from-white !via-[#f0f9ff] !to-[#d8efff] !text-[#0c2d57] !border-[2.5px] !border-white !ring-2 !ring-[#0284c7]/60 !shadow-[0_4px_0_#0369a1] cursor-pointer"
+              />
+            </div>
           </div>
-        </div>
+
+          {/* Main Centered Tropical Adventure Stage */}
+          <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center pb-4 sm:pb-6 pt-1">
+            <GameLogo
+              src="/images/mb3d/hamster-combat-banner-cutout.png"
+              alt="Hamster Combat"
+            />
+
+            <MainGamePanel>
+              <div className="w-full max-w-3xl mx-auto flex flex-col gap-3.5 sm:gap-4 py-1 sm:py-2">
+                {/* ROW 1: MATCH FORMAT (SOLO 1v1 vs COMBAT TEAMS) */}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6">
+                  <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
+                    <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
+                      <Users className="w-6 h-6 stroke-[2.6]" />
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-2xl sm:text-[26px] font-black text-[#0c2d57] tracking-tight uppercase leading-none drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                        FORMAT
+                      </span>
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#0284c7]/15 text-[#0369a1] border border-[#0284c7]/30 font-extrabold text-xs tracking-wide mt-1 w-fit">
+                        {matchType === 'solo' ? '1v1 Free-For-All' : 'Squads'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 grid grid-cols-2 gap-3 px-2 sm:px-5">
+                    {([
+                      { id: 'solo', label: 'Solo (1v1)', icon: Swords },
+                      { id: 'teams', label: 'Combat Teams', icon: Users }
+                    ] as const).map((item) => {
+                      const Icon = item.icon;
+                      const active = matchType === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            unlockFightingAudio();
+                            setMatchType(item.id);
+                          }}
+                          className={`py-2.5 px-4 rounded-2xl font-black text-sm sm:text-base border-[3px] flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                            active
+                              ? 'bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white border-white shadow-[0_5px_0_rgba(12,45,87,0.32),0_8px_16px_rgba(12,45,87,0.2)] -translate-y-0.5'
+                              : 'bg-white/90 hover:bg-white text-[#0c2d57] border-[#7dd3fc] shadow-[0_4px_0_#38bdf8]'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* ROW 2: QUESTION FLOW (RANDOM vs ORDERED) */}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6">
+                  <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
+                    <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
+                      <Shuffle className="w-6 h-6 stroke-[2.6]" />
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-2xl sm:text-[26px] font-black text-[#0c2d57] tracking-tight uppercase leading-none drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                        QUESTIONS
+                      </span>
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#0284c7]/15 text-[#0369a1] border border-[#0284c7]/30 font-extrabold text-xs tracking-wide mt-1 w-fit">
+                        {normalizedQuestions.length} total
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 grid grid-cols-2 gap-3 px-2 sm:px-5">
+                    {([
+                      { id: 'random', label: 'Random Shuffle', icon: Shuffle },
+                      { id: 'ordered', label: 'Ordered (1 → End)', icon: Check }
+                    ] as const).map((item) => {
+                      const Icon = item.icon;
+                      const active = questionOrder === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            unlockFightingAudio();
+                            setQuestionOrder(item.id);
+                          }}
+                          className={`py-2.5 px-4 rounded-2xl font-black text-sm sm:text-base border-[3px] flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                            active
+                              ? 'bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white border-white shadow-[0_5px_0_rgba(12,45,87,0.32),0_8px_16px_rgba(12,45,87,0.2)] -translate-y-0.5'
+                              : 'bg-white/90 hover:bg-white text-[#0c2d57] border-[#7dd3fc] shadow-[0_4px_0_#38bdf8]'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* ROW 3: STARTING ENERGY SLIDER (Matches Blue Single-Player BaamboozleSlider) */}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6">
+                  <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
+                    <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
+                      <Zap className="w-6 h-6 stroke-[2.6]" />
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="text-2xl sm:text-[26px] font-black text-[#0c2d57] tracking-tight uppercase leading-none drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                        ENERGY
+                      </span>
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#0284c7]/15 text-[#0369a1] border border-[#0284c7]/30 font-extrabold text-xs tracking-wide mt-1 w-fit">
+                        {energyPaceLabel}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex-1 flex items-center gap-3">
+                    <BaamboozleSlider
+                      min={1}
+                      max={10}
+                      value={startingEnergy}
+                      displayValue={`${startingEnergy} ⚡`}
+                      onChange={(val) => setStartingEnergy(val)}
+                    />
+                  </div>
+                </div>
+
+                {/* BOTTOM "Host Now" BUTTON (Identical to Blue "Next" Button) */}
+                <div className="flex items-center justify-center pt-2">
+                  <BaamboozleBlueButton
+                    onClick={() => {
+                      unlockFightingAudio();
+                      setPhase('LOBBY');
+                      pushHostStateToServer({ phase: 'LOBBY' });
+                      playRoyaleSFX('lock', soundMuted);
+                    }}
+                    className="min-w-[230px] sm:min-w-[260px]"
+                  >
+                    <ArrowRight className="w-6 h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[3.2]" />
+                    <span className="text-2xl sm:text-3xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                      Host Now
+                    </span>
+                  </BaamboozleBlueButton>
+                </div>
+              </div>
+            </MainGamePanel>
+          </div>
+        </GameBackground>
       </div>
     );
   }
 
   // ============================================================================
-  // RENDER 3: HOST LOBBY VIEW (Imperial Sumo Dojo Theme + QR & Link Join)
+  // RENDER 3: HOST LOBBY VIEW (Blue Single-Player Hamster Combat Theme + QR & Link Join)
   // ============================================================================
   if (phase === 'LOBBY') {
     const contenderCount =
@@ -3755,292 +3781,310 @@ export function SumoRoyaleMultiplayer({
     return (
       <div
         id="sumo-royale-container"
-        className="w-full h-screen max-h-screen flex-1 bg-gradient-to-br from-slate-950 via-[#2a080c] to-[#431407] text-white flex flex-col select-none relative overflow-hidden"
+        className="w-full min-h-screen flex-1 flex flex-col select-none relative"
       >
-        <div className="bg-gradient-to-r from-[#7f1d1d] via-[#991b1b] to-[#9a3412] border-b-[6px] border-amber-400 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-4 shadow-2xl z-20">
-          <div className="flex items-center gap-4 sm:gap-6">
-            <button
-              type="button"
-              onClick={() => setShowLargeQR(true)}
-              className="bg-white p-2 rounded-xl shadow-md hover:scale-105 transition cursor-pointer shrink-0 border-2 border-amber-300"
-              title="Click to enlarge QR Code"
-            >
-              <QRCodeSVG value={joinUrl} size={84} level="M" />
-            </button>
-
-            <div className="text-center sm:text-left">
-              <div className="text-xs font-black uppercase tracking-widest text-amber-300 mb-0.5">
-                Scan QR or Join Online
-              </div>
-              <div className="text-base sm:text-xl font-bold text-white/95 leading-snug">
-                Go to{' '}
-                <span className="underline font-black decoration-amber-300 decoration-2">
-                  {displayHostDomain}
-                </span>
-              </div>
-              <div className="text-base sm:text-xl font-bold text-amber-100 leading-snug">
-                and enter Dojo Game ID:
-              </div>
-            </div>
-          </div>
-
-          <div className="px-5 py-1.5 rounded-2xl bg-black/30 border-2 border-amber-400/50 text-5xl sm:text-7xl md:text-8xl font-black tracking-wider text-amber-300 tabular-nums drop-shadow-[0_5px_0_rgba(0,0,0,0.45)]">
-            {roomCode}
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleCopyLink}
-              className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition shadow"
-            >
-              {copiedLink ? (
-                <>
-                  <Check className="w-4 h-4 text-emerald-800" />
-                  <span>Copied Link!</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-4 h-4" />
-                  <span>Copy Join Link</span>
-                </>
-              )}
-            </button>
-
-            <FullscreenButton
-              targetId="sumo-royale-container"
-              className="!p-2.5 !rounded-xl !bg-black/30 hover:!bg-black/45 !text-white !border !border-white/20 !shadow-none cursor-pointer"
-            />
-
-            <button
-              type="button"
-              onClick={() => {
-                unlockFightingAudio();
-                setSoundMuted((m) => !m);
-              }}
-              className="p-2.5 rounded-xl bg-black/30 hover:bg-black/45 border border-white/20 text-white cursor-pointer"
-              title={soundMuted ? 'Unmute Sound' : 'Mute Sound'}
-            >
-              {soundMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPhase('SETTINGS')}
-              className="p-2.5 rounded-xl bg-black/30 hover:bg-black/45 border border-white/20 text-white cursor-pointer"
-              title="Hamster Combat Settings"
-            >
-              <Settings className="w-5 h-5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                pushHostStateToServer({ hostClosed: true });
-                onExit();
-              }}
-              className="p-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
-              title="Close Room"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
-        <div className="max-w-6xl w-full mx-auto px-4 sm:px-8 pt-6 pb-4 flex flex-wrap items-center justify-between gap-4 z-10">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-white/10 border border-amber-400/30 text-2xl sm:text-3xl font-black tabular-nums shadow">
-              <span>{players.length}</span>
-              <Users className="w-6 h-6 sm:w-8 sm:h-8 text-amber-300" />
-            </div>
-
-            <button
-              type="button"
-              onClick={handleAddBot}
-              className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border-2 border-amber-300/40 text-white font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition shadow"
-              title="Add an AI Bot fighter to the tournament"
-            >
-              <Bot className="w-4 h-4 text-amber-300" />
-              <span>+ Add AI Fighter</span>
-            </button>
-
-            {matchType === 'teams' && players.length >= 2 && (
+        <GameBackground>
+          {/* Top Glossy Blue Join Header Bar */}
+          <div className="relative z-30 w-[96%] max-w-[1280px] mx-auto mt-3 rounded-[28px] bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] border-[4px] border-white shadow-[0_8px_0_#0c2d57,0_16px_32px_rgba(12,45,87,0.3)] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4 text-white">
+            <div className="flex items-center gap-4">
               <button
                 type="button"
-                onClick={handleShuffleTeams}
-                className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition shadow"
+                onClick={() => setShowLargeQR(true)}
+                className="bg-white p-2 rounded-2xl shadow-md hover:scale-105 transition cursor-pointer shrink-0 border-2 border-[#0c2d57]"
+                title="Click to enlarge QR Code"
               >
-                <Shuffle className="w-4 h-4" />
-                <span>Shuffle Teams</span>
+                <QRCodeSVG value={joinUrl} size={76} level="M" />
               </button>
-            )}
-          </div>
 
-          <div className="text-center">
-            <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-amber-300 drop-shadow-[0_4px_0_rgba(0,0,0,0.45)]">
-              Hamster Combat Royale
-            </h1>
-            <div className="text-xs font-black uppercase tracking-widest text-amber-100/90">
-              {matchType === 'solo'
-                ? `Solo 1v1 Live Arena • 1:00 Matches • ${startingEnergy}⚡ Energy`
-                : `Combat Squads Live Arena • 1:00 Matches • ${startingEnergy}⚡ Energy`}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleStartTournament}
-            className={`px-7 py-3.5 rounded-2xl font-black text-xl sm:text-2xl border-b-[6px] shadow-xl transition-all cursor-pointer flex items-center gap-2 ${
-              players.length >= 2 && contenderCount >= 2
-                ? 'bg-gradient-to-r from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 border-orange-700 animate-pulse'
-                : 'bg-white/90 hover:bg-white text-slate-900 border-slate-400'
-            }`}
-          >
-            {neededMore > 0 ? (
-              <span>{neededMore} More (or Click for Bot)</span>
-            ) : (
-              <>
-                <Play className="w-6 h-6 fill-current" />
-                <span>Start Battle</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        <div className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-4 overflow-y-auto z-10">
-          {players.length === 0 ? (
-            <div className="h-64 flex flex-col items-center justify-center text-center bg-black/30 backdrop-blur-xs rounded-3xl border-2 border-dashed border-amber-400/40 p-6">
-              <QrCode className="w-12 h-12 text-amber-300 mb-2" />
-              <div className="text-xl sm:text-2xl font-black text-white">
-                Waiting for Fighters to Enter the Arena...
+              <div className="text-left">
+                <div className="text-xs font-black uppercase tracking-widest text-sky-100 mb-0.5">
+                  Scan QR or Join Online
+                </div>
+                <div className="text-sm sm:text-lg font-extrabold text-white leading-snug">
+                  Go to{' '}
+                  <span className="underline font-black decoration-amber-300 decoration-2">
+                    {displayHostDomain}
+                  </span>
+                </div>
+                <div className="text-sm sm:text-lg font-extrabold text-sky-100 leading-snug">
+                  and enter Game ID:
+                </div>
               </div>
-              <p className="text-xs sm:text-sm font-bold text-amber-200/80 mt-1">
-                Scan the QR code, share the join link, or click &ldquo;+ Add AI Fighter&rdquo; to practice!
-              </p>
             </div>
-          ) : matchType === 'solo' ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
-              {players.map((p) => (
-                <div
-                  key={p.id}
-                  className="group relative bg-[#fffdf7] text-slate-900 rounded-3xl p-3.5 shadow-xl border-2 border-amber-300 border-b-4 border-b-amber-500 flex flex-col items-center text-center animate-in zoom-in-95 duration-150"
-                >
+
+            <div className="px-5 py-1.5 rounded-2xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-[3px] border-white text-4xl sm:text-6xl md:text-7xl font-black tracking-wider text-[#fde047] tabular-nums shadow-[0_5px_0_rgba(12,45,87,0.45)]">
+              {roomCode}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopyLink}
+                className="px-4 py-2.5 rounded-2xl bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:brightness-105 text-[#0c2d57] font-black text-xs sm:text-sm border-2 border-white shadow-[0_4px_0_#0369a1] flex items-center gap-1.5 cursor-pointer transition"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-700 stroke-[3]" />
+                    <span>Copied Link!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4 stroke-[2.5]" />
+                    <span>Copy Join Link</span>
+                  </>
+                )}
+              </button>
+
+              <FullscreenButton
+                targetId="sumo-royale-container"
+                className="!p-2.5 !rounded-2xl !bg-[#0c2d57]/60 hover:!bg-[#0c2d57]/80 !text-white !border-2 !border-white/50 !shadow-none cursor-pointer"
+              />
+
+              <button
+                type="button"
+                onClick={() => {
+                  unlockFightingAudio();
+                  setSoundMuted((m) => !m);
+                }}
+                className="p-2.5 rounded-2xl bg-[#0c2d57]/60 hover:bg-[#0c2d57]/80 border-2 border-white/50 text-white cursor-pointer"
+                title={soundMuted ? 'Unmute Sound' : 'Mute Sound'}
+              >
+                {soundMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPhase('SETTINGS')}
+                className="p-2.5 rounded-2xl bg-[#0c2d57]/60 hover:bg-[#0c2d57]/80 border-2 border-white/50 text-white cursor-pointer"
+                title="Hamster Combat Settings"
+              >
+                <Settings className="w-5 h-5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  pushHostStateToServer({ hostClosed: true });
+                  onExit();
+                }}
+                className="p-2.5 rounded-2xl bg-rose-500 hover:bg-rose-600 border-2 border-white text-white cursor-pointer shadow"
+                title="Close Room"
+              >
+                <X className="w-5 h-5 stroke-[2.8]" />
+              </button>
+            </div>
+          </div>
+
+          {/* Main Frosted Light-Blue Lobby Panel */}
+          <div className="relative z-20 w-[96%] max-w-[1280px] mx-auto my-4 flex-1 flex flex-col">
+            <div
+              className="w-full flex-1 rounded-[36px] p-5 sm:p-7 border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_24px_60px_rgba(7,48,94,0.42),0_10px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] flex flex-col justify-between gap-4"
+              style={{
+                background:
+                  'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
+              }}
+            >
+              {/* Action & Title Row */}
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-[3px] border-white text-white text-2xl sm:text-3xl font-black tabular-nums shadow-[0_4px_0_rgba(12,45,87,0.3)]">
+                    <span>{players.length}</span>
+                    <Users className="w-6 h-6 sm:w-7 sm:h-7 text-[#38bdf8]" />
+                  </div>
+
                   <button
                     type="button"
-                    onClick={() => handleKickPlayer(p.id)}
-                    className="absolute top-2 right-2 w-7 h-7 rounded-full bg-slate-100 hover:bg-rose-500 hover:text-white text-slate-400 flex items-center justify-center opacity-0 group-hover:opacity-100 transition cursor-pointer"
-                    title="Remove player"
+                    onClick={handleAddBot}
+                    className="px-4 py-2.5 rounded-2xl bg-white hover:bg-sky-50 border-[3px] border-[#0284c7] text-[#0c2d57] font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition shadow-[0_4px_0_#0284c7]"
+                    title="Add an AI Bot fighter to the tournament"
                   >
-                    <X className="w-4 h-4" />
+                    <Bot className="w-4 h-4 text-[#0284c7]" />
+                    <span>+ Add AI Fighter</span>
                   </button>
-                  <div className="scale-90 -my-1">
-                    <SumoCharacter team="left" character={p.character} size="card" />
-                  </div>
-                  <div className="font-black text-sm sm:text-base text-slate-900 truncate w-full mt-1">
-                    {p.name}
-                  </div>
-                  <div className="mt-1.5">
-                    <EnergyBar
-                      energy={p.energy}
-                      maxEnergy={p.maxEnergy}
-                      side="left"
-                      size="sm"
-                    />
+
+                  {matchType === 'teams' && players.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={handleShuffleTeams}
+                      className="px-4 py-2.5 rounded-2xl bg-gradient-to-b from-[#ffd166] via-[#ff8c42] to-[#e04819] text-white border-[3px] border-[#451a03] font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition shadow-[0_4px_0_#451a03]"
+                    >
+                      <Shuffle className="w-4 h-4" />
+                      <span>Shuffle Teams</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="text-center">
+                  <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-[#0c2d57] uppercase drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                    {gameTitle || 'Hamster Combat'}
+                  </h1>
+                  <div className="text-xs font-extrabold uppercase tracking-widest text-[#0369a1]">
+                    {matchType === 'solo'
+                      ? `Solo 1v1 Live Arena • 1:00 Matches • ${startingEnergy}⚡ Energy`
+                      : `Combat Squads Live Arena • 1:00 Matches • ${startingEnergy}⚡ Energy`}
                   </div>
                 </div>
-              ))}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {teams.map((team) => {
-                const members = players.filter((p) => p.teamId === team.id);
-                return (
-                  <div
-                    key={team.id}
-                    className="bg-[#fffdf7] text-slate-900 rounded-3xl overflow-hidden shadow-xl border-2 border-amber-300 border-b-4 border-b-amber-500 flex flex-col"
-                  >
-                    <div
-                      className={`bg-gradient-to-r ${team.bgClass} text-white px-4 py-3 flex items-center justify-between`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <div className="scale-75 -my-4 -ml-2">
-                          <SumoCharacter
-                            team="left"
-                            character={team.character}
-                            size="card"
+
+                <BaamboozleBlueButton
+                  onClick={handleStartTournament}
+                  className="min-w-[200px]"
+                >
+                  {neededMore > 0 ? (
+                    <span className="text-base sm:text-lg font-black text-white drop-shadow-[0_2px_0_#035388]">
+                      {neededMore} More (or Click for Bot)
+                    </span>
+                  ) : (
+                    <>
+                      <Play className="w-6 h-6 text-white fill-white drop-shadow-[0_2px_0_#035388]" />
+                      <span className="text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                        Start Battle
+                      </span>
+                    </>
+                  )}
+                </BaamboozleBlueButton>
+              </div>
+
+              {/* Joined Fighters Grid */}
+              <div className="flex-1 overflow-y-auto py-2">
+                {players.length === 0 ? (
+                  <div className="h-56 flex flex-col items-center justify-center text-center bg-white/75 rounded-3xl border-[3px] border-dashed border-[#38bdf8] p-6">
+                    <QrCode className="w-12 h-12 text-[#0284c7] mb-2" />
+                    <div className="text-xl sm:text-2xl font-black text-[#0c2d57]">
+                      Waiting for Fighters to Enter the Arena...
+                    </div>
+                    <p className="text-xs sm:text-sm font-bold text-[#0369a1] mt-1">
+                      Scan the QR code, share the join link, or click &ldquo;+ Add AI Fighter&rdquo; to practice!
+                    </p>
+                  </div>
+                ) : matchType === 'solo' ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
+                    {players.map((p) => (
+                      <div
+                        key={p.id}
+                        className="group relative bg-white text-[#0c2d57] rounded-3xl p-3.5 shadow-[0_6px_0_#38bdf8] border-[3px] border-[#7dd3fc] flex flex-col items-center text-center animate-in zoom-in-95 duration-150"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleKickPlayer(p.id)}
+                          className="absolute top-2 right-2 w-7 h-7 rounded-full bg-sky-100 hover:bg-rose-500 hover:text-white text-[#0369a1] flex items-center justify-center opacity-0 group-hover:opacity-100 transition cursor-pointer"
+                          title="Remove player"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                        <div className="scale-90 -my-1">
+                          <SumoCharacter team="left" character={p.character} size="card" />
+                        </div>
+                        <div className="font-black text-sm sm:text-base text-[#0c2d57] truncate w-full mt-1">
+                          {p.name}
+                        </div>
+                        <div className="mt-1.5">
+                          <EnergyBar
+                            energy={p.energy}
+                            maxEnergy={p.maxEnergy}
+                            side="left"
+                            size="sm"
                           />
                         </div>
-                        <div>
-                          <div className="font-black text-base uppercase tracking-wide">
-                            {team.name}
-                          </div>
-                          <div className="text-[11px] font-bold text-white/80">
-                            {members.length} Fighter{members.length === 1 ? '' : 's'}
-                          </div>
-                        </div>
                       </div>
-                      <EnergyBar
-                        energy={team.energy}
-                        maxEnergy={team.maxEnergy}
-                        side="left"
-                        size="sm"
-                      />
-                    </div>
-
-                    <div className="p-3.5 flex flex-wrap gap-2">
-                      {members.map((m) => (
-                        <div
-                          key={m.id}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 font-black text-xs text-slate-800"
-                        >
-                          <span>{m.name}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleKickPlayer(m.id)}
-                            className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
+                    ))}
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {teams.map((team) => {
+                      const members = players.filter((p) => p.teamId === team.id);
+                      return (
+                        <div
+                          key={team.id}
+                          className="bg-white text-[#0c2d57] rounded-3xl overflow-hidden shadow-[0_6px_0_#38bdf8] border-[3px] border-[#7dd3fc] flex flex-col"
+                        >
+                          <div
+                            className={`bg-gradient-to-r ${team.bgClass} text-white px-4 py-3 flex items-center justify-between`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <div className="scale-75 -my-4 -ml-2">
+                                <SumoCharacter
+                                  team="left"
+                                  character={team.character}
+                                  size="card"
+                                />
+                              </div>
+                              <div>
+                                <div className="font-black text-base uppercase tracking-wide">
+                                  {team.name}
+                                </div>
+                                <div className="text-[11px] font-bold text-white/80">
+                                  {members.length} Fighter{members.length === 1 ? '' : 's'}
+                                </div>
+                              </div>
+                            </div>
+                            <EnergyBar
+                              energy={team.energy}
+                              maxEnergy={team.maxEnergy}
+                              side="left"
+                              size="sm"
+                            />
+                          </div>
 
-        {showLargeQR && (
-          <div
-            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
-            onClick={() => setShowLargeQR(false)}
-          >
-            <div
-              className="bg-white text-slate-900 rounded-[2.5rem] p-8 max-w-md w-full text-center shadow-2xl border-4 border-amber-400"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="text-xs font-black uppercase tracking-widest text-rose-600 mb-1">
-                Scan to Enter Hamster Combat
-              </div>
-              <div className="text-4xl font-black text-slate-900 mb-4 tabular-nums">
-                ID: {roomCode}
-              </div>
-              <div className="bg-white p-4 rounded-3xl border-4 border-amber-200 inline-block shadow-inner">
-                <QRCodeSVG value={joinUrl} size={260} level="M" />
-              </div>
-              <div className="mt-6">
-                <button
-                  type="button"
-                  onClick={() => setShowLargeQR(false)}
-                  className="w-full py-3 rounded-2xl bg-gradient-to-r from-rose-600 to-amber-500 text-white font-black text-base uppercase cursor-pointer"
-                >
-                  Close
-                </button>
+                          <div className="p-3.5 flex flex-wrap gap-2">
+                            {members.map((m) => (
+                              <div
+                                key={m.id}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 border border-[#7dd3fc] font-black text-xs text-[#0c2d57]"
+                              >
+                                <span>{m.name}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleKickPlayer(m.id)}
+                                  className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           </div>
-        )}
+
+          {showLargeQR && (
+            <div
+              className="fixed inset-0 z-50 bg-[#072647]/70 backdrop-blur-xs flex items-center justify-center p-4"
+              onClick={() => setShowLargeQR(false)}
+            >
+              <div
+                className="rounded-[2.5rem] p-8 max-w-md w-full text-center shadow-2xl border-[6px] border-white ring-4 ring-[#6bc2ff]"
+                style={{
+                  background:
+                    'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="text-xs font-black uppercase tracking-widest text-[#0284c7] mb-1">
+                  Scan to Enter Hamster Combat
+                </div>
+                <div className="text-4xl font-black text-[#0c2d57] mb-4 tabular-nums">
+                  ID: {roomCode}
+                </div>
+                <div className="bg-white p-4 rounded-3xl border-[4px] border-[#38bdf8] inline-block shadow-inner">
+                  <QRCodeSVG value={joinUrl} size={260} level="M" />
+                </div>
+                <div className="mt-6 flex justify-center">
+                  <BaamboozleBlueButton
+                    onClick={() => setShowLargeQR(false)}
+                    className="w-full"
+                  >
+                    <span className="text-lg font-black text-white">Close</span>
+                  </BaamboozleBlueButton>
+                </div>
+              </div>
+            </div>
+          )}
+        </GameBackground>
       </div>
     );
   }
@@ -4587,99 +4631,110 @@ export function SumoRoyaleMultiplayer({
   const grandChampion = rankedContenders[0];
 
   return (
-    <div className="w-full min-h-full flex-1 bg-gradient-to-br from-slate-950 via-[#2a080c] to-[#431407] text-white flex flex-col items-center justify-center p-4 sm:p-8 select-none overflow-y-auto">
-      <div className="max-w-4xl w-full bg-[#fffdf7] text-slate-900 rounded-[2.5rem] p-6 sm:p-10 shadow-2xl border-4 border-amber-400 text-center">
-        <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-100 text-amber-800 font-black text-xs uppercase tracking-widest mb-2">
-          <Trophy className="w-4 h-4 text-amber-600" />
-          <span>Hamster Combat Royale</span>
-        </div>
-
-        <h1 className="text-3xl sm:text-5xl font-black text-slate-900 uppercase tracking-tight mb-2">
-          {grandChampion ? `🏆 ${grandChampion.name}` : 'Tournament Complete'}
-        </h1>
-        <p className="text-sm sm:text-base font-bold text-slate-500 mb-6">
-          Grand Champion of the Arena!
-        </p>
-
-        {grandChampion && (
-          <div className="flex flex-col items-center mb-8">
-            <div className="p-6 rounded-3xl bg-gradient-to-b from-amber-100 via-amber-50 to-white border-4 border-amber-400 shadow-xl mb-3">
-              <SumoCharacter
-                team="left"
-                character={grandChampion.character}
-                compact
-              />
+    <div id="sumo-royale-container" className="w-full min-h-screen flex-1 flex flex-col select-none">
+      <GameBackground>
+        <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center p-4 sm:p-6">
+          <div
+            className="max-w-4xl w-full rounded-[38px] p-6 sm:p-8 border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_26px_65px_rgba(7,48,94,0.46),0_10px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] text-center"
+            style={{
+              background:
+                'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
+            }}
+          >
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white font-black text-xs uppercase tracking-widest mb-2 border-2 border-white shadow">
+              <Trophy className="w-4 h-4 text-[#fde047]" />
+              <span>Hamster Combat</span>
             </div>
-            <EnergyBar
-              energy={grandChampion.energy}
-              maxEnergy={grandChampion.maxEnergy}
-              side="left"
-              size="lg"
-            />
-          </div>
-        )}
 
-        <div className="text-left max-h-64 overflow-y-auto rounded-2xl border-2 border-amber-200 divide-y divide-amber-100 mb-6">
-          {rankedContenders.map((c, idx) => (
-            <div
-              key={c.id}
-              className={`px-4 py-3 flex items-center justify-between ${
-                idx === 0 ? 'bg-amber-50/90' : 'bg-white'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <span
-                  className={`w-7 h-7 rounded-lg font-black text-xs flex items-center justify-center ${
-                    idx === 0
-                      ? 'bg-amber-400 text-slate-950'
-                      : idx === 1
-                      ? 'bg-slate-300 text-slate-900'
-                      : idx === 2
-                      ? 'bg-amber-700 text-white'
-                      : 'bg-slate-100 text-slate-600'
+            <h1 className="text-3xl sm:text-5xl font-black text-[#0c2d57] uppercase tracking-tight mb-1 drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+              {grandChampion ? `🏆 ${grandChampion.name}` : 'Tournament Complete'}
+            </h1>
+            <p className="text-sm sm:text-base font-extrabold text-[#0369a1] mb-5">
+              Grand Champion of the Arena!
+            </p>
+
+            {grandChampion && (
+              <div className="flex flex-col items-center mb-6">
+                <div className="p-5 rounded-3xl bg-white/95 border-[4px] border-[#38bdf8] shadow-lg mb-3">
+                  <SumoCharacter
+                    team="left"
+                    character={grandChampion.character}
+                    compact
+                  />
+                </div>
+                <EnergyBar
+                  energy={grandChampion.energy}
+                  maxEnergy={grandChampion.maxEnergy}
+                  side="left"
+                  size="lg"
+                />
+              </div>
+            )}
+
+            <div className="text-left max-h-56 overflow-y-auto rounded-2xl border-[3px] border-[#7dd3fc] divide-y divide-[#bae6fd] mb-6 bg-white/95 shadow-inner">
+              {rankedContenders.map((c, idx) => (
+                <div
+                  key={c.id}
+                  className={`px-4 py-2.5 flex items-center justify-between ${
+                    idx === 0 ? 'bg-sky-50' : 'bg-white'
                   }`}
                 >
-                  #{idx + 1}
-                </span>
-                <span className="font-black text-sm sm:text-base text-slate-900">
-                  {c.name}
-                </span>
-                <span className="text-xs font-bold text-slate-500">
-                  • {c.wins} Arena Win{c.wins === 1 ? '' : 's'}
-                </span>
-              </div>
-              <EnergyBar
-                energy={c.energy}
-                maxEnergy={c.maxEnergy}
-                side="left"
-                size="sm"
-              />
+                  <div className="flex items-center gap-3">
+                    <span
+                      className={`w-7 h-7 rounded-lg font-black text-xs flex items-center justify-center ${
+                        idx === 0
+                          ? 'bg-gradient-to-b from-[#ffd166] to-[#f59e0b] text-[#2d1203] border border-[#451a03]'
+                          : idx === 1
+                          ? 'bg-[#0284c7] text-white'
+                          : idx === 2
+                          ? 'bg-[#0369a1] text-white'
+                          : 'bg-sky-100 text-[#0c2d57]'
+                      }`}
+                    >
+                      #{idx + 1}
+                    </span>
+                    <span className="font-black text-sm sm:text-base text-[#0c2d57]">
+                      {c.name}
+                    </span>
+                    <span className="text-xs font-bold text-[#0369a1]">
+                      • {c.wins} Arena Win{c.wins === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <EnergyBar
+                    energy={c.energy}
+                    maxEnergy={c.maxEnergy}
+                    side="left"
+                    size="sm"
+                  />
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-4">
-          <button
-            type="button"
-            onClick={handlePlayAgainInSameRoom}
-            className="px-8 py-4 rounded-2xl bg-gradient-to-r from-rose-600 via-red-600 to-amber-500 hover:from-rose-500 hover:to-amber-400 text-white font-black text-lg uppercase tracking-wider border-b-[6px] border-red-950 flex items-center gap-2 cursor-pointer transition shadow-lg"
-          >
-            <RotateCcw className="w-5 h-5" />
-            <span>Play Again (Same Room)</span>
-          </button>
+            <div className="flex flex-wrap items-center justify-center gap-4">
+              <BaamboozleBlueButton
+                onClick={handlePlayAgainInSameRoom}
+                className="min-w-[230px]"
+              >
+                <RotateCcw className="w-5 h-5 text-white drop-shadow-[0_2px_0_#035388] stroke-[2.8]" />
+                <span className="text-lg sm:text-xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                  Play Again
+                </span>
+              </BaamboozleBlueButton>
 
-          <button
-            type="button"
-            onClick={() => {
-              pushHostStateToServer({ hostClosed: true });
-              onExit();
-            }}
-            className="px-6 py-4 rounded-2xl bg-slate-200 hover:bg-slate-300 text-slate-800 font-black text-base uppercase tracking-wider cursor-pointer transition"
-          >
-            Back to Combat Menu
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  pushHostStateToServer({ hostClosed: true });
+                  onExit();
+                }}
+                className="px-6 py-3.5 rounded-2xl bg-white hover:bg-sky-50 text-[#0c2d57] font-black text-base uppercase tracking-wider border-[3px] border-[#0284c7] shadow-[0_5px_0_#0284c7] cursor-pointer transition"
+              >
+                Back to Menu
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
+      </GameBackground>
     </div>
   );
 }

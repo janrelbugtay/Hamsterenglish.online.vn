@@ -418,6 +418,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const [soundMuted, setSoundMuted] = useState(false);
   const [powerCallout, setPowerCallout] = useState<string | null>(null);
   const [roundBanner, setRoundBanner] = useState<string | null>(null);
+  const [roundNumber, setRoundNumber] = useState<number>(1);
   const powerCalloutTimerRef = useRef<any>(null);
 
   const flashTeamScoreDelta = useCallback((side: 'left' | 'right', val: number) => {
@@ -448,10 +449,10 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   }, [soundVolume]);
 
   const matchOverRef = useRef(false);
-  const stateRef = useRef({ screen, leftTeam, rightTeam, battlePos, pushStep, leftHp, rightHp });
+  const stateRef = useRef({ screen, leftTeam, rightTeam, battlePos, pushStep, leftHp, rightHp, roundNumber });
   useEffect(() => {
-    stateRef.current = { screen, leftTeam, rightTeam, battlePos, pushStep, leftHp, rightHp };
-  }, [screen, leftTeam, rightTeam, battlePos, pushStep, leftHp, rightHp]);
+    stateRef.current = { screen, leftTeam, rightTeam, battlePos, pushStep, leftHp, rightHp, roundNumber };
+  }, [screen, leftTeam, rightTeam, battlePos, pushStep, leftHp, rightHp, roundNumber]);
 
   // Live In-Game Timer: counts down when timerMinutes > 0, otherwise tracks live elapsed match time
   useEffect(() => {
@@ -521,6 +522,9 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       questionModeRef.current = chosenMode;
     }
 
+    const nextRoundNum = continueMatch ? stateRef.current.roundNumber + 1 : 1;
+    setRoundNumber(nextRoundNum);
+
     // For Split Mode: each team gets their own independently shuffled deck of questions!
     const shuffledLeft = [...questionsDB].sort(() => Math.random() - 0.5);
     const shuffledRight = [...questionsDB].sort(() => Math.random() - 0.5);
@@ -528,7 +532,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     rightQuestionsRef.current = shuffledRight;
 
     setLeftTeam((prev: any) => {
-       const nextIndex = continueMatch ? prev.qIndex : 0;
+       const nextIndex = continueMatch ? prev.qIndex + 1 : 0;
        const qSource = activeMode === 'split' ? shuffledLeft : questionsDB;
        return {
          ...prev,
@@ -552,7 +556,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
        };
     });
     setRightTeam((prev: any) => {
-       const nextIndex = continueMatch ? prev.qIndex : 0;
+       const nextIndex = continueMatch ? prev.qIndex + 1 : 0;
        const qSource = activeMode === 'split' ? shuffledRight : questionsDB;
        return {
          ...prev,
@@ -600,15 +604,10 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     setShowStartBattleModal(false);
     setScreen('playing');
     playFightingSFX('round_start');
-    const roundNumber = continueMatch ? (leftTeam.wins || 0) + (rightTeam.wins || 0) + 1 : 1;
-    const isFinalRound = roundNumber >= 3;
-    setRoundBanner(isFinalRound ? 'FINAL ROUND' : `ROUND ${roundNumber}`);
-    announceTekkenVoice(
-      isFinalRound ? 'Final Round... Fight!' : `Round ${roundNumber}... Fight!`,
-      'round'
-    );
-    setTimeout(() => setRoundBanner('FIGHT!'), 750);
-    setTimeout(() => setRoundBanner(null), 1550);
+    setRoundBanner(`ROUND ${nextRoundNum}`);
+    announceTekkenVoice(`Round ${nextRoundNum}... Fight!`, 'round');
+    setTimeout(() => setRoundBanner('FIGHT!'), 800);
+    setTimeout(() => setRoundBanner(null), 1700);
   };
 
   const handleEndMatchEarly = useCallback(() => {
@@ -819,8 +818,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
         if (targetDefeated) {
           const newAttackerWins = (teamState.wins || 0) + 1;
-          const otherTeamWins = defenderTeam.wins || 0;
           const winnerNameSpoken = isLeft ? blueDisplayName : redDisplayName;
+          const currentRoundNum = stateRef.current.roundNumber;
 
           if (isLeft) {
             setLeftTeam((prev: any) => ({ ...prev, wins: newAttackerWins, pushing: false, shield: false }));
@@ -830,95 +829,15 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             setLeftTeam((prev: any) => ({ ...prev, pushing: false, shield: false }));
           }
 
-          if (newAttackerWins >= 2) {
-            // Best-of-3 Championship Decided!
-            setFinishReason(isPerfectKO ? 'perfect' : 'ko');
-            setWinner(isLeft ? 'Blue Team' : 'Red Team');
-            announceTekkenVoice(isPerfectKO ? 'K. O.! Perfect!' : 'K. O.!', 'ko');
-            setTimeout(() => announceTekkenVoice(`${winnerNameSpoken} wins the match!`, 'win'), 1050);
-            setTimeout(() => setScreen('end'), 3400);
-          } else {
-            // Intermediate Round K.O. in Best-of-3 Series -> Slow-Mo K.O. celebration then launch Next Round!
-            const completedRound = newAttackerWins + otherTeamWins;
-            const nextRoundNum = completedRound + 1;
-            setRoundWinnerSide(sideKey);
-            announceTekkenVoice(
-              isPerfectKO ? `K. O.! Perfect! ${winnerNameSpoken} takes Round ${completedRound}!` : `K. O.! ${winnerNameSpoken} takes Round ${completedRound}!`,
-              'ko'
-            );
-
-            setTimeout(() => {
-              // Restore both fighters to 100 HP and advance questions for the next Best-of-3 round
-              setRoundWinnerSide(null);
-              setLeftHp(MAX_HP);
-              setRightHp(MAX_HP);
-              committedHpRef.current = { left: MAX_HP, right: MAX_HP };
-              questionShownAtRef.current = { left: Date.now(), right: Date.now() };
-
-              if (questionModeRef.current === 'split') {
-                setLeftTeam((prev: any) => {
-                  const nextIdx = prev.qIndex + 1;
-                  return {
-                    ...prev,
-                    pushing: false,
-                    stunned: false,
-                    frozen: false,
-                    streak: 0,
-                    shield: false,
-                    qIndex: nextIdx,
-                    q: generateQuestionFromList(leftQuestionsRef.current, nextIdx),
-                  };
-                });
-                setRightTeam((prev: any) => {
-                  const nextIdx = prev.qIndex + 1;
-                  return {
-                    ...prev,
-                    pushing: false,
-                    stunned: false,
-                    frozen: false,
-                    streak: 0,
-                    shield: false,
-                    qIndex: nextIdx,
-                    q: generateQuestionFromList(rightQuestionsRef.current, nextIdx),
-                  };
-                });
-              } else {
-                const nextIdx = Math.max(state.leftTeam.qIndex, state.rightTeam.qIndex) + 1;
-                const newQ = generateQuestion(nextIdx);
-                setLeftTeam((prev: any) => ({
-                  ...prev,
-                  pushing: false,
-                  stunned: false,
-                  frozen: false,
-                  streak: 0,
-                  shield: false,
-                  qIndex: nextIdx,
-                  q: newQ,
-                }));
-                setRightTeam((prev: any) => ({
-                  ...prev,
-                  pushing: false,
-                  stunned: false,
-                  frozen: false,
-                  streak: 0,
-                  shield: false,
-                  qIndex: nextIdx,
-                  q: newQ,
-                }));
-              }
-
-              matchOverRef.current = false;
-              playFightingSFX('round_start');
-              const isFinalRound = nextRoundNum >= 3;
-              setRoundBanner(isFinalRound ? 'FINAL ROUND' : `ROUND ${nextRoundNum}`);
-              announceTekkenVoice(
-                isFinalRound ? 'Final Round... Fight!' : `Round ${nextRoundNum}... Fight!`,
-                'round'
-              );
-              setTimeout(() => setRoundBanner('FIGHT!'), 750);
-              setTimeout(() => setRoundBanner(null), 1550);
-            }, 2900);
-          }
+          setFinishReason(isPerfectKO ? 'perfect' : 'ko');
+          setWinner(isLeft ? 'Blue Team' : 'Red Team');
+          announceTekkenVoice(
+            isPerfectKO
+              ? `K. O.! Perfect! ${winnerNameSpoken} wins Round ${currentRoundNum}!`
+              : `K. O.! ${winnerNameSpoken} wins Round ${currentRoundNum}!`,
+            'ko'
+          );
+          setTimeout(() => setScreen('end'), 2200);
         } else {
           if (defenderGuarded) {
             announceTekkenVoice('Counter Parry!', 'combo');
@@ -1113,8 +1032,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
         if (targetDefeated) {
           const newAttackerWins = (teamState.wins || 0) + 1;
-          const otherTeamWins = defenderTeam.wins || 0;
           const winnerNameSpoken = isLeft ? blueDisplayName : redDisplayName;
+          const currentRoundNum = stateRef.current.roundNumber;
 
           if (isLeft) {
             setLeftTeam((prev: any) => ({ ...prev, wins: newAttackerWins, pushing: false }));
@@ -1124,35 +1043,13 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             setLeftTeam((prev: any) => ({ ...prev, pushing: false }));
           }
 
-          if (newAttackerWins >= 2) {
-            setFinishReason(isPerfectKO ? 'perfect' : 'ko');
-            setWinner(isLeft ? 'Blue Team' : 'Red Team');
-            announceTekkenVoice(isPerfectKO ? 'K. O.! Perfect!' : 'K. O.!', 'ko');
-            setTimeout(() => announceTekkenVoice(`${winnerNameSpoken} wins the match!`, 'win'), 1050);
-            setTimeout(() => setScreen('end'), 3400);
-          } else {
-            const completedRound = newAttackerWins + otherTeamWins;
-            const nextRoundNum = completedRound + 1;
-            setRoundWinnerSide(sideKey);
-            announceTekkenVoice(
-              `K. O.! ${winnerNameSpoken} takes Round ${completedRound}!`,
-              'ko'
-            );
-
-            setTimeout(() => {
-              setRoundWinnerSide(null);
-              setLeftHp(MAX_HP);
-              setRightHp(MAX_HP);
-              committedHpRef.current = { left: MAX_HP, right: MAX_HP };
-              setFlashcardWordIdx((prev) => prev + 1);
-              matchOverRef.current = false;
-              playFightingSFX('round_start');
-              const isFinalRound = nextRoundNum >= 3;
-              setRoundBanner(isFinalRound ? 'FINAL ROUND' : `ROUND ${nextRoundNum}`);
-              setTimeout(() => setRoundBanner('FIGHT!'), 750);
-              setTimeout(() => setRoundBanner(null), 1550);
-            }, 2900);
-          }
+          setFinishReason(isPerfectKO ? 'perfect' : 'ko');
+          setWinner(isLeft ? 'Blue Team' : 'Red Team');
+          announceTekkenVoice(
+            `K. O.! ${winnerNameSpoken} wins Round ${currentRoundNum}!`,
+            'ko'
+          );
+          setTimeout(() => setScreen('end'), 2200);
         } else {
           triggerPowerCallout(
             `⚡ ${attackerName} LETTER "${letter}" (${placedCount}/${totalLetters}) ATTACK! +${letterPoints} PTS`
@@ -1245,8 +1142,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
         if (targetDefeated) {
           const newAttackerWins = (teamState.wins || 0) + 1;
-          const otherTeamWins = defenderTeam.wins || 0;
           const winnerNameSpoken = isLeft ? blueDisplayName : redDisplayName;
+          const currentRoundNum = stateRef.current.roundNumber;
 
           if (isLeft) {
             setLeftTeam((prev: any) => ({ ...prev, wins: newAttackerWins, pushing: false }));
@@ -1256,35 +1153,13 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             setLeftTeam((prev: any) => ({ ...prev, pushing: false }));
           }
 
-          if (newAttackerWins >= 2) {
-            setFinishReason(isPerfectKO ? 'perfect' : 'ko');
-            setWinner(isLeft ? 'Blue Team' : 'Red Team');
-            announceTekkenVoice(isPerfectKO ? 'K. O.! Perfect!' : 'K. O.!', 'ko');
-            setTimeout(() => announceTekkenVoice(`${winnerNameSpoken} wins the match!`, 'win'), 1050);
-            setTimeout(() => setScreen('end'), 3400);
-          } else {
-            const completedRound = newAttackerWins + otherTeamWins;
-            const nextRoundNum = completedRound + 1;
-            setRoundWinnerSide(sideKey);
-            announceTekkenVoice(
-              `K. O.! ${winnerNameSpoken} takes Round ${completedRound}!`,
-              'ko'
-            );
-
-            setTimeout(() => {
-              setRoundWinnerSide(null);
-              setLeftHp(MAX_HP);
-              setRightHp(MAX_HP);
-              committedHpRef.current = { left: MAX_HP, right: MAX_HP };
-              setFlashcardWordIdx((prev) => prev + 1);
-              matchOverRef.current = false;
-              playFightingSFX('round_start');
-              const isFinalRound = nextRoundNum >= 3;
-              setRoundBanner(isFinalRound ? 'FINAL ROUND' : `ROUND ${nextRoundNum}`);
-              setTimeout(() => setRoundBanner('FIGHT!'), 750);
-              setTimeout(() => setRoundBanner(null), 1550);
-            }, 2900);
-          }
+          setFinishReason(isPerfectKO ? 'perfect' : 'ko');
+          setWinner(isLeft ? 'Blue Team' : 'Red Team');
+          announceTekkenVoice(
+            `K. O.! ${winnerNameSpoken} wins Round ${currentRoundNum}!`,
+            'ko'
+          );
+          setTimeout(() => setScreen('end'), 2200);
         } else {
           announceTekkenVoice(`Super Combo! ${completedWord}!`, 'super');
           triggerPowerCallout(
@@ -1644,13 +1519,16 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             });
           }}
           teamAvatars={teamAvatars}
-          teamsSubtitle="Click a fighter portrait to pick between Warrior Mouse, Fighter, Ronaldo, and Messi GOAT — or click any team name to edit it!"
+          teamsSubtitle="Click a fighter portrait to pick between Warrior Mouse, Fighter, Ronaldo, Messi GOAT, Mia, Mike, and Annie — or click any team name to edit it!"
           customCharacterOptions={SUMO_CHARACTER_OPTIONS.map((opt, i) => {
             const swatchMap: Record<string, string[]> = {
               warrior_mouse: ['#ef4444', '#1e293b', '#f8fafc', '#94a3b8'],
               fighter: ['#f59e0b', '#dc2626', '#78350f', '#fde68a'],
               ronaldo: ['#10b981', '#dc2626', '#facc15', '#0f172a'],
               messi: ['#38bdf8', '#facc15', '#ffffff', '#0f172a'],
+              mia: ['#ec4899', '#f472b6', '#ffffff', '#1e293b'],
+              mike: ['#f97316', '#38bdf8', '#facc15', '#0f172a'],
+              annie: ['#a855f7', '#f472b6', '#38bdf8', '#1e293b'],
             };
             return {
               id: i + 1,
@@ -1837,54 +1715,25 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     const leftWon = winner === 'Blue Team';
     const rightWon = winner === 'Red Team';
     const winnerLabel = isDraw ? 'Draw Match' : leftWon ? blueDisplayName : redDisplayName;
-    const winnerChar = leftWon ? leftCharacter : rightCharacter;
-    const isPerfectWin = !isDraw && (finishReason === 'perfect' || (leftWon ? leftHp === MAX_HP : rightHp === MAX_HP));
-
-    const leftAccuracy =
-      leftTeam.attempts > 0 ? Math.round(((leftTeam.score || 0) / leftTeam.attempts) * 100) : 0;
-    const rightAccuracy =
-      rightTeam.attempts > 0 ? Math.round(((rightTeam.score || 0) / rightTeam.attempts) * 100) : 0;
-
-    const headlineKicker = isDraw
-      ? 'TIME OVER · MATCH TIED'
-      : isPerfectWin
-      ? 'PERFECT K.O. · FLAWLESS VICTORY'
-      : finishReason === 'time'
-      ? 'TIME OVER · CHAMPION BY DECISION'
-      : 'K.O. KNOCKOUT · CHAMPION CROWNED';
 
     const fighterCards = [
       {
         side: 'left' as const,
         name: blueDisplayName,
         isWinner: leftWon,
-        hp: leftHp,
         points: leftTeam.points || 0,
-        hits: leftTeam.score || 0,
-        accuracy: leftAccuracy,
-        maxCombo: leftTeam.maxCombo || 0,
-        damage: leftTeam.totalDamage || 0,
-        koBonus: leftTeam.koBonus || 0,
-        perfectBonus: leftTeam.perfectBonus || 0,
         wins: leftTeam.wins || 0,
         accentText: 'text-sky-400',
-        borderClass: leftWon ? 'border-amber-400/90 bg-slate-900/95' : 'border-white/10 bg-slate-900/70',
+        borderClass: leftWon ? 'border-amber-400/90 bg-slate-900/95' : 'border-white/15 bg-slate-900/75',
       },
       {
         side: 'right' as const,
         name: redDisplayName,
         isWinner: rightWon,
-        hp: rightHp,
         points: rightTeam.points || 0,
-        hits: rightTeam.score || 0,
-        accuracy: rightAccuracy,
-        maxCombo: rightTeam.maxCombo || 0,
-        damage: rightTeam.totalDamage || 0,
-        koBonus: rightTeam.koBonus || 0,
-        perfectBonus: rightTeam.perfectBonus || 0,
         wins: rightTeam.wins || 0,
         accentText: 'text-rose-400',
-        borderClass: rightWon ? 'border-amber-400/90 bg-slate-900/95' : 'border-white/10 bg-slate-900/70',
+        borderClass: rightWon ? 'border-amber-400/90 bg-slate-900/95' : 'border-white/15 bg-slate-900/75',
       },
     ];
 
@@ -1900,7 +1749,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         />
 
         {/* Top Navigation Controls */}
-        <div className="w-full max-w-5xl flex items-center justify-between gap-3 mb-4 relative z-20">
+        <div className="w-full max-w-4xl flex items-center justify-between gap-3 mb-4 relative z-20">
           <div className="flex items-center gap-2">
             <button
               onClick={() => onViewChange("home")}
@@ -1921,154 +1770,77 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             </button>
           </div>
 
-          <div className="text-xs sm:text-sm font-bold text-slate-300 tabular-nums whitespace-nowrap">
-            Hamster Combat <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span> Series {leftTeam.wins} – {rightTeam.wins}
+          <div className="text-xs sm:text-sm font-black uppercase tracking-wider text-amber-300 tabular-nums whitespace-nowrap">
+            Round {roundNumber}
           </div>
         </div>
 
-        {/* Main Championship Victory Panel */}
-        <div className="w-full max-w-5xl rounded-3xl bg-slate-900/90 border border-amber-400/35 shadow-[0_28px_80px_rgba(0,0,0,0.65)] p-6 sm:p-8 md:p-10 relative z-20 animate-in fade-in zoom-in-95 duration-300">
-          {/* Top Winner Spotlight: 3D Celebrating Champion + Announcement */}
-          <div className="flex flex-col md:flex-row items-center justify-between gap-6 pb-7 border-b border-white/10">
-            <div className="flex-1 text-center md:text-left min-w-0">
-              <div className="flex items-center justify-center md:justify-start gap-2 text-amber-400 font-black text-xs sm:text-sm uppercase tracking-[0.18em] mb-2">
-                <Trophy size={16} className="shrink-0" />
-                <span>{headlineKicker}</span>
-              </div>
-
-              <h2
-                className={`text-4xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tight leading-none text-balance ${
-                  isDraw ? 'text-amber-300' : leftWon ? 'text-sky-300' : 'text-rose-400'
-                }`}
-              >
-                {isDraw ? 'Draw Match!' : `${winnerLabel} Wins!`}
-              </h2>
-
-              <p className="mt-3 text-sm sm:text-base font-medium text-slate-300">
-                {isDraw
-                  ? 'Both fighters finished neck-and-neck when the match clock expired.'
-                  : isPerfectWin
-                  ? `${winnerLabel} defeated the opponent without losing a single point of health (+800 bonus pts).`
-                  : finishReason === 'time'
-                  ? `${winnerLabel} led on remaining health and match points at Time Over.`
-                  : `${winnerLabel} delivered the decisive knockout blow and claimed the +500 K.O. bonus.`}
-              </p>
-
-              {/* Clean Unboxed Match Summary Metadata */}
-              <div className="mt-4 flex flex-wrap items-center justify-center md:justify-start gap-x-3 gap-y-1 text-xs sm:text-sm font-semibold text-slate-400 tabular-nums">
-                <span>
-                  Top Score: <strong className="text-amber-300 font-black">{Math.max(leftTeam.points || 0, rightTeam.points || 0).toLocaleString()} PTS</strong>
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  Match Time: <strong className="text-white">{formatTimer(elapsedSeconds)}</strong>
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  Series Score: <strong className="text-white">{leftTeam.wins} – {rightTeam.wins}</strong>
-                </span>
-              </div>
+        {/* Simplified Round Winner Panel */}
+        <div className="w-full max-w-4xl rounded-3xl bg-slate-900/90 border border-amber-400/35 shadow-[0_28px_80px_rgba(0,0,0,0.65)] p-6 sm:p-8 md:p-10 relative z-20 animate-in fade-in zoom-in-95 duration-300">
+          {/* Round Winner Headline */}
+          <div className="text-center pb-6 border-b border-white/10">
+            <div className="inline-flex items-center justify-center gap-2 text-amber-400 font-black text-xs sm:text-sm uppercase tracking-[0.2em] mb-2">
+              <Trophy size={16} className="shrink-0" />
+              <span>ROUND {roundNumber} {isDraw ? 'RESULT' : 'WINNER'}</span>
             </div>
 
-            {/* Live 3D Winning Fighter Celebration Stage */}
-            {!isDraw && (
-              <div className="shrink-0 w-44 h-44 sm:w-52 sm:h-52 rounded-2xl bg-gradient-to-b from-amber-500/20 via-slate-800/80 to-slate-950 border border-amber-400/50 flex flex-col items-center justify-center relative overflow-hidden">
-                <SumoCharacter
-                  team={leftWon ? 'left' : 'right'}
-                  character={winnerChar}
-                  size="library"
-                  viewMode="library"
-                  previewAnim="victory"
-                />
-              </div>
-            )}
+            <h2
+              className={`text-4xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tight leading-none text-balance ${
+                isDraw ? 'text-amber-300' : leftWon ? 'text-sky-300' : 'text-rose-400'
+              }`}
+            >
+              {isDraw ? 'Draw Match!' : `${winnerLabel} Wins!`}
+            </h2>
           </div>
 
-          {/* Head-to-Head Match Scoreboard */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 my-7">
+          {/* Simplified Team Cards: Only Rounds Won & Total Points */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 my-7">
             {fighterCards.map((fc) => (
               <div
                 key={fc.side}
-                className={`rounded-2xl border p-5 transition-colors ${fc.borderClass}`}
+                className={`rounded-2xl border p-6 transition-colors ${fc.borderClass}`}
               >
-                <div className="flex items-start justify-between gap-3 mb-4">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h3 className={`text-lg sm:text-xl font-black italic uppercase tracking-wide truncate ${fc.accentText}`}>
-                        {fc.name}
-                      </h3>
-                      {fc.isWinner && (
-                        <span className="inline-flex items-center gap-1 text-xs font-black uppercase tracking-wider text-amber-300 shrink-0">
-                          <Trophy size={14} /> Winner
-                        </span>
-                      )}
+                <div className="flex items-center justify-between gap-2 mb-5">
+                  <h3 className={`text-xl sm:text-2xl font-black italic uppercase tracking-wide truncate ${fc.accentText}`}>
+                    {fc.name}
+                  </h3>
+                  {fc.isWinner && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400/15 border border-amber-400/40 text-xs font-black uppercase tracking-wider text-amber-300 shrink-0">
+                      <Trophy size={14} /> Winner
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-4 pt-4 border-t border-white/10 tabular-nums">
+                  <div>
+                    <div className="text-3xl sm:text-4xl font-black text-white leading-none">
+                      {fc.wins}
                     </div>
-                    <div className="text-xs font-semibold text-slate-400 mt-0.5 tabular-nums">
-                      Round Wins: {fc.wins} <span aria-hidden="true">·</span> Remaining HP: {fc.hp}/{MAX_HP}
+                    <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mt-1.5">
+                      {fc.wins === 1 ? 'Round Won' : 'Rounds Won'}
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-2xl sm:text-3xl font-black text-amber-300 tabular-nums leading-none">
+
+                  <div className="text-right">
+                    <div className="text-3xl sm:text-4xl font-black text-amber-300 leading-none">
                       {fc.points.toLocaleString()}
                     </div>
-                    <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mt-1">
+                    <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mt-1.5">
                       Total Points
                     </div>
                   </div>
                 </div>
-
-                {/* Remaining HP Bar */}
-                <div className="h-2.5 w-full rounded-full bg-slate-950 overflow-hidden border border-white/10 mb-4">
-                  <div
-                    className={`h-full transition-all duration-500 ${
-                      fc.hp <= 0
-                        ? 'bg-rose-600'
-                        : fc.hp <= 30
-                        ? 'bg-amber-500'
-                        : 'bg-emerald-400'
-                    }`}
-                    style={{ width: `${Math.max(0, Math.min(100, fc.hp))}%` }}
-                  />
-                </div>
-
-                {/* Tabular Combat Breakdown */}
-                <div className="grid grid-cols-4 gap-2 pt-3 border-t border-white/10 text-center tabular-nums">
-                  <div>
-                    <div className="text-base sm:text-lg font-black text-white">{fc.hits}</div>
-                    <div className="text-[11px] font-semibold text-slate-400">Hits</div>
-                  </div>
-                  <div>
-                    <div className="text-base sm:text-lg font-black text-white">{fc.accuracy}%</div>
-                    <div className="text-[11px] font-semibold text-slate-400">Accuracy</div>
-                  </div>
-                  <div>
-                    <div className="text-base sm:text-lg font-black text-amber-300">{fc.maxCombo}x</div>
-                    <div className="text-[11px] font-semibold text-slate-400">Max Combo</div>
-                  </div>
-                  <div>
-                    <div className="text-base sm:text-lg font-black text-rose-400">{fc.damage}</div>
-                    <div className="text-[11px] font-semibold text-slate-400">Damage</div>
-                  </div>
-                </div>
-
-                {(fc.koBonus > 0 || fc.perfectBonus > 0) && (
-                  <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-bold text-amber-300 tabular-nums">
-                    {fc.koBonus > 0 && <span>+{fc.koBonus} K.O. Bonus</span>}
-                    {fc.koBonus > 0 && fc.perfectBonus > 0 && <span aria-hidden="true" className="text-slate-600">·</span>}
-                    {fc.perfectBonus > 0 && <span>+{fc.perfectBonus} Perfect Bonus</span>}
-                  </div>
-                )}
               </div>
             ))}
           </div>
 
-          {/* Championship Actions */}
+          {/* Round Actions: Continue, New Match, Lobby */}
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
               onClick={() => startGame(true)}
-              className="px-7 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:translate-y-0.5 text-slate-950 font-black text-base sm:text-lg shadow-[0_4px_0_#b45309] transition-all cursor-pointer whitespace-nowrap shrink-0"
+              className="px-8 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:translate-y-0.5 text-slate-950 font-black text-base sm:text-lg shadow-[0_4px_0_#b45309] transition-all cursor-pointer whitespace-nowrap shrink-0"
             >
-              Next Round
+              Continue
             </button>
             <button
               onClick={() => {
@@ -2084,6 +1856,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               onClick={() => {
                 setLeftTeam((prev: any) => ({ ...prev, wins: 0 }));
                 setRightTeam((prev: any) => ({ ...prev, wins: 0 }));
+                setRoundNumber(1);
                 setScreen('menu');
               }}
               className="px-6 py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 font-bold text-base transition-colors cursor-pointer whitespace-nowrap shrink-0"
@@ -2248,7 +2021,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 </button>
 
                 <div className="flex-1 min-w-0 flex flex-col gap-1">
-                  {/* Blue Team Name, HP & Round Win Orbs */}
+                  {/* Blue Team Name, HP & Wins Badge */}
                   <div className="flex items-center justify-between gap-2 px-1">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="font-black italic text-sm sm:text-lg md:text-xl text-sky-100 uppercase tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]">
@@ -2258,17 +2031,11 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                         {leftHp} HP
                       </span>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0" title={`${leftTeam.wins} / 2 Round Wins (Best of 3)`}>
-                      {[0, 1].map((orb) => (
-                        <span
-                          key={`l-orb-${orb}`}
-                          className={`w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 rounded-full border ${
-                            orb < leftTeam.wins
-                              ? 'bg-[#38bdf8] border-white shadow-[0_0_8px_#38bdf8]'
-                              : 'bg-slate-950/80 border-white/40'
-                          }`}
-                        />
-                      ))}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0f172a]/90 border border-amber-400/70 text-[11px] sm:text-xs font-black uppercase tracking-wider text-amber-300 tabular-nums shadow-sm">
+                        <Trophy size={12} className="text-amber-400 shrink-0" />
+                        <span>WINS: {leftTeam.wins || 0}</span>
+                      </span>
                     </div>
                   </div>
 
@@ -2292,43 +2059,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                     <div className="absolute inset-x-0 top-0 h-1.5 bg-white/30 pointer-events-none" />
                   </div>
 
-                  {/* Sleek Rage / Super Gauge + Guard Parry Status Bar */}
-                  {(() => {
-                    const leftRageVal = Math.max(0, Math.min(100, leftTeam.rage || 0));
-                    const leftRageReady = leftRageVal >= 100 || (leftHp > 0 && leftHp <= 25) || (leftTeam.streak || 0) >= 3;
-                    return (
-                      <div className="flex items-center gap-1.5 px-0.5">
-                        <div className="relative h-2 flex-1 bg-slate-950/90 border border-sky-300/35 -skew-x-12 overflow-hidden">
-                          <div
-                            className={`absolute inset-y-0 right-0 transition-all duration-300 ${
-                              leftRageReady
-                                ? 'bg-gradient-to-l from-sky-300 via-blue-400 to-cyan-300 animate-pulse'
-                                : 'bg-gradient-to-l from-cyan-400 to-blue-500'
-                            }`}
-                            style={{ width: `${leftRageReady ? 100 : leftRageVal}%` }}
-                          />
-                        </div>
-                        <span
-                          className={`text-[9px] sm:text-[10px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded border shrink-0 ${
-                            leftRageReady
-                              ? 'bg-[#2563eb] text-white border-sky-200 shadow-[0_0_8px_rgba(56,189,248,0.85)]'
-                              : leftTeam.shield
-                                ? 'bg-emerald-600 text-white border-emerald-200'
-                                : 'bg-slate-950/80 text-cyan-300 border-cyan-400/40'
-                          }`}
-                        >
-                          {leftTeam.shield
-                            ? '🛡️ GUARD'
-                            : leftRageReady
-                              ? '⚡ RAGE ART'
-                              : `RAGE ${leftRageVal}%`}
-                        </span>
-                      </div>
-                    );
-                  })()}
-
-                  {/* Clean Live Score & Combo Strip */}
-                  <div className="flex items-center justify-between gap-2 px-1 text-[11px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                  {/* Clean Live Score & Wins Strip */}
+                  <div className="flex items-center justify-between gap-2 px-1 text-xs sm:text-sm font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
                     <div className="flex items-center gap-2">
                       <span className="text-sky-300">{(leftTeam.points || 0).toLocaleString()} PTS</span>
                       {scoreDeltaFlash.left && (
@@ -2342,36 +2074,26 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5 text-slate-100/90 font-bold">
-                      <span>{leftTeam.score || 0} Hits</span>
-                      {(leftTeam.streak || 0) >= 2 && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="text-sky-300">{leftTeam.streak}x Combo</span>
-                        </>
-                      )}
-                    </div>
                   </div>
                 </div>
               </div>
 
-              {/* CENTER BOLD ARCADE TIMER */}
+              {/* CENTER BOLD ARCADE ROUND & TIMER */}
               {(() => {
                 const isCountdown = timerMinutes > 0 && remainingSeconds !== null;
                 const displaySecs = isCountdown ? remainingSeconds! : elapsedSeconds;
                 const isUrgent = isCountdown && displaySecs <= 15;
-                const roundNum = (leftTeam.wins || 0) + (rightTeam.wins || 0) + (roundWinnerSide ? 0 : 1);
                 return (
                   <div
-                    className={`px-3 sm:px-4 py-1 sm:py-1.5 rounded-xl border-2 shadow-xl flex flex-col items-center justify-center min-w-[74px] sm:min-w-[90px] ${
+                    className={`px-3 sm:px-4 py-1 sm:py-1.5 rounded-xl border-2 shadow-xl flex flex-col items-center justify-center min-w-[78px] sm:min-w-[96px] ${
                       isUrgent
                         ? 'bg-red-600 text-white border-amber-300'
                         : 'bg-slate-950/90 text-white border-amber-400'
                     }`}
-                    title={isCountdown ? 'Match Countdown Timer (Best of 3)' : 'Elapsed Fight Time (Best of 3)'}
+                    title="Current Round & Match Timer"
                   >
-                    <span className="text-[8px] sm:text-[9px] font-black uppercase tracking-widest text-amber-300 leading-none">
-                      R{roundNum}/3 · {isCountdown ? 'TIME' : 'BO3'}
+                    <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-widest text-amber-300 leading-none">
+                      ROUND {roundNumber}
                     </span>
                     <span className="font-black tabular-nums text-base sm:text-xl md:text-2xl leading-tight tracking-tight">
                       {formatTimer(displaySecs)}
@@ -2383,19 +2105,13 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               {/* RIGHT FIGHTER (2P RED TEAM) HEALTH BAR */}
               <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                 <div className="flex-1 min-w-0 flex flex-col gap-1">
-                  {/* Red Team Round Win Orbs, HP & Name */}
+                  {/* Red Team Wins Badge, HP & Name */}
                   <div className="flex items-center justify-between gap-2 px-1">
-                    <div className="flex items-center gap-1 shrink-0" title={`${rightTeam.wins} / 2 Round Wins (Best of 3)`}>
-                      {[0, 1].map((orb) => (
-                        <span
-                          key={`r-orb-${orb}`}
-                          className={`w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 rounded-full border ${
-                            orb < rightTeam.wins
-                              ? 'bg-[#ef4444] border-white shadow-[0_0_8px_#ef4444]'
-                              : 'bg-slate-950/80 border-white/40'
-                          }`}
-                        />
-                      ))}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0f172a]/90 border border-amber-400/70 text-[11px] sm:text-xs font-black uppercase tracking-wider text-amber-300 tabular-nums shadow-sm">
+                        <Trophy size={12} className="text-amber-400 shrink-0" />
+                        <span>WINS: {rightTeam.wins || 0}</span>
+                      </span>
                     </div>
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="text-[11px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-rose-300 border border-[#ef4444]/60">
@@ -2427,52 +2143,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                     <div className="absolute inset-x-0 top-0 h-1.5 bg-white/30 pointer-events-none" />
                   </div>
 
-                  {/* Sleek Rage / Super Gauge + Guard Parry Status Bar */}
-                  {(() => {
-                    const rightRageVal = Math.max(0, Math.min(100, rightTeam.rage || 0));
-                    const rightRageReady = rightRageVal >= 100 || (rightHp > 0 && rightHp <= 25) || (rightTeam.streak || 0) >= 3;
-                    return (
-                      <div className="flex items-center gap-1.5 px-0.5">
-                        <span
-                          className={`text-[9px] sm:text-[10px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded border shrink-0 ${
-                            rightRageReady
-                              ? 'bg-[#ef4444] text-white border-rose-200 shadow-[0_0_8px_rgba(239,68,68,0.85)]'
-                              : rightTeam.shield
-                                ? 'bg-emerald-600 text-white border-emerald-200'
-                                : 'bg-slate-950/80 text-rose-300 border-rose-400/40'
-                          }`}
-                        >
-                          {rightTeam.shield
-                            ? '🛡️ GUARD'
-                            : rightRageReady
-                              ? '🔥 RAGE ART'
-                              : `RAGE ${rightRageVal}%`}
-                        </span>
-                        <div className="relative h-2 flex-1 bg-slate-950/90 border border-rose-300/35 skew-x-12 overflow-hidden">
-                          <div
-                            className={`absolute inset-y-0 left-0 transition-all duration-300 ${
-                              rightRageReady
-                                ? 'bg-gradient-to-r from-red-500 via-orange-400 to-yellow-300 animate-pulse'
-                                : 'bg-gradient-to-r from-rose-500 to-red-600'
-                            }`}
-                            style={{ width: `${rightRageReady ? 100 : rightRageVal}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-                  {/* Clean Live Score & Combo Strip */}
-                  <div className="flex items-center justify-between gap-2 px-1 text-[11px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-                    <div className="flex items-center gap-1.5 text-slate-100/90 font-bold">
-                      {(rightTeam.streak || 0) >= 2 && (
-                        <>
-                          <span className="text-rose-300">{rightTeam.streak}x Combo</span>
-                          <span aria-hidden="true">·</span>
-                        </>
-                      )}
-                      <span>{rightTeam.score || 0} Hits</span>
-                    </div>
+                  {/* Clean Live Score & Wins Strip */}
+                  <div className="flex items-center justify-end gap-2 px-1 text-xs sm:text-sm font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
                     <div className="flex items-center gap-2">
                       {scoreDeltaFlash.right && (
                         <span

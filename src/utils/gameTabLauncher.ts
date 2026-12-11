@@ -265,6 +265,42 @@ function gameHasSingleAnswerQuestions(gameData: any): boolean {
   });
 }
 
+export function prepareGameForPlay(
+  loadedGame: any,
+  requestedMode?: string
+): {
+  game: any;
+  mode: string;
+  isMultiMode: boolean;
+} {
+  const isVideoGame = isVideoQuizGame(loadedGame);
+  const isFlashcards = isFlashcardsGame(loadedGame);
+  const rawCandidateMode = requestedMode || loadedGame?.gameType || 'mystery-box';
+  const safeCandidateMode =
+    rawCandidateMode === 'universal-creator' ? 'mystery-box' : rawCandidateMode;
+  const finalMode = isVideoGame
+    ? 'hamster-pop-quiz'
+    : isFlashcards
+    ? 'flashcards-match'
+    : !requestedMode && gameHasSingleAnswerQuestions(loadedGame)
+    ? 'mystery-box'
+    : safeCandidateMode;
+  const normalizedGame = {
+    ...loadedGame,
+    originalGameType: loadedGame?.originalGameType || loadedGame?.gameType || finalMode,
+    gameType: finalMode,
+    editMode: false,
+  };
+
+  const isMultiMode = !isVideoGame && !requestedMode && isInterchangeableGame(normalizedGame);
+
+  return {
+    game: normalizedGame,
+    mode: finalMode,
+    isMultiMode,
+  };
+}
+
 export function openGameInNewTab(game: any, targetMode?: string): void {
   if (typeof window === 'undefined' || !game) return;
 
@@ -507,32 +543,7 @@ export function resolveLaunchedGameFromUrl(): Promise<{
 
       if (!loadedGame) return null;
 
-      const isVideoGame = isVideoQuizGame(loadedGame);
-      const isFlashcards = isFlashcardsGame(loadedGame);
-      const rawCandidateMode = loadedMode || loadedGame.gameType || 'mystery-box';
-      const safeCandidateMode =
-        rawCandidateMode === 'universal-creator' ? 'mystery-box' : rawCandidateMode;
-      const finalMode = isVideoGame
-        ? 'hamster-pop-quiz'
-        : isFlashcards
-        ? 'flashcards-match'
-        : !playModeParam && gameHasSingleAnswerQuestions(loadedGame)
-        ? 'mystery-box'
-        : safeCandidateMode;
-      const normalizedGame = {
-        ...loadedGame,
-        originalGameType: loadedGame.originalGameType || loadedGame.gameType || finalMode,
-        gameType: finalMode,
-        editMode: false,
-      };
-
-      const isMultiMode = !isVideoGame && !playModeParam && isInterchangeableGame(normalizedGame);
-
-      return {
-        game: normalizedGame,
-        mode: finalMode,
-        isMultiMode,
-      };
+      return prepareGameForPlay(loadedGame, playModeParam || undefined);
     } catch {
       return null;
     }

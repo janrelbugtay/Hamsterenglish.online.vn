@@ -2699,7 +2699,15 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
                   games={games}
                   activities={activities}
                   onLaunchGame={(game: any) => {
-                    onViewChange(game.gameType || 'mystery-box', game);
+                    const playableView =
+                      game.gameType === 'universal-creator'
+                        ? 'mystery-box'
+                        : game.gameType || 'mystery-box';
+                    onViewChange(playableView, {
+                      ...game,
+                      __launchPlay: true,
+                      editMode: false,
+                    });
                   }}
                   onRefresh={handleSyncUsers}
                 />
@@ -2802,7 +2810,15 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
           onClose={() => setInspectingUserActivity(null)}
           onLaunchGame={(game: any) => {
             setInspectingUserActivity(null);
-            onViewChange(game.gameType || 'mystery-box', game);
+            const playableView =
+              game.gameType === 'universal-creator'
+                ? 'mystery-box'
+                : game.gameType || 'mystery-box';
+            onViewChange(playableView, {
+              ...game,
+              __launchPlay: true,
+              editMode: false,
+            });
           }}
         />
       )}

@@ -247,6 +247,9 @@ export function getGameTypeMeta(gameType: string = ''): { name: string; icon: st
   if (norm.includes('phonemic')) {
     return { name: 'Phonemic Master', icon: '🗣️', color: 'text-teal-600', badgeBg: 'bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300' };
   }
+  if (norm.includes('universal')) {
+    return { name: 'All Connected Games', icon: '🎮', color: 'text-indigo-600', badgeBg: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300' };
+  }
 
   return { name: gameType || 'Custom Quiz', icon: '🎮', color: 'text-indigo-600', badgeBg: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300' };
 }

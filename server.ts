@@ -6311,6 +6311,77 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
   });
 
   // ============================================================================
+  // HAMSCAN WIRELESS PHONE SCANNER — AUTHORITATIVE ROOM SYNC
+  // ============================================================================
+  const hamscanRoomsMemory = new Map<string, Record<string, any>>();
+
+  app.get("/api/hamscan/room/:code", (req, res) => {
+    const cleanCode = normalizeRoomCodeParam(req.params.code);
+    if (!cleanCode) return res.status(400).json({ exists: false, error: "Invalid room code" });
+    const entry = hamscanRoomsMemory.get(cleanCode);
+    const isFresh =
+      entry &&
+      !entry.closed &&
+      Date.now() - (entry.updatedAt || 0) < ROOM_ACTIVE_TTL_MS;
+    if (!isFresh) {
+      return res.json({ exists: false, roomCode: cleanCode });
+    }
+    return res.json({ exists: true, roomCode: cleanCode, room: entry });
+  });
+
+  app.post("/api/hamscan/room/:code", (req, res) => {
+    const cleanCode = normalizeRoomCodeParam(req.params.code);
+    if (!cleanCode) return res.status(400).json({ exists: false, error: "Invalid room code" });
+    const incoming = req.body || {};
+    if (incoming.closed) {
+      hamscanRoomsMemory.delete(cleanCode);
+      return res.json({ exists: false, roomCode: cleanCode });
+    }
+    const prev = hamscanRoomsMemory.get(cleanCode) || {
+      roomCode: cleanCode,
+      questionIndex: 0,
+      totalQuestions: 1,
+      revealed: false,
+      students: [],
+      responses: {},
+      phoneConnected: false,
+    };
+
+    const incomingQId = incoming.activeQuestion?.id;
+    const prevQId = prev.activeQuestion?.id;
+    const questionChanged = Boolean(incomingQId && prevQId && incomingQId !== prevQId);
+
+    let mergedResponses = prev.responses || {};
+    if (incoming.clearResponses || questionChanged) {
+      mergedResponses = incoming.responses || {};
+    } else if (incoming.responses && typeof incoming.responses === "object") {
+      if (incoming.isHostSnapshot && Object.keys(incoming.responses).length === 0 && incoming.forceEmptyResponses) {
+        mergedResponses = {};
+      } else {
+        mergedResponses = {
+          ...(prev.responses || {}),
+          ...incoming.responses,
+        };
+      }
+    }
+
+    const nextEntry: Record<string, any> = {
+      ...prev,
+      ...incoming,
+      roomCode: cleanCode,
+      responses: mergedResponses,
+      updatedAt: Date.now(),
+    };
+    delete nextEntry.clearResponses;
+    delete nextEntry.isHostSnapshot;
+    delete nextEntry.forceEmptyResponses;
+
+    hamscanRoomsMemory.set(cleanCode, nextEntry);
+    return res.json({ exists: true, roomCode: cleanCode, room: nextEntry });
+  });
+
+
+  // ============================================================================
   // SUMO ROYALE: DOJO SHOWDOWN — AUTHORITATIVE MULTIPLAYER ROOMS
   // ============================================================================
   interface SumoRoomEntry {
@@ -6457,8 +6528,15 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
 
     const body = req.body || {};
     const isHostAction = Boolean(body.isHostAction);
+    const existingRaw = sumoRoomsMemory.get(cleanCode);
+    if (existingRaw?.room?.hostClosed && !isHostAction) {
+      return res.status(404).json({
+        error: "This room has been closed by the host.",
+        roomNotFound: true,
+      });
+    }
     let entry = getExistingSumoRoom(cleanCode);
-    if (!entry && isHostAction) {
+    if (!entry) {
       entry = getOrCreateSumoRoom(cleanCode);
     }
     if (!entry) {

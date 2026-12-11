@@ -61,7 +61,7 @@ import { Loader2, QrCode, LogIn } from "lucide-react";
 import { AuthSliderModal } from "./components/AuthSliderModal";
 import { GoogleAuthModal } from "./components/GoogleAuthModal";
 import { verifyMultiplayerRoomCode } from "./utils/roomCodeValidator";
-import { hasTabLaunchUrlParams, resolveLaunchedGameFromUrl } from "./utils/gameTabLauncher";
+import { hasTabLaunchUrlParams, resolveLaunchedGameFromUrl, prepareGameForPlay } from "./utils/gameTabLauncher";
 import { GameModeModal } from "./components/GameModeModal";
 import { CharacterLibrary3D } from "./components/CharacterLibrary3D";
 
@@ -499,6 +499,17 @@ export default function App() {
         return;
       }
       const params = new URLSearchParams(window.location.search);
+      const scanRoomParam =
+        params.get('scanRoom') ||
+        (params.get('game') === 'hamscan' ? params.get('room') || params.get('roomCode') : null);
+      if (scanRoomParam) {
+        const cleanScanRoom = scanRoomParam.replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 6);
+        if (cleanScanRoom) {
+          setSelectedGame({ roomCode: cleanScanRoom, scanRoom: cleanScanRoom, isStudentJoin: true });
+          setCurrentView('hamscan');
+          return;
+        }
+      }
       const code = params.get('joinCode');
       if (code) {
         const cleanJoinCode = code.replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 6);
@@ -559,9 +570,13 @@ export default function App() {
   // Proactively redirect to home if visitor has no session and is on an action view
   useEffect(() => {
     if (isTabLaunchPending || newTabPickerGame) return;
+    const hasUrlScanRoom =
+      typeof window !== "undefined" &&
+      Boolean(new URLSearchParams(window.location.search).get("scanRoom"));
     const isJoiningStudentRoom =
-      (currentView === "tic-tac-toe" || currentView === "sumo") &&
-      Boolean(selectedGame?.isStudentJoin || selectedGame?.roomCode);
+      ((currentView === "tic-tac-toe" || currentView === "sumo" || currentView === "hamscan") &&
+        Boolean(selectedGame?.isStudentJoin || selectedGame?.roomCode || selectedGame?.scanRoom)) ||
+      (currentView === "hamscan" && hasUrlScanRoom);
     if (!loading && !user && currentView !== "home" && !isPublicStudentView(currentView) && !isJoiningStudentRoom && !selectedGame) {
       setPendingAction({ view: currentView, data: selectedGame });
       setCurrentView("home");
@@ -608,7 +623,6 @@ export default function App() {
     }
     if (data && data.__stepBack && newTabRootGameRef.current) {
       setNewTabPickerGame(newTabRootGameRef.current);
-      setCurrentView("home");
       setSelectedGame(null);
       return;
     }
@@ -620,8 +634,52 @@ export default function App() {
     }
     if ((view === "home" || view === "games") && newTabRootGameRef.current && currentViewRef.current !== "home") {
       setNewTabPickerGame(newTabRootGameRef.current);
-      setCurrentView("home");
       setSelectedGame(null);
+      return;
+    }
+
+    // Intercept play/test launches (including any universal-creator saved game launched without editMode)
+    const isUniversalSavedGameLaunch =
+      view === "universal-creator" &&
+      Boolean(
+        data &&
+          !data.editMode &&
+          !data.preferredFormat &&
+          (data.id ||
+            data.questions ||
+            data.customQuestions ||
+            data.universalItems ||
+            data.cards ||
+            data.sentences)
+      );
+    if (Boolean(data?.__launchPlay) || isUniversalSavedGameLaunch) {
+      const { __launchPlay, ...cleanGameData } = data || {};
+      const prepared = prepareGameForPlay(cleanGameData);
+      if (prepared.isMultiMode) {
+        newTabRootGameRef.current = prepared.game;
+        setNewTabPickerGame(prepared.game);
+        scrollMainToTop();
+        return;
+      }
+      const targetPlayView = (prepared.mode || "mystery-box") as ViewState;
+      if (currentViewRef.current !== targetPlayView) {
+        viewHistoryRef.current.push({
+          view: currentViewRef.current,
+          game: selectedGameRef.current,
+        });
+        if (viewHistoryRef.current.length > 20) {
+          viewHistoryRef.current.shift();
+        }
+        try {
+          window.history.pushState({ appStep: true, view: targetPlayView }, "", window.location.href);
+        } catch {}
+      }
+      recordRecentGame(targetPlayView);
+      setHeaderSearchQuery("");
+      setCurrentView(targetPlayView);
+      setSelectedGame(prepared.game);
+      scrollMainToTop();
+      requestAnimationFrame(() => scrollMainToTop());
       return;
     }
 
@@ -1070,8 +1128,17 @@ export default function App() {
               fullTabPage={true}
               gameData={newTabPickerGame}
               publishedGames={publishedGames}
-              onClose={() => setNewTabPickerGame(null)}
+              onClose={() => {
+                newTabRootGameRef.current = null;
+                setNewTabPickerGame(null);
+              }}
               onSelectMode={(mode, adaptedData) => {
+                if (currentViewRef.current !== mode) {
+                  viewHistoryRef.current.push({
+                    view: currentViewRef.current,
+                    game: selectedGameRef.current,
+                  });
+                }
                 setNewTabPickerGame(null);
                 setSelectedGame(adaptedData);
                 setCurrentView(mode as ViewState);

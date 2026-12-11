@@ -4,7 +4,17 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 
-export type SumoCharacterType = 'warrior_mouse' | 'fighter' | 'ronaldo' | 'messi' | 'hamster_blue' | 'hamster_red' | string;
+export type SumoCharacterType =
+  | 'warrior_mouse'
+  | 'fighter'
+  | 'ronaldo'
+  | 'messi'
+  | 'mia'
+  | 'mike'
+  | 'annie'
+  | 'hamster_blue'
+  | 'hamster_red'
+  | string;
 
 export type SumoAnimPreset =
   | 'auto'
@@ -16,7 +26,18 @@ export type SumoAnimPreset =
   | 'kick'
   | 'guard'
   | 'hurt'
+  | 'fall'
+  | 'frightened'
   | 'dance'
+  | 'swagger'
+  | 'greet'
+  | 'heart_pose'
+  | 'warm_up'
+  | 'press_up'
+  | 'laugh'
+  | 'football_save'
+  | 'swim'
+  | 'sit'
   | 'blink'
   | 'bounce'
   | 'stance'
@@ -24,13 +45,23 @@ export type SumoAnimPreset =
   | 'fight'
   | 'victory';
 
-export type SumoFighterKey = 'warrior_mouse' | 'fighter' | 'ronaldo' | 'messi';
+export type SumoFighterKey =
+  | 'warrior_mouse'
+  | 'fighter'
+  | 'ronaldo'
+  | 'messi'
+  | 'mia'
+  | 'mike'
+  | 'annie';
 
 export const SUMO_MODEL_URLS: Record<SumoFighterKey, string> = {
   warrior_mouse: '/models/warrior-mouse.glb?v=10anims',
   fighter: '/models/fighter.glb?v=10anims',
   ronaldo: '/models/ronaldo.glb?v=12anims',
   messi: '/models/messi-goat.glb?v=12anims',
+  mia: '/models/mia.glb?v=14anims',
+  mike: '/models/mike.glb?v=11anims',
+  annie: '/models/annie.glb?v=12anims',
 };
 
 export const FIGHTER_DISPLAY_NAMES: Record<SumoFighterKey, string> = {
@@ -38,6 +69,9 @@ export const FIGHTER_DISPLAY_NAMES: Record<SumoFighterKey, string> = {
   fighter: 'Fighter',
   ronaldo: 'Ronaldo',
   messi: 'Messi GOAT',
+  mia: 'Mia',
+  mike: 'Mike',
+  annie: 'Annie',
 };
 
 // Target height in scene units matching the arena stage scale
@@ -56,6 +90,9 @@ export function resolveSumoFighterKey(
   if (character === 'fighter' || character === 'hamster_red') return 'fighter';
   if (character === 'ronaldo') return 'ronaldo';
   if (character === 'messi') return 'messi';
+  if (character === 'mia') return 'mia';
+  if (character === 'mike') return 'mike';
+  if (character === 'annie') return 'annie';
   if (
     character === 'rikishi' ||
     character === 'kitsune' ||
@@ -126,6 +163,9 @@ export function preloadSumoModels(): void {
   loadFighterGlbAsset('fighter').catch(() => {});
   loadFighterGlbAsset('ronaldo').catch(() => {});
   loadFighterGlbAsset('messi').catch(() => {});
+  loadFighterGlbAsset('mia').catch(() => {});
+  loadFighterGlbAsset('mike').catch(() => {});
+  loadFighterGlbAsset('annie').catch(() => {});
 }
 
 // ============================================================================
@@ -476,7 +516,7 @@ export function buildNormalizedFighterInstance(
     }
   };
 
-  // Wire all embedded skeletal AnimationClips
+  // Wire all embedded skeletal AnimationClips + canonical fighting & preview aliases
   let mixer: THREE.AnimationMixer | null = null;
   const actions = new Map<string, THREE.AnimationAction>();
   let activeClipName = '';
@@ -486,7 +526,88 @@ export function buildNormalizedFighterInstance(
       const action = mixer!.clipAction(clip);
       action.loop = THREE.LoopRepeat;
       actions.set(clip.name, action);
+      const baseName = clip.name.replace(/\.\d+$/, '');
+      if (baseName && !actions.has(baseName)) {
+        actions.set(baseName, action);
+      }
     });
+
+    const registerAlias = (canonical: string, candidates: string[]) => {
+      if (actions.has(canonical)) return;
+      for (const cand of candidates) {
+        const found = actions.get(cand);
+        if (found) {
+          actions.set(canonical, found);
+          return;
+        }
+      }
+    };
+
+    registerAlias('Idle', [
+      'fold_arms.001',
+      'fold_arms',
+      'agree.001',
+      'agree',
+      'clap.001',
+      'clap',
+      'greet_04.001',
+      'warm_up.001',
+    ]);
+    registerAlias('Walk', ['walk.001', 'walk', 'swagger.001', 'run.001']);
+    registerAlias('Run', ['run.001', 'run', 'walk.001']);
+    registerAlias('Jump', ['run_upstairs.001', 'run_upstairs', 'dance_03.001', 'front_kick_01.001']);
+    registerAlias('Attack', ['box_02.001', 'box_02', 'front_kick_02.001', 'front_kick_02', 'box_03.001']);
+    registerAlias('Kick', ['box_03.001', 'box_03', 'front_kick_01.001', 'front_kick_01', 'front_kick_02.001']);
+    registerAlias('Guard', [
+      'football_save.001',
+      'football_save',
+      'fold_arms.001',
+      'fold_arms',
+      'afraid.001',
+      'afraid',
+    ]);
+    registerAlias('Hurt', [
+      'hit_to_body_01.001',
+      'hit_to_body_01',
+      'hit_to_head.001',
+      'hit_to_head',
+      'hit_to_side.001',
+      'hit_to_side',
+      'frightened.001',
+      'frightened',
+      'afraid.001',
+      'afraid',
+    ]);
+    registerAlias('Victory', [
+      'heart_pose.001',
+      'heart_pose',
+      'laugh_02.001',
+      'laugh_02',
+      'clap.001',
+      'clap',
+      'agree.001',
+      'greet_04.001',
+    ]);
+    registerAlias('Dance', ['dance_01.001', 'dance_01', 'dance_03.001', 'dance_03', 'warm_up.001', 'warm_up']);
+    registerAlias('Fall', [
+      'defeat_03.001',
+      'defeat_03',
+      'hit_to_head.001',
+      'hit_to_side.001',
+      'hit_to_body_01.001',
+      'Hurt',
+    ]);
+    registerAlias('Frightened', ['frightened.001', 'frightened', 'afraid.001', 'afraid', 'Hurt']);
+    registerAlias('Swagger', ['swagger.001', 'swagger', 'fold_arms.001', 'dance_03.001', 'Walk', 'Dance']);
+    registerAlias('Greet', ['greet_04.001', 'greet_04', 'agree.001', 'clap.001', 'Victory']);
+    registerAlias('HeartPose', ['heart_pose.001', 'heart_pose', 'laugh_02.001', 'Victory']);
+    registerAlias('WarmUp', ['warm_up.001', 'warm_up', 'press-up.001', 'press-up', 'dance_03.001', 'Dance']);
+    registerAlias('PressUp', ['press-up.001', 'press-up', 'warm_up.001', 'WarmUp']);
+    registerAlias('Laugh', ['laugh_02.001', 'laugh_02', 'heart_pose.001', 'Victory']);
+    registerAlias('FootballSave', ['football_save.001', 'football_save', 'Guard']);
+    registerAlias('Swim', ['swim.001', 'swim', 'Run']);
+    registerAlias('Sit', ['sit.001', 'sit', 'Idle']);
+
     const initialName = actions.has('Idle') ? 'Idle' : asset.animations[0].name;
     const initAction = actions.get(initialName);
     if (initAction) {
@@ -628,7 +749,17 @@ function mapPresetToClipName(
   const activeHurt =
     !activeAttack && !inLatchKick && (state.isOpponentPushing || nowMs < state.recoilLatchUntil);
 
-  if (state.hasLost) return 'Hurt';
+  if (state.hasLost || state.previewAnim === 'fall') return 'Fall';
+  if (state.previewAnim === 'frightened') return 'Frightened';
+  if (state.previewAnim === 'swagger') return 'Swagger';
+  if (state.previewAnim === 'greet') return 'Greet';
+  if (state.previewAnim === 'heart_pose') return 'HeartPose';
+  if (state.previewAnim === 'warm_up') return 'WarmUp';
+  if (state.previewAnim === 'press_up') return 'PressUp';
+  if (state.previewAnim === 'laugh') return 'Laugh';
+  if (state.previewAnim === 'football_save') return 'FootballSave';
+  if (state.previewAnim === 'swim') return 'Swim';
+  if (state.previewAnim === 'sit') return 'Sit';
   if (state.isWinner || state.previewAnim === 'victory') return 'Victory';
   if (inLatchKick || state.previewAnim === 'kick') return 'Kick';
   if (state.previewAnim === 'run') return 'Run';
@@ -640,11 +771,12 @@ function mapPresetToClipName(
   if (activeAttack) return 'Attack';
 
   // In Tekken Character Select showcase ('tekken_hero') with default 'auto' preset,
-  // periodically perform signature Punch ('Attack') and Kick ('Kick') actions so fighters showcase their moves!
+  // periodically perform signature Punch ('Attack'), Kick ('Kick'), and Victory actions so fighters showcase their moves!
   if (viewMode === 'tekken_hero' && state.previewAnim === 'auto') {
-    const cycle = elapsed % 5.2;
-    if (cycle < 0.85) return 'Attack';
-    if (cycle >= 0.85 && cycle < 1.75) return 'Kick';
+    const cycle = elapsed % 6.8;
+    if (cycle < 1.1) return 'Attack';
+    if (cycle >= 1.1 && cycle < 2.25) return 'Kick';
+    if (cycle >= 3.8 && cycle < 5.1) return 'Victory';
   }
 
   return 'Idle';
@@ -662,6 +794,7 @@ function updateFighterPreviewPose(
   const desiredClip = mapPresetToClipName(state, nowMs, viewMode, elapsed);
   playNormalizedFighterClip(inst, desiredClip, {
     fadeDuration: 0.14,
+    loopOnce: desiredClip === 'Fall',
     timeScale: desiredClip === 'Attack' || desiredClip === 'Kick' ? 1.22 : 1,
   });
 

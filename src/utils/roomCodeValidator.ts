@@ -122,9 +122,32 @@ async function checkSumoFirestore(code: string): Promise<boolean> {
   }
 }
 
+async function checkHamScanServer(code: string): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/hamscan/room/${encodeURIComponent(code)}`);
+    if (!res.ok) return false;
+    const data = await res.json();
+    return Boolean(data?.exists === true || data?.room?.roomCode === code);
+  } catch {
+    return false;
+  }
+}
+
+async function checkHamScanFirestore(code: string): Promise<boolean> {
+  if (isFirestoreQuotaExhausted()) return false;
+  try {
+    const hsSnap = await getDoc(doc(db, "ttt_rooms", `hamscan_${code}`));
+    if (!hsSnap.exists()) return false;
+    const hsData = hsSnap.data();
+    return Boolean(hsData && hsData.roomCode === code && !hsData.closed);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Validates whether a 6-character room code was actively created by a host
- * in a multiplayer game (Hamster Paintball, Sumo Royale, or Tic-Tac-Toe).
+ * in a multiplayer game or live classroom scanner (Hamster Paintball, Sumo Royale, Tic-Tac-Toe, or HamScan).
  */
 export async function verifyMultiplayerRoomCode(rawCode: string): Promise<RoomCodeValidationResult> {
   const cleaned = String(rawCode || "")
@@ -142,14 +165,33 @@ export async function verifyMultiplayerRoomCode(rawCode: string): Promise<RoomCo
   }
 
   // Run fast server API + same-browser checks first in parallel
-  const [pbServer, pbBroadcast, sumoServer, sumoBroadcast, tttServer, tttBroadcast] = await Promise.all([
+  const [
+    pbServer,
+    pbBroadcast,
+    sumoServer,
+    sumoBroadcast,
+    tttServer,
+    tttBroadcast,
+    hsServer,
+    hsBroadcast,
+  ] = await Promise.all([
     checkPaintballServer(cleaned),
     pingSameBrowserHost(`hamster_paintball_net_${cleaned}`, cleaned),
     checkSumoServer(cleaned),
     pingSameBrowserHost(`sumo_royale_net_${cleaned}`, cleaned),
     checkTicTacToeServer(cleaned),
     pingSameBrowserHost(`ttt_room_net_${cleaned}`, cleaned),
+    checkHamScanServer(cleaned),
+    pingSameBrowserHost(`hamscan_net_${cleaned}`, cleaned),
   ]);
+
+  if (hsServer || hsBroadcast) {
+    return {
+      valid: true,
+      gameView: "hamscan",
+      roomCode: cleaned,
+    };
+  }
 
   if (pbServer || pbBroadcast) {
     return {
@@ -176,11 +218,20 @@ export async function verifyMultiplayerRoomCode(rawCode: string): Promise<RoomCo
   }
 
   // Fallback to Firestore checks in parallel
-  const [pbFirestore, sumoFirestore, tttFirestore] = await Promise.all([
+  const [hsFirestore, pbFirestore, sumoFirestore, tttFirestore] = await Promise.all([
+    checkHamScanFirestore(cleaned),
     checkPaintballFirestore(cleaned),
     checkSumoFirestore(cleaned),
     checkTicTacToeFirestore(cleaned),
   ]);
+
+  if (hsFirestore) {
+    return {
+      valid: true,
+      gameView: "hamscan",
+      roomCode: cleaned,
+    };
+  }
 
   if (pbFirestore) {
     return {
@@ -212,3 +263,4 @@ export async function verifyMultiplayerRoomCode(rawCode: string): Promise<RoomCo
     error: `Incorrect room code "${cleaned}". No host is currently hosting a game with this code.`,
   };
 }
+

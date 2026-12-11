@@ -1512,7 +1512,9 @@ export const GamesLibrary = ({
                               e.stopPropagation();
                               const targetEditView: ViewState = isVideoQuizData(game)
                                 ? 'hamster-pop-quiz'
-                                : 'universal-creator';
+                                : isUniversal
+                                ? 'universal-creator'
+                                : (detectOriginalGameMode(game) as ViewState);
                               onViewChange(targetEditView, { ...game, editMode: true });
                             }}
                             className="w-9 h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
@@ -1608,7 +1610,9 @@ export const GamesLibrary = ({
                                           e.stopPropagation();
                                           const targetEditView: ViewState = isVideoQuizData(game)
                                             ? 'hamster-pop-quiz'
-                                            : 'universal-creator';
+                                            : isUniversal
+                                            ? 'universal-creator'
+                                            : (detectOriginalGameMode(game) as ViewState);
                                           onViewChange(targetEditView, { ...game, editMode: true });
                                           setOpenMenuId(null);
                                         }}

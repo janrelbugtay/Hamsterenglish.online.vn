@@ -994,13 +994,21 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
             ? '#f97316'
             : attackerKey === 'messi'
               ? '#38bdf8'
-              : '#10b981';
+              : attackerKey === 'mike'
+                ? '#f97316'
+                : attackerKey === 'annie'
+                  ? '#a855f7'
+                  : '#10b981';
         const secondary =
           isSuper
             ? '#fde047'
             : attackerKey === 'messi'
               ? '#fde047'
-              : '#34d399';
+              : attackerKey === 'mike'
+                ? '#38bdf8'
+                : attackerKey === 'annie'
+                  ? '#f472b6'
+                  : '#34d399';
         soccerSphereMat.emissive.set(primary);
         soccerSphereMat.emissiveIntensity = isSuper ? 0.58 : 0.36;
         soccerAuraRingMat.color.set(secondary);
@@ -1014,6 +1022,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         shurikenGroup.position.set(startX, startY, 0.38);
         shurikenGroup.scale.setScalar(1.22);
       } else if (kind === 'katana_wave') {
+        katanaWaveMat.color.set(attackerKey === 'mia' ? '#ec4899' : '#fbbf24');
         katanaWaveGroup.position.set(startX, startY, 0.38);
         katanaWaveGroup.scale.set(dir * 1.18, 1.18, 1);
       }
@@ -1095,7 +1104,13 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                   ? '#34d399'
                   : attackerKey === 'messi'
                     ? '#38bdf8'
-                    : '#fbbf24';
+                    : attackerKey === 'mia'
+                      ? '#ec4899'
+                      : attackerKey === 'mike'
+                        ? '#f97316'
+                        : attackerKey === 'annie'
+                          ? '#a855f7'
+                          : '#fbbf24';
       const secondaryColor = isKO
         ? '#fde047'
         : isMega
@@ -1330,7 +1345,11 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         const dir: 1 | -1 = isLeftAttacker ? 1 : -1;
 
         const rawCombo = nextEv.comboCount ?? (nextEv.isCrit ? 2 : 1);
-        const isSoccerStriker = attackerKey === 'ronaldo' || attackerKey === 'messi';
+        const isSoccerStriker =
+          attackerKey === 'ronaldo' ||
+          attackerKey === 'messi' ||
+          attackerKey === 'mike' ||
+          attackerKey === 'annie';
         const rawStyle: FightingStrikeStyle =
           nextEv.isRageArt || nextEv.strikeStyle === 'super_combo' || rawCombo >= 3
             ? 'super_combo'
@@ -1351,7 +1370,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         // Character-Specific Alternating Choreography:
         // - Combos (2x / 3x+ / Rage Art) are ALWAYS close combat (dash forward -> combo -> dash back).
         // - Single attacks (comboTier === 1) alternate between:
-        //   * Stationary Signature 3D Projectile (Ronaldo/Messi: 3D Soccer Ball, Warrior Mouse: 3D Ninja Shuriken, Samurai Fighter: 3D Katana Crescent Wave)
+        //   * Stationary Signature 3D Projectile (Ronaldo/Messi/Mike: 3D Soccer Ball, Warrior Mouse: 3D Ninja Shuriken, Fighter/Mia: 3D Crescent Wave)
         //   * Close Combat Dash Forward & Back
         let projectileType: 'none' | 'soccer_ball' | 'shuriken' | 'katana_wave' = 'none';
         if (comboTier >= 2 || nextEv.isRageArt) {
@@ -1402,23 +1421,23 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
         if (isProjectileAttack) {
           const projClipDur = projectileType === 'soccer_ball' ? kickClipDur : atkClipDur;
-          stage1TimeScale = Math.max(1.0, Math.min(1.38, projClipDur / 0.86));
+          stage1TimeScale = Math.max(1.0, Math.min(1.85, projClipDur / 0.86));
           const fullAnimDur = projClipDur / stage1TimeScale;
           ballLaunchAt = Math.max(0.22, Math.min(0.36, fullAnimDur * 0.34));
           stage1Dur = Math.max(fullAnimDur + 0.08, ballLaunchAt + ballFlightDur + 0.32);
         } else if (comboTier === 1) {
           const primaryDur = resolvedStyle === 'punch' ? atkClipDur : kickClipDur;
-          stage1TimeScale = Math.max(1.0, Math.min(1.4, primaryDur / 0.84));
+          stage1TimeScale = Math.max(1.0, Math.min(1.85, primaryDur / 0.84));
           stage1Dur = primaryDur / stage1TimeScale + 0.08;
         } else if (comboTier === 2) {
-          stage1TimeScale = Math.max(1.15, Math.min(1.6, atkClipDur / 0.56));
-          stage2TimeScale = Math.max(1.0, Math.min(1.42, kickClipDur / 0.8));
+          stage1TimeScale = Math.max(1.15, Math.min(2.15, atkClipDur / 0.56));
+          stage2TimeScale = Math.max(1.0, Math.min(1.85, kickClipDur / 0.8));
           stage1Dur = atkClipDur / stage1TimeScale;
           stage2Dur = kickClipDur / stage2TimeScale + 0.08;
         } else {
-          stage1TimeScale = Math.max(1.2, Math.min(1.65, atkClipDur / 0.5));
-          stage2TimeScale = Math.max(1.15, Math.min(1.6, kickClipDur / 0.54));
-          stage3TimeScale = Math.max(1.0, Math.min(1.4, kickClipDur / 0.82));
+          stage1TimeScale = Math.max(1.2, Math.min(2.2, atkClipDur / 0.5));
+          stage2TimeScale = Math.max(1.15, Math.min(2.1, kickClipDur / 0.54));
+          stage3TimeScale = Math.max(1.0, Math.min(1.85, kickClipDur / 0.82));
           stage1Dur = atkClipDur / stage1TimeScale;
           stage2Dur = kickClipDur / stage2TimeScale;
           stage3Dur = kickClipDur / stage3TimeScale + 0.08;
@@ -1743,16 +1762,24 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                     ? 'GOAL STRIKE K.O.!'
                     : projType === 'shuriken'
                       ? 'SHURIKEN STAR K.O.!'
-                      : 'KATANA WAVE K.O.!'
+                      : attackerKey === 'mia'
+                        ? 'HEARTBREAKER WAVE K.O.!'
+                        : 'KATANA WAVE K.O.!'
                   : defenderGuarded
                     ? 'PARRY DEFLECTED 60%!'
                     : projType === 'soccer_ball'
                       ? attackerKey === 'ronaldo'
                         ? 'CR7 POWER SHOT!'
-                        : 'GOAT TOP-CORNER SHOT!'
+                        : attackerKey === 'mike'
+                          ? 'MIKE POWER KICK SHOT!'
+                          : attackerKey === 'annie'
+                            ? 'ANNIE POWER KICK SHOT!'
+                            : 'GOAT TOP-CORNER SHOT!'
                       : projType === 'shuriken'
                         ? 'NINJA SHURIKEN THROW!'
-                        : 'CRESCENT BLADE WAVE!';
+                        : attackerKey === 'mia'
+                          ? 'MIA BOXING SONIC WAVE!'
+                          : 'CRESCENT BLADE WAVE!';
 
                 pushHitPopup(
                   'proj-shot',
@@ -1835,7 +1862,11 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                       ? 'POWER KICK K.O.!'
                       : defenderGuarded
                         ? 'COUNTER-PARRY 60%!'
-                        : 'HIGH POWER KICK!',
+                        : attackerKey === 'mia'
+                          ? 'MIA BOXING COMBO!'
+                          : attackerKey === 'mike'
+                            ? 'MIKE POWER FRONT KICK!'
+                            : 'HIGH POWER KICK!',
                     defenderGuarded ? 2 : 1,
                     isKO
                   );
@@ -1878,7 +1909,13 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                         ? 'COUNTER-PARRY 60%!'
                         : attackerKey === 'fighter'
                           ? 'KATANA SLASH!'
-                          : 'POWER STRIKE!',
+                          : attackerKey === 'mia'
+                            ? 'MIA RAPID BOXING!'
+                            : attackerKey === 'mike'
+                              ? 'MIKE SNAP KICK!'
+                              : attackerKey === 'annie'
+                                ? 'ANNIE FRONT KICK!'
+                                : 'POWER STRIKE!',
                     defenderGuarded ? 2 : 1,
                     isKO
                   );
@@ -2614,58 +2651,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         </div>
       )}
 
-      {/* Streak Combo, Guard Ready & Rage Mode Badges above Left/Right Fighters */}
-      {!winner && !roundWinnerSide && !mini && (
-        <>
-          <div className="absolute top-[6%] left-[16%] sm:left-[21%] z-30 pointer-events-none flex flex-col items-start gap-1">
-            {leftStreak >= 2 && (
-              <span
-                className={`px-3 py-0.5 rounded-md font-black text-[11px] sm:text-xs shadow-lg border-2 border-white tabular-nums tracking-wider uppercase ${
-                  leftStreak >= 3
-                    ? 'bg-gradient-to-r from-cyan-400 via-blue-500 to-fuchsia-600 text-white'
-                    : 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950'
-                }`}
-              >
-                {leftStreak}x COMBO
-              </span>
-            )}
-            {leftShield && (
-              <span className="px-2.5 py-0.5 rounded-md bg-emerald-600/95 border-2 border-emerald-200 text-white font-black text-[10px] sm:text-[11px] tracking-wider uppercase shadow-[0_0_12px_rgba(16,185,129,0.85)]">
-                🛡️ GUARD PARRY READY
-              </span>
-            )}
-            {(leftRageActive || (leftHp > 0 && leftHp <= 25)) && (
-              <span className="px-2.5 py-0.5 rounded-md bg-gradient-to-r from-red-600 via-orange-500 to-amber-400 border-2 border-white text-white font-black text-[10px] sm:text-[11px] tracking-wider uppercase shadow-[0_0_14px_rgba(239,68,68,0.9)] animate-pulse">
-                🔥 RAGE ART READY!
-              </span>
-            )}
-          </div>
-
-          <div className="absolute top-[6%] right-[16%] sm:right-[21%] z-30 pointer-events-none flex flex-col items-end gap-1">
-            {rightStreak >= 2 && (
-              <span
-                className={`px-3 py-0.5 rounded-md font-black text-[11px] sm:text-xs shadow-lg border-2 border-white tabular-nums tracking-wider uppercase ${
-                  rightStreak >= 3
-                    ? 'bg-gradient-to-r from-cyan-400 via-blue-500 to-fuchsia-600 text-white'
-                    : 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950'
-                }`}
-              >
-                {rightStreak}x COMBO
-              </span>
-            )}
-            {rightShield && (
-              <span className="px-2.5 py-0.5 rounded-md bg-emerald-600/95 border-2 border-emerald-200 text-white font-black text-[10px] sm:text-[11px] tracking-wider uppercase shadow-[0_0_12px_rgba(16,185,129,0.85)]">
-                🛡️ GUARD PARRY READY
-              </span>
-            )}
-            {(rightRageActive || (rightHp > 0 && rightHp <= 25)) && (
-              <span className="px-2.5 py-0.5 rounded-md bg-gradient-to-r from-red-600 via-orange-500 to-amber-400 border-2 border-white text-white font-black text-[10px] sm:text-[11px] tracking-wider uppercase shadow-[0_0_14px_rgba(239,68,68,0.9)] animate-pulse">
-                🔥 RAGE ART READY!
-              </span>
-            )}
-          </div>
-        </>
-      )}
+      {/* Clean 3D Arena — unnecessary floating Rage/Guard HUD badges removed */}
 
       {/* Frozen & Dizzy Pedestal Status Badges (Positioned at Foot Level so Fighter Body is Unobstructed) */}
       {!winner && leftFrozen && !mini && (

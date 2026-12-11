@@ -219,28 +219,100 @@ interface CloudRoomState {
   } | null;
 }
 
+const HAMSCAN_CLASS_COLOR_THEMES = [
+  {
+    barBg: "bg-gradient-to-r from-indigo-600 via-blue-600 to-cyan-600",
+    chipActive: "bg-indigo-600 text-white border-indigo-600 shadow-xs",
+    chipIdle: "bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100",
+    selectBorder: "border-indigo-300 focus:border-indigo-500 text-indigo-950 bg-white",
+    badge: "bg-white/20 text-white border-white/30",
+    dot: "#4F46E5",
+  },
+  {
+    barBg: "bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600",
+    chipActive: "bg-emerald-600 text-white border-emerald-600 shadow-xs",
+    chipIdle: "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100",
+    selectBorder: "border-emerald-300 focus:border-emerald-500 text-emerald-950 bg-white",
+    badge: "bg-white/20 text-white border-white/30",
+    dot: "#059669",
+  },
+  {
+    barBg: "bg-gradient-to-r from-violet-600 via-purple-600 to-fuchsia-600",
+    chipActive: "bg-violet-600 text-white border-violet-600 shadow-xs",
+    chipIdle: "bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100",
+    selectBorder: "border-violet-300 focus:border-violet-500 text-violet-950 bg-white",
+    badge: "bg-white/20 text-white border-white/30",
+    dot: "#7C3AED",
+  },
+  {
+    barBg: "bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500",
+    chipActive: "bg-orange-500 text-white border-orange-500 shadow-xs",
+    chipIdle: "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100",
+    selectBorder: "border-amber-300 focus:border-orange-500 text-amber-950 bg-white",
+    badge: "bg-white/20 text-white border-white/30",
+    dot: "#EA580C",
+  },
+  {
+    barBg: "bg-gradient-to-r from-rose-600 via-pink-600 to-fuchsia-600",
+    chipActive: "bg-rose-600 text-white border-rose-600 shadow-xs",
+    chipIdle: "bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100",
+    selectBorder: "border-rose-300 focus:border-rose-500 text-rose-950 bg-white",
+    badge: "bg-white/20 text-white border-white/30",
+    dot: "#E11D48",
+  },
+  {
+    barBg: "bg-gradient-to-r from-sky-600 via-blue-600 to-indigo-600",
+    chipActive: "bg-sky-600 text-white border-sky-600 shadow-xs",
+    chipIdle: "bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100",
+    selectBorder: "border-sky-300 focus:border-sky-500 text-sky-950 bg-white",
+    badge: "bg-white/20 text-white border-white/30",
+    dot: "#0284C7",
+  },
+];
+
+function getHamScanClassTheme(index: number) {
+  const safeIdx = Math.abs(index) % HAMSCAN_CLASS_COLOR_THEMES.length;
+  return HAMSCAN_CLASS_COLOR_THEMES[safeIdx];
+}
+
 export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) => {
   const { user } = useAuth();
 
-  // Detect if launched via QR code (?game=hamscan&scanRoom=XXXXXX)
+  // Detect if launched via QR code (?game=hamscan&scanRoom=XXXXXX) or Room Code Join
   const initialUrlRoom = useMemo(() => {
     if (initialGame?.scanRoom) {
-      return String(initialGame.scanRoom).trim().toUpperCase().slice(0, 6);
+      return String(initialGame.scanRoom).replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(0, 6);
+    }
+    if (initialGame?.isStudentJoin && initialGame?.roomCode) {
+      return String(initialGame.roomCode).replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(0, 6);
     }
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
-      const r = params.get("scanRoom") || (params.get("game") === "hamscan" ? params.get("room") : null);
-      if (r) return r.trim().toUpperCase().slice(0, 6);
+      const r =
+        params.get("scanRoom") ||
+        (params.get("game") === "hamscan" ? params.get("room") || params.get("roomCode") : null);
+      if (r) return r.replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(0, 6);
     }
     return "";
   }, [initialGame]);
 
-  const [activeNav, setActiveNav] = useState<NavSection>("live-session");
+  const [activeNav, setActiveNav] = useState<NavSection>(
+    initialGame?.editMode ? "roster-questions" : "live-session"
+  );
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isPhoneScannerMode, setIsPhoneScannerMode] = useState<boolean>(Boolean(initialUrlRoom));
   const [phoneRoomInput, setPhoneRoomInput] = useState<string>(initialUrlRoom);
   const [activePhoneRoomCode, setActivePhoneRoomCode] = useState<string>(initialUrlRoom);
   const [showJoinPhoneModal, setShowJoinPhoneModal] = useState<boolean>(false);
+
+  // If initialUrlRoom updates dynamically (e.g. entering Room Code from top bar), enter phone scanner mode immediately
+  useEffect(() => {
+    if (initialUrlRoom) {
+      setActivePhoneRoomCode(initialUrlRoom);
+      setPhoneRoomInput(initialUrlRoom);
+      setIsPhoneScannerMode(true);
+    }
+  }, [initialUrlRoom]);
 
   // Load initial Class Rewards classes synchronously (never fall back to hardcoded 6A2/7A1/8B mock classes)
   const initialDojoClasses = useMemo(() => {
@@ -712,20 +784,40 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         startedAt: Date.now(),
       },
     }));
-  }, [activeQuestion]);
+    if (roomCode && !isPhoneScannerMode) {
+      fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          roomCode,
+          clearResponses: true,
+          responses: {},
+          revealed: false,
+        }),
+      }).catch(() => {});
+      const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
+      setDoc(
+        roomDocRef,
+        {
+          responses: {},
+          revealed: false,
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      ).catch(() => {});
+    }
+  }, [activeQuestion, roomCode, isPhoneScannerMode]);
 
   // ============================================================================
-  // HOST REAL-TIME FIRESTORE SYNC (Host computer <-> Teacher Smartphone Scanner)
+  // HOST REAL-TIME MULTI-CHANNEL SYNC (Server API + BroadcastChannel + Firestore)
   // ============================================================================
   const isPublishingFromHostRef = useRef(false);
 
-  // 1. Host publishes current question, student roster, and responses to Firestore room
+  // 1. Host publishes current question, student roster, and responses to Server, BroadcastChannel & Firestore
   useEffect(() => {
     if (isPhoneScannerMode || !activeQuestion || !roomCode) return;
 
-    const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
     isPublishingFromHostRef.current = true;
-
     const payload: Partial<CloudRoomState> = {
       roomCode,
       updatedAt: Date.now(),
@@ -746,6 +838,27 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       responses: currentQuestionResult.responses,
     };
 
+    // Channel A: Express Server Memory Store (works across all phones/tablets without auth)
+    fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...payload,
+        isHostSnapshot: true,
+      }),
+    }).catch(() => {});
+
+    // Channel B: Same-Browser BroadcastChannel
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        const bc = new BroadcastChannel(`hamscan_net_${roomCode}`);
+        bc.postMessage({ type: "room_state", room: payload });
+        bc.close();
+      } catch {}
+    }
+
+    // Channel C: Firestore
+    const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
     setDoc(roomDocRef, payload, { merge: true }).catch(() => {});
   }, [
     isPhoneScannerMode,
@@ -758,98 +871,135 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     classStudents,
   ]);
 
-  // 2. Host listens for scanned responses and remote control commands from Teacher's Phone
+  // Helper to apply incoming phone state/responses/commands on the Host
+  const applyIncomingPhoneDataOnHost = useCallback(
+    (data: CloudRoomState | null | undefined) => {
+      if (!data) return;
+
+      if (data.phoneConnected) {
+        setPhoneConnected(true);
+        if (data.lastPhonePingAt) setLastPhonePingAt(data.lastPhonePingAt);
+      }
+
+      if (
+        activeQuestion &&
+        (!data.activeQuestion?.id || data.activeQuestion.id === activeQuestion.id) &&
+        data.responses
+      ) {
+        const incomingList = Object.values(data.responses);
+        if (incomingList.length > 0) {
+          setSessionResults((prev) => {
+            const existing = prev[activeQuestion.id] || {
+              questionId: activeQuestion.id,
+              responses: {},
+              revealed: false,
+              startedAt: Date.now(),
+            };
+            let changed = false;
+            const merged = { ...existing.responses };
+            incomingList.forEach((item) => {
+              if (!item || typeof item.cardNumber !== "number") return;
+              const matchedStu = classStudents.find((s) => s.cardNumber === item.cardNumber);
+              const key = matchedStu ? matchedStu.id : item.studentId || `card_${item.cardNumber}`;
+              const curr = merged[key];
+              if (!curr || curr.answer !== item.answer || (item.timestamp || 0) > (curr.timestamp || 0)) {
+                merged[key] = {
+                  ...item,
+                  studentId: key,
+                };
+                changed = true;
+              }
+            });
+            if (!changed) return prev;
+            return {
+              ...prev,
+              [activeQuestion.id]: {
+                ...existing,
+                responses: merged,
+              },
+            };
+          });
+        }
+      }
+
+      if (
+        data.remoteCommand &&
+        data.remoteCommand.nonce > lastProcessedCommandNonceRef.current
+      ) {
+        lastProcessedCommandNonceRef.current = data.remoteCommand.nonce;
+        const cmd = data.remoteCommand.type;
+        if (cmd === "reveal") {
+          handleToggleReveal(true);
+        } else if (cmd === "next") {
+          setCurrentQuestionIndex((prev) =>
+            Math.min(questions.length - 1, prev + 1)
+          );
+        } else if (cmd === "prev") {
+          setCurrentQuestionIndex((prev) => Math.max(0, prev - 1));
+        } else if (cmd === "reset") {
+          handleClearCurrentQuestionResponses();
+        }
+      }
+    },
+    [
+      activeQuestion,
+      classStudents,
+      questions.length,
+      handleToggleReveal,
+      handleClearCurrentQuestionResponses,
+    ]
+  );
+
+  // 2. Host listens for scanned responses & remote commands across Server Polling, BroadcastChannel & Firestore
   useEffect(() => {
     if (isPhoneScannerMode || !roomCode) return;
 
+    // A: Firestore listener
     const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
     const unsub = onSnapshot(
       roomDocRef,
       (snap) => {
         if (!snap.exists()) return;
-        const data = snap.data() as CloudRoomState;
-
-        if (data.phoneConnected) {
-          setPhoneConnected(true);
-          if (data.lastPhonePingAt) setLastPhonePingAt(data.lastPhonePingAt);
-        }
-
-        // Merge any new responses scanned by the phone for the active question
-        // Automatically connect universal cardNumber (1..60) to the matching student in classStudents
-        if (
-          data.activeQuestion?.id &&
-          activeQuestion &&
-          data.activeQuestion.id === activeQuestion.id &&
-          data.responses
-        ) {
-          const incomingList = Object.values(data.responses);
-          if (incomingList.length > 0) {
-            setSessionResults((prev) => {
-              const existing = prev[activeQuestion.id] || {
-                questionId: activeQuestion.id,
-                responses: {},
-                revealed: false,
-                startedAt: Date.now(),
-              };
-              let changed = false;
-              const merged = { ...existing.responses };
-              incomingList.forEach((item) => {
-                const matchedStu = classStudents.find((s) => s.cardNumber === item.cardNumber);
-                const key = matchedStu ? matchedStu.id : item.studentId || `card_${item.cardNumber}`;
-                const curr = merged[key];
-                if (!curr || curr.answer !== item.answer || curr.timestamp < item.timestamp) {
-                  merged[key] = {
-                    ...item,
-                    studentId: key,
-                  };
-                  changed = true;
-                }
-              });
-              if (!changed) return prev;
-              return {
-                ...prev,
-                [activeQuestion.id]: {
-                  ...existing,
-                  responses: merged,
-                },
-              };
-            });
-          }
-        }
-
-        // Process remote commands (Reveal / Next / Prev / Reset) tapped on the teacher's phone
-        if (
-          data.remoteCommand &&
-          data.remoteCommand.nonce > lastProcessedCommandNonceRef.current
-        ) {
-          lastProcessedCommandNonceRef.current = data.remoteCommand.nonce;
-          const cmd = data.remoteCommand.type;
-          if (cmd === "reveal") {
-            handleToggleReveal(true);
-          } else if (cmd === "next") {
-            setCurrentQuestionIndex((prev) =>
-              Math.min(questions.length - 1, prev + 1)
-            );
-          } else if (cmd === "prev") {
-            setCurrentQuestionIndex((prev) => Math.max(0, prev - 1));
-          } else if (cmd === "reset") {
-            handleClearCurrentQuestionResponses();
-          }
-        }
+        applyIncomingPhoneDataOnHost(snap.data() as CloudRoomState);
       },
       () => {}
     );
 
-    return () => unsub();
-  }, [
-    isPhoneScannerMode,
-    roomCode,
-    activeQuestion,
-    questions.length,
-    classStudents,
-    handleToggleReveal,
-    handleClearCurrentQuestionResponses,
-  ]);
+    // B: Same-browser BroadcastChannel listener (also responds to roomCodeValidator ping_host!)
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        bc = new BroadcastChannel(`hamscan_net_${roomCode}`);
+        bc.onmessage = (ev) => {
+          if (ev?.data?.type === "ping_host") {
+            bc?.postMessage({ type: "pong_host", roomCode });
+          } else if (ev?.data?.type === "phone_update" && ev.data.room) {
+            applyIncomingPhoneDataOnHost(ev.data.room as CloudRoomState);
+          }
+        };
+      } catch {}
+    }
+
+    // C: Fast Server API polling (guarantees unauthenticated phone scans arrive with zero Firestore dependency)
+    const pollInterval = window.setInterval(() => {
+      fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((res) => {
+          if (res?.exists && res.room) {
+            applyIncomingPhoneDataOnHost(res.room as CloudRoomState);
+          }
+        })
+        .catch(() => {});
+    }, 650);
+
+    return () => {
+      unsub();
+      window.clearInterval(pollInterval);
+      try {
+        bc?.close();
+      } catch {}
+    };
+  }, [isPhoneScannerMode, roomCode, applyIncomingPhoneDataOnHost]);
 
   // ============================================================================
   // ROSTER & QUESTIONS MANAGEMENT HANDLERS (Two-Way Synced with Class Rewards)
@@ -1605,50 +1755,97 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   className="max-xl:!w-full bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-2xs flex flex-col justify-between gap-3.5 min-w-0"
                 >
                   <div className="space-y-3 flex-1 flex flex-col">
-                    {/* BIGGER TOP-RIGHT CLASS SELECTOR BOX ABOVE STUDENT NAMES */}
-                    <div className="p-3.5 rounded-2xl bg-slate-50/90 border-2 border-blue-200/80 space-y-2 shrink-0">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="text-xs sm:text-sm font-extrabold text-slate-800 flex items-center gap-2">
-                          <Users size={16} className="text-blue-600 shrink-0" />
-                          <span>Choose Class</span>
-                        </label>
-                        <button
-                          onClick={() => setHideNamesOnProjector(!hideNamesOnProjector)}
-                          className="px-2.5 py-1 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          {hideNamesOnProjector ? <Eye size={13} /> : <EyeOff size={13} />}
-                          <span>{hideNamesOnProjector ? "Show Names" : "Hide Names"}</span>
-                        </button>
-                      </div>
+                    {/* COMPACT & COLORFUL TOP-RIGHT CHOOSE CLASS BAR */}
+                    {(() => {
+                      const activeClassIdx = Math.max(
+                        0,
+                        classes.findIndex((c) => c.id === activeClass?.id)
+                      );
+                      const theme = getHamScanClassTheme(activeClassIdx);
+                      return (
+                        <div className="space-y-1.5 shrink-0">
+                          <div
+                            className={`px-3 py-2 rounded-xl ${theme.barBg} text-white shadow-xs flex flex-wrap items-center justify-between gap-2`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              <span className="w-6 h-6 rounded-lg bg-white/20 flex items-center justify-center shrink-0">
+                                <Users size={13} className="text-white" />
+                              </span>
+                              <span className="text-[11px] font-extrabold uppercase tracking-wider text-white/90 shrink-0">
+                                Class:
+                              </span>
+                              <select
+                                value={activeClass?.id || ""}
+                                onChange={(e) => setSelectedClassId(e.target.value)}
+                                className="min-w-0 flex-1 max-w-[220px] px-2.5 py-1 rounded-lg bg-white text-slate-900 text-xs sm:text-sm font-extrabold border border-white/40 focus:outline-none cursor-pointer shadow-2xs"
+                              >
+                                {classes.length === 0 ? (
+                                  <option value="">No classes</option>
+                                ) : (
+                                  classes.map((c) => {
+                                    const count = students.filter((s) => s.classId === c.id).length;
+                                    return (
+                                      <option key={c.id} value={c.id}>
+                                        {c.name} ({count})
+                                      </option>
+                                    );
+                                  })
+                                )}
+                              </select>
+                            </div>
 
-                      <select
-                        value={activeClass?.id || ""}
-                        onChange={(e) => setSelectedClassId(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-300 hover:border-blue-400 focus:border-blue-600 bg-white text-base sm:text-lg font-extrabold text-slate-900 focus:outline-none cursor-pointer transition shadow-2xs"
-                      >
-                        {classes.length === 0 ? (
-                          <option value="">No classes available</option>
-                        ) : (
-                          classes.map((c) => {
-                            const count = students.filter((s) => s.classId === c.id).length;
-                            return (
-                              <option key={c.id} value={c.id}>
-                                {c.name} ({count} students)
-                              </option>
-                            );
-                          })
-                        )}
-                      </select>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span
+                                className={`px-2 py-0.5 rounded-md border text-[11px] font-mono font-bold tabular-nums ${theme.badge}`}
+                                title="Scanned responses in this class"
+                              >
+                                {totalLiveResponses}/{classStudents.length}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setHideNamesOnProjector(!hideNamesOnProjector)}
+                                className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-[11px] font-bold text-white flex items-center gap-1 cursor-pointer whitespace-nowrap transition"
+                              >
+                                {hideNamesOnProjector ? <Eye size={12} /> : <EyeOff size={12} />}
+                                <span>{hideNamesOnProjector ? "Show" : "Hide"}</span>
+                              </button>
+                            </div>
+                          </div>
 
-                      <div className="flex items-center justify-between text-xs text-slate-600 pt-0.5">
-                        <span className="font-semibold text-slate-700">
-                          {activeClass?.name || "Class"} Roster ({totalLiveResponses}/{classStudents.length} scanned)
-                        </span>
-                        <span className="text-[11px] text-slate-500">
-                          Cards #1–#60 auto-linked
-                        </span>
-                      </div>
-                    </div>
+                          {/* Compact Colorful Class Quick-Switch Chips */}
+                          {classes.length > 1 && (
+                            <div className="flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar">
+                              {classes.map((c, idx) => {
+                                const cTheme = getHamScanClassTheme(idx);
+                                const isSel = c.id === activeClass?.id;
+                                const count = students.filter((s) => s.classId === c.id).length;
+                                return (
+                                  <button
+                                    key={c.id}
+                                    type="button"
+                                    onClick={() => setSelectedClassId(c.id)}
+                                    className={`px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold transition cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1 ${
+                                      isSel ? cTheme.chipActive : cTheme.chipIdle
+                                    }`}
+                                  >
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                                      style={{
+                                        backgroundColor: isSel ? "#FFFFFF" : cTheme.dot,
+                                      }}
+                                    />
+                                    <span>{c.name}</span>
+                                    <span className="opacity-75 font-mono text-[10px]">
+                                      ({count})
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Live Scanned Progress Bar */}
                     <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden shrink-0">
@@ -1766,46 +1963,91 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                 </div>
               </div>
 
-              {/* Bigger Class Selector Box + Quick Add Class (Same Function as Live Quiz Top-Right Box) */}
-              <div className="p-4 rounded-2xl bg-slate-50/90 border-2 border-blue-200/80 space-y-3">
-                <label className="text-xs sm:text-sm font-extrabold text-slate-800 block">
-                  Choose Class (Synced with Class Rewards)
-                </label>
-                <select
-                  value={activeClass?.id || ""}
-                  onChange={(e) => setSelectedClassId(e.target.value)}
-                  className="w-full px-4 py-3 rounded-xl border-2 border-slate-300 hover:border-blue-400 focus:border-blue-600 bg-white text-base sm:text-lg font-extrabold text-slate-900 focus:outline-none cursor-pointer transition shadow-2xs"
-                >
-                  {classes.length === 0 ? (
-                    <option value="">No classes available</option>
-                  ) : (
-                    classes.map((c) => {
-                      const count = students.filter((s) => s.classId === c.id).length;
-                      return (
-                        <option key={c.id} value={c.id}>
-                          {c.name} ({count} students)
-                        </option>
-                      );
-                    })
-                  )}
-                </select>
+              {/* Compact & Colorful Choose Class Bar + Quick Add Class */}
+              {(() => {
+                const activeClassIdx = Math.max(
+                  0,
+                  classes.findIndex((c) => c.id === activeClass?.id)
+                );
+                const theme = getHamScanClassTheme(activeClassIdx);
+                return (
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+                    <div
+                      className={`px-3 py-2 rounded-xl ${theme.barBg} text-white flex flex-wrap items-center justify-between gap-2 shadow-xs`}
+                    >
+                      <label className="text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5">
+                        <Users size={14} />
+                        <span>Choose Class</span>
+                      </label>
+                      <select
+                        value={activeClass?.id || ""}
+                        onChange={(e) => setSelectedClassId(e.target.value)}
+                        className="flex-1 max-w-[240px] px-2.5 py-1 rounded-lg bg-white text-slate-900 text-xs sm:text-sm font-extrabold border border-white/40 focus:outline-none cursor-pointer shadow-2xs"
+                      >
+                        {classes.length === 0 ? (
+                          <option value="">No classes available</option>
+                        ) : (
+                          classes.map((c) => {
+                            const count = students.filter((s) => s.classId === c.id).length;
+                            return (
+                              <option key={c.id} value={c.id}>
+                                {c.name} ({count} students)
+                              </option>
+                            );
+                          })
+                        )}
+                      </select>
+                    </div>
 
-                <form onSubmit={handleAddClass} className="flex items-center gap-2 pt-1">
-                  <input
-                    type="text"
-                    value={newClassName}
-                    onChange={(e) => setNewClassName(e.target.value)}
-                    placeholder="New class name (e.g. 6A1)"
-                    className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
-                  />
-                  <button
-                    type="submit"
-                    className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    + Add Class
-                  </button>
-                </form>
-              </div>
+                    {classes.length > 1 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {classes.map((c, idx) => {
+                          const cTheme = getHamScanClassTheme(idx);
+                          const isSel = c.id === activeClass?.id;
+                          const count = students.filter((s) => s.classId === c.id).length;
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => setSelectedClassId(c.id)}
+                              className={`px-2.5 py-1 rounded-lg border text-xs font-extrabold transition cursor-pointer flex items-center gap-1 ${
+                                isSel ? cTheme.chipActive : cTheme.chipIdle
+                              }`}
+                            >
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{
+                                  backgroundColor: isSel ? "#FFFFFF" : cTheme.dot,
+                                }}
+                              />
+                              <span>{c.name}</span>
+                              <span className="opacity-75 font-mono text-[10px]">
+                                ({count})
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <form onSubmit={handleAddClass} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={newClassName}
+                        onChange={(e) => setNewClassName(e.target.value)}
+                        placeholder="New class name (e.g. 6A1)"
+                        className="flex-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
+                      />
+                      <button
+                        type="submit"
+                        className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        + Add Class
+                      </button>
+                    </form>
+                  </div>
+                );
+              })()}
 
               {/* Add Student Form */}
               <form onSubmit={handleAddStudent} className="flex items-center gap-2">
@@ -2144,6 +2386,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   onExitPhoneMode,
 }) => {
   const [roomState, setRoomState] = useState<CloudRoomState | null>(null);
+  const [localResponses, setLocalResponses] = useState<Record<string, ScannedResponse>>({});
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -2155,11 +2398,12 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const lastBeepRef = useRef<number>(0);
+  const activeQuestionIdRef = useRef<string>("");
 
   const playBeep = useCallback(() => {
     if (!soundEnabled) return;
     const now = Date.now();
-    if (now - lastBeepRef.current < 180) return;
+    if (now - lastBeepRef.current < 160) return;
     lastBeepRef.current = now;
     try {
       const AudioCtx =
@@ -2180,18 +2424,93 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     } catch {}
   }, [soundEnabled]);
 
-  // 1. Subscribe to Firestore room document & announce phoneConnected = true
+  const applyIncomingRoomStateOnPhone = useCallback((incoming: CloudRoomState | null | undefined) => {
+    if (!incoming) return;
+    setRoomState((prev) => {
+      if (prev && incoming.updatedAt && prev.updatedAt && incoming.updatedAt < prev.updatedAt) {
+        return prev;
+      }
+      return incoming;
+    });
+    const nextQId = incoming.activeQuestion?.id || "";
+    if (nextQId && activeQuestionIdRef.current && nextQId !== activeQuestionIdRef.current) {
+      activeQuestionIdRef.current = nextQId;
+      setLocalResponses(incoming.responses || {});
+    } else {
+      if (nextQId) activeQuestionIdRef.current = nextQId;
+      if (incoming.responses) {
+        if (Object.keys(incoming.responses).length === 0 && incoming.revealed === false) {
+          setLocalResponses({});
+        } else {
+          setLocalResponses((prev) => ({
+            ...prev,
+            ...incoming.responses,
+          }));
+        }
+      }
+    }
+  }, []);
+
+  // 1. Multi-Channel Connection (Server API + BroadcastChannel + Firestore) & announce phoneConnected = true
   useEffect(() => {
     if (!roomCode) return;
-    const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
+    const now = Date.now();
 
-    // Mark phone connected immediately
+    // Channel A: Announce & fetch immediately via Express Server API
+    fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        roomCode,
+        phoneConnected: true,
+        lastPhonePingAt: now,
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((res) => {
+        if (res?.room) {
+          applyIncomingRoomStateOnPhone(res.room as CloudRoomState);
+        }
+      })
+      .catch(() => {});
+
+    // Poll Server API every 700ms so question changes & roster updates sync immediately
+    const pollInterval = window.setInterval(() => {
+      fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((res) => {
+          if (res?.exists && res.room) {
+            applyIncomingRoomStateOnPhone(res.room as CloudRoomState);
+          }
+        })
+        .catch(() => {});
+    }, 700);
+
+    // Channel B: Same-browser BroadcastChannel
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        bc = new BroadcastChannel(`hamscan_net_${roomCode}`);
+        bc.postMessage({
+          type: "phone_update",
+          room: { roomCode, phoneConnected: true, lastPhonePingAt: now },
+        });
+        bc.onmessage = (ev) => {
+          if (ev?.data?.type === "room_state" && ev.data.room) {
+            applyIncomingRoomStateOnPhone(ev.data.room as CloudRoomState);
+          }
+        };
+      } catch {}
+    }
+
+    // Channel C: Firestore
+    const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
     setDoc(
       roomDocRef,
       {
         roomCode,
         phoneConnected: true,
-        lastPhonePingAt: Date.now(),
+        lastPhonePingAt: now,
       },
       { merge: true }
     ).catch(() => {});
@@ -2200,14 +2519,20 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
       roomDocRef,
       (snap) => {
         if (snap.exists()) {
-          setRoomState(snap.data() as CloudRoomState);
+          applyIncomingRoomStateOnPhone(snap.data() as CloudRoomState);
         }
       },
       () => {}
     );
 
-    return () => unsub();
-  }, [roomCode]);
+    return () => {
+      unsub();
+      window.clearInterval(pollInterval);
+      try {
+        bc?.close();
+      } catch {}
+    };
+  }, [roomCode, applyIncomingRoomStateOnPhone]);
 
   // 2. Start Rear Smartphone Camera
   useEffect(() => {
@@ -2273,7 +2598,14 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     return fallbackStudents;
   }, [roomState?.students, fallbackStudents]);
 
-  const activeResponses = useMemo(() => roomState?.responses || {}, [roomState?.responses]);
+  const activeResponses = useMemo(
+    () => ({
+      ...(roomState?.responses || {}),
+      ...localResponses,
+    }),
+    [roomState?.responses, localResponses]
+  );
+
   const activeQ = roomState?.activeQuestion || {
     id: fallbackQuestion.id,
     text: fallbackQuestion.text,
@@ -2281,46 +2613,103 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     correctAnswer: fallbackQuestion.correctAnswer,
   };
 
+  // Refs for zero-lag camera loop (avoids restarting setInterval whenever responses update)
+  const activeStudentsRef = useRef<HamScanStudent[]>(activeStudents);
+  activeStudentsRef.current = activeStudents;
+  const activeResponsesRef = useRef<Record<string, ScannedResponse>>(activeResponses);
+  activeResponsesRef.current = activeResponses;
+  const playBeepRef = useRef(playBeep);
+  playBeepRef.current = playBeep;
+  const lastPhoneDetectionsSigRef = useRef<string>("");
+
   const pushResponsesToCloud = useCallback(
     (batch: ScannedResponse[]) => {
       if (!roomCode || batch.length === 0) return;
-      const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
-      const nextMap: Record<string, ScannedResponse> = { ...activeResponses };
+      const nextMap: Record<string, ScannedResponse> = { ...activeResponsesRef.current };
       batch.forEach((item) => {
         nextMap[item.studentId] = item;
       });
 
-      setDoc(
-        roomDocRef,
-        {
-          responses: nextMap,
-          phoneConnected: true,
-          lastPhonePingAt: Date.now(),
-        },
-        { merge: true }
-      ).catch(() => {});
+      // Instant 0ms optimistic local state update
+      activeResponsesRef.current = nextMap;
+      setLocalResponses((prev) => {
+        const updated = { ...prev };
+        batch.forEach((item) => {
+          updated[item.studentId] = item;
+        });
+        return updated;
+      });
+
+      const now = Date.now();
+      const updatePayload = {
+        roomCode,
+        responses: nextMap,
+        phoneConnected: true,
+        lastPhonePingAt: now,
+      };
+
+      // 1. Server API
+      fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(updatePayload),
+      }).catch(() => {});
+
+      // 2. BroadcastChannel
+      if (typeof BroadcastChannel !== "undefined") {
+        try {
+          const bc = new BroadcastChannel(`hamscan_net_${roomCode}`);
+          bc.postMessage({ type: "phone_update", room: updatePayload });
+          bc.close();
+        } catch {}
+      }
+
+      // 3. Firestore
+      const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
+      setDoc(roomDocRef, updatePayload, { merge: true }).catch(() => {});
     },
-    [roomCode, activeResponses]
+    [roomCode]
   );
+
+  const pushResponsesToCloudRef = useRef(pushResponsesToCloud);
+  pushResponsesToCloudRef.current = pushResponsesToCloud;
 
   const sendRemoteCommand = (type: "reveal" | "next" | "prev" | "reset") => {
     if (!roomCode) return;
-    const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
-    setDoc(
-      roomDocRef,
-      {
-        remoteCommand: {
-          type,
-          nonce: Date.now(),
-        },
-        phoneConnected: true,
-        lastPhonePingAt: Date.now(),
+    if (type === "reset") {
+      setLocalResponses({});
+      activeResponsesRef.current = {};
+    }
+    const cmdPayload = {
+      roomCode,
+      remoteCommand: {
+        type,
+        nonce: Date.now(),
       },
-      { merge: true }
-    ).catch(() => {});
+      phoneConnected: true,
+      lastPhonePingAt: Date.now(),
+      ...(type === "reset" ? { clearResponses: true, responses: {} } : {}),
+    };
+
+    fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(cmdPayload),
+    }).catch(() => {});
+
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        const bc = new BroadcastChannel(`hamscan_net_${roomCode}`);
+        bc.postMessage({ type: "phone_update", room: cmdPayload });
+        bc.close();
+      } catch {}
+    }
+
+    const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
+    setDoc(roomDocRef, cmdPayload, { merge: true }).catch(() => {});
   };
 
-  // 3. Real-Time 6x6 HamTag Optical Recognition Loop on Phone Camera
+  // 3. Real-Time 6x6 HamTag Optical Recognition Loop on Phone Camera (Zero-Lag Ref-Backed Loop)
   useEffect(() => {
     const interval = window.setInterval(() => {
       const video = videoRef.current;
@@ -2329,26 +2718,42 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
 
       const width = 480;
       const height = 270;
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
       if (!ctx) return;
 
       ctx.drawImage(video, 0, 0, width, height);
-      const result = scanCanvasForHamTags(ctx, width, height, activeStudents);
-      setDetections(result.detections);
+      const currentStudents = activeStudentsRef.current;
+      const result = scanCanvasForHamTags(ctx, width, height, currentStudents);
+
+      const sig =
+        result.detections.length === 0
+          ? ""
+          : result.detections
+              .map(
+                (d) =>
+                  `${d.cardNumber}:${d.answer}:${Math.round(d.x * 20)},${Math.round(d.y * 20)}`
+              )
+              .join("|");
+      if (sig !== lastPhoneDetectionsSigRef.current) {
+        lastPhoneDetectionsSigRef.current = sig;
+        setDetections(result.detections);
+      }
 
       if (result.detections.length > 0) {
         const validBatch: ScannedResponse[] = [];
         const now = Date.now();
+        const currentRespMap = activeResponsesRef.current;
+
         result.detections.forEach((d) => {
           if (d.status === "recognized") {
-            const matchedStu = activeStudents.find((s) => s.cardNumber === d.cardNumber);
+            const matchedStu = currentStudents.find((s) => s.cardNumber === d.cardNumber);
             const targetId = matchedStu?.id || d.studentId || `card_${d.cardNumber}`;
             const targetName = matchedStu?.name || d.studentName || `Student #${d.cardNumber}`;
             const existing =
-              activeResponses[targetId] ||
-              Object.values(activeResponses).find((r) => r.cardNumber === d.cardNumber);
+              currentRespMap[targetId] ||
+              Object.values(currentRespMap).find((r) => r.cardNumber === d.cardNumber);
             if (!existing || existing.answer !== d.answer) {
               validBatch.push({
                 studentId: targetId,
@@ -2356,7 +2761,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                 answer: d.answer,
                 confidence: d.confidence,
                 timestamp: now,
-                responseTimeMs: 1800,
+                responseTimeMs: 1200,
               });
               setLastScannedBanner(
                 `#${String(d.cardNumber).padStart(2, "0")} ${targetName} → ${d.answer}`
@@ -2365,14 +2770,14 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
           }
         });
         if (validBatch.length > 0) {
-          playBeep();
-          pushResponsesToCloud(validBatch);
+          playBeepRef.current();
+          pushResponsesToCloudRef.current(validBatch);
         }
       }
-    }, 250);
+    }, 130);
 
     return () => window.clearInterval(interval);
-  }, [activeStudents, activeResponses, playBeep, pushResponsesToCloud]);
+  }, []);
 
   const scannedCount = Object.keys(activeResponses).length;
   const totalCount = activeStudents.length;

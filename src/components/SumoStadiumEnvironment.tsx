@@ -6,6 +6,7 @@ import {
   preloadSumoModels,
 } from './Sumo3DCharacter';
 import { FightingArena3D, FightingAttackEvent, FightingStrikeStyle } from './FightingArena3D';
+import tropicalBeachArenaBg from '../assets/images/tropical_beach_arena_bg_1796925511384.jpg';
 
 export type SumoCharacterType = Sumo3DCharacterId;
 export type { FightingAttackEvent, FightingStrikeStyle };
@@ -44,6 +45,24 @@ export const SUMO_CHARACTER_OPTIONS: SumoCharacterOption[] = [
     name: 'Messi GOAT',
     title: 'Golden boot strikes & champion footwork • Center Pitch',
     badge: 'LM',
+  },
+  {
+    id: 'mia',
+    name: 'Mia',
+    title: 'Boxing combos, dance moves, heart pose & swagger • Arena Star',
+    badge: 'MA',
+  },
+  {
+    id: 'mike',
+    name: 'Mike',
+    title: 'Power front kicks, goalkeeper save & warm-up • Pitch Striker',
+    badge: 'MK',
+  },
+  {
+    id: 'annie',
+    name: 'Annie',
+    title: 'Front kicks, dance, press-ups, goalkeeper save & laugh • Arena Star',
+    badge: 'AN',
   },
 ];
 
@@ -239,87 +258,36 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
         mini={mini}
       />
 
-      {/* Low-HP Danger Callout (Blue for Left 1P, Red for Right 2P) */}
-      {!winner && !roundWinnerSide && !mini && effectiveLeftHp > 0 && effectiveLeftHp <= 25 && (
-        <div className="absolute top-1 left-4 sm:left-10 bg-blue-600 text-white font-black text-[10px] sm:text-xs px-3 py-1 rounded-md shadow-xl border-2 border-sky-200 z-30 uppercase tracking-wider">
-          {leftName} RAGE DANGER!
-        </div>
-      )}
-      {!winner && !roundWinnerSide && !mini && effectiveRightHp > 0 && effectiveRightHp <= 25 && (
-        <div className="absolute top-1 right-4 sm:right-10 bg-red-600 text-white font-black text-[10px] sm:text-xs px-3 py-1 rounded-md shadow-xl border-2 border-rose-200 z-30 uppercase tracking-wider">
-          {rightName} RAGE DANGER!
-        </div>
-      )}
-
-      {/* Active Combo / Critical Hit Callout */}
-      {powerCallout && !winner && !roundWinnerSide && (
-        <div className="absolute top-1 left-1/2 -translate-x-1/2 bg-gradient-to-r from-amber-500 via-orange-500 to-rose-600 text-white font-black text-[11px] sm:text-sm px-4 py-1 rounded-md shadow-2xl border-2 border-white z-40 whitespace-nowrap tracking-wide uppercase">
-          {powerCallout}
-        </div>
-      )}
-
-      {/* Best-of-3 Intermediate Round K.O. Banner */}
-      {!winner && roundWinnerSide && (
-        <div className="absolute top-0 sm:top-1 left-1/2 -translate-x-1/2 z-50 animate-in fade-in zoom-in-90 duration-200 pointer-events-none">
-          <div className="bg-slate-950/95 border-2 border-amber-400 shadow-[0_0_28px_rgba(245,158,11,0.65)] text-white px-7 sm:px-10 py-2.5 sm:py-3 rounded-2xl flex flex-col items-center text-center whitespace-nowrap">
-            <div className="font-black tracking-[0.22em] text-[10px] sm:text-xs uppercase text-amber-300">
-              ROUND {currentRound} K.O. · BEST OF 3
-            </div>
-            <div
-              className="text-xl sm:text-3xl md:text-4xl font-black italic tracking-tight text-white leading-tight drop-shadow-[0_3px_0_rgba(0,0,0,0.95)]"
-              style={{ WebkitTextStroke: '1px rgba(15,23,42,0.85)' }}
-            >
-              {(roundWinnerSide === 'left' ? leftName : rightName).toUpperCase()} TAKES ROUND {currentRound}!
-            </div>
-            <div className="mt-0.5 text-[11px] sm:text-xs font-bold text-amber-200 uppercase tracking-wider">
-              NEXT ROUND STARTING...
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Unobstructed Dramatic Arcade K.O. & Winner Announcement Banner */}
+      {/* Unobstructed Dramatic Arcade Round Winner Announcement Banner */}
       {winner && (() => {
         const isDraw = winner === 'Draw';
         const winFighterName = (leftIsWinner ? leftName : rightName).toUpperCase();
         const winPoints = leftIsWinner ? leftPoints : rightPoints;
-        const isPerfect = !isDraw && (finishReason === 'perfect' || (leftIsWinner ? effectiveLeftHp === 100 : effectiveRightHp === 100));
-        const bannerKicker = isDraw
-          ? 'TIME OVER · EVEN MATCH'
-          : isPerfect
-          ? 'PERFECT K.O. · FLAWLESS VICTORY'
-          : finishReason === 'time'
-          ? 'TIME OVER · DECISION VICTORY'
-          : 'K.O. · KNOCKOUT VICTORY';
         return (
           <div className="absolute top-0 sm:top-1 left-1/2 -translate-x-1/2 z-50 animate-in fade-in zoom-in-90 duration-300 pointer-events-none">
             <div
               className={`bg-slate-950/95 border-2 ${
-                isPerfect
-                  ? 'border-amber-300 shadow-[0_0_32px_rgba(251,191,36,0.55)]'
-                  : isDraw
+                isDraw
                   ? 'border-sky-400 shadow-[0_0_24px_rgba(56,189,248,0.4)]'
                   : 'border-amber-400 shadow-[0_0_28px_rgba(245,158,11,0.45)]'
               } text-white px-7 sm:px-10 py-2.5 sm:py-3 rounded-2xl flex flex-col items-center text-center whitespace-nowrap`}
             >
               <div
                 className={`font-black tracking-[0.2em] text-[10px] sm:text-xs uppercase ${
-                  isPerfect ? 'text-amber-300' : isDraw ? 'text-sky-300' : 'text-amber-400'
+                  isDraw ? 'text-sky-300' : 'text-amber-400'
                 }`}
               >
-                {bannerKicker}
+                ROUND {currentRound} {isDraw ? 'RESULT' : 'WINNER'}
               </div>
               <div
                 className="text-xl sm:text-3xl md:text-4xl font-black italic tracking-tight text-white leading-tight drop-shadow-[0_3px_0_rgba(0,0,0,0.95)]"
                 style={{ WebkitTextStroke: '1px rgba(15,23,42,0.85)' }}
               >
-                {isDraw ? 'MATCH TIED!' : `${winFighterName} WINS!`}
+                {isDraw ? 'DRAW MATCH!' : `${winFighterName} WINS!`}
               </div>
               {!isDraw && typeof winPoints === 'number' && (
-                <div className="mt-1 flex items-center gap-2 text-[11px] sm:text-xs font-bold text-slate-200 tabular-nums">
-                  <span className="text-amber-300 font-black">{winPoints.toLocaleString()} PTS</span>
-                  <span aria-hidden="true" className="text-slate-500">·</span>
-                  <span>{isPerfect ? '+800 K.O. & PERFECT BONUS' : finishReason === 'time' ? 'SCORE DECISION' : '+500 K.O. BONUS'}</span>
+                <div className="mt-1 text-[11px] sm:text-xs font-black text-amber-300 tabular-nums">
+                  {winPoints.toLocaleString()} PTS
                 </div>
               )}
             </div>
@@ -377,12 +345,26 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
   const animButtons: { id: SumoAnimPreset; label: string }[] = [
     { id: 'auto', label: 'Combo' },
     { id: 'idle', label: 'Idle' },
+    { id: 'walk', label: 'Walk' },
     { id: 'run', label: 'Run' },
     { id: 'attack', label: 'Punch' },
     { id: 'kick', label: 'Kick' },
+    { id: 'jump', label: 'Jump' },
     { id: 'guard', label: 'Guard' },
+    { id: 'hurt', label: 'Hurt' },
+    { id: 'fall', label: 'Fall' },
     { id: 'victory', label: 'Victory' },
     { id: 'dance', label: 'Dance' },
+    { id: 'swagger', label: 'Swagger' },
+    { id: 'greet', label: 'Greet' },
+    { id: 'heart_pose', label: 'Heart Pose' },
+    { id: 'laugh', label: 'Laugh' },
+    { id: 'warm_up', label: 'Warm Up' },
+    { id: 'press_up', label: 'Press-Up' },
+    { id: 'football_save', label: 'Goal Save' },
+    { id: 'frightened', label: 'Frightened' },
+    { id: 'swim', label: 'Swim' },
+    { id: 'sit', label: 'Sit' },
   ];
 
   const handleRandomizeBoth = () => {
@@ -895,237 +877,134 @@ interface SumoStadiumEnvironmentProps {
 export const SumoStadiumEnvironment: React.FC<SumoStadiumEnvironmentProps> = ({
   children,
 }) => {
+  const [bgImageError, setBgImageError] = useState(false);
+
   return (
     <div className="relative w-full h-full flex flex-col justify-between overflow-hidden bg-sky-400 select-none">
       {/* Subtle Ambient Beach Motion */}
       <style>{`
         @keyframes beach-cloud-drift {
           0%, 100% { transform: translateX(0px); }
-          50% { transform: translateX(28px); }
+          50% { transform: translateX(22px); }
         }
         @keyframes beach-palm-sway {
           0%, 100% { transform: rotate(0deg); }
-          50% { transform: rotate(2deg); }
+          50% { transform: rotate(1.8deg); }
         }
         @keyframes beach-wave-shimmer {
-          0%, 100% { transform: translateX(0px); opacity: 0.72; }
-          50% { transform: translateX(14px); opacity: 0.95; }
+          0%, 100% { transform: translateX(-8px) scaleX(0.98); opacity: 0.42; }
+          50% { transform: translateX(8px) scaleX(1.03); opacity: 0.78; }
+        }
+        @keyframes beach-sparkle-pulse {
+          0%, 100% { opacity: 0.25; transform: scale(0.85); }
+          50% { opacity: 0.92; transform: scale(1.15); }
         }
         .anim-beach-cloud { animation: beach-cloud-drift 18s infinite ease-in-out; }
         .anim-beach-palm { animation: beach-palm-sway 5.5s infinite ease-in-out; transform-origin: bottom center; }
         .anim-beach-wave { animation: beach-wave-shimmer 4.2s infinite ease-in-out; }
+        .anim-beach-sparkle-1 { animation: beach-sparkle-pulse 2.8s infinite ease-in-out; }
+        .anim-beach-sparkle-2 { animation: beach-sparkle-pulse 3.4s infinite ease-in-out 0.9s; }
+        .anim-beach-sparkle-3 { animation: beach-sparkle-pulse 2.4s infinite ease-in-out 1.6s; }
       `}</style>
 
-      {/* SUNLIT TROPICAL BEACH FIGHTING STAGE BACKDROP (Ocean, Island, Palms, Sailboats, Beach Sand) */}
+      {/* PREMIUM 3D TROPICAL BEACH ARENA BACKGROUND + RESILIENT SVG FALLBACK + LIVE OCEAN SHIMMER */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">
+        {/* Resilient Styled SVG Tropical Beach Fallback Container (Zero-Broken-Image Policy) */}
         <svg
           viewBox="0 0 1200 680"
           preserveAspectRatio="xMidYMid slice"
           className="w-full h-full absolute inset-0 overflow-visible"
         >
           <defs>
-            {/* Bright Tropical Azure Sky */}
             <linearGradient id="beach-sky-grad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#1d6fd6" />
-              <stop offset="48%" stopColor="#4da3f2" />
-              <stop offset="85%" stopColor="#a6d8ff" />
-              <stop offset="100%" stopColor="#e2f3ff" />
+              <stop offset="0%" stopColor="#0e67e6" />
+              <stop offset="50%" stopColor="#3ba1f8" />
+              <stop offset="88%" stopColor="#9cd7ff" />
+              <stop offset="100%" stopColor="#def2ff" />
             </linearGradient>
-
-            {/* Distant Tropical Mountain Island */}
-            <linearGradient id="island-peak-grad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#6c89a8" />
-              <stop offset="100%" stopColor="#8ba9c4" />
-            </linearGradient>
-
-            {/* Crystal Turquoise Ocean */}
             <linearGradient id="ocean-water-grad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#0891b2" />
-              <stop offset="45%" stopColor="#14b8a6" />
-              <stop offset="82%" stopColor="#5eead4" />
+              <stop offset="0%" stopColor="#0369a1" />
+              <stop offset="42%" stopColor="#0891b2" />
+              <stop offset="78%" stopColor="#2dd4bf" />
               <stop offset="100%" stopColor="#ccfbf1" />
             </linearGradient>
-
-            {/* Sunlit Golden Beach Sand */}
             <linearGradient id="beach-sand-grad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#f5e6cc" />
-              <stop offset="28%" stopColor="#ebd3ae" />
-              <stop offset="70%" stopColor="#dcbe92" />
-              <stop offset="100%" stopColor="#c7a272" />
+              <stop offset="0%" stopColor="#fce4b8" />
+              <stop offset="35%" stopColor="#f3c886" />
+              <stop offset="75%" stopColor="#e6b065" />
+              <stop offset="100%" stopColor="#d49a4e" />
             </linearGradient>
+          </defs>
+          <rect x="0" y="0" width="1200" height="250" fill="url(#beach-sky-grad)" />
+          <rect x="0" y="246" width="1200" height="84" fill="url(#ocean-water-grad)" />
+          <rect x="0" y="325" width="1200" height="355" fill="url(#beach-sand-grad)" />
+          <polygon points="595,330 605,330 614,680 586,680" fill="#ffffff" opacity="0.72" />
+        </svg>
 
-            {/* Soft Cumulus Cloud Shading */}
-            <linearGradient id="cloud-grad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#ffffff" />
-              <stop offset="72%" stopColor="#eef6ff" />
-              <stop offset="100%" stopColor="#c5daf2" />
-            </linearGradient>
+        {/* High-Resolution 3D Tropical Beach Fighting Arena Artwork */}
+        {!bgImageError && (
+          <img
+            src={tropicalBeachArenaBg}
+            alt="Premium 3D Tropical Beach Fighting Arena"
+            referrerPolicy="no-referrer"
+            onError={() => setBgImageError(true)}
+            className="w-full h-full object-cover object-center absolute inset-0 select-none pointer-events-none"
+          />
+        )}
 
-            {/* Palm Trunk Gradient */}
-            <linearGradient id="palm-trunk-grad" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#7c5a38" />
-              <stop offset="55%" stopColor="#5d4226" />
-              <stop offset="100%" stopColor="#3f2c19" />
+        {/* Subtle Live Animated Ocean Shimmer, Shoreline Surf Glint & Tropical Sun Glow Overlay */}
+        <svg
+          viewBox="0 0 1600 900"
+          preserveAspectRatio="xMidYMid slice"
+          className="w-full h-full absolute inset-0 pointer-events-none"
+        >
+          <defs>
+            <radialGradient id="tropical-sun-bloom" cx="50%" cy="32%" r="38%">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.22" />
+              <stop offset="55%" stopColor="#fef08a" stopOpacity="0.08" />
+              <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id="shoreline-foam-glint" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
+              <stop offset="25%" stopColor="#ffffff" stopOpacity="0.45" />
+              <stop offset="50%" stopColor="#e0f2fe" stopOpacity="0.65" />
+              <stop offset="75%" stopColor="#ffffff" stopOpacity="0.45" />
+              <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
             </linearGradient>
           </defs>
 
-          {/* 1. TROPICAL SKY */}
-          <rect x="0" y="0" width="1200" height="300" fill="url(#beach-sky-grad)" />
+          {/* Soft Tropical Midday Sun Bloom on Horizon */}
+          <ellipse cx="800" cy="310" rx="520" ry="150" fill="url(#tropical-sun-bloom)" />
 
-          {/* Sun Halo */}
-          <g transform="translate(545, 76)">
-            <circle cx="0" cy="0" r="108" fill="#ffffff" opacity="0.16" />
-            <circle cx="0" cy="0" r="56" fill="#fef9c3" opacity="0.28" />
-          </g>
-
-          {/* Natural Billowy Cumulus Clouds (No Rectangular Seams) */}
-          <g className="anim-beach-cloud">
-            <g fill="url(#cloud-grad)" opacity="0.93">
-              <ellipse cx="215" cy="245" rx="220" ry="52" />
-              <circle cx="95" cy="218" r="64" />
-              <circle cx="185" cy="182" r="82" />
-              <circle cx="290" cy="170" r="76" />
-              <circle cx="378" cy="212" r="58" />
-            </g>
-            <g fill="url(#cloud-grad)" opacity="0.95">
-              <ellipse cx="905" cy="240" rx="295" ry="56" />
-              <circle cx="675" cy="210" r="58" />
-              <circle cx="765" cy="160" r="84" />
-              <circle cx="885" cy="142" r="98" />
-              <circle cx="1015" cy="172" r="84" />
-              <circle cx="1120" cy="208" r="68" />
-            </g>
-          </g>
-
-          {/* 2. DISTANT VOLCANIC ISLAND & COASTLINE SILHOUETTE (Left Horizon) */}
-          <path
-            d="M 45,288 Q 108,258 158,244 L 220,198 Q 246,178 266,208 L 326,256 Q 375,268 438,272 Q 475,278 518,288 Z"
-            fill="url(#island-peak-grad)"
-            opacity="0.88"
-          />
-          <path
-            d="M -10,288 Q 60,262 135,268 Q 195,272 255,288 Z"
-            fill="#47667d"
-            opacity="0.72"
-          />
-
-          {/* Far Right Coastal Headland */}
-          <path
-            d="M 935,288 Q 1030,262 1125,268 L 1210,256 L 1210,288 Z"
-            fill="#607f99"
-            opacity="0.78"
-          />
-
-          {/* 3. CRYSTAL TURQUOISE TROPICAL OCEAN */}
-          <rect x="0" y="286" width="1200" height="68" fill="url(#ocean-water-grad)" />
-
-          {/* Sparkling Ocean Wave Highlights & Rolling Surf */}
+          {/* Gentle Animated Ocean Wave Highlights & Shoreline Foam Shimmer */}
           <g className="anim-beach-wave">
-            <rect x="70" y="298" width="190" height="3" rx="1.5" fill="#ffffff" opacity="0.45" />
-            <rect x="340" y="306" width="240" height="3.5" rx="1.5" fill="#ffffff" opacity="0.42" />
-            <rect x="680" y="300" width="210" height="3" rx="1.5" fill="#ffffff" opacity="0.45" />
-            <rect x="940" y="310" width="175" height="3" rx="1.5" fill="#ffffff" opacity="0.4" />
+            <path
+              d="M 240,422 Q 520,434 800,432 Q 1080,434 1360,420"
+              fill="none"
+              stroke="url(#shoreline-foam-glint)"
+              strokeWidth="4"
+              strokeLinecap="round"
+            />
+            <path
+              d="M 310,442 Q 560,454 800,452 Q 1040,454 1290,440"
+              fill="none"
+              stroke="url(#shoreline-foam-glint)"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
           </g>
 
-          {/* White Ocean Foam Shoreline */}
-          <path
-            d="M 0,348 Q 160,341 340,350 T 720,347 T 1040,350 L 1200,346 L 1200,360 L 0,360 Z"
-            fill="#ffffff"
-            opacity="0.84"
-          />
-
-          {/* 4. COLORFUL SAILBOATS ANCHORED NEAR THE SHORE */}
-          {/* Left Striped Sailboat */}
-          <g transform="translate(310, 296)">
-            <path d="M -22,0 L 24,0 L 18,7 L -16,7 Z" fill="#f8fafc" stroke="#475569" strokeWidth="1.2" />
-            <line x1="2" y1="0" x2="2" y2="-86" stroke="#334155" strokeWidth="2.4" />
-            <polygon points="3,-84 3,-8 34,-8" fill="#ef4444" />
-            <polygon points="3,-65 3,-8 34,-8" fill="#facc15" />
-            <polygon points="3,-44 3,-8 34,-8" fill="#2563eb" />
-            <polygon points="3,-24 3,-8 34,-8" fill="#fbbf24" />
-          </g>
-
-          {/* Right Large Striped Catamaran Sailboat */}
-          <g transform="translate(1060, 298)">
-            <path d="M -45,2 L 42,2 L 32,11 L -36,11 Z" fill="#e2e8f0" stroke="#334155" strokeWidth="1.5" />
-            <line x1="0" y1="2" x2="0" y2="-155" stroke="#1e293b" strokeWidth="3.2" />
-            <polygon points="-2,-152 -2,-10 -65,-10" fill="#ef4444" opacity="0.92" />
-            <polygon points="-2,-120 -2,-10 -65,-10" fill="#facc15" opacity="0.92" />
-            <polygon points="-2,-84 -2,-10 -65,-10" fill="#e11d48" opacity="0.9" />
-            <polygon points="-2,-44 -2,-10 -65,-10" fill="#fbbf24" opacity="0.92" />
-          </g>
-
-          {/* Left Shore Wooden Boat */}
-          <g transform="translate(46, 336)">
-            <path d="M -52,-8 Q 0,10 56,-6 L 44,12 Q 0,18 -44,10 Z" fill="#14532d" stroke="#052e16" strokeWidth="2" />
-            <path d="M -48,-6 Q 0,4 52,-4" fill="none" stroke="#86efac" strokeWidth="2" opacity="0.5" />
-          </g>
-
-          {/* 5. SUNLIT GOLDEN BEACH SAND ARENA FOREGROUND (Starts Higher So Big Fighters Stand Firmly on Sand) */}
-          <rect x="0" y="354" width="1200" height="326" fill="url(#beach-sand-grad)" />
-
-          {/* Diagonal Palm Tree Shadows Cast Across Left Beach Sand */}
-          <g fill="#7c5a38" opacity="0.16">
-            <ellipse cx="210" cy="485" rx="220" ry="34" transform="rotate(-8 210 485)" />
-            <ellipse cx="145" cy="538" rx="180" ry="26" transform="rotate(-12 145 538)" />
-            <ellipse cx="285" cy="450" rx="145" ry="20" transform="rotate(-5 285 450)" />
-          </g>
-
-          {/* Perspective Center Beach Arena Line */}
-          <polygon
-            points="596,364 604,364 611,680 589,680"
-            fill="#ffffff"
-            opacity="0.52"
-          />
-
-          {/* Subtle Sand Contour Ripples */}
-          <g stroke="#b8905c" strokeWidth="2" opacity="0.22" fill="none">
-            <path d="M 80,425 Q 320,415 560,426 T 1120,420" />
-            <path d="M 40,505 Q 360,493 620,507 T 1160,499" />
-            <path d="M 90,592 Q 410,580 710,595 T 1140,585" />
-          </g>
-
-          {/* Right Beach Lounge Chairs */}
-          <g transform="translate(1095, 350)" stroke="#64748b" strokeWidth="2.5" fill="none">
-            <path d="M -32,14 L 18,14 L 34,-4" />
-            <line x1="-22" y1="14" x2="-26" y2="26" />
-            <line x1="12" y1="14" x2="16" y2="26" />
-            <path d="M 22,18 L 68,18 L 84,0" />
-            <line x1="30" y1="18" x2="26" y2="28" />
-            <line x1="62" y1="18" x2="66" y2="28" />
-          </g>
-
-          {/* 6. SWAYING TROPICAL PALM TREES FRAMING LEFT & RIGHT EDGES */}
-          {/* Left Overhanging Palm Fronds */}
-          <g className="anim-beach-palm" transform="translate(-8, 125)">
-            <path d="M -10,320 Q 12,180 28,-20" stroke="url(#palm-trunk-grad)" strokeWidth="24" fill="none" strokeLinecap="round" />
-            <g fill="#2e7d32" stroke="#1b5e20" strokeWidth="1.5">
-              <path d="M 24,-10 Q 115,-45 182,12 Q 118,-8 24,-10 Z" />
-              <path d="M 24,-10 Q 130,-10 192,65 Q 116,22 24,-10 Z" />
-              <path d="M 24,-10 Q 95,35 125,112 Q 72,56 24,-10 Z" />
-              <path d="M 24,-10 Q 45,-75 118,-88 Q 74,-48 24,-10 Z" />
-            </g>
-            <g fill="#4caf50" opacity="0.85">
-              <path d="M 24,-10 Q 105,-32 162,10 Q 105,-4 24,-10 Z" />
-              <path d="M 24,-10 Q 112,2 168,54 Q 104,20 24,-10 Z" />
-            </g>
-          </g>
-
-          {/* Right Tall Palm Tree */}
-          <g className="anim-beach-palm" transform="translate(1168, 145)">
-            <path d="M 22,275 Q -15,140 -62,-32" stroke="url(#palm-trunk-grad)" strokeWidth="26" fill="none" strokeLinecap="round" />
-            <g fill="#2e7d32" stroke="#1b5e20" strokeWidth="1.5" transform="translate(-62, -32)">
-              <path d="M 0,0 Q -95,-35 -168,26 Q -98,2 0,0 Z" />
-              <path d="M 0,0 Q -105,12 -156,92 Q -88,36 0,0 Z" />
-              <path d="M 0,0 Q -55,58 -72,135 Q -32,68 0,0 Z" />
-              <path d="M 0,0 Q -48,-72 -125,-72 Q -68,-38 0,0 Z" />
-              <path d="M 0,0 Q 55,-52 115,-12 Q 58,-18 0,0 Z" />
-              <path d="M 0,0 Q 70,12 108,82 Q 55,34 0,0 Z" />
-            </g>
-            <g fill="#66bb6a" opacity="0.8" transform="translate(-62, -32)">
-              <path d="M 0,0 Q -85,-22 -142,24 Q -84,2 0,0 Z" />
-              <path d="M 0,0 Q -92,16 -136,78 Q -76,32 0,0 Z" />
-            </g>
+          {/* Twinkling Sunlight Reflections Across Turquoise Water */}
+          <g fill="#ffffff">
+            <circle cx="745" cy="374" r="3.2" className="anim-beach-sparkle-1" />
+            <circle cx="788" cy="386" r="4.0" className="anim-beach-sparkle-2" />
+            <circle cx="826" cy="378" r="3.4" className="anim-beach-sparkle-3" />
+            <circle cx="685" cy="396" r="2.8" className="anim-beach-sparkle-2" />
+            <circle cx="872" cy="394" r="3.0" className="anim-beach-sparkle-1" />
+            <circle cx="764" cy="408" r="3.6" className="anim-beach-sparkle-3" />
+            <circle cx="814" cy="412" r="3.2" className="anim-beach-sparkle-1" />
+            <circle cx="590" cy="388" r="2.6" className="anim-beach-sparkle-3" />
+            <circle cx="965" cy="385" r="2.6" className="anim-beach-sparkle-2" />
           </g>
         </svg>
       </div>

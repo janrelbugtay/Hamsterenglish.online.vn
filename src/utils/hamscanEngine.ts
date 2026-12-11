@@ -329,6 +329,110 @@ export function answerToRotationDeg(answer: AnswerChoice): number {
   }
 }
 
+// Precomputed 36-bit split bitmasks (hi18, lo18) for all cards 1..100 across all 4 rotations (0..3)
+// Eliminates 240 2D-array allocations per candidate window so real-time camera scanning runs in ~1ms per frame.
+interface PrecomputedHamTagEntry {
+  cardNumber: number;
+  rot: number;
+  answer: AnswerChoice;
+  rotationDeg: number;
+  hi18: number;
+  lo18: number;
+}
+
+const PRECOMPUTED_HAMTAGS_60: PrecomputedHamTagEntry[] = [];
+const PRECOMPUTED_HAMTAGS_100: PrecomputedHamTagEntry[] = [];
+
+function pack6x6MatrixToBitmasks(mat: number[][]): { hi18: number; lo18: number } {
+  let hi18 = 0;
+  let lo18 = 0;
+  let bitIdx = 0;
+  for (let r = 0; r < 6; r++) {
+    for (let c = 0; c < 6; c++) {
+      const bit = mat[r][c] ? 1 : 0;
+      if (bitIdx < 18) {
+        hi18 = (hi18 << 1) | bit;
+      } else {
+        lo18 = (lo18 << 1) | bit;
+      }
+      bitIdx++;
+    }
+  }
+  return { hi18, lo18 };
+}
+
+function popcount32(x: number): number {
+  x = x - ((x >>> 1) & 0x55555555);
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+function ensurePrecomputedHamTags() {
+  if (PRECOMPUTED_HAMTAGS_100.length > 0) return;
+  for (let cardNum = 1; cardNum <= 100; cardNum++) {
+    const base = generateHamTagMatrix(cardNum);
+    for (let rot = 0; rot < 4; rot++) {
+      const rotated = rotateMatrix90CW(base, rot);
+      const { hi18, lo18 } = pack6x6MatrixToBitmasks(rotated);
+      const entry: PrecomputedHamTagEntry = {
+        cardNumber: cardNum,
+        rot,
+        answer: rotationIndexToAnswer(rot),
+        rotationDeg: rot * 90,
+        hi18,
+        lo18,
+      };
+      PRECOMPUTED_HAMTAGS_100.push(entry);
+      if (cardNum <= 60) {
+        PRECOMPUTED_HAMTAGS_60.push(entry);
+      }
+    }
+  }
+}
+
+export function decodeObservedBitmasks(
+  obsHi18: number,
+  obsLo18: number,
+  maxCardNumber = 60
+): {
+  cardNumber: number;
+  answer: AnswerChoice;
+  rotationDeg: number;
+  hammingDistance: number;
+  confidence: number;
+} | null {
+  ensurePrecomputedHamTags();
+  const table = maxCardNumber <= 60 ? PRECOMPUTED_HAMTAGS_60 : PRECOMPUTED_HAMTAGS_100;
+
+  let bestEntry: PrecomputedHamTagEntry | null = null;
+  let minDistance = 37;
+
+  for (let i = 0, len = table.length; i < len; i++) {
+    const cand = table[i];
+    if (cand.cardNumber > maxCardNumber) continue;
+    const dist = popcount32(obsHi18 ^ cand.hi18) + popcount32(obsLo18 ^ cand.lo18);
+    if (dist < minDistance) {
+      minDistance = dist;
+      bestEntry = cand;
+      if (dist === 0) break;
+    }
+  }
+
+  // Require at least 28/36 matching cells (Hamming distance <= 8) to avoid random noise false positives
+  if (!bestEntry || minDistance > 8) {
+    return null;
+  }
+
+  const confidence = Math.max(0, Math.min(1, (36 - minDistance) / 36));
+  return {
+    cardNumber: bestEntry.cardNumber,
+    answer: bestEntry.answer,
+    rotationDeg: bestEntry.rotationDeg,
+    hammingDistance: minDistance,
+    confidence,
+  };
+}
+
 // Compare an observed 6x6 binary grid against all valid card IDs (1..maxCards) across all 4 rotations
 export function decodeObserved6x6Matrix(
   observed: number[][],
@@ -340,43 +444,8 @@ export function decodeObserved6x6Matrix(
   hammingDistance: number;
   confidence: number;
 } | null {
-  let bestCard = -1;
-  let bestRot = 0;
-  let minDistance = 37;
-
-  for (let cardNum = 1; cardNum <= maxCardNumber; cardNum++) {
-    const base = generateHamTagMatrix(cardNum);
-    for (let rot = 0; rot < 4; rot++) {
-      const candidate = rotateMatrix90CW(base, rot);
-      let dist = 0;
-      for (let r = 0; r < 6; r++) {
-        for (let c = 0; c < 6; c++) {
-          if (observed[r][c] !== candidate[r][c]) {
-            dist++;
-          }
-        }
-      }
-      if (dist < minDistance) {
-        minDistance = dist;
-        bestCard = cardNum;
-        bestRot = rot;
-      }
-    }
-  }
-
-  // Require at least 28/36 matching cells (Hamming distance <= 8) to avoid random noise false positives
-  if (bestCard === -1 || minDistance > 8) {
-    return null;
-  }
-
-  const confidence = Math.max(0, Math.min(1, (36 - minDistance) / 36));
-  return {
-    cardNumber: bestCard,
-    answer: rotationIndexToAnswer(bestRot),
-    rotationDeg: bestRot * 90,
-    hammingDistance: minDistance,
-    confidence,
-  };
+  const { hi18, lo18 } = pack6x6MatrixToBitmasks(observed);
+  return decodeObservedBitmasks(hi18, lo18, maxCardNumber);
 }
 
 // ============================================================================
@@ -394,20 +463,20 @@ export function analyzeFrameDiagnostics(
   let count = 0;
   let edgeEnergy = 0;
 
-  const stride = 4;
+  const stride = 6;
   for (let y = stride; y < height - stride; y += stride) {
     for (let x = stride; x < width - stride; x += stride) {
       const idx = (y * width + x) * 4;
-      const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      const lum = (77 * data[idx] + 150 * data[idx + 1] + 29 * data[idx + 2]) >> 8;
       sumLum += lum;
 
       const idxRight = (y * width + (x + stride)) * 4;
       const lumRight =
-        0.299 * data[idxRight] + 0.587 * data[idxRight + 1] + 0.114 * data[idxRight + 2];
+        (77 * data[idxRight] + 150 * data[idxRight + 1] + 29 * data[idxRight + 2]) >> 8;
 
       const idxDown = ((y + stride) * width + x) * 4;
       const lumDown =
-        0.299 * data[idxDown] + 0.587 * data[idxDown + 1] + 0.114 * data[idxDown + 2];
+        (77 * data[idxDown] + 150 * data[idxDown + 1] + 29 * data[idxDown + 2]) >> 8;
 
       edgeEnergy += Math.abs(lum - lumRight) + Math.abs(lum - lumDown);
       count++;
@@ -426,6 +495,9 @@ export function analyzeFrameDiagnostics(
   };
 }
 
+// Reusable grayscale buffer to avoid GC pauses on every camera frame
+let sharedLumBuffer = new Uint8Array(0);
+
 // Scans a canvas for 8x8 HamTag blocks (1-cell dark outer border + 6x6 inner bit grid)
 export function scanCanvasForHamTags(
   ctx: CanvasRenderingContext2D,
@@ -436,75 +508,123 @@ export function scanCanvasForHamTags(
   detections: DetectedCardBox[];
   diagnostics: FrameDiagnostics;
 } {
+  ensurePrecomputedHamTags();
   const imageData = ctx.getImageData(0, 0, width, height);
   const diagnostics = analyzeFrameDiagnostics(imageData, 30);
   const { data } = imageData;
 
-  // Build downsampled grayscale buffer for fast region candidate discovery
-  const lumBuffer = new Uint8Array(width * height);
+  const totalPixels = width * height;
+  if (sharedLumBuffer.length !== totalPixels) {
+    sharedLumBuffer = new Uint8Array(totalPixels);
+  }
+  const lumBuffer = sharedLumBuffer;
   for (let i = 0, p = 0; i < data.length; i += 4, p++) {
     lumBuffer[p] = (77 * data[i] + 150 * data[i + 1] + 29 * data[i + 2]) >> 8;
   }
 
-  const threshold = Math.max(45, Math.min(175, diagnostics.brightness * 0.78));
+  const globalThreshold = Math.max(45, Math.min(180, diagnostics.brightness * 0.8));
   const studentByCard = new Map<number, HamScanStudent>();
-  students.forEach((s) => studentByCard.set(s.cardNumber, s));
+  for (let i = 0; i < students.length; i++) {
+    const s = students[i];
+    studentByCard.set(s.cardNumber, s);
+  }
 
   const detections: DetectedCardBox[] = [];
   const usedCards = new Set<number>();
 
-  // Multi-scale sliding window candidate search for square finder frames
+  // Multi-scale sliding window candidate search for square finder frames (near, mid, and far classroom distances)
+  const minDim = Math.min(width, height);
   const candidateSizes = [
-    Math.round(Math.min(width, height) * 0.14),
-    Math.round(Math.min(width, height) * 0.2),
-    Math.round(Math.min(width, height) * 0.28),
-  ].filter((s) => s >= 40);
+    Math.round(minDim * 0.12),
+    Math.round(minDim * 0.16),
+    Math.round(minDim * 0.21),
+    Math.round(minDim * 0.28),
+    Math.round(minDim * 0.36),
+  ].filter((s) => s >= 32);
 
-  for (const boxSize of candidateSizes) {
-    const step = Math.max(12, Math.round(boxSize * 0.22));
-    for (let top = 12; top < height - boxSize - 12; top += step) {
-      for (let left = 12; left < width - boxSize - 12; left += step) {
-        const cellSize = boxSize / 8;
+  for (let sIdx = 0; sIdx < candidateSizes.length; sIdx++) {
+    const boxSize = candidateSizes[sIdx];
+    const step = Math.max(8, Math.round(boxSize * 0.2));
+    const cellSize = boxSize / 8;
+    const halfCell = cellSize * 0.5;
+    const maxTop = height - boxSize - 8;
+    const maxLeft = width - boxSize - 8;
 
-        // Verify outer 8x8 border cells are predominantly dark (1)
+    for (let top = 8; top < maxTop; top += step) {
+      const row0Y = ((top + halfCell) | 0) * width;
+      const row7Y = ((top + 7.5 * cellSize) | 0) * width;
+
+      for (let left = 8; left < maxLeft; left += step) {
+        const col0X = (left + halfCell) | 0;
+        const col7X = (left + 7.5 * cellSize) | 0;
+
+        // Fast 4-corner pre-reject: all 4 outer finder corners must be dark
+        const cTL = lumBuffer[row0Y + col0X];
+        const cTR = lumBuffer[row0Y + col7X];
+        const cBL = lumBuffer[row7Y + col0X];
+        const cBR = lumBuffer[row7Y + col7X];
+        const darkCorners =
+          (cTL < globalThreshold ? 1 : 0) +
+          (cTR < globalThreshold ? 1 : 0) +
+          (cBL < globalThreshold ? 1 : 0) +
+          (cBR < globalThreshold ? 1 : 0);
+        if (darkCorners < 3) continue;
+
+        // Verify outer 8x8 border cells are predominantly dark (zero heap allocations)
         let borderDarkCount = 0;
-        let borderTotal = 0;
+        let borderLumSum = 0;
         for (let i = 0; i < 8; i++) {
-          const samplePoints: [number, number][] = [
-            [0, i],
-            [7, i],
-            [i, 0],
-            [i, 7],
-          ];
-          for (const [r, c] of samplePoints) {
-            const sx = Math.round(left + (c + 0.5) * cellSize);
-            const sy = Math.round(top + (r + 0.5) * cellSize);
-            const lum = lumBuffer[sy * width + sx];
-            borderTotal++;
-            if (lum < threshold) borderDarkCount++;
-          }
+          const offsetI = (i + 0.5) * cellSize;
+          const sxI = (left + offsetI) | 0;
+          const syI = ((top + offsetI) | 0) * width;
+
+          const lTop = lumBuffer[row0Y + sxI];
+          const lBot = lumBuffer[row7Y + sxI];
+          const lLeft = lumBuffer[syI + col0X];
+          const lRight = lumBuffer[syI + col7X];
+
+          borderLumSum += lTop + lBot + lLeft + lRight;
+          if (lTop < globalThreshold) borderDarkCount++;
+          if (lBot < globalThreshold) borderDarkCount++;
+          if (lLeft < globalThreshold) borderDarkCount++;
+          if (lRight < globalThreshold) borderDarkCount++;
         }
 
-        if (borderDarkCount / borderTotal < 0.78) continue;
+        if (borderDarkCount < 25) continue; // 25/32 = 78.1%
 
-        // Sample the inner 6x6 bit matrix (rows 1..6, cols 1..6)
-        const observed: number[][] = Array.from({ length: 6 }, () => Array(6).fill(0));
+        // Compute local adaptive threshold from border vs interior center
+        const borderMean = borderLumSum >> 5;
+        const localThreshold = Math.max(
+          42,
+          Math.min(185, Math.round((borderMean + globalThreshold * 1.35) / 2.15))
+        );
+
+        // Sample the inner 6x6 bit matrix directly into two 18-bit integers (obsHi18, obsLo18)
+        let obsHi18 = 0;
+        let obsLo18 = 0;
         let darkInnerCells = 0;
+        let bitIdx = 0;
+
         for (let r = 0; r < 6; r++) {
+          const syRow = ((top + (r + 1.5) * cellSize) | 0) * width;
           for (let c = 0; c < 6; c++) {
-            const sx = Math.round(left + (c + 1.5) * cellSize);
-            const sy = Math.round(top + (r + 1.5) * cellSize);
-            const lum = lumBuffer[sy * width + sx];
-            const bit = lum < threshold ? 1 : 0;
-            observed[r][c] = bit;
+            const sxCol = (left + (c + 1.5) * cellSize) | 0;
+            const lum = lumBuffer[syRow + sxCol];
+            const bit = lum < localThreshold ? 1 : 0;
             if (bit === 1) darkInnerCells++;
+            if (bitIdx < 18) {
+              obsHi18 = (obsHi18 << 1) | bit;
+            } else {
+              obsLo18 = (obsLo18 << 1) | bit;
+            }
+            bitIdx++;
           }
         }
 
         // Reject solid black or solid white regions
         if (darkInnerCells < 5 || darkInnerCells > 30) continue;
 
-        const decoded = decodeObserved6x6Matrix(observed, 60);
+        const decoded = decodeObservedBitmasks(obsHi18, obsLo18, 60);
         if (decoded && !usedCards.has(decoded.cardNumber)) {
           usedCards.add(decoded.cardNumber);
           const student = studentByCard.get(decoded.cardNumber);
@@ -515,7 +635,7 @@ export function scanCanvasForHamTags(
             answer: decoded.answer,
             confidence: decoded.confidence,
             status:
-              decoded.confidence >= 0.85
+              decoded.confidence >= 0.83
                 ? "recognized"
                 : decoded.confidence >= 0.75
                 ? "low-confidence"

@@ -407,7 +407,15 @@ export function announceTekkenVoice(
  * routed through the stadium echo bus with distinct vocal formants per fighter AND per attack move.
  */
 export function playFighterBattleCry(
-  fighter: 'warrior_mouse' | 'fighter' | 'ronaldo' | 'messi' | (string & {}),
+  fighter:
+    | 'warrior_mouse'
+    | 'fighter'
+    | 'ronaldo'
+    | 'messi'
+    | 'mia'
+    | 'mike'
+    | 'annie'
+    | (string & {}),
   kind: FighterBattleCryKind
 ): void {
   if (mutedState || masterVolume <= 0.01) return;
@@ -420,6 +428,9 @@ export function playFighterBattleCry(
     const isMouse = fighter === 'warrior_mouse';
     const isRonaldo = fighter === 'ronaldo';
     const isMessi = fighter === 'messi';
+    const isMia = fighter === 'mia';
+    const isMike = fighter === 'mike';
+    const isAnnie = fighter === 'annie';
 
     const dur =
       kind === 'ko'
@@ -442,7 +453,19 @@ export function playFighterBattleCry(
     subVocal.type = 'triangle';
 
     // Base glottal fundamental frequency per character
-    const f0 = isMouse ? 235 : isMessi ? 198 : isRonaldo ? 185 : 142;
+    const f0 = isMia
+      ? 268
+      : isAnnie
+        ? 254
+        : isMouse
+          ? 235
+          : isMessi
+            ? 198
+            : isRonaldo
+              ? 185
+              : isMike
+                ? 168
+                : 142;
 
     if (kind === 'punch' || kind === 'attack') {
       // Sharp snapping punch kiai ("HAH!")
@@ -506,7 +529,17 @@ export function playFighterBattleCry(
     const f2 = ctx.createBiquadFilter();
     f2.type = 'bandpass';
     f2.Q.value = 5.0;
-    const f2Base = isMouse ? 1920 : isRonaldo ? 1620 : 1420;
+    const f2Base = isMia
+      ? 2150
+      : isAnnie
+        ? 2080
+        : isMouse
+          ? 1920
+          : isRonaldo
+            ? 1620
+            : isMike
+              ? 1540
+              : 1420;
     f2.frequency.setValueAtTime(kind === 'hurt' || kind === 'ko' ? 1080 : f2Base, now);
     f2.frequency.linearRampToValueAtTime(
       kind === 'hurt' || kind === 'ko' ? 840 : f2Base * 0.78,
