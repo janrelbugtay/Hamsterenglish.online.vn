@@ -108,6 +108,7 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
   const [musicEnabled, setMusicEnabled] = useState<boolean>(true);
   const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
   const [textSize, setTextSize] = useState<number>(1.15); // 0.9 = Small, 1.0 = Normal, 1.2 = Large, 1.4 = Extra Large
+  const [pictureSize, setPictureSize] = useState<'small' | 'medium' | 'large' | 'very-large'>('medium');
   const [movementStyle, setMovementStyle] = useState<'calm' | 'normal' | 'zigzag' | 'hover'>('normal');
   const [playingTime, setPlayingTime] = useState<number>(120); // Playing time in seconds (up to 300s = 5 minutes)
   const [selectedTheme, setSelectedTheme] = useState<string>("theme-sky");
@@ -227,6 +228,7 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
   const mosquitoBuzzRef = useRef<{ osc1: OscillatorNode; osc2: OscillatorNode; lfo: OscillatorNode; gain: GainNode } | null>(null);
   const bgMusicTimerRef = useRef<number | null>(null);
   const textSizeRef = useRef<number>(textSize);
+  const pictureSizeRef = useRef<'small' | 'medium' | 'large' | 'very-large'>(pictureSize);
   const movementStyleRef = useRef<'calm' | 'normal' | 'zigzag' | 'hover'>(movementStyle);
   const speedRef = useRef<number>(speed);
   const gameModeRef = useRef<'mosquito' | 'chop' | 'combo'>(gameMode);
@@ -311,6 +313,10 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
   useEffect(() => {
     textSizeRef.current = textSize;
   }, [textSize]);
+
+  useEffect(() => {
+    pictureSizeRef.current = pictureSize;
+  }, [pictureSize]);
 
   useEffect(() => {
     movementStyleRef.current = movementStyle;
@@ -3793,11 +3799,11 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
       return Math.max(0, distToSegment(t, v, w) - iconR);
     }
 
-    const halfCardW = Math.max(78, (t.cardW || 190) * 0.51);
+    const halfCardW = Math.max(78, (t.cardW || 190) * 0.52);
     const minX = t.x - halfCardW;
     const maxX = t.x + halfCardW;
     const minY = t.y - 44;
-    const maxY = t.y + 86;
+    const maxY = t.y + Math.max(86, 38 + (t.cardH || 50));
 
     // Sample points along segment [v, w] against the combined target + option card box
     let minDist = 99999;
@@ -4670,7 +4676,7 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
             }
 
             const topLimit = padTop + 26;
-            const botLimit = ch - padBottom - Math.max(28, (t.cardH || 50) * 0.65);
+            const botLimit = Math.max(topLimit + 20, ch - padBottom - Math.max(28, 34 + (t.cardH || 50) - 22));
             if (t.y < topLimit) { t.y = topLimit; t.vy = Math.abs(t.vy); }
             if (t.y > botLimit) { t.y = botLimit; t.vy = -Math.abs(t.vy); }
           }
@@ -6677,14 +6683,41 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
     const is2P = engineRef.current.numPlayers === 2;
     const cw = containerRef.current?.clientWidth || 960;
     const tScale = (textSizeRef.current || 1.15) * 1.08;
-    const baseFontPx = Math.round(16 * tScale);
+    const picPreset = pictureSizeRef.current || 'medium';
+    const picTargetPx =
+      picPreset === 'small'
+        ? is2P ? 40 : 46
+        : picPreset === 'medium'
+        ? is2P ? 64 : 76
+        : picPreset === 'large'
+        ? is2P ? 94 : 114
+        : is2P ? 124 : 154;
+
+    const isEmojiOnlyText =
+      Boolean(cleanWord) &&
+      !hasLoadedImg &&
+      /^(?:\p{Extended_Pictographic}|\uFE0F|\u200D|\s)+$/u.test(cleanWord.trim());
+
+    const baseFontPx = isEmojiOnlyText
+      ? Math.round(picTargetPx * 0.78)
+      : Math.round(16 * tScale);
     const badgeSize = Math.round(36 * Math.max(0.95, tScale * 0.94));
-    const thumbSize = hasLoadedImg ? Math.round(36 * Math.max(0.95, tScale * 0.94)) : 0;
-    const cardH = Math.round(48 * Math.max(0.95, tScale * 0.94));
+    const thumbSize = hasLoadedImg ? picTargetPx : 0;
+    const baseCardH = Math.round(48 * Math.max(0.95, tScale * 0.94));
+    const cardH = hasLoadedImg
+      ? Math.max(baseCardH, thumbSize + 14)
+      : isEmojiOnlyText
+      ? Math.max(baseCardH, picTargetPx + 14)
+      : baseCardH;
     const maxCardW = is2P
-      ? Math.min(Math.round(cw * 0.44), Math.round(248 * Math.min(1.18, tScale)))
-      : Math.min(Math.round(cw * 0.78), Math.round(340 * tScale));
-    const minCardW = is2P ? Math.round(150 * Math.min(1.12, tScale)) : Math.round(190 * tScale);
+      ? Math.min(Math.round(cw * 0.45), Math.max(Math.round(248 * Math.min(1.18, tScale)), badgeSize + thumbSize + 110))
+      : Math.min(Math.round(cw * 0.8), Math.max(Math.round(340 * tScale), badgeSize + thumbSize + 140));
+    const minCardW =
+      (hasLoadedImg && !cleanWord) || isEmojiOnlyText
+        ? Math.max(badgeSize + (hasLoadedImg ? thumbSize : picTargetPx) + 28, is2P ? 112 : 128)
+        : is2P
+        ? Math.round(150 * Math.min(1.12, tScale))
+        : Math.round(190 * tScale);
 
     const maxChars = is2P ? 22 : 32;
     const displayStr = cleanWord.length > maxChars ? cleanWord.slice(0, maxChars - 1) + '…' : cleanWord;
@@ -6693,7 +6726,7 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
     let fitFontPx = baseFontPx;
     ctx.font = `800 ${fitFontPx}px "Plus Jakarta Sans", Inter, sans-serif`;
     let measuredTextW = displayStr ? ctx.measureText(displayStr).width : 0;
-    const sideExtras = badgeSize + thumbSize + (hasLoadedImg ? 40 : 32);
+    const sideExtras = badgeSize + thumbSize + (hasLoadedImg ? (displayStr ? 36 : 26) : 32);
 
     if (displayStr && measuredTextW + sideExtras > maxCardW) {
       const availTextW = Math.max(64, maxCardW - sideExtras);
@@ -6720,7 +6753,7 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
 
     // 3D Bottom Extrusion Lip in Vibrant Option Color
     ctx.fillStyle = t.frozen ? '#0284c7' : (isLocked ? '#d97706' : (t.color.dark || '#0284c7'));
-    roundRect(ctx, -cardW / 2, cardY + 5, cardW, cardH, 15);
+    roundRect(ctx, -cardW / 2, cardY + 5, cardW, cardH, 16);
     ctx.fill();
 
     ctx.shadowColor = 'transparent';
@@ -6732,7 +6765,7 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
     ctx.fillStyle = pillGrad;
     ctx.strokeStyle = t.frozen ? '#0284c7' : (isLocked ? '#f59e0b' : t.color.main);
     ctx.lineWidth = isLocked ? 4.2 : 3.2;
-    roundRect(ctx, -cardW / 2, cardY, cardW, cardH, 15);
+    roundRect(ctx, -cardW / 2, cardY, cardW, cardH, 16);
     ctx.fill();
     ctx.stroke();
 
@@ -6761,8 +6794,27 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
     let textStartX = -cardW / 2 + badgeSize + 14;
     if (hasLoadedImg && optImgEl) {
       try {
-        ctx.drawImage(optImgEl, textStartX, cardY + (cardH - thumbSize) / 2, thumbSize, thumbSize);
-        textStartX += thumbSize + 8;
+        const imgBoxX = displayStr
+          ? textStartX
+          : -cardW / 2 + badgeSize + 10 + Math.max(0, (cardW - badgeSize - 16 - thumbSize) / 2);
+        const imgBoxY = cardY + (cardH - thumbSize) / 2;
+        const natW = optImgEl.naturalWidth || thumbSize;
+        const natH = optImgEl.naturalHeight || thumbSize;
+        const containScale = Math.min(thumbSize / natW, thumbSize / natH);
+        const drawW = natW * containScale;
+        const drawH = natH * containScale;
+        ctx.save();
+        roundRect(ctx, imgBoxX, imgBoxY, thumbSize, thumbSize, Math.min(12, Math.round(thumbSize * 0.14)));
+        ctx.clip();
+        ctx.drawImage(
+          optImgEl,
+          imgBoxX + (thumbSize - drawW) / 2,
+          imgBoxY + (thumbSize - drawH) / 2,
+          drawW,
+          drawH
+        );
+        ctx.restore();
+        textStartX += thumbSize + 10;
       } catch {
         // ignore draw error
       }
@@ -6772,9 +6824,16 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
     if (displayStr) {
       ctx.fillStyle = t.frozen ? '#0369a1' : '#0f172a';
       ctx.font = `800 ${fitFontPx}px "Plus Jakarta Sans", Inter, sans-serif`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(displayStr, textStartX, cardY + cardH / 2 + 0.5);
+      if (isEmojiOnlyText) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const emojiCenterX = -cardW / 2 + badgeSize + 10 + (cardW - badgeSize - 16) / 2;
+        ctx.fillText(displayStr, emojiCenterX, cardY + cardH / 2 + 2);
+      } else {
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(displayStr, textStartX, cardY + cardH / 2 + 0.5);
+      }
     }
 
     // ---------------------------------------------
@@ -7150,14 +7209,41 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
     const is2P = engineRef.current.numPlayers === 2;
     const cw = containerRef.current?.clientWidth || 960;
     const tScale = (textSizeRef.current || 1.15) * 1.08;
-    const baseFontPx = Math.round(16 * tScale);
+    const picPreset = pictureSizeRef.current || 'medium';
+    const picTargetPx =
+      picPreset === 'small'
+        ? is2P ? 40 : 46
+        : picPreset === 'medium'
+        ? is2P ? 64 : 76
+        : picPreset === 'large'
+        ? is2P ? 94 : 114
+        : is2P ? 124 : 154;
+
+    const isEmojiOnlyText =
+      Boolean(cleanWord) &&
+      !hasLoadedImg &&
+      /^(?:\p{Extended_Pictographic}|\uFE0F|\u200D|\s)+$/u.test(cleanWord.trim());
+
+    const baseFontPx = isEmojiOnlyText
+      ? Math.round(picTargetPx * 0.78)
+      : Math.round(16 * tScale);
     const badgeSize = Math.round(36 * Math.max(0.95, tScale * 0.94));
-    const thumbSize = hasLoadedImg ? Math.round(36 * Math.max(0.95, tScale * 0.94)) : 0;
-    const cardH = Math.round(48 * Math.max(0.95, tScale * 0.94));
+    const thumbSize = hasLoadedImg ? picTargetPx : 0;
+    const baseCardH = Math.round(48 * Math.max(0.95, tScale * 0.94));
+    const cardH = hasLoadedImg
+      ? Math.max(baseCardH, thumbSize + 14)
+      : isEmojiOnlyText
+      ? Math.max(baseCardH, picTargetPx + 14)
+      : baseCardH;
     const maxCardW = is2P
-      ? Math.min(Math.round(cw * 0.44), Math.round(248 * Math.min(1.18, tScale)))
-      : Math.min(Math.round(cw * 0.78), Math.round(340 * tScale));
-    const minCardW = is2P ? Math.round(150 * Math.min(1.12, tScale)) : Math.round(190 * tScale);
+      ? Math.min(Math.round(cw * 0.45), Math.max(Math.round(248 * Math.min(1.18, tScale)), badgeSize + thumbSize + 110))
+      : Math.min(Math.round(cw * 0.8), Math.max(Math.round(340 * tScale), badgeSize + thumbSize + 140));
+    const minCardW =
+      (hasLoadedImg && !cleanWord) || isEmojiOnlyText
+        ? Math.max(badgeSize + (hasLoadedImg ? thumbSize : picTargetPx) + 28, is2P ? 112 : 128)
+        : is2P
+        ? Math.round(150 * Math.min(1.12, tScale))
+        : Math.round(190 * tScale);
 
     const maxChars = is2P ? 22 : 32;
     const displayStr = cleanWord.length > maxChars ? cleanWord.slice(0, maxChars - 1) + '…' : cleanWord;
@@ -7165,7 +7251,7 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
     let fitFontPx = baseFontPx;
     ctx.font = `800 ${fitFontPx}px "Plus Jakarta Sans", Inter, sans-serif`;
     let measuredTextW = displayStr ? ctx.measureText(displayStr).width : 0;
-    const sideExtras = badgeSize + thumbSize + (hasLoadedImg ? 40 : 32);
+    const sideExtras = badgeSize + thumbSize + (hasLoadedImg ? (displayStr ? 36 : 26) : 32);
 
     if (displayStr && measuredTextW + sideExtras > maxCardW) {
       const availTextW = Math.max(64, maxCardW - sideExtras);
@@ -7184,13 +7270,13 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
     const cardY = r * 0.45;
 
     ctx.fillStyle = t.frozen ? '#0284c7' : t.color.dark;
-    roundRect(ctx, -cardW / 2, cardY + 4, cardW, cardH, 14);
+    roundRect(ctx, -cardW / 2, cardY + 4, cardW, cardH, 16);
     ctx.fill();
 
     ctx.fillStyle = t.frozen ? '#e0f2fe' : '#ffffff';
     ctx.strokeStyle = t.frozen ? '#0284c7' : t.color.main;
     ctx.lineWidth = 3.2;
-    roundRect(ctx, -cardW / 2, cardY, cardW, cardH, 14);
+    roundRect(ctx, -cardW / 2, cardY, cardW, cardH, 16);
     ctx.fill();
     ctx.stroke();
 
@@ -7208,8 +7294,27 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
     let textStartX = -cardW / 2 + badgeSize + 14;
     if (hasLoadedImg && optImgEl) {
       try {
-        ctx.drawImage(optImgEl, textStartX, cardY + (cardH - thumbSize) / 2, thumbSize, thumbSize);
-        textStartX += thumbSize + 8;
+        const imgBoxX = displayStr
+          ? textStartX
+          : -cardW / 2 + badgeSize + 10 + Math.max(0, (cardW - badgeSize - 16 - thumbSize) / 2);
+        const imgBoxY = cardY + (cardH - thumbSize) / 2;
+        const natW = optImgEl.naturalWidth || thumbSize;
+        const natH = optImgEl.naturalHeight || thumbSize;
+        const containScale = Math.min(thumbSize / natW, thumbSize / natH);
+        const drawW = natW * containScale;
+        const drawH = natH * containScale;
+        ctx.save();
+        roundRect(ctx, imgBoxX, imgBoxY, thumbSize, thumbSize, Math.min(12, Math.round(thumbSize * 0.14)));
+        ctx.clip();
+        ctx.drawImage(
+          optImgEl,
+          imgBoxX + (thumbSize - drawW) / 2,
+          imgBoxY + (thumbSize - drawH) / 2,
+          drawW,
+          drawH
+        );
+        ctx.restore();
+        textStartX += thumbSize + 10;
       } catch {
         // ignore draw error
       }
@@ -7218,9 +7323,16 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
     if (displayStr) {
       ctx.fillStyle = t.frozen ? '#0369a1' : '#0f172a';
       ctx.font = `800 ${fitFontPx}px "Plus Jakarta Sans", Inter, sans-serif`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(displayStr, textStartX, cardY + cardH / 2 + 0.5);
+      if (isEmojiOnlyText) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const emojiCenterX = -cardW / 2 + badgeSize + 10 + (cardW - badgeSize - 16) / 2;
+        ctx.fillText(displayStr, emojiCenterX, cardY + cardH / 2 + 2);
+      } else {
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(displayStr, textStartX, cardY + cardH / 2 + 0.5);
+      }
     }
 
     // 3. If Wrong Option was Chopped, Encase Fruit & Word in a 3D Ice Block!
@@ -7707,6 +7819,39 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
                                   }`}
                                 >
                                   {sn.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* Picture Size Bar (Small / Medium / Large / Very Large) */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#bae6fd]">
+                            <span className="text-xs sm:text-sm font-black uppercase tracking-wide text-[#0c2d57]">
+                              🖼️ PICTURE SIZE
+                            </span>
+                            <div className="flex items-center gap-1 bg-white p-1 rounded-xl border-2 border-[#bae6fd]">
+                              {(
+                                [
+                                  { id: 'small' as const, label: 'SMALL' },
+                                  { id: 'medium' as const, label: 'MEDIUM' },
+                                  { id: 'large' as const, label: 'LARGE' },
+                                  { id: 'very-large' as const, label: 'VERY LARGE' },
+                                ]
+                              ).map((ps) => (
+                                <button
+                                  key={ps.id}
+                                  type="button"
+                                  onClick={() => {
+                                    playLobbySfx('select');
+                                    setPictureSize(ps.id);
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition cursor-pointer whitespace-nowrap ${
+                                    pictureSize === ps.id
+                                      ? 'bg-gradient-to-b from-[#a855f7] to-[#7e22ce] text-white shadow-xs'
+                                      : 'text-[#0c2d57] hover:bg-purple-50'
+                                  }`}
+                                >
+                                  {ps.label}
                                 </button>
                               ))}
                             </div>
@@ -8280,7 +8425,15 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
                           src={qImg}
                           alt="Question"
                           referrerPolicy="no-referrer"
-                          className="h-14 sm:h-16 w-auto max-w-[120px] rounded-xl object-contain bg-slate-50 border border-slate-200 p-1 shrink-0"
+                          className={`w-auto rounded-xl object-contain bg-slate-50 border border-slate-200 p-1 shrink-0 transition-all ${
+                            pictureSize === 'small'
+                              ? 'h-12 max-w-[96px]'
+                              : pictureSize === 'medium'
+                              ? 'h-16 sm:h-20 max-w-[145px]'
+                              : pictureSize === 'large'
+                              ? 'h-24 sm:h-28 max-w-[210px]'
+                              : 'h-32 sm:h-36 max-w-[270px]'
+                          }`}
                         />
                       )}
                       <p
@@ -8739,6 +8892,45 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
                     }`}
                   >
                     {ts.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* 2b. Picture Size Adjuster (Small / Medium / Large / Very Large) */}
+            <div className="p-4 rounded-2xl bg-purple-50 border-2 border-purple-200 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-black text-slate-900">🖼️ Picture Size</span>
+                <span className="text-xs font-extrabold text-purple-700">
+                  {pictureSize === 'small'
+                    ? 'Small'
+                    : pictureSize === 'medium'
+                    ? 'Medium'
+                    : pictureSize === 'large'
+                    ? 'Large'
+                    : 'Very Large'}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {(
+                  [
+                    { id: 'small' as const, label: 'Small' },
+                    { id: 'medium' as const, label: 'Medium' },
+                    { id: 'large' as const, label: 'Large' },
+                    { id: 'very-large' as const, label: 'Very Large' },
+                  ]
+                ).map((ps) => (
+                  <button
+                    key={ps.id}
+                    type="button"
+                    onClick={() => setPictureSize(ps.id)}
+                    className={`py-2 px-2.5 rounded-xl text-xs font-black border-b-4 transition cursor-pointer ${
+                      pictureSize === ps.id
+                        ? 'bg-purple-600 border-purple-900 text-white shadow'
+                        : 'bg-white border-purple-200 text-slate-700 hover:bg-purple-100'
+                    }`}
+                  >
+                    {ps.label}
                   </button>
                 ))}
               </div>
