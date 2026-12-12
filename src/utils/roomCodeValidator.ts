@@ -116,7 +116,13 @@ async function checkSumoFirestore(code: string): Promise<boolean> {
     const sumoSnap = await getDoc(doc(db, "ttt_rooms", `sumo_room_${code}`));
     if (!sumoSnap.exists()) return false;
     const sumoData = sumoSnap.data();
-    return Boolean(sumoData && sumoData.isUninitialized !== true && sumoData.hostClosed !== true);
+    if (!sumoData || sumoData.isUninitialized === true || sumoData.hostClosed === true) {
+      return false;
+    }
+    if (typeof sumoData.updatedAt === "number" && Date.now() - sumoData.updatedAt > 60 * 60 * 1000) {
+      return false;
+    }
+    return true;
   } catch {
     return false;
   }

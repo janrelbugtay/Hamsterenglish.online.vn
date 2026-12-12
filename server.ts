@@ -6845,6 +6845,17 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
   // ============================================================================
   // SUMO ROYALE: DOJO SHOWDOWN — AUTHORITATIVE MULTIPLAYER ROOMS
   // ============================================================================
+  app.use("/api/sumo", (_req, res, next) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+    if (_req.method === "OPTIONS") {
+      return res.status(204).end();
+    }
+    next();
+  });
+
   interface SumoRoomEntry {
     room: Record<string, any>;
     players: Map<string, Record<string, any>>;
@@ -6855,7 +6866,10 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
   function isSumoRoomActive(entry?: SumoRoomEntry | null): boolean {
     if (!entry || !entry.room) return false;
     if (entry.room.isUninitialized || entry.room.hostClosed) return false;
-    const lastHeartbeat = entry.room.hostHeartbeatAt || entry.room.updatedAt || 0;
+    const lastHeartbeat = Math.max(
+      Number(entry.room.hostHeartbeatAt || 0),
+      Number(entry.room.updatedAt || 0)
+    );
     return Date.now() - lastHeartbeat < ROOM_ACTIVE_TTL_MS;
   }
 
@@ -7041,16 +7055,37 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     const body = req.body || {};
     const isHostAction = Boolean(body.isHostAction);
     const isExplicitJoin = Boolean(body.isJoin);
+    const verifiedFirestoreHost = Boolean(body.verifiedFirestoreHost);
     const existingRaw = sumoRoomsMemory.get(cleanCode);
-    if (existingRaw?.room?.hostClosed && !isHostAction) {
+    if (existingRaw?.room?.hostClosed && !isHostAction && !verifiedFirestoreHost) {
       return res.status(404).json({
         error: "This room has been closed by the host.",
         roomNotFound: true,
       });
     }
     let entry = getExistingSumoRoom(cleanCode);
-    if (!entry && isHostAction) {
+    if (!entry && (isHostAction || verifiedFirestoreHost)) {
       entry = getOrCreateSumoRoom(cleanCode);
+      if (entry && body.roomState && typeof body.roomState === "object") {
+        const { players: hydratedPlayers, ...hydratedRoom } = body.roomState;
+        const hydrateNow = Date.now();
+        entry.room = {
+          ...entry.room,
+          ...hydratedRoom,
+          roomCode: cleanCode,
+          isUninitialized: false,
+          hostClosed: false,
+          hostHeartbeatAt: hydrateNow,
+          updatedAt: hydrateNow,
+        };
+        if (entry.players.size === 0 && Array.isArray(hydratedPlayers)) {
+          hydratedPlayers.forEach((hp: any) => {
+            if (hp && hp.id && !hp.kicked) {
+              entry!.players.set(String(hp.id), { ...hp, updatedAt: hydrateNow });
+            }
+          });
+        }
+      }
     }
     if (!entry) {
       return res.status(404).json({

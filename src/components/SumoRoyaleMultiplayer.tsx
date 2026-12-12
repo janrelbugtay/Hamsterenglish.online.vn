@@ -44,8 +44,13 @@ import {
   unlockFightingAudio
 } from '../utils/fightingAudio';
 import { parseOptionContent } from '../utils/mediaAndPresets';
-import { db, isFirestoreQuotaExhausted } from '../lib/firebase';
-import { doc, setDoc } from 'firebase/firestore';
+import {
+  db,
+  isFirestoreQuotaExhausted,
+  isFirestoreQuotaError,
+  markFirestoreQuotaExhausted
+} from '../lib/firebase';
+import { doc, setDoc, getDoc, collection, getDocs } from 'firebase/firestore';
 import {
   GameBackground,
   GameLogo,
@@ -168,6 +173,7 @@ export interface SumoRoyaleRoomState {
   teams: SumoRoyaleTeam[];
   serverNow?: number;
   hostClosed?: boolean;
+  hostApiOrigin?: string;
 }
 
 const SOLO_HITS_TO_KO = 5; // Solo 1v1: 5 hits = 0 HP K.O. (20 HP per hit)
@@ -1100,6 +1106,179 @@ export function SumoRoyaleMultiplayer({
   const hostSyncSeqRef = useRef<number>(0);
   const resolvingRoundRef = useRef<number>(0);
 
+  // Cross-origin & multi-instance room discovery/sync refs
+  const hostApiOriginRef = useRef<string>('');
+  const verifiedFirestoreHostRef = useRef<boolean>(false);
+  const verifiedFirestoreRoomRef = useRef<Record<string, any> | null>(null);
+  const lastFirestoreHostWriteAtRef = useRef<number>(0);
+  const lastFirestoreHostPhaseRef = useRef<string>('');
+  const lastFirestoreActionsPollAtRef = useRef<number>(0);
+  const lastFirestoreStudentPollAtRef = useRef<number>(0);
+
+  const sanitizeForFirestore = useCallback(<T,>(val: T): T => {
+    try {
+      return JSON.parse(JSON.stringify(val));
+    } catch {
+      return val;
+    }
+  }, []);
+
+  const getCandidateSumoApiBases = useCallback((): string[] => {
+    const localOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+    const hostOrigin = (hostApiOriginRef.current || '').trim().replace(/\/+$/, '');
+    const bases: string[] = [];
+    if (hostOrigin && /^https?:\/\//i.test(hostOrigin) && hostOrigin !== localOrigin) {
+      bases.push(hostOrigin);
+    }
+    bases.push('');
+    return bases;
+  }, []);
+
+  const fetchSumoApi = useCallback(
+    async (
+      path: string,
+      init?: RequestInit,
+      timeoutMs = 4500,
+      requireExistsTrue = false
+    ): Promise<{ ok: boolean; status: number; data: any; base: string }> => {
+      const bases = getCandidateSumoApiBases();
+      let lastResult: { ok: boolean; status: number; data: any; base: string } = {
+        ok: false,
+        status: 0,
+        data: null,
+        base: ''
+      };
+      for (const base of bases) {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const res = await fetch(`${base}${path}`, {
+            ...init,
+            signal: controller.signal
+          });
+          const data = await res.json().catch(() => null);
+          lastResult = { ok: res.ok, status: res.status, data, base };
+          if (res.ok) {
+            if (!requireExistsTrue || data?.exists === true) {
+              return lastResult;
+            }
+          }
+        } catch {
+          // Try next candidate origin
+        } finally {
+          window.clearTimeout(timer);
+        }
+      }
+      return lastResult;
+    },
+    [getCandidateSumoApiBases]
+  );
+
+  const pingLocalSumoHost = useCallback(
+    (code: string): Promise<{ found: boolean; room?: any; players?: any[] }> => {
+      return new Promise((resolve) => {
+        if (typeof BroadcastChannel === 'undefined' || !code) {
+          resolve({ found: false });
+          return;
+        }
+        let settled = false;
+        let bc: BroadcastChannel | null = null;
+        try {
+          bc = new BroadcastChannel(`sumo_royale_net_${code}`);
+          const timer = window.setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              try {
+                bc?.close();
+              } catch {}
+              resolve({ found: false });
+            }
+          }, 260);
+          bc.onmessage = (ev) => {
+            if (ev.data?.type === 'pong_host' && !settled) {
+              settled = true;
+              window.clearTimeout(timer);
+              try {
+                bc?.close();
+              } catch {}
+              resolve({
+                found: true,
+                room: ev.data.room,
+                players: Array.isArray(ev.data.players) ? ev.data.players : undefined
+              });
+            }
+          };
+          bc.postMessage({ type: 'ping_host', roomCode: code });
+        } catch {
+          try {
+            bc?.close();
+          } catch {}
+          resolve({ found: false });
+        }
+      });
+    },
+    []
+  );
+
+  const applyIncomingRoomSnapshot = useCallback(
+    (r?: Partial<SumoRoyaleRoomState> | null, incomingPlayers?: any[]) => {
+      if (r) {
+        if (typeof r.hostApiOrigin === 'string' && /^https?:\/\//i.test(r.hostApiOrigin)) {
+          hostApiOriginRef.current = r.hostApiOrigin;
+        }
+        if (r.phase) setPhase(r.phase);
+        if (r.matchType) setMatchType(r.matchType);
+        if (typeof r.startingEnergy === 'number') setStartingEnergy(r.startingEnergy);
+        if (typeof r.roundNumber === 'number') setRoundNumber(r.roundNumber);
+        if (r.currentQuestion !== undefined) setCurrentQuestion(r.currentQuestion || null);
+        if (Array.isArray(r.questionPool) && r.questionPool.length > 0) {
+          setRoundQuestionPool(r.questionPool);
+        }
+        if (Array.isArray(r.matchups)) setMatchups(r.matchups);
+        if (Array.isArray(r.nextMatchups)) setNextMatchups(r.nextMatchups);
+        if (Array.isArray(r.teams)) setTeams(r.teams);
+        if (typeof r.resultEndsAt === 'number') setResultEndsAt(r.resultEndsAt);
+        if (typeof r.roundStartedAt === 'number' && r.roundStartedAt > 0) {
+          setRoundStartedAt(r.roundStartedAt);
+        }
+      }
+      if (Array.isArray(incomingPlayers)) {
+        const me = incomingPlayers.find((p: any) => p && p.id === studentId);
+        if (me?.kicked) {
+          setHasJoinedRoom(false);
+          setJoinError('You were removed from the room by the host.');
+          return;
+        }
+        setPlayers(incomingPlayers.filter((p: any) => p && !p.kicked));
+      }
+    },
+    [studentId]
+  );
+
+  const mirrorStudentActionToFirestore = useCallback(
+    async (targetRoomCode: string, playerPayload: Record<string, any>) => {
+      if (!targetRoomCode || isFirestoreQuotaExhausted()) return false;
+      try {
+        await setDoc(
+          doc(db, 'ttt_rooms', `sumo_room_${targetRoomCode}`, 'actions', studentId),
+          sanitizeForFirestore({
+            ...playerPayload,
+            id: studentId,
+            updatedAt: Date.now()
+          }),
+          { merge: true }
+        );
+        return true;
+      } catch (err) {
+        if (isFirestoreQuotaError(err)) {
+          markFirestoreQuotaExhausted(err);
+        }
+        return false;
+      }
+    },
+    [studentId, sanitizeForFirestore]
+  );
+
   // Build normalized question pool (preserves exact correct option even if earlier blank options are filtered out)
   const normalizedQuestions: SumoRoyaleQuestion[] = React.useMemo(() => {
     const valid = (questions || []).filter(
@@ -1478,9 +1657,11 @@ export function SumoRoyaleMultiplayer({
     async (
       overrideRoom?: Partial<SumoRoyaleRoomState>,
       overridePlayers?: SumoRoyalePlayer[],
-      replacePlayers = false
+      replacePlayers = false,
+      forceFirestore = false
     ) => {
       if (role !== 'host') return;
+      const localOrigin = typeof window !== 'undefined' ? window.location.origin : '';
       const roomPayload: SumoRoyaleRoomState = {
         roomCode,
         title: gameTitle || 'Hamster Combat Royale',
@@ -1509,7 +1690,8 @@ export function SumoRoyaleMultiplayer({
             ? overrideRoom.resultEndsAt
             : resultEndsAtRef.current,
         teams: overrideRoom?.teams ?? teamsRef.current,
-        hostClosed: overrideRoom?.hostClosed ?? false
+        hostClosed: overrideRoom?.hostClosed ?? false,
+        hostApiOrigin: localOrigin
       };
 
       const playersPayload = overridePlayers ?? playersRef.current;
@@ -1566,7 +1748,9 @@ export function SumoRoyaleMultiplayer({
                 const remoteChar = rp.character ? resolveSumoFighterKey(rp.character) : local.character;
                 const remoteCharTs = Number(rp.characterUpdatedAt || 0);
                 const localCharTs = Number(local.characterUpdatedAt || 0);
-                const useRemoteIdentity = remoteCharTs > localCharTs || (remoteChar !== local.character && remoteCharTs >= localCharTs);
+                const useRemoteIdentity =
+                  remoteCharTs > localCharTs ||
+                  (remoteChar !== local.character && remoteCharTs >= localCharTs);
                 const nextChar = useRemoteIdentity ? remoteChar : local.character;
                 const nextName = useRemoteIdentity && rp.name ? rp.name : local.name;
 
@@ -1618,21 +1802,35 @@ export function SumoRoyaleMultiplayer({
         }
       } catch {}
 
-      // 3. Mirror lightweight room discovery document to Firestore if quota available
-      if (!isFirestoreQuotaExhausted()) {
+      // 3. Mirror full serializable room snapshot + hostApiOrigin to Firestore for cross-origin/multi-instance discovery & fallback
+      const nowMs = Date.now();
+      const shouldWriteFirestore =
+        forceFirestore ||
+        Boolean(roomPayload.hostClosed) ||
+        replacePlayers ||
+        roomPayload.phase !== lastFirestoreHostPhaseRef.current ||
+        nowMs - lastFirestoreHostWriteAtRef.current >= 1200;
+
+      if (shouldWriteFirestore && !isFirestoreQuotaExhausted()) {
+        lastFirestoreHostWriteAtRef.current = nowMs;
+        lastFirestoreHostPhaseRef.current = roomPayload.phase;
         try {
           await setDoc(
             doc(db, 'ttt_rooms', `sumo_room_${roomCode}`),
-            {
-              roomCode,
+            sanitizeForFirestore({
+              ...roomPayload,
               isUninitialized: Boolean(roomPayload.hostClosed),
               hostClosed: Boolean(roomPayload.hostClosed),
-              phase: roomPayload.phase,
-              updatedAt: Date.now()
-            },
+              players: playersPayload,
+              updatedAt: nowMs
+            }),
             { merge: true }
           );
-        } catch {}
+        } catch (err) {
+          if (isFirestoreQuotaError(err)) {
+            markFirestoreQuotaExhausted(err);
+          }
+        }
       }
     },
     [
@@ -1644,7 +1842,8 @@ export function SumoRoyaleMultiplayer({
       questionOrder,
       roundDurationMs,
       roundStartedAt,
-      currentQuestion
+      currentQuestion,
+      sanitizeForFirestore
     ]
   );
 
@@ -1659,7 +1858,29 @@ export function SumoRoyaleMultiplayer({
       const msg = ev.data;
       if (!msg) return;
       if (role === 'host' && msg.type === 'ping_host') {
-        bc.postMessage({ type: 'pong_host', roomCode });
+        bc.postMessage({
+          type: 'pong_host',
+          roomCode,
+          room: {
+            roomCode,
+            title: gameTitle || 'Hamster Combat Royale',
+            matchType,
+            startingEnergy,
+            questionOrder,
+            phase: phaseRef.current,
+            roundNumber: roundNumberRef.current,
+            roundDurationMs,
+            roundStartedAt,
+            currentQuestion,
+            questionPool: roundQuestionPoolRef.current,
+            matchups: matchupsRef.current,
+            nextMatchups: nextMatchupsRef.current,
+            resultEndsAt: resultEndsAtRef.current,
+            teams: teamsRef.current,
+            hostApiOrigin: typeof window !== 'undefined' ? window.location.origin : ''
+          },
+          players: playersRef.current
+        });
       } else if (role === 'host' && msg.type === 'student_join' && msg.player?.id) {
         const rp = msg.player as SumoRoyalePlayer;
         const cleanChar = resolveSumoFighterKey(rp.character);
@@ -1672,7 +1893,18 @@ export function SumoRoyaleMultiplayer({
                     ...p,
                     name: rp.name || p.name,
                     character: cleanChar,
-                    characterUpdatedAt: Math.max(Number(p.characterUpdatedAt || 0), charTs)
+                    characterUpdatedAt: Math.max(Number(p.characterUpdatedAt || 0), charTs),
+                    ...(phaseRef.current === 'QUESTION' &&
+                    rp.answeredRound === roundNumberRef.current
+                      ? {
+                          answeredRound: rp.answeredRound,
+                          roundPushes: Math.max(p.roundPushes || 0, rp.roundPushes || 0),
+                          roundWrong: Math.max(p.roundWrong || 0, rp.roundWrong || 0),
+                          lastPushAt: Math.max(p.lastPushAt || 0, rp.lastPushAt || 0),
+                          streak: rp.streak ?? p.streak ?? 0,
+                          shield: Boolean(rp.shield ?? p.shield)
+                        }
+                      : {})
                   }
                 : p
             )
@@ -1714,24 +1946,7 @@ export function SumoRoyaleMultiplayer({
           pushHostStateToServer(undefined, nextList);
         }
       } else if (role === 'student' && msg.type === 'host_state_update') {
-        if (msg.room) {
-          setPhase(msg.room.phase || 'LOBBY');
-          setMatchType(msg.room.matchType || 'solo');
-          setStartingEnergy(msg.room.startingEnergy || 5);
-          setRoundNumber(msg.room.roundNumber || 0);
-          setCurrentQuestion(msg.room.currentQuestion || null);
-          if (Array.isArray(msg.room.questionPool) && msg.room.questionPool.length > 0) {
-            setRoundQuestionPool(msg.room.questionPool);
-          }
-          setMatchups(Array.isArray(msg.room.matchups) ? msg.room.matchups : []);
-          setNextMatchups(Array.isArray(msg.room.nextMatchups) ? msg.room.nextMatchups : []);
-          setTeams(Array.isArray(msg.room.teams) ? msg.room.teams : []);
-          setResultEndsAt(typeof msg.room.resultEndsAt === 'number' ? msg.room.resultEndsAt : 0);
-          if (msg.room.roundStartedAt) setRoundStartedAt(msg.room.roundStartedAt);
-        }
-        if (Array.isArray(msg.players)) {
-          setPlayers(msg.players.filter((p: any) => !p.kicked));
-        }
+        applyIncomingRoomSnapshot(msg.room, msg.players);
       }
     };
 
@@ -1741,171 +1956,243 @@ export function SumoRoyaleMultiplayer({
       } catch {}
       broadcastChannelRef.current = null;
     };
-  }, [roomCode, role, startingEnergy, pushHostStateToServer]);
+  }, [
+    roomCode,
+    role,
+    gameTitle,
+    matchType,
+    startingEnergy,
+    questionOrder,
+    roundDurationMs,
+    roundStartedAt,
+    currentQuestion,
+    assignUnassignedPlayersToTeams,
+    applyIncomingRoomSnapshot,
+    pushHostStateToServer
+  ]);
 
-  // Host polling loop: fetch joined students & live answers every 350ms with strict sequence guards
+  // Host polling loop: fetch joined students & live answers every 350ms (Express + Firestore actions bridge) with strict sequence guards
   useEffect(() => {
     if (role !== 'host') return;
 
     // Only auto-push on SETTINGS/LOBBY mount; active match transitions explicitly push their own exact state
     if (phase === 'SETTINGS' || phase === 'LOBBY') {
-      pushHostStateToServer();
+      pushHostStateToServer(undefined, undefined, false, true);
     }
+
+    const mergeRemoteHumanPlayers = (remotePlayers: SumoRoyalePlayer[]) => {
+      if (!remotePlayers || remotePlayers.length === 0) return;
+      const map = new Map<string, SumoRoyalePlayer>();
+      playersRef.current.forEach((p) => map.set(p.id, p));
+
+      let hasNewLateJoiner = false;
+      let hasAnyUpdate = false;
+
+      remotePlayers.forEach((rp) => {
+        if (!rp || !rp.id || rp.kicked) return;
+        const local = map.get(rp.id);
+        if (!local) {
+          if (!rp.isBot) {
+            hasNewLateJoiner = true;
+            hasAnyUpdate = true;
+            map.set(rp.id, {
+              ...rp,
+              character: resolveSumoFighterKey(rp.character),
+              characterUpdatedAt: Number(rp.characterUpdatedAt || Date.now()),
+              answeredRound:
+                phaseRef.current === 'QUESTION' ? roundNumberRef.current : 0,
+              energy: startingEnergy,
+              maxEnergy: startingEnergy,
+              eliminated: false,
+              wins: 0,
+              correctCount: 0,
+              totalTimeMs: 0,
+              roundPushes: 0,
+              roundWrong: 0
+            });
+          }
+        } else if (!local.isBot) {
+          // Never overwrite Host's authoritative energy, elimination, wins, or bot state!
+          const canPlay = !local.eliminated && local.energy > 0;
+          const isCurrentRound =
+            phaseRef.current === 'QUESTION' &&
+            canPlay &&
+            rp.answeredRound === roundNumberRef.current;
+          const nextPushes = isCurrentRound
+            ? Math.max(local.roundPushes || 0, rp.roundPushes || 0)
+            : local.roundPushes || 0;
+          const nextWrong = isCurrentRound
+            ? Math.max(local.roundWrong || 0, rp.roundWrong || 0)
+            : local.roundWrong || 0;
+          const nextLastPushAt = isCurrentRound
+            ? Math.max(local.lastPushAt || 0, rp.lastPushAt || 0)
+            : local.lastPushAt || 0;
+
+          const remoteChar = rp.character ? resolveSumoFighterKey(rp.character) : local.character;
+          const remoteCharTs = Number(rp.characterUpdatedAt || 0);
+          const localCharTs = Number(local.characterUpdatedAt || 0);
+          const useRemoteIdentity =
+            remoteCharTs > localCharTs ||
+            (remoteChar !== local.character && remoteCharTs >= localCharTs);
+          const nextName = useRemoteIdentity && rp.name ? rp.name : local.name;
+          const nextChar = useRemoteIdentity ? remoteChar : local.character;
+
+          if (
+            nextName !== local.name ||
+            nextChar !== local.character ||
+            nextPushes !== (local.roundPushes || 0) ||
+            nextWrong !== (local.roundWrong || 0) ||
+            nextLastPushAt !== (local.lastPushAt || 0)
+          ) {
+            hasAnyUpdate = true;
+          }
+
+          map.set(rp.id, {
+            ...local,
+            name: nextName,
+            character: nextChar,
+            characterUpdatedAt: Math.max(localCharTs, remoteCharTs),
+            answeredRound: isCurrentRound ? rp.answeredRound : local.answeredRound,
+            roundPushes: nextPushes,
+            roundWrong: nextWrong,
+            lastPushAt: nextLastPushAt,
+            streak: isCurrentRound ? (rp.streak ?? local.streak ?? 0) : 0,
+            shield: isCurrentRound ? Boolean(rp.shield ?? local.shield) : false
+          });
+        }
+      });
+
+      let mergedPlayers = Array.from(map.values());
+      // Auto-assign any new/late-joining player in Combat Teams mode to the smallest active squad without reshuffling others
+      if (matchType === 'teams') {
+        const validTeamIds = new Set(teamsRef.current.map((t) => t.id));
+        const needsTeam = mergedPlayers.some((p) => !p.teamId || !validTeamIds.has(p.teamId));
+        if (needsTeam && teamsRef.current.length >= 2) {
+          const inActive = phaseRef.current !== 'LOBBY' && phaseRef.current !== 'SETTINGS';
+          const assigned = assignUnassignedPlayersToTeams(
+            mergedPlayers,
+            teamsRef.current,
+            startingEnergy,
+            inActive
+          );
+          mergedPlayers = assigned.updatedPlayers;
+          teamsRef.current = assigned.updatedTeams;
+          setTeams(assigned.updatedTeams);
+          hasNewLateJoiner = true;
+          hasAnyUpdate = true;
+        }
+      }
+
+      if (hasAnyUpdate) {
+        playersRef.current = mergedPlayers;
+        setPlayers(mergedPlayers);
+      }
+
+      // If in active 1-minute QUESTION arena bout, recompute live HP/battlePos and broadcast when changed
+      if (phaseRef.current === 'QUESTION') {
+        const prevTotalPushes = matchupsRef.current.reduce(
+          (sum, m) => sum + (m.leftPushes || 0) + (m.rightPushes || 0),
+          0
+        );
+        const prevRingOuts = matchupsRef.current.filter((m) => Boolean(m.ringOutWinnerId)).length;
+        const updatedMatchups = recomputeLiveMatchups(
+          matchupsRef.current,
+          mergedPlayers,
+          roundNumberRef.current
+        );
+        const nextTotalPushes = updatedMatchups.reduce(
+          (sum, m) => sum + (m.leftPushes || 0) + (m.rightPushes || 0),
+          0
+        );
+        const nextRingOuts = updatedMatchups.filter((m) => Boolean(m.ringOutWinnerId)).length;
+        if (nextTotalPushes > prevTotalPushes) {
+          playRoyaleSFX('taiko', soundMuted);
+        }
+        if (nextTotalPushes !== prevTotalPushes || nextRingOuts !== prevRingOuts || hasNewLateJoiner) {
+          matchupsRef.current = updatedMatchups;
+          setMatchups(updatedMatchups);
+          pushHostStateToServer(
+            { matchups: updatedMatchups, teams: teamsRef.current },
+            mergedPlayers,
+            false,
+            hasNewLateJoiner
+          );
+        }
+      } else if (hasNewLateJoiner && phaseRef.current === 'CLASH_RESULT') {
+        let nextPreview = nextMatchupsRef.current;
+        if (matchType === 'solo') {
+          const built = buildMatchupsForNextRound(
+            roundNumberRef.current + 1,
+            mergedPlayers,
+            teamsRef.current,
+            'solo'
+          );
+          nextPreview = built.matchups;
+          nextMatchupsRef.current = nextPreview;
+          setNextMatchups(nextPreview);
+        }
+        pushHostStateToServer(
+          { teams: teamsRef.current, nextMatchups: nextPreview },
+          mergedPlayers,
+          false,
+          true
+        );
+      } else if (hasNewLateJoiner && phaseRef.current !== 'SETTINGS') {
+        pushHostStateToServer({ teams: teamsRef.current }, mergedPlayers, false, true);
+      }
+    };
 
     const interval = window.setInterval(async () => {
       const pollSeq = hostSyncSeqRef.current;
       const pollPhase = phaseRef.current;
       try {
         const res = await fetch(`/api/sumo/room/${encodeURIComponent(roomCode)}`);
-        if (!res.ok) return;
-        const data = await res.json();
-        // Discard stale poll if an authoritative host transition occurred while GET was in-flight
-        if (pollSeq !== hostSyncSeqRef.current || pollPhase !== phaseRef.current) {
-          return;
-        }
-        if (!data?.exists) {
-          pushHostStateToServer();
-          return;
-        }
-        if (Array.isArray(data.players)) {
-          const remotePlayers: SumoRoyalePlayer[] = data.players.filter((p: any) => !p.kicked);
-          const map = new Map<string, SumoRoyalePlayer>();
-          playersRef.current.forEach((p) => map.set(p.id, p));
-
-          let hasNewLateJoiner = false;
-          remotePlayers.forEach((rp) => {
-            const local = map.get(rp.id);
-            if (!local) {
-              if (!rp.isBot) {
-                hasNewLateJoiner = true;
-                map.set(rp.id, {
-                  ...rp,
-                  character: resolveSumoFighterKey(rp.character),
-                  characterUpdatedAt: Number(rp.characterUpdatedAt || Date.now()),
-                  answeredRound:
-                    phaseRef.current === 'QUESTION' ? roundNumberRef.current : 0,
-                  energy: startingEnergy,
-                  maxEnergy: startingEnergy,
-                  eliminated: false,
-                  wins: 0,
-                  correctCount: 0,
-                  totalTimeMs: 0,
-                  roundPushes: 0,
-                  roundWrong: 0
-                });
-              }
-            } else if (!local.isBot) {
-              // Never overwrite Host's authoritative energy, elimination, wins, or bot state!
-              const canPlay = !local.eliminated && local.energy > 0;
-              const isCurrentRound =
-                phaseRef.current === 'QUESTION' &&
-                canPlay &&
-                rp.answeredRound === roundNumberRef.current;
-              const nextPushes = isCurrentRound
-                ? Math.max(local.roundPushes || 0, rp.roundPushes || 0)
-                : local.roundPushes || 0;
-              const nextWrong = isCurrentRound
-                ? Math.max(local.roundWrong || 0, rp.roundWrong || 0)
-                : local.roundWrong || 0;
-              const nextLastPushAt = isCurrentRound
-                ? Math.max(local.lastPushAt || 0, rp.lastPushAt || 0)
-                : local.lastPushAt || 0;
-
-              const remoteChar = rp.character ? resolveSumoFighterKey(rp.character) : local.character;
-              const remoteCharTs = Number(rp.characterUpdatedAt || 0);
-              const localCharTs = Number(local.characterUpdatedAt || 0);
-              const useRemoteIdentity =
-                remoteCharTs > localCharTs ||
-                (remoteChar !== local.character && remoteCharTs >= localCharTs);
-
-              map.set(rp.id, {
-                ...local,
-                name: useRemoteIdentity && rp.name ? rp.name : local.name,
-                character: useRemoteIdentity ? remoteChar : local.character,
-                characterUpdatedAt: Math.max(localCharTs, remoteCharTs),
-                answeredRound: isCurrentRound ? rp.answeredRound : local.answeredRound,
-                roundPushes: nextPushes,
-                roundWrong: nextWrong,
-                lastPushAt: nextLastPushAt,
-                streak: isCurrentRound ? (rp.streak ?? local.streak ?? 0) : 0,
-                shield: isCurrentRound ? Boolean(rp.shield ?? local.shield) : false
-              });
-            }
-          });
-
-          let mergedPlayers = Array.from(map.values());
-          // Auto-assign any new/late-joining player in Combat Teams mode to the smallest active squad without reshuffling others
-          if (matchType === 'teams') {
-            const validTeamIds = new Set(teamsRef.current.map((t) => t.id));
-            const needsTeam = mergedPlayers.some((p) => !p.teamId || !validTeamIds.has(p.teamId));
-            if (needsTeam && teamsRef.current.length >= 2) {
-              const inActive = phaseRef.current !== 'LOBBY' && phaseRef.current !== 'SETTINGS';
-              const assigned = assignUnassignedPlayersToTeams(
-                mergedPlayers,
-                teamsRef.current,
-                startingEnergy,
-                inActive
-              );
-              mergedPlayers = assigned.updatedPlayers;
-              teamsRef.current = assigned.updatedTeams;
-              setTeams(assigned.updatedTeams);
-              hasNewLateJoiner = true;
-            }
+        if (res.ok) {
+          const data = await res.json();
+          // Discard stale poll if an authoritative host transition occurred while GET was in-flight
+          if (pollSeq !== hostSyncSeqRef.current || pollPhase !== phaseRef.current) {
+            return;
           }
-
-          playersRef.current = mergedPlayers;
-          setPlayers(mergedPlayers);
-
-          // If in active 1-minute QUESTION arena bout, recompute live HP/battlePos and broadcast when changed
-          if (phaseRef.current === 'QUESTION') {
-            const prevTotalPushes = matchupsRef.current.reduce(
-              (sum, m) => sum + (m.leftPushes || 0) + (m.rightPushes || 0),
-              0
-            );
-            const prevRingOuts = matchupsRef.current.filter((m) => Boolean(m.ringOutWinnerId)).length;
-            const updatedMatchups = recomputeLiveMatchups(
-              matchupsRef.current,
-              mergedPlayers,
-              roundNumberRef.current
-            );
-            const nextTotalPushes = updatedMatchups.reduce(
-              (sum, m) => sum + (m.leftPushes || 0) + (m.rightPushes || 0),
-              0
-            );
-            const nextRingOuts = updatedMatchups.filter((m) => Boolean(m.ringOutWinnerId)).length;
-            if (nextTotalPushes > prevTotalPushes) {
-              playRoyaleSFX('taiko', soundMuted);
-            }
-            if (nextTotalPushes !== prevTotalPushes || nextRingOuts !== prevRingOuts || hasNewLateJoiner) {
-              matchupsRef.current = updatedMatchups;
-              setMatchups(updatedMatchups);
-              pushHostStateToServer(
-                { matchups: updatedMatchups, teams: teamsRef.current },
-                mergedPlayers
-              );
-            }
-          } else if (hasNewLateJoiner && phaseRef.current === 'CLASH_RESULT') {
-            let nextPreview = nextMatchupsRef.current;
-            if (matchType === 'solo') {
-              const built = buildMatchupsForNextRound(
-                roundNumberRef.current + 1,
-                mergedPlayers,
-                teamsRef.current,
-                'solo'
-              );
-              nextPreview = built.matchups;
-              nextMatchupsRef.current = nextPreview;
-              setNextMatchups(nextPreview);
-            }
-            pushHostStateToServer(
-              { teams: teamsRef.current, nextMatchups: nextPreview },
-              mergedPlayers
-            );
-          } else if (hasNewLateJoiner && phaseRef.current !== 'SETTINGS') {
-            pushHostStateToServer({ teams: teamsRef.current }, mergedPlayers);
+          if (!data?.exists) {
+            pushHostStateToServer();
+          } else if (Array.isArray(data.players)) {
+            mergeRemoteHumanPlayers(data.players.filter((p: any) => !p.kicked));
           }
         }
       } catch {}
+
+      // Also poll Firestore actions subcollection periodically so cross-instance/cross-origin students sync cleanly
+      const nowMs = Date.now();
+      if (
+        !isFirestoreQuotaExhausted() &&
+        nowMs - lastFirestoreActionsPollAtRef.current >= 1200
+      ) {
+        lastFirestoreActionsPollAtRef.current = nowMs;
+        try {
+          const actionsSnap = await getDocs(
+            collection(db, 'ttt_rooms', `sumo_room_${roomCode}`, 'actions')
+          );
+          if (pollSeq !== hostSyncSeqRef.current || pollPhase !== phaseRef.current) {
+            return;
+          }
+          if (!actionsSnap.empty) {
+            const fsPlayers: SumoRoyalePlayer[] = [];
+            actionsSnap.forEach((docSnap) => {
+              const d = docSnap.data() as any;
+              if (d && (d.id || docSnap.id) && !d.kicked) {
+                fsPlayers.push({ ...d, id: d.id || docSnap.id });
+              }
+            });
+            if (fsPlayers.length > 0) {
+              mergeRemoteHumanPlayers(fsPlayers);
+            }
+          }
+        } catch (err) {
+          if (isFirestoreQuotaError(err)) {
+            markFirestoreQuotaExhausted(err);
+          }
+        }
+      }
     }, 350);
 
     const heartbeat = window.setInterval(() => {
@@ -1924,6 +2211,7 @@ export function SumoRoyaleMultiplayer({
     startingEnergy,
     soundMuted,
     assignUnassignedPlayersToTeams,
+    buildMatchupsForNextRound,
     recomputeLiveMatchups,
     pushHostStateToServer
   ]);
@@ -1960,47 +2248,55 @@ export function SumoRoyaleMultiplayer({
     pushHostStateToServer
   ]);
 
-  // Student polling loop once joined
+  // Student polling loop once joined (Express hostApiOrigin/local + automatic Firestore fallback)
   useEffect(() => {
     if (role !== 'student' || !hasJoinedRoom || !roomCode) return;
 
     const pollRoom = async () => {
+      let gotLiveExpressState = false;
       try {
-        const res = await fetch(`/api/sumo/room/${encodeURIComponent(roomCode)}`);
-        if (!res.ok) return;
-        const data = await res.json();
-        if (data?.room) {
-          const r = data.room as SumoRoyaleRoomState;
-          setPhase(r.phase || 'LOBBY');
-          setMatchType(r.matchType || 'solo');
-          setStartingEnergy(r.startingEnergy || 5);
-          setRoundNumber(r.roundNumber || 0);
-          setCurrentQuestion(r.currentQuestion || null);
-          if (Array.isArray(r.questionPool) && r.questionPool.length > 0) {
-            setRoundQuestionPool(r.questionPool);
-          }
-          setMatchups(Array.isArray(r.matchups) ? r.matchups : []);
-          setNextMatchups(Array.isArray(r.nextMatchups) ? r.nextMatchups : []);
-          setTeams(Array.isArray(r.teams) ? r.teams : []);
-          setResultEndsAt(typeof r.resultEndsAt === 'number' ? r.resultEndsAt : 0);
-          if (r.roundStartedAt) setRoundStartedAt(r.roundStartedAt);
-        }
-        if (Array.isArray(data?.players)) {
-          const me = data.players.find((p: any) => p.id === studentId);
-          if (me?.kicked) {
-            setHasJoinedRoom(false);
-            setJoinError('You were removed from the room by the host.');
-            return;
-          }
-          setPlayers(data.players.filter((p: any) => !p.kicked));
+        const result = await fetchSumoApi(
+          `/api/sumo/room/${encodeURIComponent(roomCode)}`,
+          undefined,
+          3500,
+          true
+        );
+        if (result.ok && result.data?.exists && result.data?.room) {
+          gotLiveExpressState = true;
+          applyIncomingRoomSnapshot(result.data.room, result.data.players);
         }
       } catch {}
+
+      // Fallback to Firestore room snapshot when Express is unreachable or on another Cloud Run instance
+      const nowMs = Date.now();
+      if (
+        !gotLiveExpressState &&
+        !isFirestoreQuotaExhausted() &&
+        nowMs - lastFirestoreStudentPollAtRef.current >= 1000
+      ) {
+        lastFirestoreStudentPollAtRef.current = nowMs;
+        try {
+          const fsSnap = await getDoc(doc(db, 'ttt_rooms', `sumo_room_${roomCode}`));
+          if (fsSnap.exists()) {
+            const fsData = fsSnap.data() as any;
+            if (fsData && !fsData.hostClosed && fsData.isUninitialized !== true) {
+              verifiedFirestoreHostRef.current = true;
+              verifiedFirestoreRoomRef.current = fsData;
+              applyIncomingRoomSnapshot(fsData, fsData.players);
+            }
+          }
+        } catch (err) {
+          if (isFirestoreQuotaError(err)) {
+            markFirestoreQuotaExhausted(err);
+          }
+        }
+      }
     };
 
     pollRoom();
     const interval = window.setInterval(pollRoom, 350);
     return () => window.clearInterval(interval);
-  }, [role, hasJoinedRoom, roomCode, studentId]);
+  }, [role, hasJoinedRoom, roomCode, fetchSumoApi, applyIncomingRoomSnapshot]);
 
   // Reset student's per-round tug-of-war counters when a new QUESTION round starts
   useEffect(() => {
@@ -2919,6 +3215,19 @@ export function SumoRoyaleMultiplayer({
         { method: 'DELETE' }
       );
     } catch {}
+    if (!isFirestoreQuotaExhausted() && !targetId.startsWith('bot_')) {
+      try {
+        await setDoc(
+          doc(db, 'ttt_rooms', `sumo_room_${roomCode}`, 'actions', targetId),
+          { id: targetId, kicked: true, updatedAt: Date.now() },
+          { merge: true }
+        );
+      } catch (err) {
+        if (isFirestoreQuotaError(err)) {
+          markFirestoreQuotaExhausted(err);
+        }
+      }
+    }
     if (matchType === 'teams') {
       // Preserve everyone else's manual team assignments when deleting a player!
       const nextTeams = syncTeamCaptains(
@@ -3141,6 +3450,9 @@ export function SumoRoyaleMultiplayer({
 
     setIsJoining(true);
     setJoinError(null);
+    verifiedFirestoreHostRef.current = false;
+    verifiedFirestoreRoomRef.current = null;
+    hostApiOriginRef.current = '';
 
     const cleanChar = resolveSumoFighterKey(studentCharacter);
     const charTs = Date.now();
@@ -3152,64 +3464,109 @@ export function SumoRoyaleMultiplayer({
       localStorage.setItem('paintball_saved_nickname', cleanName);
     } catch {}
 
-    try {
-      const res = await fetch(`/api/sumo/room/${encodeURIComponent(cleanCode)}/player`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          isJoin: true,
-          player: {
-            id: studentId,
-            name: cleanName,
-            character: cleanChar,
-            characterUpdatedAt: charTs
-          }
-        })
-      });
+    const playerPayload = {
+      id: studentId,
+      name: cleanName,
+      character: cleanChar,
+      characterUpdatedAt: charTs,
+      kicked: false
+    };
 
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
+    try {
+      // 1. Discover active host via Firestore + same-browser BroadcastChannel in parallel before rejecting
+      const [fsRoomData, bcPing] = await Promise.all([
+        (async (): Promise<Record<string, any> | null> => {
+          if (isFirestoreQuotaExhausted()) return null;
+          try {
+            const snap = await getDoc(doc(db, 'ttt_rooms', `sumo_room_${cleanCode}`));
+            if (!snap.exists()) return null;
+            const d = snap.data() as any;
+            if (!d || d.hostClosed === true || d.isUninitialized === true) return null;
+            if (typeof d.updatedAt === 'number' && Date.now() - d.updatedAt > 60 * 60 * 1000) {
+              return null;
+            }
+            return d;
+          } catch (err) {
+            if (isFirestoreQuotaError(err)) {
+              markFirestoreQuotaExhausted(err);
+            }
+            return null;
+          }
+        })(),
+        pingLocalSumoHost(cleanCode)
+      ]);
+
+      if (fsRoomData) {
+        verifiedFirestoreHostRef.current = true;
+        verifiedFirestoreRoomRef.current = fsRoomData;
+        if (
+          typeof fsRoomData.hostApiOrigin === 'string' &&
+          /^https?:\/\//i.test(fsRoomData.hostApiOrigin)
+        ) {
+          hostApiOriginRef.current = fsRoomData.hostApiOrigin;
+        }
+      } else if (
+        bcPing.found &&
+        typeof bcPing.room?.hostApiOrigin === 'string' &&
+        /^https?:\/\//i.test(bcPing.room.hostApiOrigin)
+      ) {
+        hostApiOriginRef.current = bcPing.room.hostApiOrigin;
+      }
+
+      // 2. Attempt authoritative Express join (trying Host's hostApiOrigin first via CORS, then local origin)
+      const apiRes = await fetchSumoApi(
+        `/api/sumo/room/${encodeURIComponent(cleanCode)}/player`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            isJoin: true,
+            verifiedFirestoreHost: verifiedFirestoreHostRef.current || bcPing.found,
+            roomState: verifiedFirestoreRoomRef.current || bcPing.room || undefined,
+            player: playerPayload
+          })
+        },
+        5000
+      );
+
+      let joinedSuccessfully = false;
+
+      if (apiRes.ok && apiRes.data) {
+        joinedSuccessfully = true;
+        applyIncomingRoomSnapshot(apiRes.data.room, apiRes.data.players);
+      } else if (verifiedFirestoreHostRef.current || bcPing.found) {
+        // Cross-origin / offline-API fallback: Firestore or local host tab confirmed this room is live!
+        joinedSuccessfully = true;
+        const fallbackRoom = verifiedFirestoreRoomRef.current || bcPing.room;
+        const fallbackPlayers = Array.isArray(fallbackRoom?.players)
+          ? fallbackRoom.players
+          : bcPing.players;
+        applyIncomingRoomSnapshot(fallbackRoom, fallbackPlayers);
+      }
+
+      if (!joinedSuccessfully) {
         setJoinError(
-          errData?.error ||
+          apiRes.data?.error ||
             `Game ID "${cleanCode}" was not found. Make sure your teacher clicked Host Now!`
         );
         setIsJoining(false);
         return;
-      } else {
-        const data = await res.json();
-        if (data?.room) {
-          setPhase(data.room.phase || 'LOBBY');
-          setMatchType(data.room.matchType || 'solo');
-          setStartingEnergy(data.room.startingEnergy || 5);
-          setRoundNumber(data.room.roundNumber || 0);
-          setCurrentQuestion(data.room.currentQuestion || null);
-          if (Array.isArray(data.room.questionPool) && data.room.questionPool.length > 0) {
-            setRoundQuestionPool(data.room.questionPool);
-          }
-          setMatchups(Array.isArray(data.room.matchups) ? data.room.matchups : []);
-          setTeams(Array.isArray(data.room.teams) ? data.room.teams : []);
-        }
-        if (Array.isArray(data?.players)) {
-          setPlayers(data.players.filter((p: any) => !p.kicked));
-        }
-
-        // Notify local host tab only after server confirms this room exists and accepted the player
-        try {
-          if (typeof BroadcastChannel !== 'undefined') {
-            const bc = new BroadcastChannel(`sumo_royale_net_${cleanCode}`);
-            bc.postMessage({
-              type: 'student_join',
-              player: {
-                id: studentId,
-                name: cleanName,
-                character: cleanChar,
-                characterUpdatedAt: charTs
-              }
-            });
-            bc.close();
-          }
-        } catch {}
       }
+
+      // 3. Mirror student join to Firestore actions subcollection (bridges multi-instance Cloud Run & static hosts)
+      mirrorStudentActionToFirestore(cleanCode, playerPayload).catch(() => {});
+
+      // 4. Notify same-browser host tab immediately
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const bc = new BroadcastChannel(`sumo_royale_net_${cleanCode}`);
+          bc.postMessage({
+            type: 'student_join',
+            player: playerPayload
+          });
+          bc.close();
+        }
+      } catch {}
 
       setRoomCode(cleanCode);
       setHasJoinedRoom(true);
@@ -3232,30 +3589,33 @@ export function SumoRoyaleMultiplayer({
       )
     );
     if (!hasJoinedRoom) return;
+    const playerPayload = {
+      id: studentId,
+      name: studentName.trim(),
+      character: cleanChar,
+      characterUpdatedAt: now
+    };
     try {
       broadcastChannelRef.current?.postMessage({
         type: 'student_join',
-        player: {
-          id: studentId,
-          name: studentName.trim(),
-          character: cleanChar,
-          characterUpdatedAt: now
-        }
+        player: playerPayload
       });
     } catch {}
+    mirrorStudentActionToFirestore(roomCode, playerPayload).catch(() => {});
     try {
-      await fetch(`/api/sumo/room/${encodeURIComponent(roomCode)}/player`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          player: {
-            id: studentId,
-            name: studentName.trim(),
-            character: cleanChar,
-            characterUpdatedAt: now
-          }
-        })
-      });
+      await fetchSumoApi(
+        `/api/sumo/room/${encodeURIComponent(roomCode)}/player`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            verifiedFirestoreHost: verifiedFirestoreHostRef.current,
+            roomState: verifiedFirestoreRoomRef.current || undefined,
+            player: playerPayload
+          })
+        },
+        3500
+      );
     } catch {}
   };
 
@@ -3383,25 +3743,39 @@ export function SumoRoyaleMultiplayer({
         );
       }
 
+      const pushPlayerPayload = {
+        id: studentId,
+        name: studentName.trim(),
+        character: resolveSumoFighterKey(studentCharacter),
+        characterUpdatedAt: studentCharUpdatedAtRef.current,
+        answeredRound: roundNumber,
+        roundPushes: nextPushes,
+        roundWrong: studentLocalWrong,
+        lastPushAt: now,
+        streak: nextStreak,
+        shield: nextShield
+      };
       try {
-        await fetch(`/api/sumo/room/${encodeURIComponent(roomCode)}/player`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            player: {
-              id: studentId,
-              name: studentName.trim(),
-              character: resolveSumoFighterKey(studentCharacter),
-              characterUpdatedAt: studentCharUpdatedAtRef.current,
-              answeredRound: roundNumber,
-              roundPushes: nextPushes,
-              roundWrong: studentLocalWrong,
-              lastPushAt: now,
-              streak: nextStreak,
-              shield: nextShield
-            }
-          })
+        broadcastChannelRef.current?.postMessage({
+          type: 'student_join',
+          player: pushPlayerPayload
         });
+      } catch {}
+      mirrorStudentActionToFirestore(roomCode, pushPlayerPayload).catch(() => {});
+      try {
+        await fetchSumoApi(
+          `/api/sumo/room/${encodeURIComponent(roomCode)}/player`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              verifiedFirestoreHost: verifiedFirestoreHostRef.current,
+              roomState: verifiedFirestoreRoomRef.current || undefined,
+              player: pushPlayerPayload
+            })
+          },
+          3500
+        );
       } catch {}
     } else {
       // Wrong answer: if Iron Mawashi Shield is active, absorb the stun penalty!
@@ -3430,24 +3804,38 @@ export function SumoRoyaleMultiplayer({
         }, 1350);
       }
 
+      const wrongPlayerPayload = {
+        id: studentId,
+        name: studentName.trim(),
+        character: resolveSumoFighterKey(studentCharacter),
+        characterUpdatedAt: studentCharUpdatedAtRef.current,
+        answeredRound: roundNumber,
+        roundPushes: studentLocalPushes,
+        roundWrong: nextWrong,
+        streak: 0,
+        shield: false
+      };
       try {
-        await fetch(`/api/sumo/room/${encodeURIComponent(roomCode)}/player`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            player: {
-              id: studentId,
-              name: studentName.trim(),
-              character: resolveSumoFighterKey(studentCharacter),
-              characterUpdatedAt: studentCharUpdatedAtRef.current,
-              answeredRound: roundNumber,
-              roundPushes: studentLocalPushes,
-              roundWrong: nextWrong,
-              streak: 0,
-              shield: false
-            }
-          })
+        broadcastChannelRef.current?.postMessage({
+          type: 'student_join',
+          player: wrongPlayerPayload
         });
+      } catch {}
+      mirrorStudentActionToFirestore(roomCode, wrongPlayerPayload).catch(() => {});
+      try {
+        await fetchSumoApi(
+          `/api/sumo/room/${encodeURIComponent(roomCode)}/player`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              verifiedFirestoreHost: verifiedFirestoreHostRef.current,
+              roomState: verifiedFirestoreRoomRef.current || undefined,
+              player: wrongPlayerPayload
+            })
+          },
+          3500
+        );
       } catch {}
     }
   };
@@ -5040,8 +5428,10 @@ export function SumoRoyaleMultiplayer({
                   <BaamboozleBlueButton
                     onClick={() => {
                       unlockFightingAudio();
+                      hostSyncSeqRef.current++;
+                      phaseRef.current = 'LOBBY';
                       setPhase('LOBBY');
-                      pushHostStateToServer({ phase: 'LOBBY' });
+                      pushHostStateToServer({ phase: 'LOBBY' }, undefined, false, true);
                       playRoyaleSFX('lock', soundMuted);
                     }}
                     className="min-w-[230px] sm:min-w-[260px]"
