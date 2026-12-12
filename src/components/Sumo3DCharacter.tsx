@@ -179,6 +179,7 @@ export interface NormalizedFighterInstance {
   normalizedRadius: number;
   mixer: THREE.AnimationMixer | null;
   actions: Map<string, THREE.AnimationAction>;
+  hasNativeFallClip: boolean;
   activeClipName: string;
   stunGroup: THREE.Group;
   iceMesh: THREE.Group;
@@ -215,7 +216,7 @@ export function playNormalizedFighterClip(
     nextAction.timeScale = timeScale;
     nextAction.setEffectiveTimeScale(timeScale);
     nextAction.setEffectiveWeight(1);
-    if (!nextAction.isRunning()) {
+    if (!loopOnce && !nextAction.isRunning()) {
       nextAction.play();
     }
     return;
@@ -519,6 +520,7 @@ export function buildNormalizedFighterInstance(
   // Wire all embedded skeletal AnimationClips + canonical fighting & preview aliases
   let mixer: THREE.AnimationMixer | null = null;
   const actions = new Map<string, THREE.AnimationAction>();
+  let hasNativeFallClip = false;
   let activeClipName = '';
   if (asset.animations.length > 0) {
     mixer = new THREE.AnimationMixer(clonedModel);
@@ -531,6 +533,10 @@ export function buildNormalizedFighterInstance(
         actions.set(baseName, action);
       }
     });
+
+    // Only true lying-down native "Fall" clips (e.g. Ronaldo, Messi) keep upright root rotation;
+    // characters without a native Fall clip (Warrior Mouse, Fighter, Mia, Mike, Annie) use procedural KO fall tilt!
+    hasNativeFallClip = actions.has('Fall');
 
     const registerAlias = (canonical: string, candidates: string[]) => {
       if (actions.has(canonical)) return;
@@ -624,6 +630,7 @@ export function buildNormalizedFighterInstance(
     normalizedRadius: Math.max(scaledSize.x, scaledSize.z) * 0.5,
     mixer,
     actions,
+    hasNativeFallClip,
     activeClipName,
     stunGroup,
     iceMesh,
@@ -817,9 +824,9 @@ function updateFighterPreviewPose(
 
   inst.updateStatusVFX(state.isFrozen, state.isStunned && !state.hasLost, elapsed);
 
-  if (state.hasLost) {
-    targetRotZ = dir * 1.25;
-    targetPosY = 0.08;
+  if (state.hasLost || (state.previewAnim === 'fall' && !inst.hasNativeFallClip)) {
+    targetRotZ = inst.hasNativeFallClip ? 0 : dir * 1.42;
+    targetPosY = inst.hasNativeFallClip ? 0 : 0.28;
   } else if (state.isWinner || state.previewAnim === 'victory') {
     targetRotY = Math.sin(elapsed * 2.4) * 0.18;
   } else if (desiredClip === 'Attack') {

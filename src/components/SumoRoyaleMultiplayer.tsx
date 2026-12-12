@@ -168,9 +168,22 @@ export interface SumoRoyaleRoomState {
   hostClosed?: boolean;
 }
 
-const PUSH_STEP_PERCENT = 10; // Visual momentum step per net hit
-const DAMAGE_PER_HIT = 20; // Each hit directly deducts 20 HP from the opponent (5 hits = 0 HP KO!)
+const SOLO_HITS_TO_KO = 5; // Solo 1v1: 5 hits = 0 HP K.O. (20 HP per hit)
+const TEAM_HITS_TO_KO = 15; // Team Mode: 15 hits = 0 HP K.O. (~7 HP per hit)
+const SOLO_PUSH_STEP_PERCENT = 10; // Visual momentum step per net hit in Solo Mode
+const TEAM_PUSH_STEP_PERCENT = 3.5; // Visual momentum step per net hit in Team Mode
 const MATCH_DURATION_MS = 60000; // 1-minute (60s) live-action Sumo match
+
+function computeRemainingHp(hitsTaken: number, mode: 'solo' | 'teams'): number {
+  const hitsToKo = mode === 'teams' ? TEAM_HITS_TO_KO : SOLO_HITS_TO_KO;
+  const safeHits = Math.max(0, hitsTaken || 0);
+  if (safeHits >= hitsToKo) return 0;
+  return Math.max(0, Math.min(100, Math.round(100 - (safeHits / hitsToKo) * 100)));
+}
+
+function getPushStepPercent(mode: 'solo' | 'teams'): number {
+  return mode === 'teams' ? TEAM_PUSH_STEP_PERCENT : SOLO_PUSH_STEP_PERCENT;
+}
 
 const DOJO_TEAM_PRESETS: Array<{
   id: string;
@@ -544,7 +557,8 @@ function SinglePlayerTekkenHud({
   roundNumber = 1,
   secondsLeft = 60,
   arenaLabel,
-  compact = false
+  compact = false,
+  matchType = 'solo'
 }: {
   leftName: string;
   rightName: string;
@@ -571,15 +585,16 @@ function SinglePlayerTekkenHud({
   secondsLeft?: number;
   arenaLabel?: string;
   compact?: boolean;
+  matchType?: 'solo' | 'teams';
 }) {
   const computedLeftHp =
     typeof leftHpProp === 'number'
       ? Math.max(0, Math.min(100, Math.round(leftHpProp)))
-      : Math.max(0, Math.min(100, 100 - (rightPushes || 0) * DAMAGE_PER_HIT));
+      : computeRemainingHp(rightPushes || 0, matchType);
   const computedRightHp =
     typeof rightHpProp === 'number'
       ? Math.max(0, Math.min(100, Math.round(rightHpProp)))
-      : Math.max(0, Math.min(100, 100 - (leftPushes || 0) * DAMAGE_PER_HIT));
+      : computeRemainingHp(leftPushes || 0, matchType);
 
   const leftHp = rightWon ? 0 : computedLeftHp;
   const rightHp = leftWon ? 0 : computedRightHp;
@@ -1258,18 +1273,18 @@ export function SumoRoyaleMultiplayer({
             ...m,
             leftPushes: leftStats.pushes,
             rightPushes: rightStats.pushes,
-            leftHp: leftKoWon ? Math.max(1, 100 - rightStats.pushes * DAMAGE_PER_HIT) : 0,
-            rightHp: leftKoWon ? 0 : Math.max(1, 100 - leftStats.pushes * DAMAGE_PER_HIT),
+            leftHp: leftKoWon ? Math.max(1, computeRemainingHp(rightStats.pushes, matchType)) : 0,
+            rightHp: leftKoWon ? 0 : Math.max(1, computeRemainingHp(leftStats.pushes, matchType)),
             battlePos: leftKoWon ? 85 : 15
           };
         }
 
-        // Direct per-hit HP deduction: every hit from an attacker immediately drains opponent's HP!
-        const leftHp = Math.max(0, 100 - rightStats.pushes * DAMAGE_PER_HIT);
-        const rightHp = Math.max(0, 100 - leftStats.pushes * DAMAGE_PER_HIT);
+        // Direct per-hit HP deduction: Solo = 5 hits K.O., Team Mode = 15 hits K.O.
+        const leftHp = computeRemainingHp(rightStats.pushes, matchType);
+        const rightHp = computeRemainingHp(leftStats.pushes, matchType);
 
         const netDiff = leftStats.pushes - rightStats.pushes;
-        const rawPos = 50 + netDiff * PUSH_STEP_PERCENT;
+        const rawPos = 50 + netDiff * getPushStepPercent(matchType);
         const clampedPos = Math.max(15, Math.min(85, rawPos));
 
         let ringOutWinnerId: string | null = null;
@@ -2046,6 +2061,11 @@ export function SumoRoyaleMultiplayer({
       setTeams(finalTeams);
       setPhase('VS_INTRO');
       playRoyaleSFX('horn', soundMuted);
+      if (role === 'host' && !soundMuted) {
+        unlockFightingAudio();
+        playFightingSFX('round_start');
+        announceTekkenVoice(`Round ${nextRound}!`, 'round');
+      }
 
       pushHostStateToServer(
         {
@@ -2060,7 +2080,7 @@ export function SumoRoyaleMultiplayer({
         true
       );
     },
-    [buildRoundQuestionDeck, normalizedQuestions, matchType, soundMuted, pushHostStateToServer]
+    [buildRoundQuestionDeck, normalizedQuestions, matchType, role, soundMuted, pushHostStateToServer]
   );
 
   // Transition from VS_INTRO -> 1-Minute Live Dohyo Arena (QUESTION) after 3.4s
@@ -2075,6 +2095,10 @@ export function SumoRoyaleMultiplayer({
       setSecondsLeft(Math.ceil(roundDurationMs / 1000));
       setPhase('QUESTION');
       playRoyaleSFX('taiko', soundMuted);
+      if (!soundMuted) {
+        playFightingSFX('round_start');
+        announceTekkenVoice(`Round ${roundNumberRef.current}... Fight!`, 'round');
+      }
       pushHostStateToServer({
         phase: 'QUESTION',
         roundStartedAt: now
@@ -2190,8 +2214,8 @@ export function SumoRoyaleMultiplayer({
 
         const leftPushes = m.leftPushes || 0;
         const rightPushes = m.rightPushes || 0;
-        const leftHp = typeof m.leftHp === 'number' ? m.leftHp : Math.max(0, 100 - rightPushes * DAMAGE_PER_HIT);
-        const rightHp = typeof m.rightHp === 'number' ? m.rightHp : Math.max(0, 100 - leftPushes * DAMAGE_PER_HIT);
+        const leftHp = typeof m.leftHp === 'number' ? m.leftHp : computeRemainingHp(rightPushes, 'solo');
+        const rightHp = typeof m.rightHp === 'number' ? m.rightHp : computeRemainingHp(leftPushes, 'solo');
         const pos = m.battlePos ?? 50;
 
         let winnerId: string | null = null;
@@ -2291,6 +2315,32 @@ export function SumoRoyaleMultiplayer({
       setPhase('CLASH_RESULT');
       playRoyaleSFX('clash', soundMuted);
       window.setTimeout(() => playRoyaleSFX('shatter', soundMuted), 240);
+      if (role === 'host' && !soundMuted) {
+        const activeResolved = resolvedMatchups.filter((m) => !m.isBye && m.rightId);
+        const anyKo = activeResolved.some((m) => m.reason === 'ring_out');
+        const allDraw = activeResolved.length > 0 && activeResolved.every((m) => m.isDraw);
+        const singleWinnerName =
+          activeResolved.length === 1 && activeResolved[0].winnerId
+            ? playerMap.get(activeResolved[0].winnerId)?.name || null
+            : null;
+        if (anyKo) {
+          announceTekkenVoice(
+            singleWinnerName
+              ? `K. O.! ${singleWinnerName} wins Round ${activeRound}!`
+              : `K. O.! Round ${activeRound} complete!`,
+            'ko'
+          );
+        } else if (allDraw) {
+          announceTekkenVoice(`Time over! Round ${activeRound} is a draw!`, 'win');
+        } else {
+          announceTekkenVoice(
+            singleWinnerName
+              ? `Time over! ${singleWinnerName} wins Round ${activeRound}!`
+              : `Time over! Round ${activeRound} complete!`,
+            'win'
+          );
+        }
+      }
 
       pushHostStateToServer(
         {
@@ -2323,8 +2373,8 @@ export function SumoRoyaleMultiplayer({
 
         const leftPushes = m.leftPushes || 0;
         const rightPushes = m.rightPushes || 0;
-        const leftHp = typeof m.leftHp === 'number' ? m.leftHp : Math.max(0, 100 - rightPushes * DAMAGE_PER_HIT);
-        const rightHp = typeof m.rightHp === 'number' ? m.rightHp : Math.max(0, 100 - leftPushes * DAMAGE_PER_HIT);
+        const leftHp = typeof m.leftHp === 'number' ? m.leftHp : computeRemainingHp(rightPushes, 'teams');
+        const rightHp = typeof m.rightHp === 'number' ? m.rightHp : computeRemainingHp(leftPushes, 'teams');
         const pos = m.battlePos ?? 50;
 
         let winnerId: string | null = null;
@@ -2424,6 +2474,32 @@ export function SumoRoyaleMultiplayer({
       setPhase('CLASH_RESULT');
       playRoyaleSFX('clash', soundMuted);
       window.setTimeout(() => playRoyaleSFX('shatter', soundMuted), 240);
+      if (role === 'host' && !soundMuted) {
+        const activeResolved = resolvedMatchups.filter((m) => !m.isBye && m.rightId);
+        const anyKo = activeResolved.some((m) => m.reason === 'ring_out');
+        const allDraw = activeResolved.length > 0 && activeResolved.every((m) => m.isDraw);
+        const singleWinnerName =
+          activeResolved.length === 1 && activeResolved[0].winnerId
+            ? teamMap.get(activeResolved[0].winnerId)?.name || null
+            : null;
+        if (anyKo) {
+          announceTekkenVoice(
+            singleWinnerName
+              ? `K. O.! ${singleWinnerName} wins Round ${activeRound}!`
+              : `K. O.! Round ${activeRound} complete!`,
+            'ko'
+          );
+        } else if (allDraw) {
+          announceTekkenVoice(`Time over! Round ${activeRound} is a draw!`, 'win');
+        } else {
+          announceTekkenVoice(
+            singleWinnerName
+              ? `Time over! ${singleWinnerName} wins Round ${activeRound}!`
+              : `Time over! Round ${activeRound} complete!`,
+            'win'
+          );
+        }
+      }
 
       pushHostStateToServer(
         {
@@ -2471,6 +2547,13 @@ export function SumoRoyaleMultiplayer({
         phaseRef.current = 'CHAMPION';
         setPhase('CHAMPION');
         playRoyaleSFX('victory', soundMuted);
+        if (!soundMuted) {
+          const champName = alive[0]?.name;
+          announceTekkenVoice(
+            champName ? `${champName} is the Grand Champion!` : 'Tournament complete!',
+            'win'
+          );
+        }
         pushHostStateToServer({ phase: 'CHAMPION' }, playersRef.current, true);
       } else {
         beginNextRound(roundNumberRef.current, playersRef.current, teamsRef.current);
@@ -2482,6 +2565,13 @@ export function SumoRoyaleMultiplayer({
         phaseRef.current = 'CHAMPION';
         setPhase('CHAMPION');
         playRoyaleSFX('victory', soundMuted);
+        if (!soundMuted) {
+          const champTeamName = aliveTeams[0]?.name;
+          announceTekkenVoice(
+            champTeamName ? `${champTeamName} are the Grand Champions!` : 'Tournament complete!',
+            'win'
+          );
+        }
         pushHostStateToServer({ phase: 'CHAMPION' }, playersRef.current, true);
       } else {
         beginNextRound(roundNumberRef.current, playersRef.current, teamsRef.current);
@@ -2646,6 +2736,7 @@ export function SumoRoyaleMultiplayer({
   };
 
   const handleStartTournament = () => {
+    unlockFightingAudio();
     let workingPlayers: SumoRoyalePlayer[] = playersRef.current.map((p) => ({
       ...p,
       character: resolveSumoFighterKey(p.character),
@@ -2967,8 +3058,17 @@ export function SumoRoyaleMultiplayer({
       const nextStreak = studentStreak + 1;
       const unlocksShield = nextStreak === 3;
       const nextShield = studentShield || unlocksShield;
-      // Combo push power: 1x = +1 push, 2x = +2 pushes (Tsuppari Heavy Push), 3x = +2 pushes + Shield, 4x+ = +3 pushes (Yokozuna Fury)
-      const pushGain = nextStreak >= 4 ? 3 : nextStreak >= 2 ? 2 : 1;
+      // Combo push power: Solo = 1x/2x/3x pushes; Team Mode = 1 hit (2 hits on 4x+ streak) so teams last ~15 hits!
+      const pushGain =
+        matchType === 'teams'
+          ? nextStreak >= 4
+            ? 2
+            : 1
+          : nextStreak >= 4
+          ? 3
+          : nextStreak >= 2
+          ? 2
+          : 1;
       const nextPushes = studentLocalPushes + pushGain;
 
       setStudentStreak(nextStreak);
@@ -2981,15 +3081,27 @@ export function SumoRoyaleMultiplayer({
       if (nextStreak >= 4) {
         playRoyaleSFX('heavy', soundMuted);
         playFighterBattleCry(studentCharacter, 'heavy');
-        setStudentPowerCallout(`⚡ ${nextStreak}x YOKOZUNA SHOCKWAVE FURY! (+3 PUSHES!)`);
+        setStudentPowerCallout(
+          matchType === 'teams'
+            ? `⚡ ${nextStreak}x YOKOZUNA FURY! (+2 TEAM HITS!)`
+            : `⚡ ${nextStreak}x YOKOZUNA SHOCKWAVE FURY! (+3 PUSHES!)`
+        );
       } else if (nextStreak === 3) {
         playRoyaleSFX('heavy', soundMuted);
         playFighterBattleCry(studentCharacter, 'jump_kick');
-        setStudentPowerCallout('🛡️ 3x STREAK! 2X HEAVY PUSH + IRON MAWASHI SHIELD!');
+        setStudentPowerCallout(
+          matchType === 'teams'
+            ? '🛡️ 3x STREAK! IRON MAWASHI SHIELD UNLOCKED!'
+            : '🛡️ 3x STREAK! 2X HEAVY PUSH + IRON MAWASHI SHIELD!'
+        );
       } else if (nextStreak === 2) {
         playRoyaleSFX('combo', soundMuted);
         playFighterBattleCry(studentCharacter, 'kick');
-        setStudentPowerCallout('🔥 2x COMBO! TSUPPARI HEAVY PUSH (+2 PUSHES!)');
+        setStudentPowerCallout(
+          matchType === 'teams'
+            ? '🔥 2x TEAM COMBO! KEEP PUSHING!'
+            : '🔥 2x COMBO! TSUPPARI HEAVY PUSH (+2 PUSHES!)'
+        );
       } else {
         playRoyaleSFX('taiko', soundMuted);
         playFighterBattleCry(studentCharacter, 'punch');
@@ -3014,22 +3126,22 @@ export function SumoRoyaleMultiplayer({
             const isLeftInBout = m.leftId === myContenderId;
             const nextLeft = isLeftInBout ? (m.leftPushes || 0) + pushGain : m.leftPushes || 0;
             const nextRight = !isLeftInBout ? (m.rightPushes || 0) + pushGain : m.rightPushes || 0;
-            const nextLeftHp = Math.max(0, 100 - nextRight * DAMAGE_PER_HIT);
-            const nextRightHp = Math.max(0, 100 - nextLeft * DAMAGE_PER_HIT);
-            const rawPos = 50 + (nextLeft - nextRight) * PUSH_STEP_PERCENT;
+            const nextLeftHp = computeRemainingHp(nextRight, matchType);
+            const nextRightHp = computeRemainingHp(nextLeft, matchType);
+            const rawPos = 50 + (nextLeft - nextRight) * getPushStepPercent(matchType);
             const clamped = Math.max(15, Math.min(85, rawPos));
             const ringOutWinnerId =
-              nextRightHp <= 0 || clamped >= 84
+              nextRightHp <= 0
                 ? m.leftId
-                : nextLeftHp <= 0 || clamped <= 16
+                : nextLeftHp <= 0
                 ? m.rightId
                 : null;
             return {
               ...m,
               leftPushes: nextLeft,
               rightPushes: nextRight,
-              leftHp: nextLeftHp,
-              rightHp: nextRightHp,
+              leftHp: ringOutWinnerId === m.rightId ? 0 : nextLeftHp,
+              rightHp: ringOutWinnerId === m.leftId ? 0 : nextRightHp,
               battlePos: ringOutWinnerId
                 ? ringOutWinnerId === m.leftId
                   ? 85
@@ -3872,6 +3984,7 @@ export function SumoRoyaleMultiplayer({
                 )}
                 roundNumber={roundNumber}
                 secondsLeft={secondsLeft}
+                matchType={matchType}
               />
             </div>
 
@@ -3918,6 +4031,13 @@ export function SumoRoyaleMultiplayer({
                           leftHp={m.leftHp}
                           rightHp={m.rightHp}
                           winner={bRingOutName}
+                          roundWinnerSide={
+                            m.ringOutWinnerId
+                              ? m.ringOutWinnerId === m.leftId
+                                ? 'left'
+                                : 'right'
+                              : null
+                          }
                           isRumbling={bLeftPushing || bRightPushing}
                           leftPushing={bLeftPushing}
                           rightPushing={bRightPushing}
@@ -3947,6 +4067,13 @@ export function SumoRoyaleMultiplayer({
                   leftHp={displayMatchup?.leftHp}
                   rightHp={displayMatchup?.rightHp}
                   winner={ringOutWinnerName}
+                  roundWinnerSide={
+                    displayMatchup?.ringOutWinnerId
+                      ? displayMatchup.ringOutWinnerId === displayMatchup.leftId
+                        ? 'left'
+                        : 'right'
+                      : null
+                  }
                   isRumbling={isLeftPushingNow || isRightPushingNow}
                   leftPushing={isLeftPushingNow}
                   rightPushing={isRightPushingNow}
@@ -4053,11 +4180,17 @@ export function SumoRoyaleMultiplayer({
                         }`}
                       >
                         {studentStreak >= 4
-                          ? `⚡ ${studentStreak}x YOKOZUNA FURY (+3 PUSHES)`
+                          ? matchType === 'teams'
+                            ? `⚡ ${studentStreak}x YOKOZUNA FURY (+2 HITS)`
+                            : `⚡ ${studentStreak}x YOKOZUNA FURY (+3 PUSHES)`
                           : studentStreak === 3
-                          ? '🔥 3x HEAVY PUSH (+2 PUSHES)'
+                          ? matchType === 'teams'
+                            ? '🔥 3x STREAK + SHIELD'
+                            : '🔥 3x HEAVY PUSH (+2 PUSHES)'
                           : studentStreak === 2
-                          ? '🔥 2x TSUPPARI COMBO (+2 PUSHES)'
+                          ? matchType === 'teams'
+                            ? '🔥 2x TEAM COMBO'
+                            : '🔥 2x TSUPPARI COMBO (+2 PUSHES)'
                           : `${studentStreak}x`}
                       </span>
                     </div>
@@ -4070,6 +4203,8 @@ export function SumoRoyaleMultiplayer({
                         <span className="text-[11px] font-bold text-white/80">
                           {studentStreak < 3
                             ? `${3 - studentStreak} more in a row for 🛡️ Shield`
+                            : matchType === 'teams'
+                            ? 'Keep streak alive for +2 Team Hits!'
                             : 'Keep streak alive for +3 Pushes!'}
                         </span>
                       )}
@@ -4214,6 +4349,7 @@ export function SumoRoyaleMultiplayer({
                 rightLostEnergy={Boolean(showcaseMatchup?.loserId && showcaseMatchup.loserId === showcaseRight?.id)}
                 roundNumber={roundNumber}
                 secondsLeft={0}
+                matchType={matchType}
               />
             </div>
 
@@ -4239,6 +4375,15 @@ export function SumoRoyaleMultiplayer({
                           leftHp={m.leftHp}
                           rightHp={m.rightHp}
                           winner={bWin?.name || null}
+                          roundWinnerSide={
+                            m.winnerId
+                              ? m.winnerId === m.leftId
+                                ? 'left'
+                                : m.winnerId === m.rightId
+                                ? 'right'
+                                : null
+                              : null
+                          }
                           isRumbling={false}
                           leftPushing={false}
                           rightPushing={false}
@@ -4261,6 +4406,15 @@ export function SumoRoyaleMultiplayer({
                   leftHp={showcaseMatchup?.leftHp}
                   rightHp={showcaseMatchup?.rightHp}
                   winner={winnerDisplay?.name || null}
+                  roundWinnerSide={
+                    showcaseMatchup?.winnerId
+                      ? showcaseMatchup.winnerId === showcaseMatchup.leftId
+                        ? 'left'
+                        : showcaseMatchup.winnerId === showcaseMatchup.rightId
+                        ? 'right'
+                        : null
+                      : null
+                  }
                   isRumbling={false}
                   leftPushing={false}
                   rightPushing={false}
@@ -5378,6 +5532,7 @@ export function SumoRoyaleMultiplayer({
                 rightLostEnergy={phase === 'CLASH_RESULT' && primaryBout.loserId === primaryRight.id}
                 roundNumber={roundNumber}
                 secondsLeft={secondsLeft}
+                matchType={matchType}
               />
             )}
           </div>
@@ -5392,6 +5547,7 @@ export function SumoRoyaleMultiplayer({
                   leftHp={primaryBout.leftHp}
                   rightHp={primaryBout.rightHp}
                   winner={primaryWinnerName}
+                  roundWinnerSide={primaryLeftWon ? 'left' : primaryRightWon ? 'right' : null}
                   isRumbling={primaryLeftPushing || primaryRightPushing}
                   leftPushing={primaryLeftPushing}
                   rightPushing={primaryRightPushing}
@@ -5506,7 +5662,17 @@ export function SumoRoyaleMultiplayer({
             </>
           ) : (
             /* MULTI-PLAYER / MULTI-ARENA SCREEN (3+ Players / 2+ Simultaneous Arenas) */
-            <div className="flex-1 w-full max-w-[1600px] mx-auto px-2 py-1.5 min-h-0 flex flex-col justify-between overflow-y-auto z-20">
+            <div className="relative flex-1 w-full max-w-[1600px] mx-auto px-2 py-1.5 min-h-0 flex flex-col justify-between overflow-y-auto z-20">
+              {phase === 'VS_INTRO' && (
+                <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-none animate-in fade-in zoom-in-75 duration-150">
+                  <div
+                    className="font-black italic uppercase tracking-tight leading-none text-5xl sm:text-7xl md:text-8xl text-amber-300 drop-shadow-[0_6px_0_rgba(15,23,42,0.95)]"
+                    style={{ WebkitTextStroke: '3.5px #991b1b' }}
+                  >
+                    ROUND {roundNumber} · FIGHT!
+                  </div>
+                </div>
+              )}
               <div
                 className={`grid gap-3 flex-1 min-h-0 items-stretch ${
                   displayedBouts.length === 2
@@ -5579,6 +5745,7 @@ export function SumoRoyaleMultiplayer({
                           secondsLeft={secondsLeft}
                           arenaLabel={`ARENA ${idx + 1}`}
                           compact
+                          matchType={matchType}
                         />
                       </div>
 
@@ -5589,6 +5756,7 @@ export function SumoRoyaleMultiplayer({
                           leftHp={m.leftHp}
                           rightHp={m.rightHp}
                           winner={winnerName}
+                          roundWinnerSide={leftWon ? 'left' : rightWon ? 'right' : null}
                           isRumbling={leftPushingNow || rightPushingNow}
                           leftPushing={leftPushingNow}
                           rightPushing={rightPushingNow}

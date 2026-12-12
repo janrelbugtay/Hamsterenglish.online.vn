@@ -1384,8 +1384,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
       if (p.leftHp > 0 && !rightWon) leftDefeated = false;
       if (p.rightHp > 0 && !leftWon) rightDefeated = false;
-      if (rightWon) leftDefeated = true;
-      if (leftWon) rightDefeated = true;
+      if (rightWon || p.leftHp <= 0) leftDefeated = true;
+      if (leftWon || p.rightHp <= 0) rightDefeated = true;
 
       // Consume next queued attack only after current attack finishes its full projectile / close-combat animation
       if (!activeAttack && attackQueueRef.current.length > 0 && leftInst && rightInst) {
@@ -1550,13 +1550,13 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       const smoothMed = 1 - Math.exp(-9 * dt);
 
       if (leftInst && rightInst) {
-        const leftHasFallClip = leftInst.actions.has('Fall');
-        const rightHasFallClip = rightInst.actions.has('Fall');
+        const leftHasFallClip = leftInst.hasNativeFallClip;
+        const rightHasFallClip = rightInst.hasNativeFallClip;
 
         let leftTargetX = leftWon ? -1.05 : leftDefeated ? LEFT_HOME_X - 0.72 : LEFT_HOME_X;
         let rightTargetX = rightWon ? 1.05 : rightDefeated ? RIGHT_HOME_X + 0.72 : RIGHT_HOME_X;
-        let leftTargetY = leftDefeated && !leftHasFallClip ? 0.36 : 0;
-        let rightTargetY = rightDefeated && !rightHasFallClip ? 0.36 : 0;
+        let leftTargetY = leftDefeated && !leftHasFallClip ? 0.34 : 0;
+        let rightTargetY = rightDefeated && !rightHasFallClip ? 0.34 : 0;
         let leftTargetYaw = leftWon ? 0.22 : Math.PI * 0.48;
         let rightTargetYaw = rightWon ? -0.22 : -Math.PI * 0.48;
         let leftTargetRotZ = leftDefeated && !leftHasFallClip ? 1.48 : 0;
@@ -2366,23 +2366,25 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
         for (let i = 0; i < leftSupportMembers.length; i++) {
           const m = leftSupportMembers[i];
-          const hasFall = m.inst.actions.has('Fall');
+          const hasFall = m.inst.hasNativeFallClip;
           const tX = leftDefeated
-            ? m.baseX - 0.38
+            ? m.baseX - (0.48 + i * 0.08)
             : leftTeamAttacking
               ? m.baseX + 0.32
               : leftHurtTimer > 0
                 ? m.baseX - 0.24
                 : m.baseX;
-          const tY = leftDefeated && !hasFall ? 0.3 : 0;
+          const tY = leftDefeated && !hasFall ? 0.32 : 0;
           const tYaw = leftWon ? 0.28 : m.baseYaw;
-          const tRotZ = leftDefeated && !hasFall ? 1.42 : 0;
+          const tRotZ = leftDefeated && !hasFall ? 1.46 + (i % 2) * 0.05 : 0;
 
           m.inst.root.position.x += (tX - m.inst.root.position.x) * smoothMed;
           m.inst.root.position.y += (tY - m.inst.root.position.y) * smoothFast;
           m.inst.root.rotation.y += (tYaw - m.inst.root.rotation.y) * smoothMed;
           m.inst.root.rotation.z += (tRotZ - m.inst.root.rotation.z) * smoothMed;
           m.shadow.position.x = m.inst.root.position.x;
+          m.shadow.scale.set(leftDefeated ? 1.38 : 1, leftDefeated ? 0.92 : 1, 1);
+          m.inst.updateStatusVFX(false, false, elapsed);
 
           const desiredClip = leftDefeated
             ? hasFall
@@ -2398,7 +2400,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                     : 'Victory'
                   : 'Idle';
           playNormalizedFighterClip(m.inst, desiredClip, {
-            fadeDuration: 0.16,
+            fadeDuration: leftDefeated ? 0.1 : 0.16,
             loopOnce: leftDefeated,
             timeScale: leftTeamAttacking ? 1.15 : 1,
           });
@@ -2407,23 +2409,25 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
         for (let i = 0; i < rightSupportMembers.length; i++) {
           const m = rightSupportMembers[i];
-          const hasFall = m.inst.actions.has('Fall');
+          const hasFall = m.inst.hasNativeFallClip;
           const tX = rightDefeated
-            ? m.baseX + 0.38
+            ? m.baseX + (0.48 + i * 0.08)
             : rightTeamAttacking
               ? m.baseX - 0.32
               : rightHurtTimer > 0
                 ? m.baseX + 0.24
                 : m.baseX;
-          const tY = rightDefeated && !hasFall ? 0.3 : 0;
+          const tY = rightDefeated && !hasFall ? 0.32 : 0;
           const tYaw = rightWon ? -0.28 : m.baseYaw;
-          const tRotZ = rightDefeated && !hasFall ? -1.42 : 0;
+          const tRotZ = rightDefeated && !hasFall ? -(1.46 + (i % 2) * 0.05) : 0;
 
           m.inst.root.position.x += (tX - m.inst.root.position.x) * smoothMed;
           m.inst.root.position.y += (tY - m.inst.root.position.y) * smoothFast;
           m.inst.root.rotation.y += (tYaw - m.inst.root.rotation.y) * smoothMed;
           m.inst.root.rotation.z += (tRotZ - m.inst.root.rotation.z) * smoothMed;
           m.shadow.position.x = m.inst.root.position.x;
+          m.shadow.scale.set(rightDefeated ? 1.38 : 1, rightDefeated ? 0.92 : 1, 1);
+          m.inst.updateStatusVFX(false, false, elapsed);
 
           const desiredClip = rightDefeated
             ? hasFall
@@ -2439,7 +2443,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                     : 'Victory'
                   : 'Idle';
           playNormalizedFighterClip(m.inst, desiredClip, {
-            fadeDuration: 0.16,
+            fadeDuration: rightDefeated ? 0.1 : 0.16,
             loopOnce: rightDefeated,
             timeScale: rightTeamAttacking ? 1.15 : 1,
           });

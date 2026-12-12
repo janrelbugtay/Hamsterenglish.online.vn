@@ -212,7 +212,11 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
       const cycleStyles: FightingStrikeStyle[] = ['punch', 'kick', 'jump_kick', 'super_combo'];
       const strikeStyle: FightingStrikeStyle =
         leftStreak >= 3 ? 'super_combo' : cycleStyles[(id - 1) % 3];
-      const dmg = rightTookDmg ? Math.max(10, prev.rightHp - effectiveRightHp) : 20;
+      const dmg = rightTookDmg
+        ? Math.max(1, Math.round(prev.rightHp - effectiveRightHp))
+        : leftTeamMembers && leftTeamMembers.length > 1
+          ? 7
+          : 20;
       setDerivedEvent({
         id,
         attacker: 'left',
@@ -229,7 +233,11 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
       const cycleStyles: FightingStrikeStyle[] = ['punch', 'kick', 'jump_kick', 'super_combo'];
       const strikeStyle: FightingStrikeStyle =
         rightStreak >= 3 ? 'super_combo' : cycleStyles[(id - 1) % 3];
-      const dmg = leftTookDmg ? Math.max(10, prev.leftHp - effectiveLeftHp) : 20;
+      const dmg = leftTookDmg
+        ? Math.max(1, Math.round(prev.leftHp - effectiveLeftHp))
+        : rightTeamMembers && rightTeamMembers.length > 1
+          ? 7
+          : 20;
       setDerivedEvent({
         id,
         attacker: 'right',
@@ -259,11 +267,15 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
     winner,
     leftName,
     rightName,
+    leftTeamMembers,
+    rightTeamMembers,
   ]);
 
   const effectiveAttack = attackEvent || derivedEvent;
-  const leftIsWinner = Boolean(winner && (winner === 'Blue Team' || winner === leftName));
-  const rightIsWinner = Boolean(winner && (winner === 'Red Team' || winner === rightName));
+  const leftIsWinner =
+    roundWinnerSide === 'left' || Boolean(winner && (winner === 'Blue Team' || winner === leftName));
+  const rightIsWinner =
+    roundWinnerSide === 'right' || Boolean(winner && (winner === 'Red Team' || winner === rightName));
 
   return (
     <div className="w-full max-w-[1440px] mx-auto relative flex items-center justify-center overflow-visible z-10">
