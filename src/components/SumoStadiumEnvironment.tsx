@@ -5,11 +5,16 @@ import {
   SumoAnimPreset,
   preloadSumoModels,
 } from './Sumo3DCharacter';
-import { FightingArena3D, FightingAttackEvent, FightingStrikeStyle } from './FightingArena3D';
+import {
+  FightingArena3D,
+  FightingAttackEvent,
+  FightingStrikeStyle,
+  ArenaTeamMember,
+} from './FightingArena3D';
 import tropicalBeachArenaBg from '../assets/images/tropical_beach_arena_bg_1796925511384.jpg';
 
 export type SumoCharacterType = Sumo3DCharacterId;
-export type { FightingAttackEvent, FightingStrikeStyle };
+export type { FightingAttackEvent, FightingStrikeStyle, ArenaTeamMember };
 
 export type SumoCameraMode = 'dynamic' | 'closeup' | 'low' | 'overhead' | 'wide';
 
@@ -107,6 +112,8 @@ export interface CircularSumoArenaProps {
   rightFrozen?: boolean;
   leftCharacter?: SumoCharacterType;
   rightCharacter?: SumoCharacterType;
+  leftTeamMembers?: ArenaTeamMember[];
+  rightTeamMembers?: ArenaTeamMember[];
   leftName?: string;
   rightName?: string;
   leftStreak?: number;
@@ -143,6 +150,8 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
   rightFrozen = false,
   leftCharacter = 'messi',
   rightCharacter = 'ronaldo',
+  leftTeamMembers,
+  rightTeamMembers,
   leftName = 'Messi GOAT',
   rightName = 'Ronaldo',
   leftStreak = 0,
@@ -178,52 +187,79 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
         ? Math.max(0, Math.min(100, Math.round(100 - ((battlePos - 50) / 35) * 100)))
         : 100;
 
-  // Fallback synthesized attack events for callers (like Multiplayer Royale) that pass battlePos / leftPushing / rightPushing
+  // Fallback synthesized attack events for callers (like Multiplayer Royale) that pass battlePos / leftHp / rightHp / leftPushing / rightPushing
   const [derivedEvent, setDerivedEvent] = useState<FightingAttackEvent | null>(null);
-  const prevPushRef = useRef({ left: false, right: false, battlePos: 50, seq: 1 });
+  const prevPushRef = useRef({
+    left: false,
+    right: false,
+    battlePos: 50,
+    leftHp: 100,
+    rightHp: 100,
+    seq: 1,
+  });
 
   useEffect(() => {
     if (attackEvent) return;
     const prev = prevPushRef.current;
     const posDelta = battlePos - prev.battlePos;
-    const triggerLeft = (leftPushing && !prev.left) || posDelta > 0.5;
-    const triggerRight = (rightPushing && !prev.right) || posDelta < -0.5;
+    const rightTookDmg = effectiveRightHp < prev.rightHp;
+    const leftTookDmg = effectiveLeftHp < prev.leftHp;
+    const triggerLeft = (leftPushing && !prev.left) || rightTookDmg || posDelta > 0.5;
+    const triggerRight = (rightPushing && !prev.right) || leftTookDmg || posDelta < -0.5;
 
     if (triggerLeft) {
       const id = prev.seq++;
       const cycleStyles: FightingStrikeStyle[] = ['punch', 'kick', 'jump_kick', 'super_combo'];
       const strikeStyle: FightingStrikeStyle =
         leftStreak >= 3 ? 'super_combo' : cycleStyles[(id - 1) % 3];
+      const dmg = rightTookDmg ? Math.max(10, prev.rightHp - effectiveRightHp) : 20;
       setDerivedEvent({
         id,
         attacker: 'left',
         move: strikeStyle === 'punch' ? 'Attack' : 'Kick',
         strikeStyle,
-        damage: 20,
+        damage: dmg,
         comboCount: Math.max(1, leftStreak),
         isCrit: leftStreak >= 2,
-        targetDefeated: Boolean(winner && (winner === 'Blue Team' || winner === leftName)),
+        targetDefeated:
+          effectiveRightHp <= 0 || Boolean(winner && (winner === 'Blue Team' || winner === leftName)),
       });
     } else if (triggerRight) {
       const id = prev.seq++;
       const cycleStyles: FightingStrikeStyle[] = ['punch', 'kick', 'jump_kick', 'super_combo'];
       const strikeStyle: FightingStrikeStyle =
         rightStreak >= 3 ? 'super_combo' : cycleStyles[(id - 1) % 3];
+      const dmg = leftTookDmg ? Math.max(10, prev.leftHp - effectiveLeftHp) : 20;
       setDerivedEvent({
         id,
         attacker: 'right',
         move: strikeStyle === 'punch' ? 'Attack' : 'Kick',
         strikeStyle,
-        damage: 20,
+        damage: dmg,
         comboCount: Math.max(1, rightStreak),
         isCrit: rightStreak >= 2,
-        targetDefeated: Boolean(winner && (winner === 'Red Team' || winner === rightName)),
+        targetDefeated:
+          effectiveLeftHp <= 0 || Boolean(winner && (winner === 'Red Team' || winner === rightName)),
       });
     }
     prev.left = leftPushing;
     prev.right = rightPushing;
     prev.battlePos = battlePos;
-  }, [attackEvent, battlePos, leftPushing, rightPushing, leftStreak, rightStreak, winner, leftName, rightName]);
+    prev.leftHp = effectiveLeftHp;
+    prev.rightHp = effectiveRightHp;
+  }, [
+    attackEvent,
+    battlePos,
+    effectiveLeftHp,
+    effectiveRightHp,
+    leftPushing,
+    rightPushing,
+    leftStreak,
+    rightStreak,
+    winner,
+    leftName,
+    rightName,
+  ]);
 
   const effectiveAttack = attackEvent || derivedEvent;
   const leftIsWinner = Boolean(winner && (winner === 'Blue Team' || winner === leftName));
@@ -235,6 +271,8 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
       <FightingArena3D
         leftCharacter={leftCharacter}
         rightCharacter={rightCharacter}
+        leftTeamMembers={leftTeamMembers}
+        rightTeamMembers={rightTeamMembers}
         attackEvent={effectiveAttack}
         leftStunned={leftStunned}
         rightStunned={rightStunned}

@@ -6698,9 +6698,9 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     } else if (action === "add" || action === "add_team") {
       const currentBots = getActiveBots();
       const remainingBudget = Math.max(0, MAX_AI_BOTS - currentBots.length);
-      const reqCount = Math.max(
-        1,
-        Math.min(remainingBudget, Number(count) || (action === "add_team" ? 3 : 1))
+      const reqCount = Math.min(
+        remainingBudget,
+        Math.max(1, Number(count) || (action === "add_team" ? 3 : 1))
       );
       const preferredTeam: BotTeamId | undefined =
         team && matchMode === "teams"
@@ -6963,32 +6963,84 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       };
     }
 
+    const prevPlayers = new Map(entry.players);
     if (replacePlayers && Array.isArray(playersPatch)) {
       entry.players.clear();
+      // Keep recent kicked tombstones (<= 6s) so removed students cleanly disconnect on their next poll
+      prevPlayers.forEach((p, id) => {
+        if (p?.kicked && now - Number(p.updatedAt || 0) <= 6000) {
+          entry.players.set(id, p);
+        }
+      });
     }
 
     if (Array.isArray(playersPatch)) {
+      const currentRound = Number(entry.room.roundNumber || 0);
+      const isQuestionPhase = entry.room.phase === "QUESTION";
+
       playersPatch.forEach((pPatch: any) => {
         if (!pPatch || !pPatch.id) return;
-        const existing = entry.players.get(pPatch.id) || {};
-        entry.players.set(pPatch.id, {
+        const existing = prevPlayers.get(pPatch.id) || {};
+        const isBot = Boolean(pPatch.isBot ?? existing.isBot);
+
+        // Preserve student's latest chosen character & name when server has a newer selection
+        const existingCharTs = Number(existing.characterUpdatedAt || 0);
+        const patchCharTs = Number(pPatch.characterUpdatedAt || 0);
+        const keepExistingIdentity = !isBot && existing.character && existingCharTs > patchCharTs;
+
+        // During active QUESTION round (non-replace sync), never roll back a student's hits/pushes
+        const sameRoundActive =
+          !replacePlayers &&
+          !isBot &&
+          isQuestionPhase &&
+          existing.answeredRound === currentRound &&
+          pPatch.answeredRound === currentRound;
+
+        const existingPushes = Number(existing.roundPushes || 0);
+        const patchPushes = Number(pPatch.roundPushes || 0);
+        const existingIsAhead = sameRoundActive && existingPushes > patchPushes;
+
+        const mergedPlayer: Record<string, any> = {
           ...existing,
           ...pPatch,
+          kicked: false,
+          name: keepExistingIdentity && existing.name ? existing.name : (pPatch.name ?? existing.name),
+          character: keepExistingIdentity ? existing.character : (pPatch.character ?? existing.character),
+          characterUpdatedAt: Math.max(existingCharTs, patchCharTs),
           updatedAt: now,
-        });
+        };
+
+        if (sameRoundActive) {
+          mergedPlayer.roundPushes = Math.max(existingPushes, patchPushes);
+          mergedPlayer.roundWrong = Math.max(
+            Number(existing.roundWrong || 0),
+            Number(pPatch.roundWrong || 0)
+          );
+          mergedPlayer.lastPushAt = Math.max(
+            Number(existing.lastPushAt || 0),
+            Number(pPatch.lastPushAt || 0)
+          );
+          if (existingIsAhead) {
+            mergedPlayer.streak = existing.streak ?? pPatch.streak ?? 0;
+            mergedPlayer.shield = existing.shield ?? pPatch.shield ?? false;
+          }
+        }
+
+        entry.players.set(pPatch.id, mergedPlayer);
       });
     }
 
     return res.json({ exists: isSumoRoomActive(entry), ...serializeSumoRoom(entry) });
   });
 
-  // POST /api/sumo/room/:code/player -> Student joins, heartbeats, or submits round answer
+  // POST /api/sumo/room/:code/player -> Student joins (including late-game join), heartbeats, or submits round answer
   app.post("/api/sumo/room/:code/player", (req, res) => {
     const cleanCode = normalizeRoomCodeParam(req.params.code);
     if (!cleanCode) return res.status(400).json({ error: "Invalid room code" });
 
     const body = req.body || {};
     const isHostAction = Boolean(body.isHostAction);
+    const isExplicitJoin = Boolean(body.isJoin);
     const existingRaw = sumoRoomsMemory.get(cleanCode);
     if (existingRaw?.room?.hostClosed && !isHostAction) {
       return res.status(404).json({
@@ -6997,12 +7049,12 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       });
     }
     let entry = getExistingSumoRoom(cleanCode);
-    if (!entry) {
+    if (!entry && isHostAction) {
       entry = getOrCreateSumoRoom(cleanCode);
     }
     if (!entry) {
       return res.status(404).json({
-        error: "Room not found or host is not active",
+        error: `Game ID "${cleanCode}" was not found. Make sure your teacher clicked Host Now!`,
         roomNotFound: true,
       });
     }
@@ -7014,14 +7066,76 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     }
 
     const now = Date.now();
-    const existing = entry.players.get(playerId) || {};
+    const prevRaw = entry.players.get(playerId);
+    const existing = isExplicitJoin && prevRaw?.kicked ? {} : (prevRaw || {});
 
     // Prevent student heartbeat from overwriting authoritative energy, teamId, or elimination state set by host during active match
     const inActiveMatch = entry.room.phase && entry.room.phase !== "LOBBY" && entry.room.phase !== "SETTINGS";
+    const currentRound = Number(entry.room.roundNumber || 0);
+    const sameActiveRound =
+      !isHostAction &&
+      entry.room.phase === "QUESTION" &&
+      rawPlayer.answeredRound === currentRound &&
+      existing.answeredRound === currentRound;
+
+    const incomingChar = typeof rawPlayer.character === "string" && rawPlayer.character.trim() ? rawPlayer.character : undefined;
+    const incomingCharTs =
+      typeof rawPlayer.characterUpdatedAt === "number"
+        ? rawPlayer.characterUpdatedAt
+        : incomingChar && incomingChar !== existing.character
+        ? now
+        : Number(existing.characterUpdatedAt || now);
+
+    // Auto-assign team for new or late-joining players in Combat Teams mode (smallest eligible team)
+    let resolvedTeamId: string | null =
+      !isHostAction && existing.teamId
+        ? existing.teamId
+        : rawPlayer.teamId ?? existing.teamId ?? null;
+
+    if (!resolvedTeamId && entry.room.matchType === "teams" && Array.isArray(entry.room.teams) && entry.room.teams.length > 0) {
+      const roomTeams: any[] = entry.room.teams;
+      const aliveTeams = roomTeams.filter((t) => !t.eliminated && (typeof t.energy !== "number" || t.energy > 0));
+      const candidateTeams = inActiveMatch && aliveTeams.length > 0 ? aliveTeams : roomTeams;
+      const counts = new Map<string, number>();
+      candidateTeams.forEach((t) => counts.set(t.id, 0));
+      entry.players.forEach((pl) => {
+        if (!pl.kicked && pl.teamId && counts.has(pl.teamId)) {
+          counts.set(pl.teamId, (counts.get(pl.teamId) || 0) + 1);
+        }
+      });
+      let bestTeam = candidateTeams[0];
+      let bestCount = Infinity;
+      candidateTeams.forEach((t) => {
+        const c = counts.get(t.id) || 0;
+        if (c < bestCount) {
+          bestCount = c;
+          bestTeam = t;
+        }
+      });
+      if (bestTeam?.id) {
+        resolvedTeamId = bestTeam.id;
+      }
+    }
+
     const merged: Record<string, any> = {
       ...existing,
       ...rawPlayer,
       id: playerId,
+      character: incomingChar ?? existing.character ?? "warrior_mouse",
+      characterUpdatedAt: Math.max(Number(existing.characterUpdatedAt || 0), incomingCharTs),
+      answeredRound:
+        rawPlayer.answeredRound ??
+        existing.answeredRound ??
+        (inActiveMatch && entry.room.phase === "QUESTION" ? currentRound : 0),
+      roundPushes: sameActiveRound
+        ? Math.max(Number(existing.roundPushes || 0), Number(rawPlayer.roundPushes || 0))
+        : rawPlayer.roundPushes ?? existing.roundPushes ?? 0,
+      roundWrong: sameActiveRound
+        ? Math.max(Number(existing.roundWrong || 0), Number(rawPlayer.roundWrong || 0))
+        : rawPlayer.roundWrong ?? existing.roundWrong ?? 0,
+      lastPushAt: sameActiveRound
+        ? Math.max(Number(existing.lastPushAt || 0), Number(rawPlayer.lastPushAt || 0))
+        : rawPlayer.lastPushAt ?? existing.lastPushAt ?? 0,
       energy:
         !isHostAction && inActiveMatch && typeof existing.energy === "number"
           ? existing.energy
@@ -7036,16 +7150,15 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
           : typeof rawPlayer.maxEnergy === "number"
           ? rawPlayer.maxEnergy
           : entry.room.startingEnergy || 5,
-      teamId:
-        !isHostAction && existing.teamId
-          ? existing.teamId
-          : rawPlayer.teamId ?? existing.teamId ?? null,
+      teamId: resolvedTeamId,
       eliminated:
         !isHostAction && inActiveMatch && typeof existing.eliminated === "boolean"
           ? existing.eliminated
           : Boolean(rawPlayer.eliminated ?? existing.eliminated ?? false),
       kicked: isHostAction
         ? Boolean(rawPlayer.kicked)
+        : isExplicitJoin
+        ? false
         : Boolean(existing.kicked || rawPlayer.kicked),
       updatedAt: now,
     };
@@ -7060,7 +7173,16 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     if (!entry) return res.status(400).json({ error: "Room not found" });
     const playerId = String(req.params.playerId || "").trim();
     if (playerId) {
-      entry.players.delete(playerId);
+      const existing = entry.players.get(playerId);
+      if (existing && !existing.isBot) {
+        entry.players.set(playerId, {
+          ...existing,
+          kicked: true,
+          updatedAt: Date.now(),
+        });
+      } else {
+        entry.players.delete(playerId);
+      }
     }
     return res.json({ exists: true, ...serializeSumoRoom(entry) });
   });

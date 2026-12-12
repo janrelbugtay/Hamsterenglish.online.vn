@@ -21,16 +21,20 @@ import {
   Crown,
   RotateCcw,
   Eye,
-  ArrowRight
+  ArrowRight,
+  Plus,
+  Trash2,
+  ArrowLeftRight
 } from 'lucide-react';
 import {
   SumoCharacter,
   CircularSumoArena,
   SumoStadiumEnvironment,
   SUMO_CHARACTER_OPTIONS,
-  SumoCharacterType
+  SumoCharacterType,
+  ArenaTeamMember
 } from './SumoStadiumEnvironment';
-import { preloadSumoModels } from './Sumo3DCharacter';
+import { preloadSumoModels, resolveSumoFighterKey } from './Sumo3DCharacter';
 import { FullscreenButton } from './FullscreenButton';
 import {
   announceTekkenVoice,
@@ -83,6 +87,7 @@ export interface SumoRoyalePlayer {
   answerIndex?: number | null;
   answerTimeMs?: number | null;
   isCorrect?: boolean | null;
+  characterUpdatedAt?: number;
   updatedAt?: number;
 }
 
@@ -106,8 +111,10 @@ export interface SumoRoyaleMatchup {
   leftId: string; // playerId in solo mode, teamId in teams mode
   rightId: string | null; // null if isBye
   isBye?: boolean;
-  // Live 1-minute tug-of-war Dohyo Arena state
-  battlePos?: number; // 15..85 (50 = center; >= 84 = Left Ring-Out Win; <= 16 = Right Ring-Out Win)
+  // Live 1-minute fighting Dohyo Arena state
+  battlePos?: number; // 15..85 (50 = center; >= 84 = Left KO; <= 16 = Right KO)
+  leftHp?: number; // 0..100 direct HP remaining (deducted on every opponent hit!)
+  rightHp?: number; // 0..100 direct HP remaining (deducted on every opponent hit!)
   leftPushes?: number;
   rightPushes?: number;
   lastPusher?: 'left' | 'right' | null;
@@ -161,7 +168,8 @@ export interface SumoRoyaleRoomState {
   hostClosed?: boolean;
 }
 
-const PUSH_STEP_PERCENT = 12; // 3 net pushes (50 -> 86 or 50 -> 14) achieves a full Oshidashi Ring-Out!
+const PUSH_STEP_PERCENT = 10; // Visual momentum step per net hit
+const DAMAGE_PER_HIT = 20; // Each hit directly deducts 20 HP from the opponent (5 hits = 0 HP KO!)
 const MATCH_DURATION_MS = 60000; // 1-minute (60s) live-action Sumo match
 
 const DOJO_TEAM_PRESETS: Array<{
@@ -174,53 +182,83 @@ const DOJO_TEAM_PRESETS: Array<{
 }> = [
   {
     id: 'team-silver-1',
-    name: 'Blue Corner Hamsters',
-    character: 'hamster_blue',
+    name: 'Blue Corner Squad',
+    character: 'warrior_mouse',
     colorHex: '#2563EB',
     bgClass: 'from-blue-600 to-indigo-700',
     borderClass: 'border-blue-300'
   },
   {
     id: 'team-golden-1',
-    name: 'Red Corner Hamsters',
-    character: 'hamster_red',
+    name: 'Red Corner Squad',
+    character: 'fighter',
     colorHex: '#DC2626',
     bgClass: 'from-rose-600 to-red-700',
     borderClass: 'border-rose-300'
   },
   {
     id: 'team-silver-2',
-    name: 'Thunder Hamsters',
-    character: 'hamster_blue',
+    name: 'Thunder Squad',
+    character: 'ronaldo',
     colorHex: '#059669',
     bgClass: 'from-emerald-600 to-teal-700',
     borderClass: 'border-emerald-300'
   },
   {
     id: 'team-golden-2',
-    name: 'Golden Yokozunas',
-    character: 'hamster_red',
+    name: 'Golden Champions',
+    character: 'messi',
     colorHex: '#D97706',
     bgClass: 'from-amber-500 to-orange-600',
     borderClass: 'border-amber-300'
   },
   {
     id: 'team-silver-3',
-    name: 'Iron Hamsters',
-    character: 'hamster_blue',
+    name: 'Iron Fighters',
+    character: 'mia',
     colorHex: '#7C3AED',
     bgClass: 'from-violet-600 to-purple-700',
     borderClass: 'border-violet-300'
   },
   {
     id: 'team-golden-3',
-    name: 'Sakura Hamsters',
-    character: 'hamster_red',
+    name: 'Sakura Strikers',
+    character: 'mike',
     colorHex: '#DB2777',
     bgClass: 'from-pink-600 to-rose-600',
     borderClass: 'border-pink-300'
+  },
+  {
+    id: 'team-silver-4',
+    name: 'Ocean Titans',
+    character: 'annie',
+    colorHex: '#0284C7',
+    bgClass: 'from-cyan-600 to-sky-700',
+    borderClass: 'border-cyan-300'
+  },
+  {
+    id: 'team-golden-4',
+    name: 'Blaze Warriors',
+    character: 'warrior_mouse',
+    colorHex: '#EA580C',
+    bgClass: 'from-orange-600 to-red-600',
+    borderClass: 'border-orange-300'
   }
 ];
+
+const MAX_DOJO_TEAMS = 12; // Strictly paired: 2, 4, 6, 8, 10, or 12 teams
+
+function buildTeamPresetAtIndex(index: number) {
+  if (index < DOJO_TEAM_PRESETS.length) {
+    return DOJO_TEAM_PRESETS[index];
+  }
+  const base = DOJO_TEAM_PRESETS[index % DOJO_TEAM_PRESETS.length];
+  return {
+    ...base,
+    id: `team-pair-${index + 1}`,
+    name: `Squad ${index + 1}`
+  };
+}
 
 const BOT_NAMES = [
   'Yokozuna Ken',
@@ -487,6 +525,8 @@ function SinglePlayerTekkenHud({
   leftCharacter,
   rightCharacter,
   battlePos = 50,
+  leftHp: leftHpProp,
+  rightHp: rightHpProp,
   leftPushes = 0,
   rightPushes = 0,
   leftStreak = 0,
@@ -511,6 +551,8 @@ function SinglePlayerTekkenHud({
   leftCharacter: SumoCharacterType;
   rightCharacter: SumoCharacterType;
   battlePos?: number;
+  leftHp?: number;
+  rightHp?: number;
   leftPushes?: number;
   rightPushes?: number;
   leftStreak?: number;
@@ -530,20 +572,18 @@ function SinglePlayerTekkenHud({
   arenaLabel?: string;
   compact?: boolean;
 }) {
-  const leftHp = rightWon
-    ? 0
-    : leftWon
-    ? 100
-    : battlePos < 50
-    ? Math.max(0, Math.min(100, Math.round(100 - ((50 - battlePos) / 35) * 100)))
-    : 100;
-  const rightHp = leftWon
-    ? 0
-    : rightWon
-    ? 100
-    : battlePos > 50
-    ? Math.max(0, Math.min(100, Math.round(100 - ((battlePos - 50) / 35) * 100)))
-    : 100;
+  const computedLeftHp =
+    typeof leftHpProp === 'number'
+      ? Math.max(0, Math.min(100, Math.round(leftHpProp)))
+      : Math.max(0, Math.min(100, 100 - (rightPushes || 0) * DAMAGE_PER_HIT));
+  const computedRightHp =
+    typeof rightHpProp === 'number'
+      ? Math.max(0, Math.min(100, Math.round(rightHpProp)))
+      : Math.max(0, Math.min(100, 100 - (leftPushes || 0) * DAMAGE_PER_HIT));
+
+  const leftHp = rightWon ? 0 : computedLeftHp;
+  const rightHp = leftWon ? 0 : computedRightHp;
+  void battlePos;
 
   const leftRageVal = Math.max(0, Math.min(100, (leftStreak || 0) * 35));
   const rightRageVal = Math.max(0, Math.min(100, (rightStreak || 0) * 35));
@@ -820,6 +860,8 @@ export function SumoRoyaleMultiplayer({
   const [copiedLink, setCopiedLink] = useState(false);
   const [showLargeQR, setShowLargeQR] = useState(false);
   const [focusedArenaId, setFocusedArenaId] = useState<string>('all');
+  const [draggedPlayerId, setDraggedPlayerId] = useState<string | null>(null);
+  const [dragOverTeamId, setDragOverTeamId] = useState<string | null>(null);
 
   useEffect(() => {
     setFightingAudioMuted(soundMuted);
@@ -855,7 +897,10 @@ export function SumoRoyaleMultiplayer({
       return '';
     }
   });
-  const [studentCharacter, setStudentCharacter] = useState<SumoCharacterType>('hamster_blue');
+  const [studentCharacter, setStudentCharacter] = useState<SumoCharacterType>(
+    SUMO_CHARACTER_OPTIONS[0].id
+  );
+  const studentCharUpdatedAtRef = useRef<number>(0);
 
   useEffect(() => {
     preloadSumoModels();
@@ -881,7 +926,7 @@ export function SumoRoyaleMultiplayer({
   );
   const [studentActiveRoundTracker, setStudentActiveRoundTracker] = useState<number>(0);
 
-  // Refs for host loop & question deck
+  // Refs for host loop, race-free sync sequencing, & question deck
   const playersRef = useRef<SumoRoyalePlayer[]>(players);
   playersRef.current = players;
   const teamsRef = useRef<SumoRoyaleTeam[]>(teams);
@@ -895,28 +940,46 @@ export function SumoRoyaleMultiplayer({
   const roundQuestionPoolRef = useRef<SumoRoyaleQuestion[]>(roundQuestionPool);
   roundQuestionPoolRef.current = roundQuestionPool;
   const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
+  const hostSyncSeqRef = useRef<number>(0);
+  const resolvingRoundRef = useRef<number>(0);
 
-  // Build normalized question pool
+  // Build normalized question pool (preserves exact correct option even if earlier blank options are filtered out)
   const normalizedQuestions: SumoRoyaleQuestion[] = React.useMemo(() => {
     const valid = (questions || []).filter(
       (q) => q && (q.text?.trim() || q.image) && Array.isArray(q.options)
     );
     if (valid.length > 0) {
       return valid.map((q, idx) => {
-        const cleanOpts = q.options.filter((o) => typeof o === 'string' && o.trim() !== '');
-        const finalOpts =
-          cleanOpts.length >= 2 ? cleanOpts.slice(0, 4) : ['Option A', 'Option B'];
+        const rawAnsIdx = typeof q.answerIndex === 'number' ? q.answerIndex : 0;
+        const indexedValid = q.options
+          .map((opt, oIdx) => ({
+            text: typeof opt === 'string' ? opt : '',
+            isCorrect: oIdx === rawAnsIdx
+          }))
+          .filter((entry) => entry.text.trim() !== '');
+
+        let finalEntries = indexedValid;
+        if (finalEntries.length < 2) {
+          finalEntries = [
+            { text: finalEntries[0]?.text || 'Option A', isCorrect: true },
+            { text: 'Option B', isCorrect: false }
+          ];
+        } else if (finalEntries.length > 4) {
+          const correctEntry = finalEntries.find((e) => e.isCorrect) || finalEntries[0];
+          const distractors = finalEntries.filter((e) => e !== correctEntry).slice(0, 3);
+          finalEntries = [correctEntry, ...distractors];
+        }
+
+        const resolvedAnswerIdx = Math.max(
+          0,
+          finalEntries.findIndex((e) => e.isCorrect)
+        );
         return {
           id: q.id || `sr-q-${idx}`,
           text: q.text || 'Choose the correct answer:',
           image: q.image,
-          options: finalOpts,
-          answerIndex:
-            typeof q.answerIndex === 'number' &&
-            q.answerIndex >= 0 &&
-            q.answerIndex < finalOpts.length
-              ? q.answerIndex
-              : 0
+          options: finalEntries.map((e) => e.text),
+          answerIndex: resolvedAnswerIdx
         };
       });
     }
@@ -954,48 +1017,159 @@ export function SumoRoyaleMultiplayer({
       base.sort(() => Math.random() - 0.5);
     }
     return base.map((rawQ) => {
-      const correctText = rawQ.options[rawQ.answerIndex] ?? rawQ.options[0];
-      const shuffledOptions = [...rawQ.options].sort(() => Math.random() - 0.5);
-      const newAnswerIndex = Math.max(0, shuffledOptions.indexOf(correctText));
+      const safeAnsIdx =
+        rawQ.answerIndex >= 0 && rawQ.answerIndex < rawQ.options.length ? rawQ.answerIndex : 0;
+      const tagged = rawQ.options.map((text, i) => ({
+        text,
+        isCorrect: i === safeAnsIdx
+      }));
+      tagged.sort(() => Math.random() - 0.5);
+      const newAnswerIndex = Math.max(
+        0,
+        tagged.findIndex((t) => t.isCorrect)
+      );
       return {
         ...rawQ,
-        options: shuffledOptions,
+        options: tagged.map((t) => t.text),
         answerIndex: newAnswerIndex
       };
     });
   }, [normalizedQuestions, questionOrder]);
 
   // ============================================================================
-  // AUTO-BALANCE DOJO TEAMS HELPER
+  // PAIRED DOJO TEAMS HELPERS (Strictly Even Pairs: 2, 4, 6, 8... + Manual Move Safe!)
   // ============================================================================
+  const syncTeamCaptains = useCallback(
+    (teamList: SumoRoyaleTeam[], playerList: SumoRoyalePlayer[]): SumoRoyaleTeam[] => {
+      return teamList.map((team) => {
+        const members = playerList.filter((p) => !p.kicked && p.teamId === team.id);
+        const captain = members.find((m) => !m.isBot) || members[0];
+        return {
+          ...team,
+          character: captain?.character
+            ? resolveSumoFighterKey(captain.character)
+            : resolveSumoFighterKey(team.character)
+        };
+      });
+    },
+    []
+  );
+
+  const ensurePairedTeams = useCallback(
+    (
+      existingTeams: SumoRoyaleTeam[],
+      energyPerTeam: number,
+      targetEvenCount?: number
+    ): SumoRoyaleTeam[] => {
+      let desired =
+        typeof targetEvenCount === 'number'
+          ? targetEvenCount
+          : existingTeams.length >= 2
+          ? existingTeams.length
+          : 2;
+      if (desired < 2) desired = 2;
+      if (desired % 2 !== 0) desired += 1;
+      desired = Math.min(MAX_DOJO_TEAMS, desired);
+
+      const next: SumoRoyaleTeam[] = [];
+      for (let i = 0; i < desired; i++) {
+        if (existingTeams[i]) {
+          next.push({
+            ...existingTeams[i],
+            energy:
+              typeof existingTeams[i].energy === 'number'
+                ? existingTeams[i].energy
+                : energyPerTeam,
+            maxEnergy:
+              typeof existingTeams[i].maxEnergy === 'number'
+                ? existingTeams[i].maxEnergy
+                : energyPerTeam
+          });
+        } else {
+          const preset = buildTeamPresetAtIndex(i);
+          next.push({
+            ...preset,
+            energy: energyPerTeam,
+            maxEnergy: energyPerTeam,
+            eliminated: false,
+            wins: 0
+          });
+        }
+      }
+      return next;
+    },
+    []
+  );
+
+  const assignUnassignedPlayersToTeams = useCallback(
+    (
+      currentPlayers: SumoRoyalePlayer[],
+      currentTeams: SumoRoyaleTeam[],
+      energyPerTeam: number,
+      preferAliveOnly = false
+    ): { updatedPlayers: SumoRoyalePlayer[]; updatedTeams: SumoRoyaleTeam[] } => {
+      const pairedTeams = ensurePairedTeams(currentTeams, energyPerTeam);
+      const validIds = new Set(pairedTeams.map((t) => t.id));
+      const aliveTeams = pairedTeams.filter((t) => !t.eliminated && t.energy > 0);
+      const candidateTeams = preferAliveOnly && aliveTeams.length > 0 ? aliveTeams : pairedTeams;
+
+      const counts = new Map<string, number>();
+      candidateTeams.forEach((t) => counts.set(t.id, 0));
+      currentPlayers.forEach((p) => {
+        if (!p.kicked && p.teamId && counts.has(p.teamId)) {
+          counts.set(p.teamId, (counts.get(p.teamId) || 0) + 1);
+        }
+      });
+
+      const updatedPlayers = currentPlayers.map((p) => {
+        if (p.kicked) return p;
+        const hasValidTeam = Boolean(p.teamId && validIds.has(p.teamId));
+        if (hasValidTeam) return p;
+        let smallestTeam = candidateTeams[0];
+        let minCount = Infinity;
+        candidateTeams.forEach((t) => {
+          const c = counts.get(t.id) || 0;
+          if (c < minCount) {
+            minCount = c;
+            smallestTeam = t;
+          }
+        });
+        counts.set(smallestTeam.id, (counts.get(smallestTeam.id) || 0) + 1);
+        return { ...p, teamId: smallestTeam.id };
+      });
+
+      return {
+        updatedPlayers,
+        updatedTeams: syncTeamCaptains(pairedTeams, updatedPlayers)
+      };
+    },
+    [ensurePairedTeams, syncTeamCaptains]
+  );
+
   const computeAutoBalancedTeams = useCallback(
     (
       currentPlayers: SumoRoyalePlayer[],
       energyPerTeam: number,
-      shuffleOrder = false
+      shuffleOrder = false,
+      explicitTeamCount?: number
     ): { updatedPlayers: SumoRoyalePlayer[]; updatedTeams: SumoRoyaleTeam[] } => {
+      const existingEven =
+        typeof explicitTeamCount === 'number'
+          ? explicitTeamCount
+          : teamsRef.current.length >= 2
+          ? teamsRef.current.length
+          : 2;
+      const pairedTeams = ensurePairedTeams(teamsRef.current, energyPerTeam, existingEven);
+
       const activeList = currentPlayers.filter((p) => !p.kicked);
       if (activeList.length === 0) {
-        return { updatedPlayers: currentPlayers, updatedTeams: [] };
+        return { updatedPlayers: currentPlayers, updatedTeams: pairedTeams };
       }
 
-      const teamCount =
-        activeList.length <= 3
-          ? 2
-          : activeList.length <= 6
-          ? 3
-          : activeList.length <= 12
-          ? 4
-          : Math.min(6, Math.ceil(activeList.length / 3));
-
-      const chosenPresets = DOJO_TEAM_PRESETS.slice(0, teamCount);
-      const createdTeams: SumoRoyaleTeam[] = chosenPresets.map((preset) => ({
-        ...preset,
-        energy: energyPerTeam,
-        maxEnergy: energyPerTeam,
-        eliminated: false,
-        wins: 0
-      }));
+      // If not shuffling and teams already exist, only place unassigned players without breaking manual moves
+      if (!shuffleOrder && teamsRef.current.length >= 2) {
+        return assignUnassignedPlayersToTeams(currentPlayers, pairedTeams, energyPerTeam, false);
+      }
 
       const orderedPlayers = shuffleOrder
         ? [...activeList].sort(() => Math.random() - 0.5)
@@ -1003,22 +1177,33 @@ export function SumoRoyaleMultiplayer({
 
       const assignmentMap = new Map<string, string>();
       orderedPlayers.forEach((p, idx) => {
-        const assignedTeam = createdTeams[idx % createdTeams.length];
+        const assignedTeam = pairedTeams[idx % pairedTeams.length];
         assignmentMap.set(p.id, assignedTeam.id);
       });
 
       const nextPlayers = currentPlayers.map((p) => ({
         ...p,
-        teamId: assignmentMap.get(p.id) || createdTeams[0].id
+        teamId: assignmentMap.get(p.id) || pairedTeams[0].id
       }));
 
-      return { updatedPlayers: nextPlayers, updatedTeams: createdTeams };
+      const freshTeams = pairedTeams.map((t) => ({
+        ...t,
+        energy: energyPerTeam,
+        maxEnergy: energyPerTeam,
+        eliminated: false,
+        wins: 0
+      }));
+
+      return {
+        updatedPlayers: nextPlayers,
+        updatedTeams: syncTeamCaptains(freshTeams, nextPlayers)
+      };
     },
-    []
+    [ensurePairedTeams, assignUnassignedPlayersToTeams, syncTeamCaptains]
   );
 
   // ============================================================================
-  // LIVE DOHYO TUG-OF-WAR RECALCULATION HELPER
+  // LIVE DOHYO FIGHT & DIRECT HP RECALCULATION HELPER
   // ============================================================================
   const recomputeLiveMatchups = useCallback(
     (
@@ -1054,6 +1239,8 @@ export function SumoRoyaleMultiplayer({
           return {
             ...m,
             battlePos: 50,
+            leftHp: 100,
+            rightHp: 100,
             leftPushes: 0,
             rightPushes: 0,
             winnerId: m.leftId,
@@ -1064,25 +1251,41 @@ export function SumoRoyaleMultiplayer({
         const leftStats = getContenderStats(m.leftId);
         const rightStats = getContenderStats(m.rightId);
 
-        // If a Ring-Out already occurred in this arena, lock the ring-out position & winner
+        // If a K.O. already occurred in this arena, lock the K.O. HP & winner
         if (m.ringOutWinnerId) {
+          const leftKoWon = m.ringOutWinnerId === m.leftId;
           return {
             ...m,
             leftPushes: leftStats.pushes,
             rightPushes: rightStats.pushes,
-            battlePos: m.ringOutWinnerId === m.leftId ? 85 : 15
+            leftHp: leftKoWon ? Math.max(1, 100 - rightStats.pushes * DAMAGE_PER_HIT) : 0,
+            rightHp: leftKoWon ? 0 : Math.max(1, 100 - leftStats.pushes * DAMAGE_PER_HIT),
+            battlePos: leftKoWon ? 85 : 15
           };
         }
+
+        // Direct per-hit HP deduction: every hit from an attacker immediately drains opponent's HP!
+        const leftHp = Math.max(0, 100 - rightStats.pushes * DAMAGE_PER_HIT);
+        const rightHp = Math.max(0, 100 - leftStats.pushes * DAMAGE_PER_HIT);
 
         const netDiff = leftStats.pushes - rightStats.pushes;
         const rawPos = 50 + netDiff * PUSH_STEP_PERCENT;
         const clampedPos = Math.max(15, Math.min(85, rawPos));
 
         let ringOutWinnerId: string | null = null;
-        if (clampedPos >= 84) {
+        if (rightHp <= 0 && leftHp > 0) {
           ringOutWinnerId = m.leftId;
-        } else if (clampedPos <= 16) {
+        } else if (leftHp <= 0 && rightHp > 0) {
           ringOutWinnerId = m.rightId;
+        } else if (leftHp <= 0 && rightHp <= 0) {
+          ringOutWinnerId =
+            leftStats.pushes > rightStats.pushes
+              ? m.leftId
+              : rightStats.pushes > leftStats.pushes
+              ? m.rightId
+              : (leftStats.lastPushAt || 9999999999999) <= (rightStats.lastPushAt || 9999999999999)
+              ? m.leftId
+              : m.rightId;
         }
 
         let lastPusher: 'left' | 'right' | null = m.lastPusher || null;
@@ -1098,6 +1301,8 @@ export function SumoRoyaleMultiplayer({
         return {
           ...m,
           battlePos: ringOutWinnerId ? (ringOutWinnerId === m.leftId ? 85 : 15) : clampedPos,
+          leftHp: ringOutWinnerId === m.rightId ? 0 : leftHp,
+          rightHp: ringOutWinnerId === m.leftId ? 0 : rightHp,
           leftPushes: leftStats.pushes,
           rightPushes: rightStats.pushes,
           lastPusher,
@@ -1143,6 +1348,7 @@ export function SumoRoyaleMultiplayer({
       };
 
       const playersPayload = overridePlayers ?? playersRef.current;
+      const reqSeq = hostSyncSeqRef.current;
 
       // 1. Broadcast to same-browser tabs immediately
       try {
@@ -1164,10 +1370,85 @@ export function SumoRoyaleMultiplayer({
             replacePlayers
           })
         });
-        if (res.ok) {
+        if (res.ok && !replacePlayers && reqSeq === hostSyncSeqRef.current) {
           const data = await res.json();
-          if (Array.isArray(data?.players) && !replacePlayers) {
-            setPlayers(data.players.filter((p: any) => !p.kicked));
+          if (Array.isArray(data?.players)) {
+            // Merge only newer human identity/pushes from server; NEVER revert host's authoritative energy, elimination, or bot state!
+            const remotePlayers: SumoRoyalePlayer[] = data.players.filter((p: any) => !p.kicked);
+            const map = new Map<string, SumoRoyalePlayer>();
+            playersRef.current.forEach((p) => map.set(p.id, p));
+            let changed = false;
+
+            remotePlayers.forEach((rp) => {
+              const local = map.get(rp.id);
+              if (!local) {
+                if (!rp.isBot) {
+                  map.set(rp.id, {
+                    ...rp,
+                    character: resolveSumoFighterKey(rp.character),
+                    energy: startingEnergy,
+                    maxEnergy: startingEnergy,
+                    eliminated: false,
+                    wins: 0,
+                    correctCount: 0,
+                    totalTimeMs: 0,
+                    roundPushes: 0,
+                    roundWrong: 0
+                  });
+                  changed = true;
+                }
+              } else if (!local.isBot) {
+                const remoteChar = rp.character ? resolveSumoFighterKey(rp.character) : local.character;
+                const remoteCharTs = Number(rp.characterUpdatedAt || 0);
+                const localCharTs = Number(local.characterUpdatedAt || 0);
+                const useRemoteIdentity = remoteCharTs > localCharTs || (remoteChar !== local.character && remoteCharTs >= localCharTs);
+                const nextChar = useRemoteIdentity ? remoteChar : local.character;
+                const nextName = useRemoteIdentity && rp.name ? rp.name : local.name;
+
+                const canPlay = !local.eliminated && local.energy > 0;
+                const isCurrentRound =
+                  phaseRef.current === 'QUESTION' &&
+                  canPlay &&
+                  rp.answeredRound === roundNumberRef.current;
+                const nextPushes = isCurrentRound
+                  ? Math.max(local.roundPushes || 0, rp.roundPushes || 0)
+                  : local.roundPushes || 0;
+                const nextWrong = isCurrentRound
+                  ? Math.max(local.roundWrong || 0, rp.roundWrong || 0)
+                  : local.roundWrong || 0;
+                const nextLastPushAt = isCurrentRound
+                  ? Math.max(local.lastPushAt || 0, rp.lastPushAt || 0)
+                  : local.lastPushAt || 0;
+
+                if (
+                  nextChar !== local.character ||
+                  nextName !== local.name ||
+                  nextPushes !== (local.roundPushes || 0) ||
+                  nextWrong !== (local.roundWrong || 0) ||
+                  nextLastPushAt !== (local.lastPushAt || 0)
+                ) {
+                  map.set(rp.id, {
+                    ...local,
+                    name: nextName,
+                    character: nextChar,
+                    characterUpdatedAt: Math.max(localCharTs, remoteCharTs),
+                    answeredRound: isCurrentRound ? rp.answeredRound : local.answeredRound,
+                    roundPushes: nextPushes,
+                    roundWrong: nextWrong,
+                    lastPushAt: nextLastPushAt,
+                    streak: isCurrentRound ? (rp.streak ?? local.streak ?? 0) : local.streak ?? 0,
+                    shield: isCurrentRound ? Boolean(rp.shield ?? local.shield) : Boolean(local.shield)
+                  });
+                  changed = true;
+                }
+              }
+            });
+
+            if (changed && reqSeq === hostSyncSeqRef.current) {
+              const mergedList = Array.from(map.values());
+              playersRef.current = mergedList;
+              setPlayers(mergedList);
+            }
           }
         }
       } catch {}
@@ -1216,17 +1497,28 @@ export function SumoRoyaleMultiplayer({
         bc.postMessage({ type: 'pong_host', roomCode });
       } else if (role === 'host' && msg.type === 'student_join' && msg.player?.id) {
         const rp = msg.player as SumoRoyalePlayer;
+        const cleanChar = resolveSumoFighterKey(rp.character);
+        const charTs = Number(rp.characterUpdatedAt || Date.now());
         const exists = playersRef.current.some((p) => p.id === rp.id);
-        const nextList = exists
+        let nextList: SumoRoyalePlayer[] = exists
           ? playersRef.current.map((p) =>
               p.id === rp.id
-                ? { ...p, name: rp.name || p.name, character: rp.character || p.character }
+                ? {
+                    ...p,
+                    name: rp.name || p.name,
+                    character: cleanChar,
+                    characterUpdatedAt: Math.max(Number(p.characterUpdatedAt || 0), charTs)
+                  }
                 : p
             )
           : [
               ...playersRef.current,
               {
                 ...rp,
+                character: cleanChar,
+                characterUpdatedAt: charTs,
+                answeredRound:
+                  phaseRef.current === 'QUESTION' ? roundNumberRef.current : 0,
                 energy: startingEnergy,
                 maxEnergy: startingEnergy,
                 eliminated: false,
@@ -1237,8 +1529,25 @@ export function SumoRoyaleMultiplayer({
                 roundWrong: 0
               }
             ];
-        setPlayers(nextList);
-        pushHostStateToServer(undefined, nextList);
+        if (matchType === 'teams') {
+          const inActive = phaseRef.current !== 'LOBBY' && phaseRef.current !== 'SETTINGS';
+          const assigned = assignUnassignedPlayersToTeams(
+            nextList,
+            teamsRef.current,
+            startingEnergy,
+            inActive
+          );
+          nextList = assigned.updatedPlayers;
+          teamsRef.current = assigned.updatedTeams;
+          setTeams(assigned.updatedTeams);
+          playersRef.current = nextList;
+          setPlayers(nextList);
+          pushHostStateToServer({ teams: assigned.updatedTeams }, nextList);
+        } else {
+          playersRef.current = nextList;
+          setPlayers(nextList);
+          pushHostStateToServer(undefined, nextList);
+        }
       } else if (role === 'student' && msg.type === 'host_state_update') {
         if (msg.room) {
           setPhase(msg.room.phase || 'LOBBY');
@@ -1267,17 +1576,26 @@ export function SumoRoyaleMultiplayer({
     };
   }, [roomCode, role, startingEnergy, pushHostStateToServer]);
 
-  // Host polling loop: register room immediately on mount & fetch joined students every 350ms
+  // Host polling loop: fetch joined students & live answers every 350ms with strict sequence guards
   useEffect(() => {
     if (role !== 'host') return;
 
-    pushHostStateToServer();
+    // Only auto-push on SETTINGS/LOBBY mount; active match transitions explicitly push their own exact state
+    if (phase === 'SETTINGS' || phase === 'LOBBY') {
+      pushHostStateToServer();
+    }
 
     const interval = window.setInterval(async () => {
+      const pollSeq = hostSyncSeqRef.current;
+      const pollPhase = phaseRef.current;
       try {
         const res = await fetch(`/api/sumo/room/${encodeURIComponent(roomCode)}`);
         if (!res.ok) return;
         const data = await res.json();
+        // Discard stale poll if an authoritative host transition occurred while GET was in-flight
+        if (pollSeq !== hostSyncSeqRef.current || pollPhase !== phaseRef.current) {
+          return;
+        }
         if (!data?.exists) {
           pushHostStateToServer();
           return;
@@ -1287,23 +1605,35 @@ export function SumoRoyaleMultiplayer({
           const map = new Map<string, SumoRoyalePlayer>();
           playersRef.current.forEach((p) => map.set(p.id, p));
 
+          let hasNewLateJoiner = false;
           remotePlayers.forEach((rp) => {
             const local = map.get(rp.id);
             if (!local) {
-              map.set(rp.id, {
-                ...rp,
-                energy: startingEnergy,
-                maxEnergy: startingEnergy,
-                eliminated: false,
-                wins: 0,
-                correctCount: 0,
-                totalTimeMs: 0,
-                roundPushes: 0,
-                roundWrong: 0
-              });
-            } else {
+              if (!rp.isBot) {
+                hasNewLateJoiner = true;
+                map.set(rp.id, {
+                  ...rp,
+                  character: resolveSumoFighterKey(rp.character),
+                  characterUpdatedAt: Number(rp.characterUpdatedAt || Date.now()),
+                  answeredRound:
+                    phaseRef.current === 'QUESTION' ? roundNumberRef.current : 0,
+                  energy: startingEnergy,
+                  maxEnergy: startingEnergy,
+                  eliminated: false,
+                  wins: 0,
+                  correctCount: 0,
+                  totalTimeMs: 0,
+                  roundPushes: 0,
+                  roundWrong: 0
+                });
+              }
+            } else if (!local.isBot) {
+              // Never overwrite Host's authoritative energy, elimination, wins, or bot state!
               const canPlay = !local.eliminated && local.energy > 0;
-              const isCurrentRound = canPlay && rp.answeredRound === roundNumberRef.current;
+              const isCurrentRound =
+                phaseRef.current === 'QUESTION' &&
+                canPlay &&
+                rp.answeredRound === roundNumberRef.current;
               const nextPushes = isCurrentRound
                 ? Math.max(local.roundPushes || 0, rp.roundPushes || 0)
                 : local.roundPushes || 0;
@@ -1314,10 +1644,18 @@ export function SumoRoyaleMultiplayer({
                 ? Math.max(local.lastPushAt || 0, rp.lastPushAt || 0)
                 : local.lastPushAt || 0;
 
+              const remoteChar = rp.character ? resolveSumoFighterKey(rp.character) : local.character;
+              const remoteCharTs = Number(rp.characterUpdatedAt || 0);
+              const localCharTs = Number(local.characterUpdatedAt || 0);
+              const useRemoteIdentity =
+                remoteCharTs > localCharTs ||
+                (remoteChar !== local.character && remoteCharTs >= localCharTs);
+
               map.set(rp.id, {
                 ...local,
-                name: rp.name || local.name,
-                character: rp.character || local.character,
+                name: useRemoteIdentity && rp.name ? rp.name : local.name,
+                character: useRemoteIdentity ? remoteChar : local.character,
+                characterUpdatedAt: Math.max(localCharTs, remoteCharTs),
                 answeredRound: isCurrentRound ? rp.answeredRound : local.answeredRound,
                 roundPushes: nextPushes,
                 roundWrong: nextWrong,
@@ -1328,15 +1666,36 @@ export function SumoRoyaleMultiplayer({
             }
           });
 
-          const mergedPlayers = Array.from(map.values());
+          let mergedPlayers = Array.from(map.values());
+          // Auto-assign any new/late-joining player in Combat Teams mode to the smallest active squad without reshuffling others
+          if (matchType === 'teams') {
+            const validTeamIds = new Set(teamsRef.current.map((t) => t.id));
+            const needsTeam = mergedPlayers.some((p) => !p.teamId || !validTeamIds.has(p.teamId));
+            if (needsTeam && teamsRef.current.length >= 2) {
+              const inActive = phaseRef.current !== 'LOBBY' && phaseRef.current !== 'SETTINGS';
+              const assigned = assignUnassignedPlayersToTeams(
+                mergedPlayers,
+                teamsRef.current,
+                startingEnergy,
+                inActive
+              );
+              mergedPlayers = assigned.updatedPlayers;
+              teamsRef.current = assigned.updatedTeams;
+              setTeams(assigned.updatedTeams);
+              hasNewLateJoiner = true;
+            }
+          }
+
+          playersRef.current = mergedPlayers;
           setPlayers(mergedPlayers);
 
-          // If in active 1-minute QUESTION arena bout, recompute live Dohyo battlePos and broadcast
+          // If in active 1-minute QUESTION arena bout, recompute live HP/battlePos and broadcast when changed
           if (phaseRef.current === 'QUESTION') {
             const prevTotalPushes = matchupsRef.current.reduce(
               (sum, m) => sum + (m.leftPushes || 0) + (m.rightPushes || 0),
               0
             );
+            const prevRingOuts = matchupsRef.current.filter((m) => Boolean(m.ringOutWinnerId)).length;
             const updatedMatchups = recomputeLiveMatchups(
               matchupsRef.current,
               mergedPlayers,
@@ -1346,11 +1705,20 @@ export function SumoRoyaleMultiplayer({
               (sum, m) => sum + (m.leftPushes || 0) + (m.rightPushes || 0),
               0
             );
+            const nextRingOuts = updatedMatchups.filter((m) => Boolean(m.ringOutWinnerId)).length;
             if (nextTotalPushes > prevTotalPushes) {
               playRoyaleSFX('taiko', soundMuted);
             }
-            setMatchups(updatedMatchups);
-            pushHostStateToServer({ matchups: updatedMatchups }, mergedPlayers);
+            if (nextTotalPushes !== prevTotalPushes || nextRingOuts !== prevRingOuts || hasNewLateJoiner) {
+              matchupsRef.current = updatedMatchups;
+              setMatchups(updatedMatchups);
+              pushHostStateToServer(
+                { matchups: updatedMatchups, teams: teamsRef.current },
+                mergedPlayers
+              );
+            }
+          } else if (hasNewLateJoiner && phaseRef.current !== 'SETTINGS') {
+            pushHostStateToServer({ teams: teamsRef.current }, mergedPlayers);
           }
         }
       } catch {}
@@ -1367,22 +1735,32 @@ export function SumoRoyaleMultiplayer({
   }, [
     role,
     phase,
+    matchType,
     roomCode,
     startingEnergy,
+    soundMuted,
+    assignUnassignedPlayersToTeams,
     recomputeLiveMatchups,
     pushHostStateToServer
   ]);
 
-  // Auto-assign teams in lobby whenever matchType === 'teams' and player count changes
+  // Ensure even team pairs exist in LOBBY whenever matchType === 'teams' (and assign unassigned players without touching manual moves)
   useEffect(() => {
     if (role !== 'host' || phase !== 'LOBBY' || matchType !== 'teams') return;
-    const unassigned = players.some((p) => !p.teamId);
-    if (unassigned || teams.length === 0) {
-      const { updatedPlayers, updatedTeams } = computeAutoBalancedTeams(
-        players,
+    const currentTeams = teamsRef.current;
+    const validIds = new Set(currentTeams.map((t) => t.id));
+    const needsPairInit = currentTeams.length < 2 || currentTeams.length % 2 !== 0;
+    const hasUnassigned = playersRef.current.some((p) => !p.teamId || !validIds.has(p.teamId));
+    if (needsPairInit || hasUnassigned) {
+      const { updatedPlayers, updatedTeams } = assignUnassignedPlayersToTeams(
+        playersRef.current,
+        currentTeams,
         startingEnergy,
         false
       );
+      hostSyncSeqRef.current++;
+      playersRef.current = updatedPlayers;
+      teamsRef.current = updatedTeams;
       setPlayers(updatedPlayers);
       setTeams(updatedTeams);
       pushHostStateToServer({ teams: updatedTeams }, updatedPlayers);
@@ -1394,7 +1772,7 @@ export function SumoRoyaleMultiplayer({
     players.length,
     startingEnergy,
     teams.length,
-    computeAutoBalancedTeams,
+    assignUnassignedPlayersToTeams,
     pushHostStateToServer
   ]);
 
@@ -1487,35 +1865,56 @@ export function SumoRoyaleMultiplayer({
       });
 
       const newMatchups: SumoRoyaleMatchup[] = [];
+      let finalTeams: SumoRoyaleTeam[] = currentTeamsList;
 
       if (matchType === 'solo') {
         const alive = clearedPlayers.filter((p) => !p.eliminated && p.energy > 0);
         if (alive.length <= 1) {
+          hostSyncSeqRef.current++;
+          playersRef.current = clearedPlayers;
+          phaseRef.current = 'CHAMPION';
+          setPlayers(clearedPlayers);
           setPhase('CHAMPION');
           playRoyaleSFX('victory', soundMuted);
-          pushHostStateToServer({ phase: 'CHAMPION' }, clearedPlayers);
+          pushHostStateToServer({ phase: 'CHAMPION' }, clearedPlayers, true);
           return;
         }
 
         const shuffled = [...alive].sort(() => Math.random() - 0.5);
 
-        // When odd number of living players (e.g. Player 1, Player 2, Player 3),
-        // pair the odd player against one of the already-paired players so every pairing is distinct
-        // (e.g. Player 1 vs Player 2 AND Player 1 vs Player 3).
-        let oddPlayer: SumoRoyalePlayer | null = null;
+        // Clean 1v1 pairing with fair Rotating Bye when odd count (never double-book a fighter into 2 arenas!)
+        let byePlayer: SumoRoyalePlayer | null = null;
         if (shuffled.length % 2 === 1) {
-          oddPlayer = shuffled.pop() || null;
+          // Prefer a fighter who didn't get a bye last round; if bots + humans are mixed, prefer giving Bye to a bot so human students play!
+          const byeCandidates = [...shuffled].sort((a, b) => {
+            const aRecent = a.lastByeRound === currentRoundNum ? 1 : 0;
+            const bRecent = b.lastByeRound === currentRoundNum ? 1 : 0;
+            if (aRecent !== bRecent) return aRecent - bRecent;
+            const aIsHuman = a.isBot ? 0 : 1;
+            const bIsHuman = b.isBot ? 0 : 1;
+            if (aIsHuman !== bIsHuman) return aIsHuman - bIsHuman;
+            return b.energy - a.energy;
+          });
+          byePlayer = byeCandidates[0] || null;
+          if (byePlayer) {
+            byePlayer.lastByeRound = nextRound;
+            const idx = shuffled.findIndex((p) => p.id === byePlayer!.id);
+            if (idx >= 0) shuffled.splice(idx, 1);
+          }
         }
 
         for (let i = 0; i < shuffled.length; i += 2) {
           const left = shuffled[i];
           const right = shuffled[i + 1];
+          if (!left || !right) continue;
           newMatchups.push({
             id: `m-${nextRound}-${i}`,
             leftId: left.id,
             rightId: right.id,
             isBye: false,
             battlePos: 50,
+            leftHp: 100,
+            rightHp: 100,
             leftPushes: 0,
             rightPushes: 0,
             lastPusher: null,
@@ -1524,86 +1923,86 @@ export function SumoRoyaleMultiplayer({
           });
         }
 
-        if (oddPlayer && shuffled.length > 0) {
-          // Pick a distinct challenger from the paired players (rotating via lastByeRound and highest energy)
-          const candidates = [...shuffled].sort((a, b) => {
-            const aRecent = a.lastByeRound === currentRoundNum ? 1 : 0;
-            const bRecent = b.lastByeRound === currentRoundNum ? 1 : 0;
-            if (aRecent !== bRecent) return aRecent - bRecent;
-            return b.energy - a.energy;
-          });
-          const doubleFighter = candidates[0];
-          doubleFighter.lastByeRound = nextRound;
-
+        if (byePlayer) {
           newMatchups.push({
-            id: `m-${nextRound}-double`,
-            leftId: doubleFighter.id,
-            rightId: oddPlayer.id,
-            isBye: false,
+            id: `m-${nextRound}-bye`,
+            leftId: byePlayer.id,
+            rightId: null,
+            isBye: true,
             battlePos: 50,
+            leftHp: 100,
+            rightHp: 100,
             leftPushes: 0,
             rightPushes: 0,
-            lastPusher: null,
-            lastPushAt: 0,
-            ringOutWinnerId: null
+            winnerId: byePlayer.id,
+            reason: 'bye'
           });
         }
       } else {
-        const syncedTeams = currentTeamsList.map((t) => ({
-          ...t,
-          energy: Math.max(0, t.energy),
-          eliminated: t.eliminated || t.energy <= 0
-        }));
+        const syncedTeams = currentTeamsList.map((t) => {
+          const members = clearedPlayers.filter((p) => p.teamId === t.id && !p.kicked);
+          const captain = members.find((m) => !m.isBot) || members[0];
+          return {
+            ...t,
+            character: captain?.character
+              ? resolveSumoFighterKey(captain.character)
+              : resolveSumoFighterKey(t.character),
+            energy: Math.max(0, t.energy),
+            eliminated: t.eliminated || t.energy <= 0 || members.length === 0
+          };
+        });
+        finalTeams = syncedTeams;
         const aliveTeams = syncedTeams.filter((t) => !t.eliminated && t.energy > 0);
         if (aliveTeams.length <= 1) {
+          hostSyncSeqRef.current++;
+          playersRef.current = clearedPlayers;
+          teamsRef.current = syncedTeams;
+          phaseRef.current = 'CHAMPION';
+          setPlayers(clearedPlayers);
+          setTeams(syncedTeams);
           setPhase('CHAMPION');
           playRoyaleSFX('victory', soundMuted);
           pushHostStateToServer(
             { phase: 'CHAMPION', teams: syncedTeams },
-            clearedPlayers
+            clearedPlayers,
+            true
           );
           return;
         }
 
-        const shuffledTeams = [...aliveTeams].sort(() => Math.random() - 0.5);
-        let oddTeam: SumoRoyaleTeam | null = null;
+        // In Round 1, preserve the teacher's exact arranged team pairs (Team 1 vs Team 2, Team 3 vs Team 4, ...)!
+        const shuffledTeams =
+          currentRoundNum === 0
+            ? [...aliveTeams]
+            : [...aliveTeams].sort(() => Math.random() - 0.5);
+        let byeTeam: SumoRoyaleTeam | null = null;
         if (shuffledTeams.length % 2 === 1) {
-          oddTeam = shuffledTeams.pop() || null;
-        }
-
-        for (let i = 0; i < shuffledTeams.length; i += 2) {
-          const leftT = shuffledTeams[i];
-          const rightT = shuffledTeams[i + 1];
-          newMatchups.push({
-            id: `mt-${nextRound}-${i}`,
-            leftId: leftT.id,
-            rightId: rightT.id,
-            isBye: false,
-            battlePos: 50,
-            leftPushes: 0,
-            rightPushes: 0,
-            lastPusher: null,
-            lastPushAt: 0,
-            ringOutWinnerId: null
-          });
-        }
-
-        if (oddTeam && shuffledTeams.length > 0) {
           const candidates = [...shuffledTeams].sort((a, b) => {
             const aRecent = a.lastByeRound === currentRoundNum ? 1 : 0;
             const bRecent = b.lastByeRound === currentRoundNum ? 1 : 0;
             if (aRecent !== bRecent) return aRecent - bRecent;
             return b.energy - a.energy;
           });
-          const doubleTeam = candidates[0];
-          doubleTeam.lastByeRound = nextRound;
+          byeTeam = candidates[0] || null;
+          if (byeTeam) {
+            byeTeam.lastByeRound = nextRound;
+            const idx = shuffledTeams.findIndex((t) => t.id === byeTeam!.id);
+            if (idx >= 0) shuffledTeams.splice(idx, 1);
+          }
+        }
 
+        for (let i = 0; i < shuffledTeams.length; i += 2) {
+          const leftT = shuffledTeams[i];
+          const rightT = shuffledTeams[i + 1];
+          if (!leftT || !rightT) continue;
           newMatchups.push({
-            id: `mt-${nextRound}-double`,
-            leftId: doubleTeam.id,
-            rightId: oddTeam.id,
+            id: `mt-${nextRound}-${i}`,
+            leftId: leftT.id,
+            rightId: rightT.id,
             isBye: false,
             battlePos: 50,
+            leftHp: 100,
+            rightHp: 100,
             leftPushes: 0,
             rightPushes: 0,
             lastPusher: null,
@@ -1611,14 +2010,40 @@ export function SumoRoyaleMultiplayer({
             ringOutWinnerId: null
           });
         }
+
+        if (byeTeam) {
+          newMatchups.push({
+            id: `mt-${nextRound}-bye`,
+            leftId: byeTeam.id,
+            rightId: null,
+            isBye: true,
+            battlePos: 50,
+            leftHp: 100,
+            rightHp: 100,
+            leftPushes: 0,
+            rightPushes: 0,
+            winnerId: byeTeam.id,
+            reason: 'bye'
+          });
+        }
       }
+
+      // Synchronously commit refs BEFORE pushing so no in-flight poll can race against round start
+      hostSyncSeqRef.current++;
+      resolvingRoundRef.current = 0;
+      roundNumberRef.current = nextRound;
+      roundQuestionPoolRef.current = deck;
+      matchupsRef.current = newMatchups;
+      playersRef.current = clearedPlayers;
+      teamsRef.current = finalTeams;
+      phaseRef.current = 'VS_INTRO';
 
       setRoundNumber(nextRound);
       setCurrentQuestion(firstQ);
       setRoundQuestionPool(deck);
       setMatchups(newMatchups);
       setPlayers(clearedPlayers);
-      setTeams(currentTeamsList);
+      setTeams(finalTeams);
       setPhase('VS_INTRO');
       playRoyaleSFX('horn', soundMuted);
 
@@ -1629,7 +2054,7 @@ export function SumoRoyaleMultiplayer({
           currentQuestion: firstQ,
           questionPool: deck,
           matchups: newMatchups,
-          teams: currentTeamsList
+          teams: finalTeams
         },
         clearedPlayers,
         true
@@ -1642,7 +2067,10 @@ export function SumoRoyaleMultiplayer({
   useEffect(() => {
     if (role !== 'host' || phase !== 'VS_INTRO') return;
     const timer = window.setTimeout(() => {
+      if (phaseRef.current !== 'VS_INTRO') return;
       const now = Date.now();
+      hostSyncSeqRef.current++;
+      phaseRef.current = 'QUESTION';
       setRoundStartedAt(now);
       setSecondsLeft(Math.ceil(roundDurationMs / 1000));
       setPhase('QUESTION');
@@ -1655,7 +2083,7 @@ export function SumoRoyaleMultiplayer({
     return () => window.clearTimeout(timer);
   }, [role, phase, roundDurationMs, soundMuted, pushHostStateToServer]);
 
-  // Continuous Dojo Bot tug-of-war pushing during the 1-minute QUESTION arena phase
+  // Continuous Dojo Bot pushing during the 1-minute QUESTION arena phase
   useEffect(() => {
     if (role !== 'host' || phase !== 'QUESTION') return;
 
@@ -1680,8 +2108,8 @@ export function SumoRoyaleMultiplayer({
           return bot;
         }
 
-        // Each tick (every 2.8s), each active bot has a 48% chance to score a correct push
-        if (Math.random() < 0.48) {
+        // Fair bot pace: every 3.2s, each active bot has a 40% chance to land a hit
+        if (Math.random() < 0.4) {
           anyBotPushed = true;
           return {
             ...bot,
@@ -1694,37 +2122,48 @@ export function SumoRoyaleMultiplayer({
         return bot;
       });
 
-      if (anyBotPushed) {
+      if (anyBotPushed && phaseRef.current === 'QUESTION') {
         const nextMatchups = recomputeLiveMatchups(
           currentMatchups,
           updatedPlayers,
           roundNumberRef.current
         );
+        playersRef.current = updatedPlayers;
+        matchupsRef.current = nextMatchups;
         setPlayers(updatedPlayers);
         setMatchups(nextMatchups);
         playRoyaleSFX('taiko', soundMuted);
         pushHostStateToServer({ matchups: nextMatchups }, updatedPlayers);
       }
-    }, 2800);
+    }, 3200);
 
     return () => window.clearInterval(botInterval);
   }, [role, phase, matchType, soundMuted, recomputeLiveMatchups, pushHostStateToServer]);
 
-  // Resolve 1-Minute Arena Matchups -> Transition to Winner Showcase (CLASH_RESULT)
+  // Resolve 1-Minute Arena Matchups -> Deduct Loser Energy (-1⚡) -> Transition to Winner Showcase (CLASH_RESULT)
   const resolveRoundClashes = useCallback(() => {
-    if (role !== 'host' || phaseRef.current !== 'QUESTION') return;
+    const activeRound = roundNumberRef.current;
+    if (
+      role !== 'host' ||
+      phaseRef.current !== 'QUESTION' ||
+      resolvingRoundRef.current === activeRound
+    ) {
+      return;
+    }
+    resolvingRoundRef.current = activeRound;
+    hostSyncSeqRef.current++;
 
     const currentPlayers = [...playersRef.current];
     const currentTeams = [...teamsRef.current];
     const latestMatchups = recomputeLiveMatchups(
       matchupsRef.current,
       currentPlayers,
-      roundNumberRef.current
+      activeRound
     );
 
     const playerMap = new Map<string, SumoRoyalePlayer>();
     currentPlayers.forEach((p) => {
-      const pushes = p.answeredRound === roundNumberRef.current ? p.roundPushes || 0 : 0;
+      const pushes = p.answeredRound === activeRound ? p.roundPushes || 0 : 0;
       playerMap.set(p.id, {
         ...p,
         correctCount: (p.correctCount || 0) + (p.isBot ? 0 : pushes)
@@ -1734,7 +2173,16 @@ export function SumoRoyaleMultiplayer({
     if (matchType === 'solo') {
       const resolvedMatchups: SumoRoyaleMatchup[] = latestMatchups.map((m) => {
         if (m.isBye || !m.rightId) {
-          return { ...m, winnerId: m.leftId, reason: 'bye', battlePos: 50 };
+          return {
+            ...m,
+            winnerId: m.leftId,
+            loserId: null,
+            isDraw: false,
+            reason: 'bye',
+            battlePos: 50,
+            leftHp: 100,
+            rightHp: 100
+          };
         }
         const leftP = playerMap.get(m.leftId);
         const rightP = playerMap.get(m.rightId);
@@ -1742,6 +2190,8 @@ export function SumoRoyaleMultiplayer({
 
         const leftPushes = m.leftPushes || 0;
         const rightPushes = m.rightPushes || 0;
+        const leftHp = typeof m.leftHp === 'number' ? m.leftHp : Math.max(0, 100 - rightPushes * DAMAGE_PER_HIT);
+        const rightHp = typeof m.rightHp === 'number' ? m.rightHp : Math.max(0, 100 - leftPushes * DAMAGE_PER_HIT);
         const pos = m.battlePos ?? 50;
 
         let winnerId: string | null = null;
@@ -1753,16 +2203,15 @@ export function SumoRoyaleMultiplayer({
           winnerId = m.ringOutWinnerId;
           loserId = winnerId === leftP.id ? rightP.id : leftP.id;
           reason = 'ring_out';
-        } else if (pos > 50 || leftPushes > rightPushes) {
+        } else if (leftHp > rightHp || leftPushes > rightPushes) {
           winnerId = leftP.id;
           loserId = rightP.id;
           reason = 'time_dominance';
-        } else if (pos < 50 || rightPushes > leftPushes) {
+        } else if (rightHp > leftHp || rightPushes > leftPushes) {
           winnerId = rightP.id;
           loserId = leftP.id;
           reason = 'time_dominance';
         } else if (leftPushes > 0 && leftPushes === rightPushes) {
-          // Equal pushes at 1:00 timer expiry: whoever landed the faster/earlier push lead wins
           if ((leftP.lastPushAt || 9999999999999) <= (rightP.lastPushAt || 9999999999999)) {
             winnerId = leftP.id;
             loserId = rightP.id;
@@ -1786,7 +2235,7 @@ export function SumoRoyaleMultiplayer({
             l.energy = Math.max(0, l.energy - 1);
             if (l.energy <= 0) {
               l.eliminated = true;
-              l.eliminatedRound = roundNumberRef.current;
+              l.eliminatedRound = activeRound;
             }
           }
         }
@@ -1797,6 +2246,8 @@ export function SumoRoyaleMultiplayer({
           loserId,
           isDraw,
           reason,
+          leftHp: winnerId === rightP.id ? 0 : leftHp,
+          rightHp: winnerId === leftP.id ? 0 : rightHp,
           battlePos:
             reason === 'ring_out'
               ? winnerId === leftP.id
@@ -1807,7 +2258,7 @@ export function SumoRoyaleMultiplayer({
       });
 
       const nextPlayers = Array.from(playerMap.values());
-      // Guarantee at least one contender retains energy > 0 if everyone dropped to 0 simultaneously in a double-arena final
+      // Guarantee at least one contender retains energy > 0 if everyone dropped to 0 simultaneously
       const survivors = nextPlayers.filter((p) => !p.eliminated && p.energy > 0);
       if (survivors.length === 0 && nextPlayers.length > 0) {
         const roundWinners = resolvedMatchups
@@ -1830,6 +2281,11 @@ export function SumoRoyaleMultiplayer({
         }
       }
 
+      // Synchronously update all refs BEFORE calling setState & pushHostStateToServer
+      playersRef.current = nextPlayers;
+      matchupsRef.current = resolvedMatchups;
+      phaseRef.current = 'CLASH_RESULT';
+
       setPlayers(nextPlayers);
       setMatchups(resolvedMatchups);
       setPhase('CLASH_RESULT');
@@ -1850,7 +2306,16 @@ export function SumoRoyaleMultiplayer({
 
       const resolvedMatchups: SumoRoyaleMatchup[] = latestMatchups.map((m) => {
         if (m.isBye || !m.rightId) {
-          return { ...m, winnerId: m.leftId, reason: 'bye', battlePos: 50 };
+          return {
+            ...m,
+            winnerId: m.leftId,
+            loserId: null,
+            isDraw: false,
+            reason: 'bye',
+            battlePos: 50,
+            leftHp: 100,
+            rightHp: 100
+          };
         }
         const leftT = teamMap.get(m.leftId);
         const rightT = teamMap.get(m.rightId);
@@ -1858,6 +2323,8 @@ export function SumoRoyaleMultiplayer({
 
         const leftPushes = m.leftPushes || 0;
         const rightPushes = m.rightPushes || 0;
+        const leftHp = typeof m.leftHp === 'number' ? m.leftHp : Math.max(0, 100 - rightPushes * DAMAGE_PER_HIT);
+        const rightHp = typeof m.rightHp === 'number' ? m.rightHp : Math.max(0, 100 - leftPushes * DAMAGE_PER_HIT);
         const pos = m.battlePos ?? 50;
 
         let winnerId: string | null = null;
@@ -1869,11 +2336,11 @@ export function SumoRoyaleMultiplayer({
           winnerId = m.ringOutWinnerId;
           loserId = winnerId === leftT.id ? rightT.id : leftT.id;
           reason = 'ring_out';
-        } else if (pos > 50 || leftPushes > rightPushes) {
+        } else if (leftHp > rightHp || leftPushes > rightPushes) {
           winnerId = leftT.id;
           loserId = rightT.id;
           reason = 'time_dominance';
-        } else if (pos < 50 || rightPushes > leftPushes) {
+        } else if (rightHp > leftHp || rightPushes > leftPushes) {
           winnerId = rightT.id;
           loserId = leftT.id;
           reason = 'time_dominance';
@@ -1896,7 +2363,7 @@ export function SumoRoyaleMultiplayer({
             l.energy = Math.max(0, l.energy - 1);
             if (l.energy <= 0) {
               l.eliminated = true;
-              l.eliminatedRound = roundNumberRef.current;
+              l.eliminatedRound = activeRound;
             }
           }
         }
@@ -1907,6 +2374,8 @@ export function SumoRoyaleMultiplayer({
           loserId,
           isDraw,
           reason,
+          leftHp: winnerId === rightT.id ? 0 : leftHp,
+          rightHp: winnerId === leftT.id ? 0 : rightHp,
           battlePos:
             reason === 'ring_out'
               ? winnerId === leftT.id
@@ -1943,6 +2412,12 @@ export function SumoRoyaleMultiplayer({
         };
       });
 
+      // Synchronously update all refs BEFORE calling setState & pushHostStateToServer
+      teamsRef.current = nextTeams;
+      playersRef.current = nextPlayers;
+      matchupsRef.current = resolvedMatchups;
+      phaseRef.current = 'CLASH_RESULT';
+
       setTeams(nextTeams);
       setPlayers(nextPlayers);
       setMatchups(resolvedMatchups);
@@ -1962,7 +2437,7 @@ export function SumoRoyaleMultiplayer({
     }
   }, [role, matchType, soundMuted, recomputeLiveMatchups, pushHostStateToServer]);
 
-  // 1-Minute Countdown Timer & All-Arenas-Ring-Out check during QUESTION phase
+  // 1-Minute Countdown Timer & All-Arenas-KO check during QUESTION phase
   useEffect(() => {
     if (phase !== 'QUESTION') return;
 
@@ -1992,18 +2467,22 @@ export function SumoRoyaleMultiplayer({
     if (matchType === 'solo') {
       const alive = playersRef.current.filter((p) => !p.eliminated && p.energy > 0);
       if (alive.length <= 1) {
+        hostSyncSeqRef.current++;
+        phaseRef.current = 'CHAMPION';
         setPhase('CHAMPION');
         playRoyaleSFX('victory', soundMuted);
-        pushHostStateToServer({ phase: 'CHAMPION' });
+        pushHostStateToServer({ phase: 'CHAMPION' }, playersRef.current, true);
       } else {
         beginNextRound(roundNumberRef.current, playersRef.current, teamsRef.current);
       }
     } else {
       const aliveTeams = teamsRef.current.filter((t) => !t.eliminated && t.energy > 0);
       if (aliveTeams.length <= 1) {
+        hostSyncSeqRef.current++;
+        phaseRef.current = 'CHAMPION';
         setPhase('CHAMPION');
         playRoyaleSFX('victory', soundMuted);
-        pushHostStateToServer({ phase: 'CHAMPION' });
+        pushHostStateToServer({ phase: 'CHAMPION' }, playersRef.current, true);
       } else {
         beginNextRound(roundNumberRef.current, playersRef.current, teamsRef.current);
       }
@@ -2011,14 +2490,77 @@ export function SumoRoyaleMultiplayer({
   }, [role, matchType, soundMuted, beginNextRound, pushHostStateToServer]);
 
   // ============================================================================
-  // HOST ACTIONS: ADD BOT, KICK PLAYER, SHUFFLE TEAMS, START TOURNAMENT, RESET
+  // HOST ACTIONS: ADD/REMOVE TEAM PAIRS, MOVE/DELETE PLAYERS, ADD BOT, SHUFFLE, START
   // ============================================================================
-  const handleAddBot = () => {
-    const existingNames = new Set(players.map((p) => p.name));
+  const handleAddTeamPair = () => {
+    if (matchType !== 'teams') return;
+    const current = ensurePairedTeams(teamsRef.current, startingEnergy);
+    if (current.length >= MAX_DOJO_TEAMS) return;
+    const nextEvenCount = Math.min(MAX_DOJO_TEAMS, current.length + 2);
+    const nextTeams = syncTeamCaptains(
+      ensurePairedTeams(current, startingEnergy, nextEvenCount),
+      playersRef.current
+    );
+    hostSyncSeqRef.current++;
+    teamsRef.current = nextTeams;
+    setTeams(nextTeams);
+    pushHostStateToServer({ teams: nextTeams }, playersRef.current, true);
+    playRoyaleSFX('lock', soundMuted);
+  };
+
+  const handleRemoveTeamPair = (pairStartIndex?: number) => {
+    if (matchType !== 'teams') return;
+    const current = ensurePairedTeams(teamsRef.current, startingEnergy);
+    if (current.length <= 2) return;
+    const removeIdx =
+      typeof pairStartIndex === 'number' && pairStartIndex >= 0 && pairStartIndex + 1 < current.length
+        ? pairStartIndex
+        : current.length - 2;
+    const removedIds = new Set([current[removeIdx].id, current[removeIdx + 1].id]);
+    const remainingTeams = current.filter((t) => !removedIds.has(t.id));
+
+    // Reassign players from the removed pair cleanly across the remaining teams (smallest first)
+    const strippedPlayers = playersRef.current.map((p) =>
+      p.teamId && removedIds.has(p.teamId) ? { ...p, teamId: undefined } : p
+    );
+    const { updatedPlayers, updatedTeams } = assignUnassignedPlayersToTeams(
+      strippedPlayers,
+      remainingTeams,
+      startingEnergy,
+      false
+    );
+
+    hostSyncSeqRef.current++;
+    playersRef.current = updatedPlayers;
+    teamsRef.current = updatedTeams;
+    setPlayers(updatedPlayers);
+    setTeams(updatedTeams);
+    pushHostStateToServer({ teams: updatedTeams }, updatedPlayers, true);
+    playRoyaleSFX('lock', soundMuted);
+  };
+
+  const handleMovePlayerToTeam = (playerId: string, targetTeamId: string) => {
+    if (matchType !== 'teams') return;
+    if (!teamsRef.current.some((t) => t.id === targetTeamId)) return;
+    const nextPlayers = playersRef.current.map((p) =>
+      p.id === playerId ? { ...p, teamId: targetTeamId } : p
+    );
+    const nextTeams = syncTeamCaptains(teamsRef.current, nextPlayers);
+    hostSyncSeqRef.current++;
+    playersRef.current = nextPlayers;
+    teamsRef.current = nextTeams;
+    setPlayers(nextPlayers);
+    setTeams(nextTeams);
+    pushHostStateToServer({ teams: nextTeams }, nextPlayers, true);
+    playRoyaleSFX('lock', soundMuted);
+  };
+
+  const handleAddBot = (targetTeamId?: string) => {
+    const existingNames = new Set(playersRef.current.map((p) => p.name));
     const availableNames = BOT_NAMES.filter((n) => !existingNames.has(n));
     const botName =
       availableNames[Math.floor(Math.random() * availableNames.length)] ||
-      `Dojo Bot ${players.length + 1}`;
+      `Dojo Bot ${playersRef.current.length + 1}`;
     const randomChar =
       SUMO_CHARACTER_OPTIONS[
         Math.floor(Math.random() * SUMO_CHARACTER_OPTIONS.length)
@@ -2028,6 +2570,7 @@ export function SumoRoyaleMultiplayer({
       id: `bot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: botName,
       character: randomChar,
+      teamId: targetTeamId,
       energy: startingEnergy,
       maxEnergy: startingEnergy,
       eliminated: false,
@@ -2039,25 +2582,32 @@ export function SumoRoyaleMultiplayer({
       isBot: true
     };
 
-    const nextList = [...players, newBot];
+    hostSyncSeqRef.current++;
+    const nextList = [...playersRef.current, newBot];
     if (matchType === 'teams') {
-      const { updatedPlayers, updatedTeams } = computeAutoBalancedTeams(
+      const { updatedPlayers, updatedTeams } = assignUnassignedPlayersToTeams(
         nextList,
+        teamsRef.current,
         startingEnergy,
         false
       );
+      playersRef.current = updatedPlayers;
+      teamsRef.current = updatedTeams;
       setPlayers(updatedPlayers);
       setTeams(updatedTeams);
-      pushHostStateToServer({ teams: updatedTeams }, updatedPlayers);
+      pushHostStateToServer({ teams: updatedTeams }, updatedPlayers, true);
     } else {
+      playersRef.current = nextList;
       setPlayers(nextList);
-      pushHostStateToServer(undefined, nextList);
+      pushHostStateToServer(undefined, nextList, true);
     }
     playRoyaleSFX('lock', soundMuted);
   };
 
   const handleKickPlayer = async (targetId: string) => {
-    const nextList = players.filter((p) => p.id !== targetId);
+    hostSyncSeqRef.current++;
+    const nextList = playersRef.current.filter((p) => p.id !== targetId);
+    playersRef.current = nextList;
     setPlayers(nextList);
     try {
       await fetch(
@@ -2066,25 +2616,29 @@ export function SumoRoyaleMultiplayer({
       );
     } catch {}
     if (matchType === 'teams') {
-      const { updatedPlayers, updatedTeams } = computeAutoBalancedTeams(
-        nextList,
-        startingEnergy,
-        false
+      // Preserve everyone else's manual team assignments when deleting a player!
+      const nextTeams = syncTeamCaptains(
+        ensurePairedTeams(teamsRef.current, startingEnergy),
+        nextList
       );
-      setPlayers(updatedPlayers);
-      setTeams(updatedTeams);
-      pushHostStateToServer({ teams: updatedTeams }, updatedPlayers, true);
+      teamsRef.current = nextTeams;
+      setTeams(nextTeams);
+      pushHostStateToServer({ teams: nextTeams }, nextList, true);
     } else {
       pushHostStateToServer(undefined, nextList, true);
     }
   };
 
   const handleShuffleTeams = () => {
+    hostSyncSeqRef.current++;
     const { updatedPlayers, updatedTeams } = computeAutoBalancedTeams(
-      players,
+      playersRef.current,
       startingEnergy,
-      true
+      true,
+      Math.max(2, teamsRef.current.length)
     );
+    playersRef.current = updatedPlayers;
+    teamsRef.current = updatedTeams;
     setPlayers(updatedPlayers);
     setTeams(updatedTeams);
     pushHostStateToServer({ teams: updatedTeams }, updatedPlayers, true);
@@ -2092,30 +2646,9 @@ export function SumoRoyaleMultiplayer({
   };
 
   const handleStartTournament = () => {
-    let workingPlayers = [...players];
-    while (workingPlayers.length < 2) {
-      const botChar =
-        SUMO_CHARACTER_OPTIONS[
-          workingPlayers.length % SUMO_CHARACTER_OPTIONS.length
-        ].id;
-      workingPlayers.push({
-        id: `bot_auto_${Date.now()}_${workingPlayers.length}`,
-        name: BOT_NAMES[workingPlayers.length % BOT_NAMES.length],
-        character: botChar,
-        energy: startingEnergy,
-        maxEnergy: startingEnergy,
-        eliminated: false,
-        wins: 0,
-        correctCount: 0,
-        totalTimeMs: 0,
-        roundPushes: 0,
-        roundWrong: 0,
-        isBot: true
-      });
-    }
-
-    workingPlayers = workingPlayers.map((p) => ({
+    let workingPlayers: SumoRoyalePlayer[] = playersRef.current.map((p) => ({
       ...p,
+      character: resolveSumoFighterKey(p.character),
       energy: startingEnergy,
       maxEnergy: startingEnergy,
       eliminated: false,
@@ -2128,18 +2661,88 @@ export function SumoRoyaleMultiplayer({
       lastByeRound: undefined
     }));
 
-    let workingTeams = [...teams];
-    if (matchType === 'teams') {
-      const balanced = computeAutoBalancedTeams(workingPlayers, startingEnergy, false);
-      workingPlayers = balanced.updatedPlayers;
-      workingTeams = balanced.updatedTeams;
+    let workingTeams: SumoRoyaleTeam[] = [];
+
+    if (matchType === 'solo') {
+      while (workingPlayers.length < 2) {
+        const usedChars = new Set(workingPlayers.map((p) => p.character));
+        const availableOpt =
+          SUMO_CHARACTER_OPTIONS.find((opt) => !usedChars.has(opt.id)) ||
+          SUMO_CHARACTER_OPTIONS[workingPlayers.length % SUMO_CHARACTER_OPTIONS.length];
+        workingPlayers.push({
+          id: `bot_auto_${Date.now()}_${workingPlayers.length}`,
+          name: BOT_NAMES[workingPlayers.length % BOT_NAMES.length],
+          character: availableOpt.id,
+          energy: startingEnergy,
+          maxEnergy: startingEnergy,
+          eliminated: false,
+          wins: 0,
+          correctCount: 0,
+          totalTimeMs: 0,
+          roundPushes: 0,
+          roundWrong: 0,
+          isBot: true
+        });
+      }
+    } else {
+      // Team Mode is strictly played in Team Pairs (2, 4, 6, 8... teams).
+      // Preserve teacher's arranged teams & manual moves, and auto-fill any empty team with 1 AI fighter so every pair fights!
+      const paired = ensurePairedTeams(teamsRef.current, startingEnergy).map((t) => ({
+        ...t,
+        energy: startingEnergy,
+        maxEnergy: startingEnergy,
+        eliminated: false,
+        eliminatedRound: undefined,
+        wins: 0
+      }));
+      const assigned = assignUnassignedPlayersToTeams(
+        workingPlayers,
+        paired,
+        startingEnergy,
+        false
+      );
+      workingPlayers = assigned.updatedPlayers;
+      workingTeams = assigned.updatedTeams;
+
+      const existingNames = new Set(workingPlayers.map((p) => p.name));
+      let botAutoIdx = 0;
+      workingTeams.forEach((team) => {
+        const hasMember = workingPlayers.some((p) => p.teamId === team.id && !p.kicked);
+        if (!hasMember) {
+          const name =
+            BOT_NAMES.find((n) => !existingNames.has(n)) ||
+            `Squad Bot ${workingPlayers.length + 1}`;
+          existingNames.add(name);
+          const charOpt =
+            SUMO_CHARACTER_OPTIONS[(workingPlayers.length + botAutoIdx) % SUMO_CHARACTER_OPTIONS.length];
+          botAutoIdx++;
+          workingPlayers.push({
+            id: `bot_team_${Date.now()}_${botAutoIdx}`,
+            name,
+            character: charOpt.id,
+            teamId: team.id,
+            energy: startingEnergy,
+            maxEnergy: startingEnergy,
+            eliminated: false,
+            wins: 0,
+            correctCount: 0,
+            totalTimeMs: 0,
+            roundPushes: 0,
+            roundWrong: 0,
+            isBot: true
+          });
+        }
+      });
+      workingTeams = syncTeamCaptains(workingTeams, workingPlayers);
     }
 
     beginNextRound(0, workingPlayers, workingTeams);
   };
 
   const handlePlayAgainInSameRoom = () => {
-    const resetPlayers = players.map((p) => ({
+    hostSyncSeqRef.current++;
+    resolvingRoundRef.current = 0;
+    const baseResetPlayers: SumoRoyalePlayer[] = playersRef.current.map((p) => ({
       ...p,
       energy: startingEnergy,
       maxEnergy: startingEnergy,
@@ -2156,7 +2759,8 @@ export function SumoRoyaleMultiplayer({
       answerTimeMs: null,
       isCorrect: null
     }));
-    let resetTeams: SumoRoyaleTeam[] = teams.map((t) => ({
+    let finalResetPlayers: SumoRoyalePlayer[] = baseResetPlayers;
+    let resetTeams: SumoRoyaleTeam[] = teamsRef.current.map((t) => ({
       ...t,
       energy: startingEnergy,
       maxEnergy: startingEnergy,
@@ -2165,13 +2769,24 @@ export function SumoRoyaleMultiplayer({
       wins: 0
     }));
     if (matchType === 'teams') {
-      const balanced = computeAutoBalancedTeams(resetPlayers, startingEnergy, false);
-      setPlayers(balanced.updatedPlayers);
-      resetTeams = balanced.updatedTeams;
-      setTeams(resetTeams);
-    } else {
-      setPlayers(resetPlayers);
+      const assigned = assignUnassignedPlayersToTeams(
+        baseResetPlayers,
+        resetTeams,
+        startingEnergy,
+        false
+      );
+      finalResetPlayers = assigned.updatedPlayers;
+      resetTeams = assigned.updatedTeams;
     }
+
+    playersRef.current = finalResetPlayers;
+    teamsRef.current = resetTeams;
+    matchupsRef.current = [];
+    roundNumberRef.current = 0;
+    phaseRef.current = 'LOBBY';
+
+    setPlayers(finalResetPlayers);
+    setTeams(resetTeams);
     setMatchups([]);
     setRoundNumber(0);
     setPhase('LOBBY');
@@ -2182,7 +2797,7 @@ export function SumoRoyaleMultiplayer({
         matchups: [],
         teams: resetTeams
       },
-      resetPlayers,
+      finalResetPlayers,
       true
     );
   };
@@ -2208,25 +2823,14 @@ export function SumoRoyaleMultiplayer({
     setIsJoining(true);
     setJoinError(null);
 
+    const cleanChar = resolveSumoFighterKey(studentCharacter);
+    const charTs = Date.now();
+    studentCharUpdatedAtRef.current = charTs;
+    setStudentCharacter(cleanChar);
+
     try {
       localStorage.setItem('sumo_saved_nickname', cleanName);
       localStorage.setItem('paintball_saved_nickname', cleanName);
-    } catch {}
-
-    // Broadcast to local host tab immediately if in same browser
-    try {
-      if (typeof BroadcastChannel !== 'undefined') {
-        const bc = new BroadcastChannel(`sumo_royale_net_${cleanCode}`);
-        bc.postMessage({
-          type: 'student_join',
-          player: {
-            id: studentId,
-            name: cleanName,
-            character: studentCharacter
-          }
-        });
-        bc.close();
-      }
     } catch {}
 
     try {
@@ -2234,10 +2838,12 @@ export function SumoRoyaleMultiplayer({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          isJoin: true,
           player: {
             id: studentId,
             name: cleanName,
-            character: studentCharacter
+            character: cleanChar,
+            characterUpdatedAt: charTs
           }
         })
       });
@@ -2267,6 +2873,23 @@ export function SumoRoyaleMultiplayer({
         if (Array.isArray(data?.players)) {
           setPlayers(data.players.filter((p: any) => !p.kicked));
         }
+
+        // Notify local host tab only after server confirms this room exists and accepted the player
+        try {
+          if (typeof BroadcastChannel !== 'undefined') {
+            const bc = new BroadcastChannel(`sumo_royale_net_${cleanCode}`);
+            bc.postMessage({
+              type: 'student_join',
+              player: {
+                id: studentId,
+                name: cleanName,
+                character: cleanChar,
+                characterUpdatedAt: charTs
+              }
+            });
+            bc.close();
+          }
+        } catch {}
       }
 
       setRoomCode(cleanCode);
@@ -2280,7 +2903,15 @@ export function SumoRoyaleMultiplayer({
   };
 
   const handleStudentCharacterChange = async (newChar: SumoCharacterType) => {
-    setStudentCharacter(newChar);
+    const cleanChar = resolveSumoFighterKey(newChar);
+    const now = Date.now();
+    studentCharUpdatedAtRef.current = now;
+    setStudentCharacter(cleanChar);
+    setPlayers((prev) =>
+      prev.map((p) =>
+        p.id === studentId ? { ...p, character: cleanChar, characterUpdatedAt: now } : p
+      )
+    );
     if (!hasJoinedRoom) return;
     try {
       broadcastChannelRef.current?.postMessage({
@@ -2288,7 +2919,8 @@ export function SumoRoyaleMultiplayer({
         player: {
           id: studentId,
           name: studentName.trim(),
-          character: newChar
+          character: cleanChar,
+          characterUpdatedAt: now
         }
       });
     } catch {}
@@ -2300,7 +2932,8 @@ export function SumoRoyaleMultiplayer({
           player: {
             id: studentId,
             name: studentName.trim(),
-            character: newChar
+            character: cleanChar,
+            characterUpdatedAt: now
           }
         })
       });
@@ -2377,18 +3010,26 @@ export function SumoRoyaleMultiplayer({
       if (myMatchupIds.size > 0) {
         setMatchups((prev) =>
           prev.map((m) => {
-            if (!myMatchupIds.has(m.id) || m.ringOutWinnerId) return m;
+            if (!myMatchupIds.has(m.id) || m.ringOutWinnerId || m.isBye) return m;
             const isLeftInBout = m.leftId === myContenderId;
             const nextLeft = isLeftInBout ? (m.leftPushes || 0) + pushGain : m.leftPushes || 0;
             const nextRight = !isLeftInBout ? (m.rightPushes || 0) + pushGain : m.rightPushes || 0;
+            const nextLeftHp = Math.max(0, 100 - nextRight * DAMAGE_PER_HIT);
+            const nextRightHp = Math.max(0, 100 - nextLeft * DAMAGE_PER_HIT);
             const rawPos = 50 + (nextLeft - nextRight) * PUSH_STEP_PERCENT;
             const clamped = Math.max(15, Math.min(85, rawPos));
             const ringOutWinnerId =
-              clamped >= 84 ? m.leftId : clamped <= 16 ? m.rightId : null;
+              nextRightHp <= 0 || clamped >= 84
+                ? m.leftId
+                : nextLeftHp <= 0 || clamped <= 16
+                ? m.rightId
+                : null;
             return {
               ...m,
               leftPushes: nextLeft,
               rightPushes: nextRight,
+              leftHp: nextLeftHp,
+              rightHp: nextRightHp,
               battlePos: ringOutWinnerId
                 ? ringOutWinnerId === m.leftId
                   ? 85
@@ -2410,7 +3051,8 @@ export function SumoRoyaleMultiplayer({
             player: {
               id: studentId,
               name: studentName.trim(),
-              character: studentCharacter,
+              character: resolveSumoFighterKey(studentCharacter),
+              characterUpdatedAt: studentCharUpdatedAtRef.current,
               answeredRound: roundNumber,
               roundPushes: nextPushes,
               roundWrong: studentLocalWrong,
@@ -2456,7 +3098,8 @@ export function SumoRoyaleMultiplayer({
             player: {
               id: studentId,
               name: studentName.trim(),
-              character: studentCharacter,
+              character: resolveSumoFighterKey(studentCharacter),
+              characterUpdatedAt: studentCharUpdatedAtRef.current,
               answeredRound: roundNumber,
               roundPushes: studentLocalPushes,
               roundWrong: nextWrong,
@@ -2493,17 +3136,22 @@ export function SumoRoyaleMultiplayer({
       const p = players.find((pl) => pl.id === contenderId);
       if (!p) return null;
       const isMe = role === 'student' && p.id === studentId;
+      const resolvedChar =
+        isMe && studentCharUpdatedAtRef.current > Number(p.characterUpdatedAt || 0)
+          ? resolveSumoFighterKey(studentCharacter)
+          : resolveSumoFighterKey(p.character);
       return {
         id: p.id,
         name: p.name,
-        character: p.character,
+        character: resolvedChar,
         energy: p.energy,
         maxEnergy: p.maxEnergy,
         eliminated: p.eliminated,
         pushes: p.answeredRound === roundNumber ? p.roundPushes || 0 : 0,
         streak: isMe ? studentStreak : (p.answeredRound === roundNumber ? p.streak || 0 : 0),
         shield: isMe ? studentShield : Boolean(p.answeredRound === roundNumber && p.shield),
-        subLabel: p.isBot ? 'Dojo Bot' : 'Fighter'
+        subLabel: p.isBot ? 'Dojo Bot' : 'Fighter',
+        members: undefined as ArenaTeamMember[] | undefined
       };
     } else {
       const t = teams.find((tm) => tm.id === contenderId);
@@ -2530,17 +3178,44 @@ export function SumoRoyaleMultiplayer({
           ? studentShield
           : Boolean(m.answeredRound === roundNumber && m.shield)
       );
+      // Honor players' chosen fighter instead of static team presets:
+      // Order team members so the student (or captain) leads at front while ALL teammates stand on the team's side!
+      const myMember = role === 'student' ? members.find((m) => m.id === studentId) : undefined;
+      const captain = members.find((m) => !m.isBot) || members[0];
+      const leadId = myMember?.id || captain?.id;
+
+      const arenaMembers: ArenaTeamMember[] = [...members]
+        .sort((a, b) => {
+          if (a.id === leadId) return -1;
+          if (b.id === leadId) return 1;
+          if (Boolean(a.isBot) !== Boolean(b.isBot)) return a.isBot ? 1 : -1;
+          return a.id.localeCompare(b.id);
+        })
+        .map((m) => ({
+          id: m.id,
+          name: m.name,
+          isBot: m.isBot,
+          character:
+            role === 'student' &&
+            m.id === studentId &&
+            studentCharUpdatedAtRef.current > Number(m.characterUpdatedAt || 0)
+              ? resolveSumoFighterKey(studentCharacter)
+              : resolveSumoFighterKey(m.character)
+        }));
+
+      const teamChar = arenaMembers[0]?.character || resolveSumoFighterKey(t.character);
       return {
         id: t.id,
         name: t.name,
-        character: t.character,
+        character: teamChar,
         energy: t.energy,
         maxEnergy: t.maxEnergy,
         eliminated: t.eliminated,
         pushes,
         streak: maxStreak,
         shield: anyShield,
-        subLabel: `${members.length} Fighter${members.length === 1 ? '' : 's'}`
+        subLabel: `${members.length} Fighter${members.length === 1 ? '' : 's'}`,
+        members: arenaMembers.length > 0 ? arenaMembers : undefined
       };
     }
   };
@@ -2806,16 +3481,28 @@ export function SumoRoyaleMultiplayer({
 
     // 1C. Student VS_INTRO Screen (Blue Single-Player Hamster Combat Theme)
     if (phase === 'VS_INTRO') {
+      const isMyBye = Boolean(myMatchup?.isBye);
+      const isLateSoloSpectator = canStudentPlay && !myMatchup && matchType === 'solo';
       return (
         <GameBackground>
           <div className="relative z-20 w-full flex-1 flex flex-col justify-between p-4 sm:p-6 select-none">
-            <div className="text-center pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="px-3 py-1 rounded-full bg-slate-950/85 border-2 border-white/80 text-white font-black text-xs tracking-wider shadow-md tabular-nums">
+                Room: <span className="text-amber-300">{roomCode}</span>
+              </div>
               <div className="inline-block px-5 py-1.5 rounded-2xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white font-black text-sm uppercase tracking-widest border-[3px] border-white shadow-lg">
                 Round {roundNumber} •{' '}
-                {isDoubleArena
+                {isLateSoloSpectator
+                  ? 'Joined Mid-Round • Entering Next Round'
+                  : isMyBye
+                  ? 'Bye Round • Full Energy Protected'
+                  : isDoubleArena
                   ? 'Double-Arena Challenger (2 Simultaneous Bouts!)'
+                  : matchType === 'teams'
+                  ? 'Team Squad Live Arena Match'
                   : '1:00 Live Arena Match'}
               </div>
+              <div className="hidden sm:block w-24" />
             </div>
 
             {!canStudentPlay ? (
@@ -2827,6 +3514,56 @@ export function SumoRoyaleMultiplayer({
                 <p className="text-sm text-[#0369a1] font-bold">
                   Your fighter has 0 energy and cannot play anymore. Spectate the remaining battles!
                 </p>
+              </div>
+            ) : isLateSoloSpectator ? (
+              <div className="my-auto max-w-md mx-auto bg-white/95 border-[5px] border-white ring-4 ring-amber-400 rounded-3xl p-6 text-center shadow-2xl text-[#0c2d57]">
+                <Clock className="w-12 h-12 text-amber-500 mx-auto mb-2" />
+                <h2 className="text-2xl font-black uppercase mb-1">
+                  Joined Mid-Round!
+                </h2>
+                <p className="text-sm text-[#0369a1] font-bold mb-3">
+                  Watch this live clash — your fighter will automatically enter the arena in Round{' '}
+                  {roundNumber + 1}!
+                </p>
+                <div className="inline-flex justify-center">
+                  <EnergyBar
+                    energy={myContender?.energy ?? startingEnergy}
+                    maxEnergy={myContender?.maxEnergy ?? startingEnergy}
+                    side="left"
+                    size="md"
+                  />
+                </div>
+              </div>
+            ) : isMyBye ? (
+              <div
+                className="my-auto max-w-lg mx-auto w-full rounded-[36px] p-6 border-[6px] border-white ring-4 ring-emerald-400 shadow-2xl flex flex-col items-center text-center text-[#0c2d57]"
+                style={{
+                  background:
+                    'linear-gradient(180deg, #d1fae5 0%, #ecfdf5 35%, #ffffff 70%, #a7f3d0 100%)'
+                }}
+              >
+                <div className="px-4 py-1 rounded-full bg-emerald-600 text-white font-black text-xs uppercase tracking-widest mb-3 border border-white">
+                  🛡️ BYE ROUND — AUTO-ADVANCE!
+                </div>
+                <div className="p-4 rounded-3xl bg-white/95 border-[3px] border-emerald-400 shadow-md mb-3">
+                  <SumoCharacter
+                    team="left"
+                    character={myContender?.character || studentCharacter}
+                    compact
+                  />
+                </div>
+                <h2 className="text-2xl font-black uppercase text-emerald-900 mb-1">
+                  {myContender?.name || studentName}
+                </h2>
+                <p className="text-sm font-bold text-emerald-700 mb-3">
+                  Odd number of fighters this round! Your energy is protected while you watch the live arena.
+                </p>
+                <EnergyBar
+                  energy={myContender?.energy ?? startingEnergy}
+                  maxEnergy={myContender?.maxEnergy ?? startingEnergy}
+                  side="left"
+                  size="lg"
+                />
               </div>
             ) : isDoubleArena ? (
               <div className="my-auto grid grid-cols-1 md:grid-cols-2 gap-4 max-w-5xl mx-auto w-full">
@@ -2875,7 +3612,7 @@ export function SumoRoyaleMultiplayer({
                           </div>
                           <SumoCharacter
                             team="right"
-                            character={bRight?.character || 'hamster_red'}
+                            character={bRight?.character || 'fighter'}
                             size="card"
                           />
                           <div className="mt-1.5">
@@ -2919,6 +3656,18 @@ export function SumoRoyaleMultiplayer({
                       size="lg"
                     />
                   </div>
+                  {matchType === 'teams' && leftFighter?.members && leftFighter.members.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1 max-w-full">
+                      {leftFighter.members.map((tm) => (
+                        <span
+                          key={tm.id}
+                          className="px-2 py-0.5 rounded-lg bg-[#0055fe]/15 border border-[#0055fe]/35 text-[#0c2d57] font-black text-[11px] truncate max-w-[110px]"
+                        >
+                          {tm.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="sm:col-span-1 flex items-center justify-center">
@@ -2934,7 +3683,7 @@ export function SumoRoyaleMultiplayer({
                   <div className="p-4 rounded-3xl bg-white/95 border-[3px] border-rose-400 shadow-md">
                     <SumoCharacter
                       team="right"
-                      character={rightFighter?.character || 'hamster_red'}
+                      character={rightFighter?.character || 'fighter'}
                       compact
                     />
                   </div>
@@ -2946,6 +3695,18 @@ export function SumoRoyaleMultiplayer({
                       size="lg"
                     />
                   </div>
+                  {matchType === 'teams' && rightFighter?.members && rightFighter.members.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1 max-w-full">
+                      {rightFighter.members.map((tm) => (
+                        <span
+                          key={tm.id}
+                          className="px-2 py-0.5 rounded-lg bg-[#cc0000]/15 border border-[#cc0000]/35 text-[#7f1d1d] font-black text-[11px] truncate max-w-[110px]"
+                        >
+                          {tm.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -2973,11 +3734,26 @@ export function SumoRoyaleMultiplayer({
         ? activeQ.text
         : parsedQ.text || activeQ?.text || '';
 
-      // If spectator, show live arena spectator view of the first active matchup
+      const isMyBye = Boolean(myMatchup?.isBye);
+      const isLateSoloSpectator = canStudentPlay && !myMatchup && matchType === 'solo';
+      // If spectator, late solo joiner, or bye round, show live arena view of the first active matchup
       const displayMatchup =
-        canStudentPlay && myMatchup && !myMatchup.isBye
+        canStudentPlay && myMatchup && !isMyBye
           ? myMatchup
           : matchups.find((m) => !m.isBye && m.rightId) || myMatchup;
+
+      const amILeftInDisplay = displayMatchup
+        ? displayMatchup.leftId === myContenderId
+        : true;
+      const isFightingInDisplay =
+        canStudentPlay &&
+        !isMyBye &&
+        !isLateSoloSpectator &&
+        Boolean(
+          displayMatchup &&
+            (displayMatchup.leftId === myContenderId ||
+              displayMatchup.rightId === myContenderId)
+        );
 
       const arenaLeft = displayMatchup
         ? getContenderDisplay(displayMatchup.leftId)
@@ -2998,13 +3774,13 @@ export function SumoRoyaleMultiplayer({
 
       const recentPushAge = Date.now() - (displayMatchup?.lastPushAt || 0);
       const isLeftPushingNow =
-        (amILeft && studentPushingAnim) ||
+        (isFightingInDisplay && amILeftInDisplay && studentPushingAnim) ||
         (displayMatchup?.lastPusher === 'left' && recentPushAge < 650);
       const isRightPushingNow =
-        (!amILeft && studentPushingAnim) ||
+        (isFightingInDisplay && !amILeftInDisplay && studentPushingAnim) ||
         (displayMatchup?.lastPusher === 'right' && recentPushAge < 650);
 
-      const mySideTheme = amILeft
+      const mySideTheme = amILeftInDisplay
         ? {
             deckBg: 'bg-[#0055fe] border-[#0038b3]',
             btnHover: 'hover:bg-blue-50',
@@ -3038,13 +3814,13 @@ export function SumoRoyaleMultiplayer({
                   <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
                 </button>
 
-                <div className="flex items-center gap-1.5 bg-slate-950/80 px-2.5 py-1 rounded-lg shadow-md border border-white/20 text-white">
+                <div className="flex items-center gap-1.5 bg-slate-950/85 px-2.5 py-1 rounded-lg shadow-md border border-white/25 text-white">
                   <span className="text-[11px] font-black uppercase tracking-wider text-amber-300">
                     Round {roundNumber}
                   </span>
                   <span className="text-white/30">•</span>
-                  <span className="text-[11px] font-bold text-sky-200">
-                    Dojo {roomCode}
+                  <span className="text-[11px] font-black text-sky-200 tabular-nums">
+                    Room: <strong className="text-white">{roomCode}</strong>
                   </span>
                   <FullscreenButton
                     targetId="sumo-royale-container"
@@ -3074,6 +3850,8 @@ export function SumoRoyaleMultiplayer({
                 leftCharacter={arenaLeft?.character || 'warrior_mouse'}
                 rightCharacter={arenaRight?.character || 'fighter'}
                 battlePos={liveBattlePos}
+                leftHp={displayMatchup?.leftHp}
+                rightHp={displayMatchup?.rightHp}
                 leftPushes={displayMatchup?.leftPushes || 0}
                 rightPushes={displayMatchup?.rightPushes || 0}
                 leftStreak={arenaLeft?.streak || 0}
@@ -3137,16 +3915,20 @@ export function SumoRoyaleMultiplayer({
                         </div>
                         <CircularSumoArena
                           battlePos={bPos}
+                          leftHp={m.leftHp}
+                          rightHp={m.rightHp}
                           winner={bRingOutName}
                           isRumbling={bLeftPushing || bRightPushing}
                           leftPushing={bLeftPushing}
                           rightPushing={bRightPushing}
                           leftStunned={bLeftIsMe && studentStunned}
                           rightStunned={!bLeftIsMe && studentStunned}
-                          leftCharacter={bLeft?.character || 'hamster_blue'}
-                          rightCharacter={bRight?.character || 'hamster_red'}
+                          leftCharacter={bLeft?.character || 'warrior_mouse'}
+                          rightCharacter={bRight?.character || 'fighter'}
                           leftName={bLeft?.name || 'Blue Team'}
                           rightName={bRight?.name || 'Red Team'}
+                          leftTeamMembers={matchType === 'teams' ? bLeft?.members : undefined}
+                          rightTeamMembers={matchType === 'teams' ? bRight?.members : undefined}
                           leftStreak={bLeft?.streak || 0}
                           rightStreak={bRight?.streak || 0}
                           leftShield={Boolean(bLeft?.shield)}
@@ -3162,16 +3944,20 @@ export function SumoRoyaleMultiplayer({
               ) : (
                 <CircularSumoArena
                   battlePos={liveBattlePos}
+                  leftHp={displayMatchup?.leftHp}
+                  rightHp={displayMatchup?.rightHp}
                   winner={ringOutWinnerName}
                   isRumbling={isLeftPushingNow || isRightPushingNow}
                   leftPushing={isLeftPushingNow}
                   rightPushing={isRightPushingNow}
-                  leftStunned={amILeft && studentStunned}
-                  rightStunned={!amILeft && studentStunned}
-                  leftCharacter={arenaLeft?.character || 'hamster_blue'}
-                  rightCharacter={arenaRight?.character || 'hamster_red'}
+                  leftStunned={isFightingInDisplay && amILeftInDisplay && studentStunned}
+                  rightStunned={isFightingInDisplay && !amILeftInDisplay && studentStunned}
+                  leftCharacter={arenaLeft?.character || 'warrior_mouse'}
+                  rightCharacter={arenaRight?.character || 'fighter'}
                   leftName={arenaLeft?.name || 'Blue Team'}
                   rightName={arenaRight?.name || 'Red Team'}
+                  leftTeamMembers={matchType === 'teams' ? arenaLeft?.members : undefined}
+                  rightTeamMembers={matchType === 'teams' ? arenaRight?.members : undefined}
                   leftStreak={arenaLeft?.streak || 0}
                   rightStreak={arenaRight?.streak || 0}
                   leftShield={Boolean(arenaLeft?.shield)}
@@ -3218,6 +4004,24 @@ export function SumoRoyaleMultiplayer({
                   </div>
                   <p className="text-xs text-slate-300">
                     Players without energy cannot play anymore. Spectating the remaining contenders!
+                  </p>
+                </div>
+              ) : isMyBye ? (
+                <div className="bg-emerald-950/95 text-white rounded-3xl p-4 text-center border-2 border-emerald-400 shadow-xl">
+                  <div className="font-black text-base sm:text-lg uppercase text-emerald-300">
+                    🛡️ Bye Round — Full Energy Protected!
+                  </div>
+                  <p className="text-xs text-emerald-100 mt-0.5">
+                    You automatically advance to the next round. Enjoy spectating this live arena!
+                  </p>
+                </div>
+              ) : isLateSoloSpectator ? (
+                <div className="bg-slate-900/95 text-white rounded-3xl p-4 text-center border-2 border-amber-400 shadow-xl">
+                  <div className="font-black text-base sm:text-lg uppercase text-amber-300">
+                    🎟️ Joined Mid-Round! Entering in Round {roundNumber + 1}
+                  </div>
+                  <p className="text-xs text-slate-200 mt-0.5">
+                    Enjoy watching this live match — you will jump straight into the arena next round!
                   </p>
                 </div>
               ) : allMyArenasFinished ? (
@@ -3324,10 +4128,19 @@ export function SumoRoyaleMultiplayer({
 
     // 1E. Student WINNER SHOWCASE Screen (CLASH_RESULT — Waits for Host to Click Continue)
     if (phase === 'CLASH_RESULT') {
+      const isMyBye = Boolean(myMatchup?.isBye);
       const showcaseMatchup =
-        myMatchup || matchups.find((m) => !m.isBye && m.rightId) || matchups[0];
-      const didIWin = myMatchups.some((m) => m.winnerId === myContenderId);
-      const didILose = myMatchups.some((m) => m.loserId === myContenderId);
+        myMatchup && !isMyBye
+          ? myMatchup
+          : matchups.find((m) => !m.isBye && m.rightId) || myMatchup || matchups[0];
+      const showcaseLeft = showcaseMatchup
+        ? getContenderDisplay(showcaseMatchup.leftId)
+        : leftFighter;
+      const showcaseRight = showcaseMatchup
+        ? getContenderDisplay(showcaseMatchup.rightId)
+        : rightFighter;
+      const didIWin = !isMyBye && myMatchups.some((m) => m.winnerId === myContenderId);
+      const didILose = !isMyBye && myMatchups.some((m) => m.loserId === myContenderId);
       const isDraw = Boolean(showcaseMatchup?.isDraw);
       const winnerDisplay = showcaseMatchup?.winnerId
         ? getContenderDisplay(showcaseMatchup.winnerId)
@@ -3352,7 +4165,10 @@ export function SumoRoyaleMultiplayer({
                 <div className="px-3.5 py-1 rounded-xl bg-slate-950/90 border border-amber-400 text-amber-300 font-black text-xs uppercase tracking-wider">
                   Round {roundNumber} • Arena Winner Showcase
                 </div>
-                <div className="flex items-center gap-1.5 bg-slate-950/80 px-2 py-1 rounded-lg border border-white/20">
+                <div className="flex items-center gap-1.5 bg-slate-950/85 px-2.5 py-1 rounded-lg border border-white/25 text-white">
+                  <span className="text-[11px] font-black text-sky-200 tabular-nums">
+                    Room: <strong className="text-white">{roomCode}</strong>
+                  </span>
                   <FullscreenButton
                     targetId="sumo-royale-container"
                     className="!p-1.5 !rounded-md !bg-white/15 hover:!bg-white/25 !text-white !border-0 !shadow-none cursor-pointer"
@@ -3375,25 +4191,27 @@ export function SumoRoyaleMultiplayer({
               </div>
 
               <SinglePlayerTekkenHud
-                leftName={leftFighter?.name || 'Blue Fighter'}
-                rightName={rightFighter?.name || 'Red Fighter'}
-                leftCharacter={leftFighter?.character || 'warrior_mouse'}
-                rightCharacter={rightFighter?.character || 'fighter'}
+                leftName={showcaseLeft?.name || 'Blue Fighter'}
+                rightName={showcaseRight?.name || 'Red Fighter'}
+                leftCharacter={showcaseLeft?.character || 'warrior_mouse'}
+                rightCharacter={showcaseRight?.character || 'fighter'}
                 battlePos={showcaseMatchup?.battlePos ?? 50}
+                leftHp={showcaseMatchup?.leftHp}
+                rightHp={showcaseMatchup?.rightHp}
                 leftPushes={showcaseMatchup?.leftPushes || 0}
                 rightPushes={showcaseMatchup?.rightPushes || 0}
-                leftStreak={leftFighter?.streak || 0}
-                rightStreak={rightFighter?.streak || 0}
-                leftShield={Boolean(leftFighter?.shield)}
-                rightShield={Boolean(rightFighter?.shield)}
-                leftEnergy={leftFighter?.energy ?? startingEnergy}
-                leftMaxEnergy={leftFighter?.maxEnergy ?? startingEnergy}
-                rightEnergy={rightFighter?.energy ?? startingEnergy}
-                rightMaxEnergy={rightFighter?.maxEnergy ?? startingEnergy}
-                leftWon={Boolean(showcaseMatchup?.winnerId && showcaseMatchup.winnerId === leftFighter?.id)}
-                rightWon={Boolean(showcaseMatchup?.winnerId && showcaseMatchup.winnerId === rightFighter?.id)}
-                leftLostEnergy={Boolean(showcaseMatchup?.loserId && showcaseMatchup.loserId === leftFighter?.id)}
-                rightLostEnergy={Boolean(showcaseMatchup?.loserId && showcaseMatchup.loserId === rightFighter?.id)}
+                leftStreak={showcaseLeft?.streak || 0}
+                rightStreak={showcaseRight?.streak || 0}
+                leftShield={Boolean(showcaseLeft?.shield)}
+                rightShield={Boolean(showcaseRight?.shield)}
+                leftEnergy={showcaseLeft?.energy ?? startingEnergy}
+                leftMaxEnergy={showcaseLeft?.maxEnergy ?? startingEnergy}
+                rightEnergy={showcaseRight?.energy ?? startingEnergy}
+                rightMaxEnergy={showcaseRight?.maxEnergy ?? startingEnergy}
+                leftWon={Boolean(showcaseMatchup?.winnerId && showcaseMatchup.winnerId === showcaseLeft?.id)}
+                rightWon={Boolean(showcaseMatchup?.winnerId && showcaseMatchup.winnerId === showcaseRight?.id)}
+                leftLostEnergy={Boolean(showcaseMatchup?.loserId && showcaseMatchup.loserId === showcaseLeft?.id)}
+                rightLostEnergy={Boolean(showcaseMatchup?.loserId && showcaseMatchup.loserId === showcaseRight?.id)}
                 roundNumber={roundNumber}
                 secondsLeft={0}
               />
@@ -3418,14 +4236,18 @@ export function SumoRoyaleMultiplayer({
                         </div>
                         <CircularSumoArena
                           battlePos={m.battlePos ?? 50}
+                          leftHp={m.leftHp}
+                          rightHp={m.rightHp}
                           winner={bWin?.name || null}
                           isRumbling={false}
                           leftPushing={false}
                           rightPushing={false}
-                          leftCharacter={bLeft?.character || 'hamster_blue'}
-                          rightCharacter={bRight?.character || 'hamster_red'}
+                          leftCharacter={bLeft?.character || 'warrior_mouse'}
+                          rightCharacter={bRight?.character || 'fighter'}
                           leftName={bLeft?.name || 'Blue Fighter'}
                           rightName={bRight?.name || 'Red Fighter'}
+                          leftTeamMembers={matchType === 'teams' ? bLeft?.members : undefined}
+                          rightTeamMembers={matchType === 'teams' ? bRight?.members : undefined}
                           compact
                           mini
                         />
@@ -3436,14 +4258,18 @@ export function SumoRoyaleMultiplayer({
               ) : (
                 <CircularSumoArena
                   battlePos={showcaseMatchup?.battlePos ?? 50}
+                  leftHp={showcaseMatchup?.leftHp}
+                  rightHp={showcaseMatchup?.rightHp}
                   winner={winnerDisplay?.name || null}
                   isRumbling={false}
                   leftPushing={false}
                   rightPushing={false}
-                  leftCharacter={leftFighter?.character || 'hamster_blue'}
-                  rightCharacter={rightFighter?.character || 'hamster_red'}
-                  leftName={leftFighter?.name || 'Blue Fighter'}
-                  rightName={rightFighter?.name || 'Red Fighter'}
+                  leftCharacter={showcaseLeft?.character || 'warrior_mouse'}
+                  rightCharacter={showcaseRight?.character || 'fighter'}
+                  leftName={showcaseLeft?.name || 'Blue Fighter'}
+                  rightName={showcaseRight?.name || 'Red Fighter'}
+                  leftTeamMembers={matchType === 'teams' ? showcaseLeft?.members : undefined}
+                  rightTeamMembers={matchType === 'teams' ? showcaseRight?.members : undefined}
                   compact
                 />
               )}
@@ -3453,7 +4279,9 @@ export function SumoRoyaleMultiplayer({
                 <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-amber-100 text-amber-900 font-black text-xs uppercase tracking-widest mb-2">
                   <Trophy className="w-4 h-4 text-amber-600" />
                   <span>
-                    {isDoubleArena
+                    {isMyBye
+                      ? 'Bye Round • Auto-Advance'
+                      : isDoubleArena
                       ? 'Double-Arena Results'
                       : showcaseMatchup?.reason === 'ring_out'
                       ? 'Oshidashi • Ring-Out Victory!'
@@ -3463,7 +4291,16 @@ export function SumoRoyaleMultiplayer({
                   </span>
                 </div>
 
-                {isDoubleArena ? (
+                {isMyBye ? (
+                  <>
+                    <h2 className="text-2xl sm:text-3xl font-black uppercase mb-1 text-emerald-600">
+                      🛡️ Full Energy Protected!
+                    </h2>
+                    <p className="text-xs sm:text-sm font-bold text-slate-600 mb-3">
+                      You had a Bye this round and advance safely into Round {roundNumber + 1}.
+                    </p>
+                  </>
+                ) : isDoubleArena ? (
                   <div className="space-y-1.5 mb-3">
                     {myMatchups.map((m, idx) => {
                       const bWin = m.winnerId ? getContenderDisplay(m.winnerId) : null;
@@ -3503,11 +4340,11 @@ export function SumoRoyaleMultiplayer({
                             showcaseMatchup?.winnerId === showcaseMatchup?.leftId
                               ? showcaseMatchup?.leftPushes || 0
                               : showcaseMatchup?.rightPushes || 0
-                          } pushes) defeated ${loserDisplay.name} (${
+                          } hits) defeated ${loserDisplay.name} (${
                             showcaseMatchup?.loserId === showcaseMatchup?.leftId
                               ? showcaseMatchup?.leftPushes || 0
                               : showcaseMatchup?.rightPushes || 0
-                          } pushes) • ${loserDisplay.name} loses 1⚡ Energy!`
+                          } hits) • ${loserDisplay.name} loses 1⚡ Energy!`
                         : 'Neither fighter gained ring control during the 1-minute match.'}
                     </p>
                   </>
@@ -3772,11 +4609,17 @@ export function SumoRoyaleMultiplayer({
   // RENDER 3: HOST LOBBY VIEW (Blue Single-Player Hamster Combat Theme + QR & Link Join)
   // ============================================================================
   if (phase === 'LOBBY') {
-    const contenderCount =
-      matchType === 'solo'
-        ? players.length
-        : teams.filter((t) => players.some((p) => p.teamId === t.id)).length;
-    const neededMore = Math.max(0, 2 - players.length);
+    const activePairedTeams =
+      matchType === 'teams'
+        ? teams.length >= 2
+          ? teams
+          : ensurePairedTeams(teams, startingEnergy, 2)
+        : [];
+    const teamPairGroups: Array<[SumoRoyaleTeam, SumoRoyaleTeam]> = [];
+    for (let i = 0; i + 1 < activePairedTeams.length; i += 2) {
+      teamPairGroups.push([activePairedTeams[i], activePairedTeams[i + 1]]);
+    }
+    const neededMore = matchType === 'solo' ? Math.max(0, 2 - players.length) : 0;
 
     return (
       <div
@@ -3885,8 +4728,8 @@ export function SumoRoyaleMultiplayer({
               }}
             >
               {/* Action & Title Row */}
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <div className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-[3px] border-white text-white text-2xl sm:text-3xl font-black tabular-nums shadow-[0_4px_0_rgba(12,45,87,0.3)]">
                     <span>{players.length}</span>
                     <Users className="w-6 h-6 sm:w-7 sm:h-7 text-[#38bdf8]" />
@@ -3894,23 +4737,54 @@ export function SumoRoyaleMultiplayer({
 
                   <button
                     type="button"
-                    onClick={handleAddBot}
-                    className="px-4 py-2.5 rounded-2xl bg-white hover:bg-sky-50 border-[3px] border-[#0284c7] text-[#0c2d57] font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition shadow-[0_4px_0_#0284c7]"
+                    onClick={() => handleAddBot()}
+                    className="px-3.5 py-2.5 rounded-2xl bg-white hover:bg-sky-50 border-[3px] border-[#0284c7] text-[#0c2d57] font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition shadow-[0_4px_0_#0284c7]"
                     title="Add an AI Bot fighter to the tournament"
                   >
                     <Bot className="w-4 h-4 text-[#0284c7]" />
                     <span>+ Add AI Fighter</span>
                   </button>
 
-                  {matchType === 'teams' && players.length >= 2 && (
-                    <button
-                      type="button"
-                      onClick={handleShuffleTeams}
-                      className="px-4 py-2.5 rounded-2xl bg-gradient-to-b from-[#ffd166] via-[#ff8c42] to-[#e04819] text-white border-[3px] border-[#451a03] font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition shadow-[0_4px_0_#451a03]"
-                    >
-                      <Shuffle className="w-4 h-4" />
-                      <span>Shuffle Teams</span>
-                    </button>
+                  {matchType === 'teams' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleAddTeamPair}
+                        disabled={activePairedTeams.length >= MAX_DOJO_TEAMS}
+                        className={`px-3.5 py-2.5 rounded-2xl border-[3px] font-black text-xs sm:text-sm flex items-center gap-1.5 transition ${
+                          activePairedTeams.length >= MAX_DOJO_TEAMS
+                            ? 'bg-slate-200 border-slate-300 text-slate-400 cursor-not-allowed'
+                            : 'bg-gradient-to-b from-emerald-400 to-emerald-600 hover:brightness-105 text-white border-[#064e3b] shadow-[0_4px_0_#064e3b] cursor-pointer'
+                        }`}
+                        title="Add a new paired match (2 teams: Left Side vs Right Side)"
+                      >
+                        <Plus className="w-4 h-4 stroke-[3]" />
+                        <span>Add Team Pair (+2)</span>
+                      </button>
+
+                      {activePairedTeams.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveTeamPair()}
+                          className="px-3.5 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 border-[3px] border-rose-400 text-rose-700 font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition shadow-[0_4px_0_#fb7185]"
+                          title="Remove the last pair of teams and rebalance their players"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                          <span>Remove Pair</span>
+                        </button>
+                      )}
+
+                      {players.length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={handleShuffleTeams}
+                          className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-b from-[#ffd166] via-[#ff8c42] to-[#e04819] text-white border-[3px] border-[#451a03] font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition shadow-[0_4px_0_#451a03]"
+                        >
+                          <Shuffle className="w-4 h-4" />
+                          <span>Shuffle Teams</span>
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
 
@@ -3921,7 +4795,7 @@ export function SumoRoyaleMultiplayer({
                   <div className="text-xs font-extrabold uppercase tracking-widest text-[#0369a1]">
                     {matchType === 'solo'
                       ? `Solo 1v1 Live Arena • 1:00 Matches • ${startingEnergy}⚡ Energy`
-                      : `Combat Squads Live Arena • 1:00 Matches • ${startingEnergy}⚡ Energy`}
+                      : `Paired Teams (${activePairedTeams.length} Teams • ${teamPairGroups.length} Pair${teamPairGroups.length === 1 ? '' : 's'}) • ${startingEnergy}⚡ Energy`}
                   </div>
                 </div>
 
@@ -3937,110 +4811,280 @@ export function SumoRoyaleMultiplayer({
                     <>
                       <Play className="w-6 h-6 text-white fill-white drop-shadow-[0_2px_0_#035388]" />
                       <span className="text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
-                        Start Battle
+                        {matchType === 'teams'
+                          ? `Start ${activePairedTeams.length}-Team Battle`
+                          : 'Start Battle'}
                       </span>
                     </>
                   )}
                 </BaamboozleBlueButton>
               </div>
 
-              {/* Joined Fighters Grid */}
+              {/* Joined Fighters Grid / Paired Teams Organizer */}
               <div className="flex-1 overflow-y-auto py-2">
-                {players.length === 0 ? (
-                  <div className="h-56 flex flex-col items-center justify-center text-center bg-white/75 rounded-3xl border-[3px] border-dashed border-[#38bdf8] p-6">
-                    <QrCode className="w-12 h-12 text-[#0284c7] mb-2" />
-                    <div className="text-xl sm:text-2xl font-black text-[#0c2d57]">
-                      Waiting for Fighters to Enter the Arena...
-                    </div>
-                    <p className="text-xs sm:text-sm font-bold text-[#0369a1] mt-1">
-                      Scan the QR code, share the join link, or click &ldquo;+ Add AI Fighter&rdquo; to practice!
-                    </p>
-                  </div>
-                ) : matchType === 'solo' ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
-                    {players.map((p) => (
-                      <div
-                        key={p.id}
-                        className="group relative bg-white text-[#0c2d57] rounded-3xl p-3.5 shadow-[0_6px_0_#38bdf8] border-[3px] border-[#7dd3fc] flex flex-col items-center text-center animate-in zoom-in-95 duration-150"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleKickPlayer(p.id)}
-                          className="absolute top-2 right-2 w-7 h-7 rounded-full bg-sky-100 hover:bg-rose-500 hover:text-white text-[#0369a1] flex items-center justify-center opacity-0 group-hover:opacity-100 transition cursor-pointer"
-                          title="Remove player"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                        <div className="scale-90 -my-1">
-                          <SumoCharacter team="left" character={p.character} size="card" />
-                        </div>
-                        <div className="font-black text-sm sm:text-base text-[#0c2d57] truncate w-full mt-1">
-                          {p.name}
-                        </div>
-                        <div className="mt-1.5">
-                          <EnergyBar
-                            energy={p.energy}
-                            maxEnergy={p.maxEnergy}
-                            side="left"
-                            size="sm"
-                          />
-                        </div>
+                {matchType === 'solo' ? (
+                  players.length === 0 ? (
+                    <div className="h-56 flex flex-col items-center justify-center text-center bg-white/75 rounded-3xl border-[3px] border-dashed border-[#38bdf8] p-6">
+                      <QrCode className="w-12 h-12 text-[#0284c7] mb-2" />
+                      <div className="text-xl sm:text-2xl font-black text-[#0c2d57]">
+                        Waiting for Fighters to Enter the Arena...
                       </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {teams.map((team) => {
-                      const members = players.filter((p) => p.teamId === team.id);
-                      return (
+                      <p className="text-xs sm:text-sm font-bold text-[#0369a1] mt-1">
+                        Scan the QR code, share the join link, or click &ldquo;+ Add AI Fighter&rdquo; to practice!
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
+                      {players.map((p) => (
                         <div
-                          key={team.id}
-                          className="bg-white text-[#0c2d57] rounded-3xl overflow-hidden shadow-[0_6px_0_#38bdf8] border-[3px] border-[#7dd3fc] flex flex-col"
+                          key={p.id}
+                          className="group relative bg-white text-[#0c2d57] rounded-3xl p-3.5 shadow-[0_6px_0_#38bdf8] border-[3px] border-[#7dd3fc] flex flex-col items-center text-center animate-in zoom-in-95 duration-150"
                         >
-                          <div
-                            className={`bg-gradient-to-r ${team.bgClass} text-white px-4 py-3 flex items-center justify-between`}
+                          <button
+                            type="button"
+                            onClick={() => handleKickPlayer(p.id)}
+                            className="absolute top-2 right-2 w-7 h-7 rounded-full bg-rose-50 hover:bg-rose-500 text-rose-600 hover:text-white border border-rose-200 flex items-center justify-center opacity-90 hover:opacity-100 transition cursor-pointer shadow-xs"
+                            title="Delete player"
                           >
-                            <div className="flex items-center gap-2">
-                              <div className="scale-75 -my-4 -ml-2">
-                                <SumoCharacter
-                                  team="left"
-                                  character={team.character}
-                                  size="card"
-                                />
-                              </div>
-                              <div>
-                                <div className="font-black text-base uppercase tracking-wide">
-                                  {team.name}
-                                </div>
-                                <div className="text-[11px] font-bold text-white/80">
-                                  {members.length} Fighter{members.length === 1 ? '' : 's'}
-                                </div>
-                              </div>
-                            </div>
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                          <div className="scale-90 -my-1">
+                            <SumoCharacter team="left" character={p.character} size="card" />
+                          </div>
+                          <div className="font-black text-sm sm:text-base text-[#0c2d57] truncate w-full mt-1">
+                            {p.name}
+                          </div>
+                          {p.isBot && (
+                            <span className="mt-0.5 px-2 py-0.5 rounded-full bg-sky-100 text-[#0369a1] text-[10px] font-black uppercase">
+                              AI Bot
+                            </span>
+                          )}
+                          <div className="mt-1.5">
                             <EnergyBar
-                              energy={team.energy}
-                              maxEnergy={team.maxEnergy}
+                              energy={p.energy}
+                              maxEnergy={p.maxEnergy}
                               side="left"
                               size="sm"
                             />
                           </div>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-white/80 border-2 border-[#7dd3fc] text-xs font-extrabold text-[#0369a1]">
+                      <div className="flex items-center gap-2">
+                        <ArrowLeftRight className="w-4 h-4 text-[#0284c7] shrink-0" />
+                        <span>
+                          Teams always battle in even pairs (2, 4, 6, 8...). Drag any player onto another team or use the Move menu! All teammates stand together on their side in 3D.
+                        </span>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#0284c7] text-white font-black uppercase tracking-wider shrink-0">
+                        {activePairedTeams.length} Teams ({teamPairGroups.length} Pair{teamPairGroups.length === 1 ? '' : 's'})
+                      </span>
+                    </div>
 
-                          <div className="p-3.5 flex flex-wrap gap-2">
-                            {members.map((m) => (
-                              <div
-                                key={m.id}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 border border-[#7dd3fc] font-black text-xs text-[#0c2d57]"
+                    {teamPairGroups.map(([leftTeam, rightTeam], pairIdx) => {
+                      const pairTeams = [
+                        { team: leftTeam, sideLabel: 'LEFT SIDE', badgeClass: 'bg-[#0055fe]' },
+                        { team: rightTeam, sideLabel: 'RIGHT SIDE', badgeClass: 'bg-[#cc0000]' }
+                      ];
+
+                      return (
+                        <div
+                          key={`${leftTeam.id}-${rightTeam.id}`}
+                          className="rounded-3xl bg-white/65 border-[3px] border-white shadow-[0_6px_18px_rgba(12,45,87,0.12)] p-3 sm:p-4"
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-3 px-1">
+                            <div className="flex items-center gap-2">
+                              <span className="px-3 py-1 rounded-xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white font-black text-xs uppercase tracking-wider shadow-xs">
+                                Match Pair {pairIdx + 1}
+                              </span>
+                              <span className="text-xs font-extrabold text-[#0369a1]">
+                                {leftTeam.name} (Left Side) vs {rightTeam.name} (Right Side)
+                              </span>
+                            </div>
+
+                            {activePairedTeams.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveTeamPair(pairIdx * 2)}
+                                className="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-500 text-rose-600 hover:text-white border border-rose-300 font-black text-[11px] uppercase flex items-center gap-1 cursor-pointer transition"
+                                title="Remove this team pair"
                               >
-                                <span>{m.name}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleKickPlayer(m.id)}
-                                  className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            ))}
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Remove Pair</span>
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 lg:grid-cols-11 gap-3 items-stretch">
+                            {pairTeams.map(({ team, sideLabel, badgeClass }, sideIdx) => {
+                              const members = players.filter((p) => p.teamId === team.id);
+                              const teamDisplayChar = resolveSumoFighterKey(
+                                (members.find((m) => !m.isBot) || members[0])?.character ||
+                                  team.character
+                              );
+                              const isDropTarget = dragOverTeamId === team.id;
+
+                              return (
+                                <React.Fragment key={team.id}>
+                                  {sideIdx === 1 && (
+                                    <div className="lg:col-span-1 flex items-center justify-center py-1">
+                                      <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#ffd166] via-[#ff8c42] to-[#e04819] border-[3px] border-white shadow-md flex items-center justify-center font-black italic text-lg text-white">
+                                        VS
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  <div
+                                    onDragOver={(e) => {
+                                      e.preventDefault();
+                                      if (dragOverTeamId !== team.id) {
+                                        setDragOverTeamId(team.id);
+                                      }
+                                    }}
+                                    onDragLeave={() => {
+                                      if (dragOverTeamId === team.id) {
+                                        setDragOverTeamId(null);
+                                      }
+                                    }}
+                                    onDrop={(e) => {
+                                      e.preventDefault();
+                                      const pid =
+                                        e.dataTransfer.getData('text/plain') || draggedPlayerId;
+                                      setDragOverTeamId(null);
+                                      setDraggedPlayerId(null);
+                                      if (pid) {
+                                        handleMovePlayerToTeam(pid, team.id);
+                                      }
+                                    }}
+                                    className={`lg:col-span-5 bg-white text-[#0c2d57] rounded-3xl overflow-hidden shadow-[0_6px_0_#38bdf8] border-[3px] flex flex-col transition-all ${
+                                      isDropTarget
+                                        ? 'border-amber-400 ring-4 ring-amber-300/70 scale-[1.01]'
+                                        : 'border-[#7dd3fc]'
+                                    }`}
+                                  >
+                                    <div
+                                      className={`bg-gradient-to-r ${team.bgClass} text-white px-3.5 py-2.5 flex items-center justify-between gap-2`}
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <div className="scale-75 -my-4 -ml-2 shrink-0">
+                                          <SumoCharacter
+                                            team={sideIdx === 0 ? 'left' : 'right'}
+                                            character={teamDisplayChar}
+                                            size="card"
+                                          />
+                                        </div>
+                                        <div className="min-w-0">
+                                          <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span
+                                              className={`px-1.5 py-0.5 rounded-md ${badgeClass} border border-white/60 text-[9px] font-black uppercase tracking-wider`}
+                                            >
+                                              {sideLabel}
+                                            </span>
+                                            <span className="font-black text-sm sm:text-base uppercase tracking-wide truncate">
+                                              {team.name}
+                                            </span>
+                                          </div>
+                                          <div className="text-[11px] font-bold text-white/90">
+                                            {members.length} Fighter{members.length === 1 ? '' : 's'} standing together
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleAddBot(team.id)}
+                                          className="px-2.5 py-1 rounded-xl bg-white/20 hover:bg-white/35 border border-white/50 text-white font-black text-[11px] uppercase flex items-center gap-1 cursor-pointer transition"
+                                          title={`Add AI Fighter directly to ${team.name}`}
+                                        >
+                                          <Bot className="w-3.5 h-3.5" />
+                                          <span>+ Bot</span>
+                                        </button>
+                                        <EnergyBar
+                                          energy={team.energy}
+                                          maxEnergy={team.maxEnergy}
+                                          side="left"
+                                          size="sm"
+                                        />
+                                      </div>
+                                    </div>
+
+                                    <div className="p-3 flex-1 flex flex-col gap-2 min-h-[96px]">
+                                      {members.length === 0 ? (
+                                        <div className="flex-1 flex flex-col items-center justify-center text-center rounded-2xl border-2 border-dashed border-sky-200 bg-sky-50/60 p-3 text-xs font-bold text-[#0369a1]">
+                                          <span>No fighters yet — drop a player here or click + Bot.</span>
+                                          <span className="text-[11px] text-slate-500 mt-0.5">
+                                            Empty teams auto-get 1 AI Fighter when battle starts.
+                                          </span>
+                                        </div>
+                                      ) : (
+                                        members.map((m) => (
+                                          <div
+                                            key={m.id}
+                                            draggable
+                                            onDragStart={(e) => {
+                                              e.dataTransfer.setData('text/plain', m.id);
+                                              setDraggedPlayerId(m.id);
+                                            }}
+                                            onDragEnd={() => {
+                                              setDraggedPlayerId(null);
+                                              setDragOverTeamId(null);
+                                            }}
+                                            className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-sky-50 border-2 border-[#bae6fd] hover:border-[#38bdf8] transition cursor-grab active:cursor-grabbing ${
+                                              draggedPlayerId === m.id ? 'opacity-50' : ''
+                                            }`}
+                                          >
+                                            <div className="flex items-center gap-2 min-w-0">
+                                              <span className="font-black text-xs sm:text-sm text-[#0c2d57] truncate">
+                                                {m.name}
+                                              </span>
+                                              {m.isBot && (
+                                                <span className="px-1.5 py-0.5 rounded-md bg-sky-200 text-[#0c2d57] text-[9px] font-black uppercase shrink-0">
+                                                  AI
+                                                </span>
+                                              )}
+                                            </div>
+
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                              <select
+                                                aria-label={`Move ${m.name} to another team`}
+                                                value={team.id}
+                                                onChange={(e) =>
+                                                  handleMovePlayerToTeam(m.id, e.target.value)
+                                                }
+                                                className="px-2 py-1 rounded-lg bg-white border border-[#7dd3fc] text-[11px] font-black text-[#0c2d57] cursor-pointer focus:outline-none focus:border-[#0284c7]"
+                                                title="Move player to another team"
+                                              >
+                                                {activePairedTeams.map((targetTeam) => (
+                                                  <option key={targetTeam.id} value={targetTeam.id}>
+                                                    {targetTeam.id === team.id
+                                                      ? `Move: ${targetTeam.name}`
+                                                      : `→ ${targetTeam.name}`}
+                                                  </option>
+                                                ))}
+                                              </select>
+
+                                              <button
+                                                type="button"
+                                                onClick={() => handleKickPlayer(m.id)}
+                                                className="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-500 text-rose-600 hover:text-white border border-rose-200 flex items-center justify-center cursor-pointer transition"
+                                                title={`Delete ${m.name}`}
+                                              >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                              </button>
+                                            </div>
+                                          </div>
+                                        ))
+                                      )}
+                                    </div>
+                                  </div>
+                                </React.Fragment>
+                              );
+                            })}
                           </div>
                         </div>
                       );
@@ -4165,18 +5209,24 @@ export function SumoRoyaleMultiplayer({
                   <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
                 </button>
 
-                <div className="flex items-center gap-1.5 bg-slate-950/85 px-2.5 py-1 rounded-lg shadow-md border border-white/20 text-white">
+                <div className="flex items-center gap-1.5 bg-slate-950/90 px-2.5 py-1 rounded-lg shadow-md border border-white/25 text-white">
                   <span className="font-black text-[11px] sm:text-xs uppercase tracking-wider text-amber-300">
                     Round {roundNumber}
                   </span>
                   <span className="text-white/30">•</span>
                   <span className="font-black text-[11px] sm:text-xs text-sky-200">
-                    {aliveCount} Contender{aliveCount === 1 ? '' : 's'} Alive
+                    {aliveCount} Alive
                   </span>
-                  <span className="hidden md:inline text-white/30">•</span>
-                  <span className="hidden md:inline font-bold text-[11px] text-amber-100">
-                    Dojo ID: <strong className="text-white tabular-nums">{roomCode}</strong>
-                  </span>
+                  <span className="text-white/30">•</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowLargeQR(true)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-400/20 hover:bg-amber-400/35 border border-amber-300/60 text-amber-200 font-black text-[11px] tracking-wider tabular-nums cursor-pointer transition"
+                    title="Late-join Room ID — click to show QR code"
+                  >
+                    <QrCode className="w-3.5 h-3.5 text-amber-300" />
+                    <span>Room: {roomCode}</span>
+                  </button>
                 </div>
 
                 {/* Dojo Bye Badge if an odd player auto-advanced */}
@@ -4288,9 +5338,11 @@ export function SumoRoyaleMultiplayer({
                   type="button"
                   onClick={() => {
                     unlockFightingAudio();
+                    hostSyncSeqRef.current += 1;
+                    phaseRef.current = 'CHAMPION';
                     setPhase('CHAMPION');
                     playRoyaleSFX('victory', soundMuted);
-                    pushHostStateToServer({ phase: 'CHAMPION' });
+                    pushHostStateToServer({ phase: 'CHAMPION' }, playersRef.current, true);
                   }}
                   className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-black text-[11px] flex items-center gap-1 shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
                 >
@@ -4308,6 +5360,8 @@ export function SumoRoyaleMultiplayer({
                 leftCharacter={primaryLeft.character}
                 rightCharacter={primaryRight.character}
                 battlePos={primaryBout.battlePos ?? 50}
+                leftHp={primaryBout.leftHp}
+                rightHp={primaryBout.rightHp}
                 leftPushes={primaryBout.leftPushes || 0}
                 rightPushes={primaryBout.rightPushes || 0}
                 leftStreak={primaryLeft.streak || 0}
@@ -4335,6 +5389,8 @@ export function SumoRoyaleMultiplayer({
               <div className="flex-1 w-full max-w-[1440px] mx-auto flex items-center justify-center -mt-2 -mb-1 relative min-h-0 overflow-visible">
                 <CircularSumoArena
                   battlePos={primaryBout.battlePos ?? 50}
+                  leftHp={primaryBout.leftHp}
+                  rightHp={primaryBout.rightHp}
                   winner={primaryWinnerName}
                   isRumbling={primaryLeftPushing || primaryRightPushing}
                   leftPushing={primaryLeftPushing}
@@ -4343,6 +5399,8 @@ export function SumoRoyaleMultiplayer({
                   rightCharacter={primaryRight.character}
                   leftName={primaryLeft.name}
                   rightName={primaryRight.name}
+                  leftTeamMembers={matchType === 'teams' ? primaryLeft.members : undefined}
+                  rightTeamMembers={matchType === 'teams' ? primaryRight.members : undefined}
                   leftStreak={primaryLeft.streak || 0}
                   rightStreak={primaryRight.streak || 0}
                   leftShield={Boolean(primaryLeft.shield)}
@@ -4501,6 +5559,8 @@ export function SumoRoyaleMultiplayer({
                           leftCharacter={left.character}
                           rightCharacter={right.character}
                           battlePos={m.battlePos ?? 50}
+                          leftHp={m.leftHp}
+                          rightHp={m.rightHp}
                           leftPushes={m.leftPushes || 0}
                           rightPushes={m.rightPushes || 0}
                           leftStreak={left.streak || 0}
@@ -4526,6 +5586,8 @@ export function SumoRoyaleMultiplayer({
                       <div className="flex-1 flex items-center justify-center py-1 px-1 relative min-h-0">
                         <CircularSumoArena
                           battlePos={m.battlePos ?? 50}
+                          leftHp={m.leftHp}
+                          rightHp={m.rightHp}
                           winner={winnerName}
                           isRumbling={leftPushingNow || rightPushingNow}
                           leftPushing={leftPushingNow}
@@ -4534,6 +5596,8 @@ export function SumoRoyaleMultiplayer({
                           rightCharacter={right.character}
                           leftName={left.name}
                           rightName={right.name}
+                          leftTeamMembers={matchType === 'teams' ? left.members : undefined}
+                          rightTeamMembers={matchType === 'teams' ? right.members : undefined}
                           leftStreak={left.streak || 0}
                           rightStreak={right.streak || 0}
                           leftShield={Boolean(left.shield)}
@@ -4601,6 +5665,45 @@ export function SumoRoyaleMultiplayer({
             </div>
           )}
         </SumoStadiumEnvironment>
+
+        {showLargeQR && (
+          <div
+            className="fixed inset-0 z-[100] bg-[#072647]/75 flex items-center justify-center p-4"
+            onClick={() => setShowLargeQR(false)}
+          >
+            <div
+              className="rounded-[2.5rem] p-7 max-w-md w-full text-center shadow-2xl border-[6px] border-white ring-4 ring-[#6bc2ff]"
+              style={{
+                background:
+                  'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="text-xs font-black uppercase tracking-widest text-[#0284c7] mb-1">
+                Late-Game Join • Scan QR or Enter Room ID
+              </div>
+              <div className="text-4xl font-black text-[#0c2d57] mb-3 tabular-nums">
+                Room: {roomCode}
+              </div>
+              <div className="bg-white p-4 rounded-3xl border-[4px] border-[#38bdf8] inline-block shadow-inner">
+                <QRCodeSVG value={joinUrl} size={240} level="M" />
+              </div>
+              <p className="text-xs font-extrabold text-[#0369a1] mt-3">
+                {matchType === 'teams'
+                  ? 'Late joiners are placed onto an active team immediately!'
+                  : 'Late joiners automatically enter the arena on the next round!'}
+              </p>
+              <div className="mt-4 flex justify-center">
+                <BaamboozleBlueButton
+                  onClick={() => setShowLargeQR(false)}
+                  className="w-full"
+                >
+                  <span className="text-lg font-black text-white">Back to Match</span>
+                </BaamboozleBlueButton>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

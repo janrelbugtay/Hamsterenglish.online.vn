@@ -31,9 +31,18 @@ export interface FightingAttackEvent {
   targetDefeated?: boolean;
 }
 
+export interface ArenaTeamMember {
+  id: string;
+  name: string;
+  character: SumoCharacterType;
+  isBot?: boolean;
+}
+
 export interface FightingArena3DProps {
   leftCharacter?: SumoCharacterType;
   rightCharacter?: SumoCharacterType;
+  leftTeamMembers?: ArenaTeamMember[];
+  rightTeamMembers?: ArenaTeamMember[];
   attackEvent?: FightingAttackEvent | null;
   leftStunned?: boolean;
   rightStunned?: boolean;
@@ -115,6 +124,16 @@ interface ActiveAttackSequence {
 const LEFT_HOME_X = -2.12;
 const RIGHT_HOME_X = 2.12;
 const FIGHTER_TARGET_HEIGHT = 2.92;
+
+// Staggered team formation offsets for supporting teammates standing on their team's side (supports up to 6 per side, e.g. 4v4)
+const SQUAD_SUPPORT_OFFSETS: Array<{ x: number; z: number; scale: number }> = [
+  { x: 3.15, z: -0.58, scale: 0.94 }, // Teammate #2 (upper wing)
+  { x: 3.30, z: 0.78, scale: 0.96 },  // Teammate #3 (lower wing)
+  { x: 4.30, z: -0.10, scale: 0.90 }, // Teammate #4 (back anchor)
+  { x: 4.55, z: -0.96, scale: 0.86 }, // Teammate #5 (far upper)
+  { x: 4.68, z: 0.68, scale: 0.88 },  // Teammate #6 (far lower)
+];
+const MAX_RENDERED_SQUAD_PER_SIDE = 6;
 
 function easeOutCubic(t: number): number {
   const u = Math.max(0, Math.min(1, t));
@@ -208,6 +227,8 @@ function createLightningBoltGeometry(seed: number): THREE.BufferGeometry {
 export const FightingArena3D: React.FC<FightingArena3DProps> = ({
   leftCharacter = 'messi',
   rightCharacter = 'ronaldo',
+  leftTeamMembers,
+  rightTeamMembers,
   attackEvent = null,
   leftStunned = false,
   rightStunned = false,
@@ -230,8 +251,23 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
   compact = false,
   mini = false,
 }) => {
-  const leftKey: SumoFighterKey = resolveSumoFighterKey(leftCharacter, 'left');
-  const rightKey: SumoFighterKey = resolveSumoFighterKey(rightCharacter, 'right');
+  const leftSquadKeys: SumoFighterKey[] =
+    Array.isArray(leftTeamMembers) && leftTeamMembers.length > 0
+      ? leftTeamMembers
+          .slice(0, MAX_RENDERED_SQUAD_PER_SIDE)
+          .map((m) => resolveSumoFighterKey(m.character, 'left'))
+      : [resolveSumoFighterKey(leftCharacter, 'left')];
+  const rightSquadKeys: SumoFighterKey[] =
+    Array.isArray(rightTeamMembers) && rightTeamMembers.length > 0
+      ? rightTeamMembers
+          .slice(0, MAX_RENDERED_SQUAD_PER_SIDE)
+          .map((m) => resolveSumoFighterKey(m.character, 'right'))
+      : [resolveSumoFighterKey(rightCharacter, 'right')];
+
+  const leftKey: SumoFighterKey = leftSquadKeys[0];
+  const rightKey: SumoFighterKey = rightSquadKeys[0];
+  const leftSquadSig = leftSquadKeys.join(',');
+  const rightSquadSig = rightSquadKeys.join(',');
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [modelsLoaded, setModelsLoaded] = useState(false);
@@ -320,13 +356,22 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     const w = Math.max(240, container.clientWidth || 960);
     const h = Math.max(180, container.clientHeight || 480);
 
+    const leftKeysForScene = leftSquadSig.split(',').filter(Boolean) as SumoFighterKey[];
+    const rightKeysForScene = rightSquadSig.split(',').filter(Boolean) as SumoFighterKey[];
+    const maxSideCount = Math.max(leftKeysForScene.length, rightKeysForScene.length, 1);
+    const isSquadBattle = maxSideCount > 1;
+    const squadCamExtraZ = isSquadBattle ? Math.min(2.85, (maxSideCount - 1) * 0.78) : 0;
+    const squadBaseHeight =
+      FIGHTER_TARGET_HEIGHT *
+      (maxSideCount >= 4 ? 0.85 : maxSideCount === 3 ? 0.90 : maxSideCount === 2 ? 0.95 : 1.0);
+
     const scene = new THREE.Scene();
     const initialAspect = w / h;
     const computeBaseCamZ = (aspect: number) =>
-      8.15 * Math.max(1, Math.min(1.32, 1.55 / Math.max(0.85, aspect)));
+      (8.15 + squadCamExtraZ) * Math.max(1, Math.min(1.32, 1.55 / Math.max(0.85, aspect)));
     const camera = new THREE.PerspectiveCamera(36, initialAspect, 0.1, 60);
-    const baseCamPos = new THREE.Vector3(0, 1.86, computeBaseCamZ(initialAspect));
-    const baseLookAt = new THREE.Vector3(0, 1.54, 0);
+    const baseCamPos = new THREE.Vector3(0, isSquadBattle ? 2.02 : 1.86, computeBaseCamZ(initialAspect));
+    const baseLookAt = new THREE.Vector3(0, isSquadBattle ? 1.46 : 1.54, 0);
     const curCamPos = baseCamPos.clone();
     const curLookAt = baseLookAt.clone();
     const targetCamPos = baseCamPos.clone();
@@ -388,11 +433,11 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     if (!isSoftwareGl) {
       sunLight.shadow.mapSize.set(2048, 2048);
       sunLight.shadow.camera.near = 1;
-      sunLight.shadow.camera.far = 26;
-      sunLight.shadow.camera.left = -6.0;
-      sunLight.shadow.camera.right = 6.0;
-      sunLight.shadow.camera.top = 5.4;
-      sunLight.shadow.camera.bottom = -2.2;
+      sunLight.shadow.camera.far = 28;
+      sunLight.shadow.camera.left = isSquadBattle ? -7.6 : -6.0;
+      sunLight.shadow.camera.right = isSquadBattle ? 7.6 : 6.0;
+      sunLight.shadow.camera.top = 5.6;
+      sunLight.shadow.camera.bottom = -2.4;
       sunLight.shadow.bias = -0.0004;
       sunLight.shadow.normalBias = 0.025;
     }
@@ -411,7 +456,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       textures: THREE.Texture[];
     } = { geometries: [], materials: [], textures: [] };
 
-    const shadowPlaneGeo = new THREE.PlaneGeometry(18, 9);
+    const shadowPlaneGeo = new THREE.PlaneGeometry(24, 11);
     const shadowPlaneMat = new THREE.ShadowMaterial({
       opacity: 0.3,
       transparent: true,
@@ -428,8 +473,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     const contactTex = createContactShadowTexture();
     disposables.textures.push(contactTex);
 
-    const createFootShadow = (initX: number) => {
-      const geo = new THREE.PlaneGeometry(2.75, 1.65);
+    const createFootShadow = (initX: number, initZ = 0, scaleMul = 1) => {
+      const geo = new THREE.PlaneGeometry(2.75 * scaleMul, 1.65 * scaleMul);
       const mat = new THREE.MeshBasicMaterial({
         map: contactTex,
         transparent: true,
@@ -440,7 +485,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       disposables.materials.push(mat);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set(initX, 0.015, 0);
+      mesh.position.set(initX, 0.015, initZ);
       scene.add(mesh);
       return mesh;
     };
@@ -1269,6 +1314,15 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
     let leftInst: NormalizedFighterInstance | null = null;
     let rightInst: NormalizedFighterInstance | null = null;
+    interface SquadSupportMember {
+      inst: NormalizedFighterInstance;
+      shadow: THREE.Mesh;
+      baseX: number;
+      baseZ: number;
+      baseYaw: number;
+    }
+    const leftSupportMembers: SquadSupportMember[] = [];
+    const rightSupportMembers: SquadSupportMember[] = [];
 
     const clock = new THREE.Clock();
 
@@ -2305,6 +2359,92 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           rightDefeated ? 0.95 : rightShadowScale,
           1
         );
+
+        // Animate supporting teammates standing on the Left & Right sides in Team Mode!
+        const leftTeamAttacking = Boolean(activeAttack && activeAttack.event.attacker === 'left');
+        const rightTeamAttacking = Boolean(activeAttack && activeAttack.event.attacker === 'right');
+
+        for (let i = 0; i < leftSupportMembers.length; i++) {
+          const m = leftSupportMembers[i];
+          const hasFall = m.inst.actions.has('Fall');
+          const tX = leftDefeated
+            ? m.baseX - 0.38
+            : leftTeamAttacking
+              ? m.baseX + 0.32
+              : leftHurtTimer > 0
+                ? m.baseX - 0.24
+                : m.baseX;
+          const tY = leftDefeated && !hasFall ? 0.3 : 0;
+          const tYaw = leftWon ? 0.28 : m.baseYaw;
+          const tRotZ = leftDefeated && !hasFall ? 1.42 : 0;
+
+          m.inst.root.position.x += (tX - m.inst.root.position.x) * smoothMed;
+          m.inst.root.position.y += (tY - m.inst.root.position.y) * smoothFast;
+          m.inst.root.rotation.y += (tYaw - m.inst.root.rotation.y) * smoothMed;
+          m.inst.root.rotation.z += (tRotZ - m.inst.root.rotation.z) * smoothMed;
+          m.shadow.position.x = m.inst.root.position.x;
+
+          const desiredClip = leftDefeated
+            ? hasFall
+              ? 'Fall'
+              : 'Hurt'
+            : leftWon
+              ? 'Victory'
+              : leftHurtTimer > 0
+                ? 'Hurt'
+                : leftTeamAttacking
+                  ? i % 2 === 0
+                    ? 'Attack'
+                    : 'Victory'
+                  : 'Idle';
+          playNormalizedFighterClip(m.inst, desiredClip, {
+            fadeDuration: 0.16,
+            loopOnce: leftDefeated,
+            timeScale: leftTeamAttacking ? 1.15 : 1,
+          });
+          m.inst.mixer?.update(dt);
+        }
+
+        for (let i = 0; i < rightSupportMembers.length; i++) {
+          const m = rightSupportMembers[i];
+          const hasFall = m.inst.actions.has('Fall');
+          const tX = rightDefeated
+            ? m.baseX + 0.38
+            : rightTeamAttacking
+              ? m.baseX - 0.32
+              : rightHurtTimer > 0
+                ? m.baseX + 0.24
+                : m.baseX;
+          const tY = rightDefeated && !hasFall ? 0.3 : 0;
+          const tYaw = rightWon ? -0.28 : m.baseYaw;
+          const tRotZ = rightDefeated && !hasFall ? -1.42 : 0;
+
+          m.inst.root.position.x += (tX - m.inst.root.position.x) * smoothMed;
+          m.inst.root.position.y += (tY - m.inst.root.position.y) * smoothFast;
+          m.inst.root.rotation.y += (tYaw - m.inst.root.rotation.y) * smoothMed;
+          m.inst.root.rotation.z += (tRotZ - m.inst.root.rotation.z) * smoothMed;
+          m.shadow.position.x = m.inst.root.position.x;
+
+          const desiredClip = rightDefeated
+            ? hasFall
+              ? 'Fall'
+              : 'Hurt'
+            : rightWon
+              ? 'Victory'
+              : rightHurtTimer > 0
+                ? 'Hurt'
+                : rightTeamAttacking
+                  ? i % 2 === 0
+                    ? 'Attack'
+                    : 'Victory'
+                  : 'Idle';
+          playNormalizedFighterClip(m.inst, desiredClip, {
+            fadeDuration: 0.16,
+            loopOnce: rightDefeated,
+            timeScale: rightTeamAttacking ? 1.15 : 1,
+          });
+          m.inst.mixer?.update(dt);
+        }
       }
 
       if (parryBarrierTimer > 0) {
@@ -2522,34 +2662,87 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     };
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const uniqueKeys = Array.from(new Set([...leftKeysForScene, ...rightKeysForScene]));
 
-    Promise.all([loadFighterGlbAsset(leftKey), loadFighterGlbAsset(rightKey)])
-      .then(([leftAsset, rightAsset]) => {
+    Promise.all(uniqueKeys.map((k) => loadFighterGlbAsset(k).then((asset) => [k, asset] as const)))
+      .then((entries) => {
         if (disposed) return;
+        const assetMap = new Map(entries);
+        const leftAsset = assetMap.get(leftKeysForScene[0])!;
+        const rightAsset = assetMap.get(rightKeysForScene[0])!;
+
         const builtLeft = buildNormalizedFighterInstance(
           leftAsset,
           maxAniso,
           isSoftwareGl,
-          FIGHTER_TARGET_HEIGHT
+          squadBaseHeight
         );
         const builtRight = buildNormalizedFighterInstance(
           rightAsset,
           maxAniso,
           isSoftwareGl,
-          FIGHTER_TARGET_HEIGHT
+          squadBaseHeight
         );
 
-        builtLeft.root.position.set(LEFT_HOME_X, 0, 0);
+        builtLeft.root.position.set(LEFT_HOME_X, 0, isSquadBattle ? 0.22 : 0);
         builtLeft.root.rotation.y = Math.PI * 0.48;
+        leftShadow.position.set(LEFT_HOME_X, 0.015, isSquadBattle ? 0.22 : 0);
 
-        builtRight.root.position.set(RIGHT_HOME_X, 0, 0);
+        builtRight.root.position.set(RIGHT_HOME_X, 0, isSquadBattle ? 0.22 : 0);
         builtRight.root.rotation.y = -Math.PI * 0.48;
+        rightShadow.position.set(RIGHT_HOME_X, 0.015, isSquadBattle ? 0.22 : 0);
 
         leftInst = builtLeft;
         rightInst = builtRight;
 
         scene.add(builtLeft.root);
         scene.add(builtRight.root);
+
+        // Build supporting Left-side teammates standing in formation
+        for (let i = 1; i < leftKeysForScene.length; i++) {
+          const offset = SQUAD_SUPPORT_OFFSETS[i - 1];
+          const asset = assetMap.get(leftKeysForScene[i]);
+          if (!offset || !asset) continue;
+          const sup = buildNormalizedFighterInstance(
+            asset,
+            maxAniso,
+            isSoftwareGl,
+            squadBaseHeight * offset.scale
+          );
+          const baseX = -offset.x;
+          const baseZ = offset.z;
+          const baseYaw = Math.PI * 0.46;
+          sup.root.position.set(baseX, 0, baseZ);
+          sup.root.rotation.y = baseYaw;
+          // Stagger initial idle animation phase so teammates move naturally
+          sup.mixer?.update(i * 0.37);
+          scene.add(sup.root);
+          const supShadow = createFootShadow(baseX, baseZ, offset.scale * 0.85);
+          leftSupportMembers.push({ inst: sup, shadow: supShadow, baseX, baseZ, baseYaw });
+        }
+
+        // Build supporting Right-side teammates standing in formation
+        for (let i = 1; i < rightKeysForScene.length; i++) {
+          const offset = SQUAD_SUPPORT_OFFSETS[i - 1];
+          const asset = assetMap.get(rightKeysForScene[i]);
+          if (!offset || !asset) continue;
+          const sup = buildNormalizedFighterInstance(
+            asset,
+            maxAniso,
+            isSoftwareGl,
+            squadBaseHeight * offset.scale
+          );
+          const baseX = offset.x;
+          const baseZ = offset.z;
+          const baseYaw = -Math.PI * 0.46;
+          sup.root.position.set(baseX, 0, baseZ);
+          sup.root.rotation.y = baseYaw;
+          sup.mixer?.update(i * 0.43 + 0.19);
+          scene.add(sup.root);
+          const supShadow = createFootShadow(baseX, baseZ, offset.scale * 0.85);
+          rightSupportMembers.push({ inst: sup, shadow: supShadow, baseX, baseZ, baseYaw });
+        }
+
         setModelsLoaded(true);
         tick();
       })
@@ -2564,7 +2757,12 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
 
-      [leftInst, rightInst].forEach((inst) => {
+      [
+        leftInst,
+        rightInst,
+        ...leftSupportMembers.map((m) => m.inst),
+        ...rightSupportMembers.map((m) => m.inst),
+      ].forEach((inst) => {
         if (!inst) return;
         inst.mixer?.stopAllAction();
         inst.disposables.geometries.forEach((g) => g.dispose());
@@ -2577,7 +2775,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       envRT.dispose();
       renderer.dispose();
     };
-  }, [leftKey, rightKey]);
+  }, [leftSquadSig, rightSquadSig]);
 
   return (
     <div
@@ -2680,6 +2878,42 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           <span className="px-3 py-1 rounded-lg bg-amber-950/95 border-2 border-amber-300 text-amber-200 font-black italic text-xs tracking-wider uppercase shadow-[0_0_16px_rgba(250,204,21,0.85)]">
             💫 DIZZY!
           </span>
+        </div>
+      )}
+
+      {/* Team Mode Side Roster Strips (Left Side vs Right Side Players) */}
+      {!mini && Array.isArray(leftTeamMembers) && leftTeamMembers.length > 1 && (
+        <div className="absolute bottom-1.5 left-2 z-25 pointer-events-none flex flex-wrap items-center gap-1 max-w-[44%]">
+          {leftTeamMembers.slice(0, MAX_RENDERED_SQUAD_PER_SIDE).map((m) => (
+            <span
+              key={m.id}
+              className="px-2 py-0.5 rounded-md bg-blue-950/90 border border-sky-400/80 text-white font-black text-[10px] sm:text-[11px] truncate max-w-[96px] shadow"
+            >
+              {m.name}
+            </span>
+          ))}
+          {leftTeamMembers.length > MAX_RENDERED_SQUAD_PER_SIDE && (
+            <span className="px-1.5 py-0.5 rounded-md bg-sky-500 text-slate-950 font-black text-[10px] shadow">
+              +{leftTeamMembers.length - MAX_RENDERED_SQUAD_PER_SIDE}
+            </span>
+          )}
+        </div>
+      )}
+      {!mini && Array.isArray(rightTeamMembers) && rightTeamMembers.length > 1 && (
+        <div className="absolute bottom-1.5 right-2 z-25 pointer-events-none flex flex-wrap items-center justify-end gap-1 max-w-[44%]">
+          {rightTeamMembers.slice(0, MAX_RENDERED_SQUAD_PER_SIDE).map((m) => (
+            <span
+              key={m.id}
+              className="px-2 py-0.5 rounded-md bg-red-950/90 border border-rose-400/80 text-white font-black text-[10px] sm:text-[11px] truncate max-w-[96px] shadow"
+            >
+              {m.name}
+            </span>
+          ))}
+          {rightTeamMembers.length > MAX_RENDERED_SQUAD_PER_SIDE && (
+            <span className="px-1.5 py-0.5 rounded-md bg-rose-400 text-slate-950 font-black text-[10px] shadow">
+              +{rightTeamMembers.length - MAX_RENDERED_SQUAD_PER_SIDE}
+            </span>
+          )}
         </div>
       )}
 
