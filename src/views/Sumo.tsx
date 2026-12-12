@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ViewState } from "../types";
 import { FullscreenButton } from "../components/FullscreenButton";
-import { ArrowLeft, Edit3, Trash2, Heart, Plus, Sparkles, BookOpen, Search, Save, X, Play, Folder, Image as ImageIcon, Info, ClipboardList, Copy, Trophy, Shuffle, Volume2, VolumeX, Users, Camera, Type, Check, Clock } from "lucide-react";
+import { ArrowLeft, Edit3, Trash2, Heart, Plus, Sparkles, BookOpen, Search, Save, X, Play, Folder, Image as ImageIcon, Info, ClipboardList, Copy, Trophy, Shuffle, Volume2, VolumeX, Users, Camera, Type, Check, Clock, AlertTriangle } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import { GameModeModal } from "../components/GameModeModal";
 import { SetupCurriculumHeader, SmartOptionInput, SmartQuestionInput, convertQuestionsContentMode } from "../components/SetupSmartControls";
@@ -421,6 +421,84 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const [roundNumber, setRoundNumber] = useState<number>(1);
   const powerCalloutTimerRef = useRef<any>(null);
 
+  // 3-second countdown timer before subsequent questions appear & anti-spam HP drain controls
+  const NEXT_QUESTION_DELAY_SEC = 3;
+  const WRONG_ANSWER_HP_DRAIN = 10;
+  const SPAM_PRESS_HP_DRAIN = 8;
+
+  const [nextQuestionCountdown, setNextQuestionCountdown] = useState<{
+    single: number;
+    left: number;
+    right: number;
+  }>({ single: 0, left: 0, right: 0 });
+  const nextQuestionCountdownRef = useRef<{ single: number; left: number; right: number }>({
+    single: 0,
+    left: 0,
+    right: 0,
+  });
+  const countdownStartedAtRef = useRef<{ single: number; left: number; right: number }>({
+    single: 0,
+    left: 0,
+    right: 0,
+  });
+  const questionTimersRef = useRef<{ single: any; left: any; right: any }>({
+    single: null,
+    left: null,
+    right: null,
+  });
+  const stunTimersRef = useRef<{ left: any; right: any }>({ left: null, right: null });
+  const pressTimestampsRef = useRef<{ left: number[]; right: number[] }>({ left: [], right: [] });
+  const lastSpamPenaltyAtRef = useRef<{ left: number; right: number }>({ left: 0, right: 0 });
+  const lockedAtRef = useRef<{ left: number; right: number }>({ left: 0, right: 0 });
+
+  type TeamPenaltyNotice = {
+    title: string;
+    subtitle: string;
+    hpLost: number;
+    reason: 'wrong' | 'spam' | 'early';
+    key: number;
+  };
+  const [teamPenaltyNotice, setTeamPenaltyNotice] = useState<{
+    left: TeamPenaltyNotice | null;
+    right: TeamPenaltyNotice | null;
+  }>({ left: null, right: null });
+  const penaltyNoticeTimersRef = useRef<{ left: any; right: any }>({ left: null, right: null });
+  const [hpPenaltyFlash, setHpPenaltyFlash] = useState<{
+    left: { val: number; key: number } | null;
+    right: { val: number; key: number } | null;
+  }>({ left: null, right: null });
+
+  const clearAllQuestionTimers = useCallback(() => {
+    (['single', 'left', 'right'] as const).forEach((k) => {
+      if (questionTimersRef.current[k]) {
+        clearInterval(questionTimersRef.current[k]);
+        questionTimersRef.current[k] = null;
+      }
+    });
+    nextQuestionCountdownRef.current = { single: 0, left: 0, right: 0 };
+    setNextQuestionCountdown({ single: 0, left: 0, right: 0 });
+  }, []);
+
+  const clearTeamStunTimers = useCallback(() => {
+    (['left', 'right'] as const).forEach((k) => {
+      if (stunTimersRef.current[k]) {
+        clearTimeout(stunTimersRef.current[k]);
+        stunTimersRef.current[k] = null;
+      }
+      if (penaltyNoticeTimersRef.current[k]) {
+        clearTimeout(penaltyNoticeTimersRef.current[k]);
+        penaltyNoticeTimersRef.current[k] = null;
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearAllQuestionTimers();
+      clearTeamStunTimers();
+    };
+  }, [clearAllQuestionTimers, clearTeamStunTimers]);
+
   const flashTeamScoreDelta = useCallback((side: 'left' | 'right', val: number) => {
     const key = Date.now() + Math.floor(Math.random() * 1000);
     setScoreDeltaFlash((prev) => ({ ...prev, [side]: { val, key } }));
@@ -464,6 +542,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
           if (current <= 1) {
             if (!matchOverRef.current) {
               matchOverRef.current = true;
+              clearAllQuestionTimers();
+              clearTeamStunTimers();
               const st = stateRef.current;
               const curLeftHp = committedHpRef.current.left;
               const curRightHp = committedHpRef.current.right;
@@ -581,6 +661,14 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     });
     if (shieldTimersRef.current.left) clearTimeout(shieldTimersRef.current.left);
     if (shieldTimersRef.current.right) clearTimeout(shieldTimersRef.current.right);
+    clearAllQuestionTimers();
+    clearTeamStunTimers();
+    pressTimestampsRef.current = { left: [], right: [] };
+    lastSpamPenaltyAtRef.current = { left: 0, right: 0 };
+    lockedAtRef.current = { left: 0, right: 0 };
+    countdownStartedAtRef.current = { single: 0, left: 0, right: 0 };
+    setTeamPenaltyNotice({ left: null, right: null });
+    setHpPenaltyFlash({ left: null, right: null });
     questionShownAtRef.current = { left: Date.now(), right: Date.now() };
     setLeftHp(MAX_HP);
     setRightHp(MAX_HP);
@@ -614,6 +702,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     const st = stateRef.current;
     if (st.screen !== 'playing' || matchOverRef.current) return;
     matchOverRef.current = true;
+    clearAllQuestionTimers();
+    clearTeamStunTimers();
 
     const curLeftHp = committedHpRef.current.left;
     const curRightHp = committedHpRef.current.right;
@@ -659,274 +749,603 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       announceTekkenVoice(`Match ended! ${winName} wins!`, 'win');
     }
     setScreen('end');
-  }, [blueDisplayName, redDisplayName]);
+  }, [blueDisplayName, redDisplayName, clearAllQuestionTimers, clearTeamStunTimers]);
 
-  const handleAnswer = useCallback((teamStr: string, selectedIndex: number) => {
-    unlockFightingAudio();
-    const state = stateRef.current;
-    if (state.screen !== 'playing' || matchOverRef.current) return;
-
-    const isLeft = teamStr === 'left';
-    const teamState = isLeft ? state.leftTeam : state.rightTeam;
-    const setTeamState = isLeft ? setLeftTeam : setRightTeam;
-    const attackerName = isLeft ? blueDisplayName.toUpperCase() : redDisplayName.toUpperCase();
-
-    if (teamState.stunned || teamState.pushing || teamState.frozen) return;
-
-    if (selectedIndex === teamState.q.correctIndex) {
-      const sideKey: 'left' | 'right' = isLeft ? 'left' : 'right';
-      const defenderKey: 'left' | 'right' = isLeft ? 'right' : 'left';
-      const defenderTeam = isLeft ? state.rightTeam : state.leftTeam;
-      const setDefenderTeam = isLeft ? setRightTeam : setLeftTeam;
-      const defenderName = isLeft ? redDisplayName.toUpperCase() : blueDisplayName.toUpperCase();
-
-      const answerElapsedSec = (Date.now() - questionShownAtRef.current[sideKey]) / 1000;
-      const isFastAnswer = answerElapsedSec <= 4.2;
-
-      const nextStreak = (teamState.streak || 0) + 1;
-      const nextScoreHits = (teamState.score || 0) + 1;
-      const prevDefenderHp = isLeft ? committedHpRef.current.right : committedHpRef.current.left;
-      const attackerHpNow = isLeft ? committedHpRef.current.left : committedHpRef.current.right;
-      const currentRage = teamState.rage || 0;
-
-      // Auto-trigger Rage Art Super Ultimate Finisher when Rage Gauge is 100%, HP <= 25%, or 3+ answer streak!
-      const isRageArt = currentRage >= 100 || attackerHpNow <= 25 || nextStreak >= 3;
-
-      // Cycle attack style across punch/slash -> power kick -> aerial jump kick -> super combo
-      const baseCycle: FightingStrikeStyle[] = ['punch', 'kick', 'jump_kick', 'super_combo'];
-      const strikeStyle: FightingStrikeStyle =
-        isRageArt || nextStreak >= 3 ? 'super_combo' : baseCycle[(nextScoreHits - 1) % 3];
-      const move: 'Attack' | 'Kick' = strikeStyle === 'punch' ? 'Attack' : 'Kick';
-
-      const rawDamage = isRageArt
-        ? 34
-        : nextStreak === 2
-          ? 25
-          : strikeStyle === 'jump_kick'
-            ? 22
-            : 20;
-
-      // Counter-Parry / Reflex Guard Check: if defender has active Reflex Guard Shield, deflect 60% of incoming damage!
-      const defenderGuarded = Boolean(defenderTeam.shield);
-      const damage = defenderGuarded ? Math.max(8, Math.round(rawDamage * 0.4)) : rawDamage;
-      const parriedDamage = defenderGuarded ? rawDamage - damage : 0;
-      const isCrit = isRageArt || nextStreak >= 2 || strikeStyle === 'jump_kick';
-
-      const nextDefenderHp = Math.max(0, prevDefenderHp - damage);
-      const targetDefeated = nextDefenderHp <= 0;
-      const isPerfectKO = targetDefeated && attackerHpNow >= MAX_HP;
-
-      // Update Rage Meter (0-100%): resets after unleashing Rage Art, otherwise builds +35 on fast answers / +25 on normal
-      const nextAttackerRage = isRageArt
-        ? 0
-        : Math.min(100, currentRage + (isFastAnswer ? 40 : 28));
-      if (!isRageArt && currentRage < 100 && nextAttackerRage >= 100) {
-        playFightingSFX('rage_ignite');
+  const showTeamPenaltyNotice = useCallback(
+    (
+      side: 'left' | 'right',
+      title: string,
+      subtitle: string,
+      hpLost: number,
+      reason: 'wrong' | 'spam' | 'early'
+    ) => {
+      const key = Date.now() + Math.floor(Math.random() * 1000);
+      setTeamPenaltyNotice((prev) => ({
+        ...prev,
+        [side]: { title, subtitle, hpLost, reason, key },
+      }));
+      if (penaltyNoticeTimersRef.current[side]) {
+        clearTimeout(penaltyNoticeTimersRef.current[side]);
       }
+      penaltyNoticeTimersRef.current[side] = setTimeout(() => {
+        setTeamPenaltyNotice((prev) =>
+          prev[side]?.key === key ? { ...prev, [side]: null } : prev
+        );
+      }, 2200);
+    },
+    []
+  );
 
-      // Grant Reflex Guard Shield on Fast Answers (<= 4.2s) for 6.5 seconds
-      if (isFastAnswer && !targetDefeated) {
-        if (shieldTimersRef.current[sideKey]) clearTimeout(shieldTimersRef.current[sideKey]);
-        shieldTimersRef.current[sideKey] = setTimeout(() => {
-          setTeamState((p: any) => ({ ...p, shield: false }));
-        }, 6500);
-      }
+  const flashTeamHpPenalty = useCallback((side: 'left' | 'right', hpLost: number) => {
+    const key = Date.now() + Math.floor(Math.random() * 1000);
+    setHpPenaltyFlash((prev) => ({ ...prev, [side]: { val: -hpLost, key } }));
+    setTimeout(() => {
+      setHpPenaltyFlash((prev) =>
+        prev[side]?.key === key ? { ...prev, [side]: null } : prev
+      );
+    }, 1200);
+  }, []);
 
-      // Consume defender's Reflex Guard Shield when it parries an attack and grant defender +25 counter-rage
-      if (defenderGuarded) {
-        if (shieldTimersRef.current[defenderKey]) clearTimeout(shieldTimersRef.current[defenderKey]);
-        setDefenderTeam((prev: any) => ({
-          ...prev,
-          shield: false,
-          rage: Math.min(100, (prev.rage || 0) + 25),
-        }));
-      }
-
-      // Rich Arcade Scoring: Base 100 + Fast Reflex Bonus + Combo Bonus + K.O. Bonus + Perfect Bonus
-      const fastReflexBonus = isFastAnswer && answerBonusPoints ? 40 : 0;
-      const comboPoints = answerBonusPoints
-        ? nextStreak >= 4
-          ? 250
-          : nextStreak === 3
-          ? 150
-          : nextStreak === 2
-          ? 50
-          : 0
-        : 0;
-      const hitPoints = 100 + fastReflexBonus + comboPoints;
-      const koAward = targetDefeated ? 500 : 0;
-      const perfectAward = isPerfectKO ? 300 : 0;
-      const totalAward = hitPoints + koAward + perfectAward;
+  // Drains the offending team's character life (HP) on wrong answers or fast/repeated key presses
+  const applySelfHpDrain = useCallback(
+    (
+      side: 'left' | 'right',
+      amount: number,
+      noticeTitle: string,
+      noticeSubtitle: string,
+      reason: 'wrong' | 'spam' | 'early'
+    ): boolean => {
+      if (stateRef.current.screen !== 'playing' || matchOverRef.current) return false;
+      const isLeft = side === 'left';
+      const offenderName = (isLeft ? blueDisplayName : redDisplayName).toUpperCase();
+      const prevHp = committedHpRef.current[side];
+      const nextHp = Math.max(0, prevHp - amount);
+      committedHpRef.current[side] = nextHp;
 
       if (isLeft) {
-        committedHpRef.current.right = nextDefenderHp;
+        setLeftHp(nextHp);
       } else {
-        committedHpRef.current.left = nextDefenderHp;
+        setRightHp(nextHp);
       }
 
-      setTeamState((prev: any) => ({
-        ...prev,
-        pushing: true,
-        score: (prev.score || 0) + 1,
-        attempts: (prev.attempts || 0) + 1,
-        points: (prev.points || 0) + totalAward,
-        totalDamage: (prev.totalDamage || 0) + damage,
-        maxCombo: Math.max(prev.maxCombo || 0, nextStreak),
-        koBonus: (prev.koBonus || 0) + koAward,
-        perfectBonus: (prev.perfectBonus || 0) + perfectAward,
-        mistakes: 0,
-        streak: nextStreak,
-        shield: isFastAnswer ? true : prev.shield,
-        rage: nextAttackerRage,
-      }));
+      setIsRumbling(true);
+      setTimeout(() => setIsRumbling(false), 180);
+      flashTeamHpPenalty(side, amount);
+      showTeamPenaltyNotice(side, noticeTitle, noticeSubtitle, amount, reason);
 
-      // Trigger 3D attack event (with Rage Art, Counter-Parry, and Signature Projectile support)
-      const nextAttackId = attackIdRef.current++;
-      setAttackEvent({
-        id: nextAttackId,
-        attacker: sideKey,
-        move,
-        strikeStyle,
-        damage,
-        comboCount: nextStreak,
-        isCrit,
-        targetDefeated,
-        isRageArt,
-        defenderGuarded,
-        parriedDamage,
-        isRoundKO: targetDefeated,
-      });
+      if (reason === 'spam') {
+        triggerPowerCallout(`🚫 ${offenderName} FAST KEY SPAM! -${amount} HP`);
+      } else if (reason === 'early') {
+        triggerPowerCallout(`⏳ ${offenderName} PRESSED TOO EARLY! -${amount} HP`);
+      } else {
+        triggerPowerCallout(`⚠️ ${offenderName} WRONG ANSWER! -${amount} HP`);
+      }
 
-      if (targetDefeated) {
+      if (nextHp <= 0) {
         matchOverRef.current = true;
+        clearAllQuestionTimers();
+        clearTeamStunTimers();
+
+        const winnerSide: 'left' | 'right' = isLeft ? 'right' : 'left';
+        const winnerNameSpoken = winnerSide === 'left' ? blueDisplayName : redDisplayName;
+        const currentRoundNum = stateRef.current.roundNumber;
+
+        if (winnerSide === 'left') {
+          setLeftTeam((prev: any) => ({
+            ...prev,
+            wins: (prev.wins || 0) + 1,
+            pushing: false,
+            shield: false,
+            stunned: false,
+            frozen: false,
+          }));
+          setRightTeam((prev: any) => ({
+            ...prev,
+            pushing: false,
+            shield: false,
+            stunned: false,
+            frozen: false,
+          }));
+        } else {
+          setRightTeam((prev: any) => ({
+            ...prev,
+            wins: (prev.wins || 0) + 1,
+            pushing: false,
+            shield: false,
+            stunned: false,
+            frozen: false,
+          }));
+          setLeftTeam((prev: any) => ({
+            ...prev,
+            pushing: false,
+            shield: false,
+            stunned: false,
+            frozen: false,
+          }));
+        }
+
+        setFinishReason('ko');
+        setWinner(winnerSide === 'left' ? 'Blue Team' : 'Red Team');
+        playFightingSFX('ko');
+        announceTekkenVoice(`K. O.! ${winnerNameSpoken} wins Round ${currentRoundNum}!`, 'ko');
+        setTimeout(() => setScreen('end'), 2200);
+        return true;
       }
 
-      // Sync health bar drop, floating score flash & Tekken announcer voice directly to the finisher impact frame
-      const impactDelayMs = isRageArt || nextStreak >= 3 ? 1550 : nextStreak === 2 ? 1120 : 620;
-      const unlockDelayMs = isRageArt || nextStreak >= 3 ? 2100 : nextStreak === 2 ? 1620 : 1120;
+      return false;
+    },
+    [
+      blueDisplayName,
+      redDisplayName,
+      flashTeamHpPenalty,
+      showTeamPenaltyNotice,
+      triggerPowerCallout,
+      clearAllQuestionTimers,
+      clearTeamStunTimers,
+    ]
+  );
 
-      setTimeout(() => {
-        setIsRumbling(true);
-        setTimeout(() => setIsRumbling(false), isRageArt || nextStreak >= 2 ? 380 : 260);
-        flashTeamScoreDelta(sideKey, totalAward);
+  // 3-second countdown before the next question appears
+  const startNextQuestionCountdown = useCallback(
+    (target: 'single' | 'left' | 'right', nextIndex: number) => {
+      if (questionTimersRef.current[target]) {
+        clearInterval(questionTimersRef.current[target]);
+        questionTimersRef.current[target] = null;
+      }
+
+      let remaining = NEXT_QUESTION_DELAY_SEC;
+      countdownStartedAtRef.current[target] = Date.now();
+      nextQuestionCountdownRef.current = {
+        ...nextQuestionCountdownRef.current,
+        [target]: remaining,
+      };
+      setNextQuestionCountdown((prev) => ({ ...prev, [target]: remaining }));
+
+      questionTimersRef.current[target] = setInterval(() => {
+        if (matchOverRef.current || stateRef.current.screen !== 'playing') {
+          if (questionTimersRef.current[target]) {
+            clearInterval(questionTimersRef.current[target]);
+            questionTimersRef.current[target] = null;
+          }
+          nextQuestionCountdownRef.current = {
+            ...nextQuestionCountdownRef.current,
+            [target]: 0,
+          };
+          setNextQuestionCountdown((prev) => ({ ...prev, [target]: 0 }));
+          return;
+        }
+
+        remaining -= 1;
+        if (remaining > 0) {
+          playSFX('clack');
+          nextQuestionCountdownRef.current = {
+            ...nextQuestionCountdownRef.current,
+            [target]: remaining,
+          };
+          setNextQuestionCountdown((prev) => ({ ...prev, [target]: remaining }));
+          return;
+        }
+
+        // Countdown finished -> reveal next question
+        if (questionTimersRef.current[target]) {
+          clearInterval(questionTimersRef.current[target]);
+          questionTimersRef.current[target] = null;
+        }
+        nextQuestionCountdownRef.current = {
+          ...nextQuestionCountdownRef.current,
+          [target]: 0,
+        };
+        setNextQuestionCountdown((prev) => ({ ...prev, [target]: 0 }));
+
+        if (target === 'single') {
+          const newQ = generateQuestion(nextIndex);
+          questionShownAtRef.current = { left: Date.now(), right: Date.now() };
+          pressTimestampsRef.current = { left: [], right: [] };
+          setLeftTeam((prev: any) => ({
+            ...prev,
+            pushing: false,
+            stunned: false,
+            frozen: false,
+            qIndex: nextIndex,
+            q: newQ,
+          }));
+          setRightTeam((prev: any) => ({
+            ...prev,
+            pushing: false,
+            stunned: false,
+            frozen: false,
+            qIndex: nextIndex,
+            q: newQ,
+          }));
+        } else {
+          const isLeftTarget = target === 'left';
+          const qList = isLeftTarget ? leftQuestionsRef.current : rightQuestionsRef.current;
+          const setTargetTeam = isLeftTarget ? setLeftTeam : setRightTeam;
+          questionShownAtRef.current[target] = Date.now();
+          pressTimestampsRef.current[target] = [];
+          setTargetTeam((prev: any) => ({
+            ...prev,
+            pushing: false,
+            stunned: false,
+            frozen: false,
+            qIndex: nextIndex,
+            q: generateQuestionFromList(qList, nextIndex),
+          }));
+        }
+      }, 1000);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [questionsDB]
+  );
+
+  const handleAnswer = useCallback(
+    (teamStr: string, selectedIndex: number, isKeyRepeat = false) => {
+      unlockFightingAudio();
+      const state = stateRef.current;
+      if (state.screen !== 'playing' || matchOverRef.current) return;
+
+      const isLeft = teamStr === 'left';
+      const sideKey: 'left' | 'right' = isLeft ? 'left' : 'right';
+      const teamState = isLeft ? state.leftTeam : state.rightTeam;
+      const setTeamState = isLeft ? setLeftTeam : setRightTeam;
+      const attackerName = isLeft ? blueDisplayName.toUpperCase() : redDisplayName.toUpperCase();
+
+      const now = Date.now();
+      const history = pressTimestampsRef.current[sideKey].filter((ts) => now - ts <= 1300);
+      const prevPressGap = history.length > 0 ? now - history[history.length - 1] : Infinity;
+      history.push(now);
+      pressTimestampsRef.current[sideKey] = history;
+
+      // 1. Deter pressing early while the 3-second countdown before the next question is running
+      const activeCountdown =
+        questionModeRef.current === 'single'
+          ? nextQuestionCountdownRef.current.single
+          : nextQuestionCountdownRef.current[sideKey];
+      const countdownStartedAt =
+        questionModeRef.current === 'single'
+          ? countdownStartedAtRef.current.single
+          : countdownStartedAtRef.current[sideKey];
+
+      if (activeCountdown > 0) {
+        // Brief 450ms grace right when the opponent finishes a question so a simultaneous legitimate answer isn't punished
+        if (now - countdownStartedAt < 450 && !isKeyRepeat && history.length <= 2) {
+          return;
+        }
+        if (now - lastSpamPenaltyAtRef.current[sideKey] >= 550) {
+          lastSpamPenaltyAtRef.current[sideKey] = now;
+          playSFX('stun');
+          const isSpamming = isKeyRepeat || history.length >= 3 || prevPressGap < 320;
+          applySelfHpDrain(
+            sideKey,
+            SPAM_PRESS_HP_DRAIN,
+            isSpamming ? 'FAST KEY SPAMMING!' : 'WAIT FOR NEXT QUESTION!',
+            isSpamming
+              ? 'Stop pressing keys repeatedly!'
+              : `Next question appears in ${activeCountdown}s`,
+            isSpamming ? 'spam' : 'early'
+          );
+        }
+        return;
+      }
+
+      // 2. Deter mashing keys while stunned, frozen, or during attack lock
+      if (teamState.stunned || teamState.frozen || teamState.pushing) {
+        if (teamState.pushing && !isKeyRepeat && history.length <= 2) return;
+        const sinceLocked = now - lockedAtRef.current[sideKey];
+        if (
+          (sinceLocked >= 300 || isKeyRepeat || history.length >= 3) &&
+          now - lastSpamPenaltyAtRef.current[sideKey] >= 550
+        ) {
+          lastSpamPenaltyAtRef.current[sideKey] = now;
+          playSFX('stun');
+          applySelfHpDrain(
+            sideKey,
+            SPAM_PRESS_HP_DRAIN,
+            'STOP SPAMMING KEYS!',
+            'Fast repeated pressing drains your life!',
+            'spam'
+          );
+        }
+        return;
+      }
+
+      // 3. Deter fast repeated key mashing even on an active question (holding key or rapid key-mashing)
+      if (isKeyRepeat || prevPressGap < 300 || history.length >= 3) {
+        if (now - lastSpamPenaltyAtRef.current[sideKey] >= 550) {
+          lastSpamPenaltyAtRef.current[sideKey] = now;
+          playSFX('stun');
+          applySelfHpDrain(
+            sideKey,
+            SPAM_PRESS_HP_DRAIN,
+            'FAST PRESSING DETECTED!',
+            'Slow down! Repeated key mashing drains your HP!',
+            'spam'
+          );
+        }
+        return;
+      }
+
+      if (!teamState.q) return;
+
+      if (selectedIndex === teamState.q.correctIndex) {
+        const defenderKey: 'left' | 'right' = isLeft ? 'right' : 'left';
+        const defenderTeam = isLeft ? state.rightTeam : state.leftTeam;
+        const setDefenderTeam = isLeft ? setRightTeam : setLeftTeam;
+        const defenderName = isLeft ? redDisplayName.toUpperCase() : blueDisplayName.toUpperCase();
+
+        const answerElapsedSec = (Date.now() - questionShownAtRef.current[sideKey]) / 1000;
+        const isFastAnswer = answerElapsedSec <= 4.2;
+
+        const nextStreak = (teamState.streak || 0) + 1;
+        const nextScoreHits = (teamState.score || 0) + 1;
+        const prevDefenderHp = isLeft ? committedHpRef.current.right : committedHpRef.current.left;
+        const attackerHpNow = isLeft ? committedHpRef.current.left : committedHpRef.current.right;
+        const currentRage = teamState.rage || 0;
+
+        // Auto-trigger Rage Art Super Ultimate Finisher when Rage Gauge is 100%, HP <= 25%, or 3+ answer streak!
+        const isRageArt = currentRage >= 100 || attackerHpNow <= 25 || nextStreak >= 3;
+
+        // Cycle attack style across punch/slash -> power kick -> aerial jump kick -> super combo
+        const baseCycle: FightingStrikeStyle[] = ['punch', 'kick', 'jump_kick', 'super_combo'];
+        const strikeStyle: FightingStrikeStyle =
+          isRageArt || nextStreak >= 3 ? 'super_combo' : baseCycle[(nextScoreHits - 1) % 3];
+        const move: 'Attack' | 'Kick' = strikeStyle === 'punch' ? 'Attack' : 'Kick';
+
+        const rawDamage = isRageArt
+          ? 34
+          : nextStreak === 2
+            ? 25
+            : strikeStyle === 'jump_kick'
+              ? 22
+              : 20;
+
+        // Counter-Parry / Reflex Guard Check: if defender has active Reflex Guard Shield, deflect 60% of incoming damage!
+        const defenderGuarded = Boolean(defenderTeam.shield);
+        const damage = defenderGuarded ? Math.max(8, Math.round(rawDamage * 0.4)) : rawDamage;
+        const parriedDamage = defenderGuarded ? rawDamage - damage : 0;
+        const isCrit = isRageArt || nextStreak >= 2 || strikeStyle === 'jump_kick';
+
+        const nextDefenderHp = Math.max(0, prevDefenderHp - damage);
+        const targetDefeated = nextDefenderHp <= 0;
+        const isPerfectKO = targetDefeated && attackerHpNow >= MAX_HP;
+
+        // Update Rage Meter (0-100%): resets after unleashing Rage Art, otherwise builds +40 on fast answers / +28 on normal
+        const nextAttackerRage = isRageArt
+          ? 0
+          : Math.min(100, currentRage + (isFastAnswer ? 40 : 28));
+        if (!isRageArt && currentRage < 100 && nextAttackerRage >= 100) {
+          playFightingSFX('rage_ignite');
+        }
+
+        // Grant Reflex Guard Shield on Fast Answers (<= 4.2s) for 6.5 seconds
+        if (isFastAnswer && !targetDefeated) {
+          if (shieldTimersRef.current[sideKey]) clearTimeout(shieldTimersRef.current[sideKey]);
+          shieldTimersRef.current[sideKey] = setTimeout(() => {
+            setTeamState((p: any) => ({ ...p, shield: false }));
+          }, 6500);
+        }
+
+        // Consume defender's Reflex Guard Shield when it parries an attack and grant defender +25 counter-rage
+        if (defenderGuarded) {
+          if (shieldTimersRef.current[defenderKey]) clearTimeout(shieldTimersRef.current[defenderKey]);
+          setDefenderTeam((prev: any) => ({
+            ...prev,
+            shield: false,
+            rage: Math.min(100, (prev.rage || 0) + 25),
+          }));
+        }
+
+        // Rich Arcade Scoring: Base 100 + Fast Reflex Bonus + Combo Bonus + K.O. Bonus + Perfect Bonus
+        const fastReflexBonus = isFastAnswer && answerBonusPoints ? 40 : 0;
+        const comboPoints = answerBonusPoints
+          ? nextStreak >= 4
+            ? 250
+            : nextStreak === 3
+            ? 150
+            : nextStreak === 2
+            ? 50
+            : 0
+          : 0;
+        const hitPoints = 100 + fastReflexBonus + comboPoints;
+        const koAward = targetDefeated ? 500 : 0;
+        const perfectAward = isPerfectKO ? 300 : 0;
+        const totalAward = hitPoints + koAward + perfectAward;
 
         if (isLeft) {
-          setRightHp(nextDefenderHp);
+          committedHpRef.current.right = nextDefenderHp;
         } else {
-          setLeftHp(nextDefenderHp);
+          committedHpRef.current.left = nextDefenderHp;
         }
+
+        setTeamState((prev: any) => ({
+          ...prev,
+          pushing: true,
+          score: (prev.score || 0) + 1,
+          attempts: (prev.attempts || 0) + 1,
+          points: (prev.points || 0) + totalAward,
+          totalDamage: (prev.totalDamage || 0) + damage,
+          maxCombo: Math.max(prev.maxCombo || 0, nextStreak),
+          koBonus: (prev.koBonus || 0) + koAward,
+          perfectBonus: (prev.perfectBonus || 0) + perfectAward,
+          mistakes: 0,
+          streak: nextStreak,
+          shield: isFastAnswer ? true : prev.shield,
+          rage: nextAttackerRage,
+        }));
+
+        // Trigger 3D attack event (with Rage Art, Counter-Parry, and Signature Projectile support)
+        const nextAttackId = attackIdRef.current++;
+        setAttackEvent({
+          id: nextAttackId,
+          attacker: sideKey,
+          move,
+          strikeStyle,
+          damage,
+          comboCount: nextStreak,
+          isCrit,
+          targetDefeated,
+          isRageArt,
+          defenderGuarded,
+          parriedDamage,
+          isRoundKO: targetDefeated,
+        });
 
         if (targetDefeated) {
-          const newAttackerWins = (teamState.wins || 0) + 1;
-          const winnerNameSpoken = isLeft ? blueDisplayName : redDisplayName;
-          const currentRoundNum = stateRef.current.roundNumber;
+          matchOverRef.current = true;
+          clearAllQuestionTimers();
+          clearTeamStunTimers();
+        }
+
+        // Sync health bar drop, floating score flash & Tekken announcer voice directly to the finisher impact frame
+        const impactDelayMs = isRageArt || nextStreak >= 3 ? 1550 : nextStreak === 2 ? 1120 : 620;
+
+        setTimeout(() => {
+          setIsRumbling(true);
+          setTimeout(() => setIsRumbling(false), isRageArt || nextStreak >= 2 ? 380 : 260);
+          flashTeamScoreDelta(sideKey, totalAward);
 
           if (isLeft) {
-            setLeftTeam((prev: any) => ({ ...prev, wins: newAttackerWins, pushing: false, shield: false }));
-            setRightTeam((prev: any) => ({ ...prev, pushing: false, shield: false }));
+            setRightHp(nextDefenderHp);
           } else {
-            setRightTeam((prev: any) => ({ ...prev, wins: newAttackerWins, pushing: false, shield: false }));
-            setLeftTeam((prev: any) => ({ ...prev, pushing: false, shield: false }));
+            setLeftHp(nextDefenderHp);
           }
 
-          setFinishReason(isPerfectKO ? 'perfect' : 'ko');
-          setWinner(isLeft ? 'Blue Team' : 'Red Team');
-          announceTekkenVoice(
-            isPerfectKO
-              ? `K. O.! Perfect! ${winnerNameSpoken} wins Round ${currentRoundNum}!`
-              : `K. O.! ${winnerNameSpoken} wins Round ${currentRoundNum}!`,
-            'ko'
-          );
-          setTimeout(() => setScreen('end'), 2200);
-        } else {
-          if (defenderGuarded) {
-            announceTekkenVoice('Counter Parry!', 'combo');
-            triggerPowerCallout(`🛡️ ${defenderName} COUNTER-PARRIED 60%! (-${damage} HP)`);
-          } else if (isRageArt) {
-            announceTekkenVoice('Rage Art! Ultimate Finisher!', 'super');
-            triggerPowerCallout(`🔥 ${attackerName} RAGE ART ULTIMATE! +${hitPoints} PTS`);
-          } else if (nextStreak >= 4) {
-            announceTekkenVoice('Unstoppable! Ultra Combo!', 'super');
-            triggerPowerCallout(`${attackerName} ${nextStreak}x ULTRA COMBO! +${hitPoints} PTS`);
-          } else if (nextStreak === 3) {
-            announceTekkenVoice('Excellent! Super Combo!', 'super');
-            triggerPowerCallout(`${attackerName} 3x SUPER COMBO! +${hitPoints} PTS`);
-          } else if (nextStreak === 2) {
-            announceTekkenVoice('Great! Double Combo!', 'combo');
-            triggerPowerCallout(`${attackerName} 2x DOUBLE COMBO! +${hitPoints} PTS`);
-          } else if (nextDefenderHp <= 25) {
-            announceTekkenVoice('Rage Mode ignited!', 'danger');
-            triggerPowerCallout(`🔥 ${defenderName} RAGE MODE AWAKENED!`);
-          } else if (isFastAnswer) {
-            announceTekkenVoice('Fast reflex! Guard ready!', 'combo');
-            triggerPowerCallout(`⚡ ${attackerName} FAST REFLEX GUARD READY! +${hitPoints} PTS`);
-          } else if (strikeStyle === 'jump_kick') {
-            announceTekkenVoice('Flying kick!', 'combo');
-            triggerPowerCallout(`${attackerName} FLYING JUMP KICK! +${hitPoints} PTS`);
-          } else if (strikeStyle === 'kick') {
-            announceTekkenVoice('Power kick!', 'combo');
-            triggerPowerCallout(`${attackerName} HIGH POWER KICK! +${hitPoints} PTS`);
+          if (targetDefeated) {
+            const newAttackerWins = (teamState.wins || 0) + 1;
+            const winnerNameSpoken = isLeft ? blueDisplayName : redDisplayName;
+            const currentRoundNum = stateRef.current.roundNumber;
+
+            if (isLeft) {
+              setLeftTeam((prev: any) => ({ ...prev, wins: newAttackerWins, pushing: false, shield: false }));
+              setRightTeam((prev: any) => ({ ...prev, pushing: false, shield: false }));
+            } else {
+              setRightTeam((prev: any) => ({ ...prev, wins: newAttackerWins, pushing: false, shield: false }));
+              setLeftTeam((prev: any) => ({ ...prev, pushing: false, shield: false }));
+            }
+
+            setFinishReason(isPerfectKO ? 'perfect' : 'ko');
+            setWinner(isLeft ? 'Blue Team' : 'Red Team');
+            announceTekkenVoice(
+              isPerfectKO
+                ? `K. O.! Perfect! ${winnerNameSpoken} wins Round ${currentRoundNum}!`
+                : `K. O.! ${winnerNameSpoken} wins Round ${currentRoundNum}!`,
+              'ko'
+            );
+            setTimeout(() => setScreen('end'), 2200);
           } else {
-            announceTekkenVoice('Power strike!', 'combo');
-            triggerPowerCallout(`${attackerName} POWER STRIKE! +${hitPoints} PTS`);
+            if (defenderGuarded) {
+              announceTekkenVoice('Counter Parry!', 'combo');
+              triggerPowerCallout(`🛡️ ${defenderName} COUNTER-PARRIED 60%! (-${damage} HP)`);
+            } else if (isRageArt) {
+              announceTekkenVoice('Rage Art! Ultimate Finisher!', 'super');
+              triggerPowerCallout(`🔥 ${attackerName} RAGE ART ULTIMATE! +${hitPoints} PTS`);
+            } else if (nextStreak >= 4) {
+              announceTekkenVoice('Unstoppable! Ultra Combo!', 'super');
+              triggerPowerCallout(`${attackerName} ${nextStreak}x ULTRA COMBO! +${hitPoints} PTS`);
+            } else if (nextStreak === 3) {
+              announceTekkenVoice('Excellent! Super Combo!', 'super');
+              triggerPowerCallout(`${attackerName} 3x SUPER COMBO! +${hitPoints} PTS`);
+            } else if (nextStreak === 2) {
+              announceTekkenVoice('Great! Double Combo!', 'combo');
+              triggerPowerCallout(`${attackerName} 2x DOUBLE COMBO! +${hitPoints} PTS`);
+            } else if (nextDefenderHp <= 25) {
+              announceTekkenVoice('Rage Mode ignited!', 'danger');
+              triggerPowerCallout(`🔥 ${defenderName} RAGE MODE AWAKENED!`);
+            } else if (isFastAnswer) {
+              announceTekkenVoice('Fast reflex! Guard ready!', 'combo');
+              triggerPowerCallout(`⚡ ${attackerName} FAST REFLEX GUARD READY! +${hitPoints} PTS`);
+            } else if (strikeStyle === 'jump_kick') {
+              announceTekkenVoice('Flying kick!', 'combo');
+              triggerPowerCallout(`${attackerName} FLYING JUMP KICK! +${hitPoints} PTS`);
+            } else if (strikeStyle === 'kick') {
+              announceTekkenVoice('Power kick!', 'combo');
+              triggerPowerCallout(`${attackerName} HIGH POWER KICK! +${hitPoints} PTS`);
+            } else {
+              announceTekkenVoice('Power strike!', 'combo');
+              triggerPowerCallout(`${attackerName} POWER STRIKE! +${hitPoints} PTS`);
+            }
+          }
+        }, impactDelayMs);
+
+        // Start 3-second countdown before the next question appears
+        if (!targetDefeated) {
+          const nextIndex = teamState.qIndex + 1;
+          if (questionModeRef.current === 'split') {
+            startNextQuestionCountdown(sideKey, nextIndex);
+          } else {
+            startNextQuestionCountdown('single', nextIndex);
           }
         }
-      }, impactDelayMs);
+      } else {
+        // Incorrect answer drains character HP, shows warning notice, stuns/freezes player, and applies optional point penalty
+        lockedAtRef.current[sideKey] = now;
+        const penalty = wrongAnswerPenalty ? 25 : 0;
+        if (penalty > 0 && (teamState.points || 0) > 0) {
+          flashTeamScoreDelta(sideKey, -Math.min(penalty, teamState.points || 0));
+        }
 
-      if (!targetDefeated) {
-        if (questionModeRef.current === 'split') {
-          setTimeout(() => {
-            const nextIndex = teamState.qIndex + 1;
-            const qList = isLeft ? leftQuestionsRef.current : rightQuestionsRef.current;
-            questionShownAtRef.current[sideKey] = Date.now();
-            setTeamState((prev: any) => ({
+        const knockedOut = applySelfHpDrain(
+          sideKey,
+          WRONG_ANSWER_HP_DRAIN,
+          'WRONG ANSWER!',
+          'Read carefully — wrong presses drain your HP!',
+          'wrong'
+        );
+
+        if (knockedOut) return;
+
+        setTeamState((prev: any) => {
+          const nextMistakes = prev.mistakes + 1;
+          const nextPoints = Math.max(0, (prev.points || 0) - penalty);
+          if (stunTimersRef.current[sideKey]) clearTimeout(stunTimersRef.current[sideKey]);
+
+          if (nextMistakes >= 2) {
+            playSFX('freeze');
+            stunTimersRef.current[sideKey] = setTimeout(
+              () => setTeamState((p: any) => ({ ...p, frozen: false, mistakes: 0 })),
+              3000
+            );
+            return {
               ...prev,
-              pushing: false,
-              qIndex: nextIndex,
-              q: generateQuestionFromList(qList, nextIndex)
-            }));
-          }, unlockDelayMs);
-        } else {
-          setTimeout(() => {
-            const nextIndex = teamState.qIndex + 1;
-            const newQ = generateQuestion(nextIndex);
-            questionShownAtRef.current = { left: Date.now(), right: Date.now() };
-            setLeftTeam((prev: any) => ({
-               ...prev,
-               pushing: false,
-               qIndex: nextIndex,
-               q: newQ
-            }));
-            setRightTeam((prev: any) => ({
-               ...prev,
-               pushing: false,
-               qIndex: nextIndex,
-               q: newQ
-            }));
-          }, unlockDelayMs);
-        }
+              frozen: true,
+              shield: false,
+              mistakes: 0,
+              attempts: (prev.attempts || 0) + 1,
+              points: nextPoints,
+              streak: 0,
+            };
+          }
+
+          playSFX('stun');
+          stunTimersRef.current[sideKey] = setTimeout(
+            () => setTeamState((p: any) => ({ ...p, stunned: false })),
+            1000
+          );
+          return {
+            ...prev,
+            stunned: true,
+            shield: false,
+            mistakes: nextMistakes,
+            attempts: (prev.attempts || 0) + 1,
+            points: nextPoints,
+            streak: 0,
+          };
+        });
       }
-    } else {
-      // Wrong answer stuns/freezes the player who missed, clears their guard shield, and applies optional point penalty
-      const penalty = wrongAnswerPenalty ? 25 : 0;
-      if (penalty > 0 && (teamState.points || 0) > 0) {
-        flashTeamScoreDelta(isLeft ? 'left' : 'right', -Math.min(penalty, teamState.points || 0));
-      }
-      setTeamState((prev: any) => {
-         const nextMistakes = prev.mistakes + 1;
-         const nextPoints = Math.max(0, (prev.points || 0) - penalty);
-         if (nextMistakes >= 2) {
-             playSFX('freeze');
-             setTimeout(() => setTeamState((p: any) => ({ ...p, frozen: false, mistakes: 0 })), 3000);
-             return { ...prev, frozen: true, shield: false, mistakes: 0, attempts: (prev.attempts || 0) + 1, points: nextPoints, streak: 0 };
-         }
-         
-         playSFX('stun');
-         setTimeout(() => setTeamState((p: any) => ({ ...p, stunned: false })), 1000);
-         return { ...prev, stunned: true, shield: false, mistakes: nextMistakes, attempts: (prev.attempts || 0) + 1, points: nextPoints, streak: 0 };
-      });
-    }
-  }, [triggerPowerCallout, flashTeamScoreDelta, blueDisplayName, redDisplayName, answerBonusPoints, wrongAnswerPenalty]);
+    },
+    [
+      triggerPowerCallout,
+      flashTeamScoreDelta,
+      blueDisplayName,
+      redDisplayName,
+      answerBonusPoints,
+      wrongAnswerPenalty,
+      applySelfHpDrain,
+      startNextQuestionCountdown,
+      clearAllQuestionTimers,
+      clearTeamStunTimers,
+    ]
+  );
 
   const getBlueKeyHints = (count: number): string[] => {
     if (count === 2) return ['A', 'D'];
@@ -1213,12 +1632,13 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
          const idx = leftMap[key];
          setActiveKey({ team: 'left', index: idx });
          setTimeout(() => setActiveKey(null), 160);
-         handleAnswer('left', idx);
+         handleAnswer('left', idx, e.repeat);
       } else if (key in rightMap) {
+         if (key.startsWith('arrow')) e.preventDefault();
          const idx = rightMap[key];
          setActiveKey({ team: 'right', index: idx });
          setTimeout(() => setActiveKey(null), 160);
-         handleAnswer('right', idx);
+         handleAnswer('right', idx, e.repeat);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -2030,6 +2450,14 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                       <span className="text-[11px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-sky-300 border border-[#38bdf8]/60">
                         {leftHp} HP
                       </span>
+                      {hpPenaltyFlash.left && (
+                        <span
+                          key={hpPenaltyFlash.left.key}
+                          className="text-xs sm:text-sm font-black tabular-nums px-1.5 py-0.5 rounded bg-rose-600 text-white border border-amber-300 shadow-md animate-bounce"
+                        >
+                          {hpPenaltyFlash.left.val} HP
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0f172a]/90 border border-amber-400/70 text-[11px] sm:text-xs font-black uppercase tracking-wider text-amber-300 tabular-nums shadow-sm">
@@ -2114,6 +2542,14 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                       </span>
                     </div>
                     <div className="flex items-center gap-2 min-w-0">
+                      {hpPenaltyFlash.right && (
+                        <span
+                          key={hpPenaltyFlash.right.key}
+                          className="text-xs sm:text-sm font-black tabular-nums px-1.5 py-0.5 rounded bg-rose-600 text-white border border-amber-300 shadow-md animate-bounce"
+                        >
+                          {hpPenaltyFlash.right.val} HP
+                        </span>
+                      )}
                       <span className="text-[11px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-rose-300 border border-[#ef4444]/60">
                         {rightHp} HP
                       </span>
@@ -2242,211 +2678,349 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             </div>
           ) : (
             <>
+              {/* ANTI-SPAM & LIFE DRAIN RULE NOTICE STRIP */}
+              <div className="w-full max-w-5xl mx-auto px-3 sm:px-4 z-30 shrink-0">
+                <div className="flex items-center justify-center gap-2 bg-slate-950/85 border border-amber-400/60 text-amber-200 rounded-xl px-3 py-1 text-[11px] sm:text-xs font-extrabold tracking-wide shadow-md text-center">
+                  <AlertTriangle size={14} className="text-amber-400 shrink-0" />
+                  <span>
+                    NOTICE: Wrong answer drains <span className="text-rose-300">-{WRONG_ANSWER_HP_DRAIN} HP</span> • Fast or repeated key pressing drains <span className="text-rose-300">-{SPAM_PRESS_HP_DRAIN} HP</span> • Wait for the 3s timer between questions
+                  </span>
+                </div>
+              </div>
+
               {/* DEDICATED NON-OVERLAPPING QUESTION ROW (ABOVE ANSWER CONTAINERS) */}
               {questionMode === 'single' && (
                 <div className="w-full max-w-5xl mx-auto my-1 sm:my-1.5 px-3 sm:px-4 text-center z-30 shrink-0 pointer-events-none">
-                  <div className="bg-white/95 rounded-2xl sm:rounded-3xl py-2 sm:py-2.5 md:py-3 px-5 sm:px-8 shadow-xl border-2 border-amber-900/15 flex flex-col items-center justify-center gap-1.5">
-                    {(() => {
-                      const parsedQ = parseOptionContent(currentQText);
-                      const qImg = currentQImage || parsedQ.imageUrl;
-                      const qText = currentQImage ? currentQText : (parsedQ.text || currentQText);
-                      return (
-                        <>
-                          {qImg && (
-                            <img
-                              src={qImg}
-                              alt="Question"
-                              className="max-h-14 sm:max-h-20 md:max-h-24 object-contain rounded-xl border border-slate-200 bg-slate-50 p-1 shadow-sm"
-                            />
-                          )}
-                          {qText && (
-                            <div className={`${getQuestionFontSize(qText, false)} font-black text-[#0f172a] leading-snug tracking-tight drop-shadow-xs break-words`}>
-                              {renderQuestionText(qText)}
-                            </div>
-                          )}
-                        </>
-                      );
-                    })()}
-                  </div>
+                  {nextQuestionCountdown.single > 0 && !winner ? (
+                    <div className="bg-slate-950/92 rounded-2xl sm:rounded-3xl py-2.5 sm:py-3.5 px-5 sm:px-8 shadow-2xl border-2 border-amber-400 flex flex-col items-center justify-center gap-1.5 animate-in fade-in zoom-in-95 duration-150">
+                      <div className="flex items-center justify-center gap-3">
+                        <Clock size={22} className="text-amber-400 animate-spin" style={{ animationDuration: '3s' }} />
+                        <span className="text-sm sm:text-lg md:text-xl font-black uppercase tracking-wider text-amber-200">
+                          Next Question In
+                        </span>
+                        <span
+                          key={nextQuestionCountdown.single}
+                          className="inline-flex items-center justify-center w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-amber-400 text-slate-950 font-black text-2xl sm:text-3xl tabular-nums shadow-[0_3px_0_#b45309] animate-in zoom-in-75 duration-150"
+                        >
+                          {nextQuestionCountdown.single}
+                        </span>
+                      </div>
+                      <div className="w-48 sm:w-64 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-amber-400 to-yellow-300 transition-all duration-1000 ease-linear"
+                          style={{ width: `${(nextQuestionCountdown.single / NEXT_QUESTION_DELAY_SEC) * 100}%` }}
+                        />
+                      </div>
+                      <span className="text-[11px] sm:text-xs font-bold text-rose-300">
+                        Hands off the keyboard — pressing keys early drains -{SPAM_PRESS_HP_DRAIN} HP!
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="bg-white/95 rounded-2xl sm:rounded-3xl py-2 sm:py-2.5 md:py-3 px-5 sm:px-8 shadow-xl border-2 border-amber-900/15 flex flex-col items-center justify-center gap-1.5">
+                      {(() => {
+                        const parsedQ = parseOptionContent(currentQText);
+                        const qImg = currentQImage || parsedQ.imageUrl;
+                        const qText = currentQImage ? currentQText : (parsedQ.text || currentQText);
+                        return (
+                          <>
+                            {qImg && (
+                              <img
+                                src={qImg}
+                                alt="Question"
+                                className="max-h-14 sm:max-h-20 md:max-h-24 object-contain rounded-xl border border-slate-200 bg-slate-50 p-1 shadow-sm"
+                              />
+                            )}
+                            {qText && (
+                              <div className={`${getQuestionFontSize(qText, false)} font-black text-[#0f172a] leading-snug tracking-tight drop-shadow-xs break-words`}>
+                                {renderQuestionText(qText)}
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
+                    </div>
+                  )}
                 </div>
               )}
 
               {/* BOTTOM ANSWER AREA (TWO HORIZONTAL CONTAINERS SIDE BY SIDE) */}
               <div className="w-full flex flex-col md:flex-row gap-2 sm:gap-3 md:gap-4 shrink-0 z-30">
                 {/* BLUE ANSWER CONTAINER */}
-                <div className="flex-1 bg-[#0055fe] rounded-2xl sm:rounded-3xl md:rounded-[2rem] p-2 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#0038b3] flex flex-col justify-between">
-                  {/* Split Mode: Blue Question displayed directly on Blue side */}
-                  {questionMode === 'split' && (
-                    <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-blue-400/40 text-center flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] gap-1">
-                      {(() => {
-                        const parsedQ = parseOptionContent(leftTeam.q?.text || "");
-                        const qImg = leftTeam.q?.image || parsedQ.imageUrl;
-                        const qText = leftTeam.q?.image ? leftTeam.q?.text || "" : (parsedQ.text || leftTeam.q?.text || "");
-                        return (
-                          <>
-                            {qImg && (
-                              <img
-                                src={qImg}
-                                alt="Question"
-                                className="max-h-12 sm:max-h-16 md:max-h-20 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
-                              />
-                            )}
-                            {qText && (
-                              <div className={`${getQuestionFontSize(qText, true)} font-black text-[#0f172a] leading-snug px-1.5 break-words`}>
-                                {renderQuestionText(qText)}
-                              </div>
-                            )}
-                          </>
-                        );
-                      })()}
+                <div
+                  className={`relative flex-1 bg-[#0055fe] rounded-2xl sm:rounded-3xl md:rounded-[2rem] p-2 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#0038b3] flex flex-col justify-between transition-all ${
+                    teamPenaltyNotice.left ? 'ring-4 ring-rose-500' : ''
+                  }`}
+                >
+                  {/* Blue Team Live Penalty Warning Notice (Floating Overlay - Zero Layout Shift) */}
+                  {teamPenaltyNotice.left && (
+                    <div
+                      key={teamPenaltyNotice.left.key}
+                      className="absolute -top-12 sm:-top-14 left-2 right-2 z-50 pointer-events-none rounded-xl bg-rose-600 border-2 border-amber-300 text-white px-3 py-1.5 shadow-2xl flex items-center justify-between gap-2 animate-in fade-in slide-in-from-bottom-2 duration-150"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <AlertTriangle size={16} className="text-amber-300 shrink-0" />
+                        <div className="min-w-0 leading-tight">
+                          <div className="text-xs sm:text-sm font-black uppercase tracking-wide truncate">
+                            {teamPenaltyNotice.left.title}
+                          </div>
+                          <div className="text-[10px] sm:text-xs font-bold text-rose-100 truncate">
+                            {teamPenaltyNotice.left.subtitle}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="shrink-0 px-2 py-0.5 rounded-lg bg-slate-950/90 text-amber-300 font-black text-xs sm:text-sm tabular-nums border border-amber-300/60">
+                        -{teamPenaltyNotice.left.hpLost} HP
+                      </span>
                     </div>
                   )}
 
-                  <div className={`grid gap-1.5 sm:gap-2.5 md:gap-3.5 ${
-                    (leftTeam.q?.options?.length || 4) === 2 
-                      ? 'grid-cols-2' 
-                      : (leftTeam.q?.options?.length || 4) === 3 
-                        ? 'grid-cols-3' 
-                        : 'grid-cols-4'
-                  }`}>
-                    {(() => {
-                      const blueKeys = getBlueKeyHints(leftTeam.q?.options?.length || 4);
-                      return leftTeam.q?.options.map((opt: string, idx: number) => {
-                        const isKeyActive = activeKey?.team === 'left' && activeKey?.index === idx;
-                        const keyLabel = blueKeys[idx] || '';
-                        return (
-                          <button
-                            key={idx}
-                            onClick={() => {
-                              setActiveKey({ team: 'left', index: idx });
-                              setTimeout(() => setActiveKey(null), 160);
-                              handleAnswer('left', idx);
-                            }}
-                            disabled={leftTeam.stunned || leftTeam.frozen || Boolean(winner)}
-                            className={`relative bg-white hover:bg-blue-50 active:translate-y-1.5 rounded-xl sm:rounded-2xl md:rounded-3xl pt-6 sm:pt-7 pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[54px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer ${
-                              isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-blue-100 ring-4 ring-white' : ''
-                            } ${leftTeam.stunned || leftTeam.frozen || winner ? 'opacity-40 cursor-not-allowed' : ''}`}
-                          >
-                            {keyLabel && (
-                              <span className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#0055fe] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#0038b3] shadow-sm flex items-center justify-center leading-none">
-                                {keyLabel}
-                              </span>
-                            )}
-                            <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
-                              {(() => {
-                                const parsedOpt = parseOptionContent(typeof opt === 'string' ? opt : '');
-                                const cleanText = (parsedOpt.text || '').replace(/^[A-Da-d][.)]\s+/, '');
-                                return (
-                                  <>
-                                    {parsedOpt.imageUrl && (
-                                      <img
-                                        src={parsedOpt.imageUrl}
-                                        alt={cleanText || `Option ${idx + 1}`}
-                                        className="max-h-10 sm:max-h-14 w-auto object-contain rounded-lg"
-                                      />
-                                    )}
-                                    {cleanText && (
-                                      <span className={`${getOptionFontSize(cleanText, leftTeam.q?.options?.length || 4)} font-black text-[#0f172a] text-center leading-tight break-words whitespace-normal line-clamp-2`}>
-                                        {cleanText}
-                                      </span>
-                                    )}
-                                  </>
-                                );
-                              })()}
-                            </div>
-                          </button>
-                        );
-                      });
-                    })()}
-                  </div>
+                  {/* Split Mode: Blue Question (or 3s Countdown) displayed directly on Blue side */}
+                  {questionMode === 'split' && (
+                    nextQuestionCountdown.left > 0 && !winner ? (
+                      <div className="bg-slate-950/95 rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-amber-400 text-center flex items-center justify-center gap-2.5 min-h-[48px] sm:min-h-[72px]">
+                        <Clock size={18} className="text-amber-400 shrink-0" />
+                        <span className="text-xs sm:text-base font-black uppercase tracking-wide text-amber-200">
+                          Next Question In
+                        </span>
+                        <span className="inline-flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-amber-400 text-slate-950 font-black text-lg sm:text-2xl tabular-nums">
+                          {nextQuestionCountdown.left}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-blue-400/40 text-center flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] gap-1">
+                        {(() => {
+                          const parsedQ = parseOptionContent(leftTeam.q?.text || "");
+                          const qImg = leftTeam.q?.image || parsedQ.imageUrl;
+                          const qText = leftTeam.q?.image ? leftTeam.q?.text || "" : (parsedQ.text || leftTeam.q?.text || "");
+                          return (
+                            <>
+                              {qImg && (
+                                <img
+                                  src={qImg}
+                                  alt="Question"
+                                  className="max-h-12 sm:max-h-16 md:max-h-20 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
+                                />
+                              )}
+                              {qText && (
+                                <div className={`${getQuestionFontSize(qText, true)} font-black text-[#0f172a] leading-snug px-1.5 break-words`}>
+                                  {renderQuestionText(qText)}
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
+                    )
+                  )}
+
+                  {(() => {
+                    const leftCountdownActive =
+                      (questionMode === 'single' ? nextQuestionCountdown.single : nextQuestionCountdown.left) > 0 && !winner;
+                    return (
+                      <div className={`grid gap-1.5 sm:gap-2.5 md:gap-3.5 ${
+                        (leftTeam.q?.options?.length || 4) === 2 
+                          ? 'grid-cols-2' 
+                          : (leftTeam.q?.options?.length || 4) === 3 
+                            ? 'grid-cols-3' 
+                            : 'grid-cols-4'
+                      }`}>
+                        {(() => {
+                          const blueKeys = getBlueKeyHints(leftTeam.q?.options?.length || 4);
+                          return leftTeam.q?.options.map((opt: string, idx: number) => {
+                            const isKeyActive = activeKey?.team === 'left' && activeKey?.index === idx;
+                            const keyLabel = blueKeys[idx] || '';
+                            return (
+                              <button
+                                key={idx}
+                                onClick={() => {
+                                  setActiveKey({ team: 'left', index: idx });
+                                  setTimeout(() => setActiveKey(null), 160);
+                                  handleAnswer('left', idx);
+                                }}
+                                disabled={Boolean(winner)}
+                                className={`relative bg-white hover:bg-blue-50 active:translate-y-1.5 rounded-xl sm:rounded-2xl md:rounded-3xl pt-6 sm:pt-7 pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[54px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer ${
+                                  isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-blue-100 ring-4 ring-white' : ''
+                                } ${leftTeam.stunned || leftTeam.frozen || leftCountdownActive || winner ? 'opacity-45' : ''}`}
+                              >
+                                {keyLabel && (
+                                  <span className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#0055fe] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#0038b3] shadow-sm flex items-center justify-center leading-none">
+                                    {keyLabel}
+                                  </span>
+                                )}
+                                <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
+                                  {leftCountdownActive ? (
+                                    <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-400">
+                                      Wait {questionMode === 'single' ? nextQuestionCountdown.single : nextQuestionCountdown.left}s
+                                    </span>
+                                  ) : (
+                                    (() => {
+                                      const parsedOpt = parseOptionContent(typeof opt === 'string' ? opt : '');
+                                      const cleanText = (parsedOpt.text || '').replace(/^[A-Da-d][.)]\s+/, '');
+                                      return (
+                                        <>
+                                          {parsedOpt.imageUrl && (
+                                            <img
+                                              src={parsedOpt.imageUrl}
+                                              alt={cleanText || `Option ${idx + 1}`}
+                                              className="max-h-10 sm:max-h-14 w-auto object-contain rounded-lg"
+                                            />
+                                          )}
+                                          {cleanText && (
+                                            <span className={`${getOptionFontSize(cleanText, leftTeam.q?.options?.length || 4)} font-black text-[#0f172a] text-center leading-tight break-words whitespace-normal line-clamp-2`}>
+                                              {cleanText}
+                                            </span>
+                                          )}
+                                        </>
+                                      );
+                                    })()
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          });
+                        })()}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* RED ANSWER CONTAINER */}
-                <div className="flex-1 bg-[#cc0000] rounded-2xl sm:rounded-3xl md:rounded-[2rem] p-2 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#990000] flex flex-col justify-between">
-                  {/* Split Mode: Red Question displayed directly on Red side */}
-                  {questionMode === 'split' && (
-                    <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-red-400/40 text-center flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] gap-1">
-                      {(() => {
-                        const parsedQ = parseOptionContent(rightTeam.q?.text || "");
-                        const qImg = rightTeam.q?.image || parsedQ.imageUrl;
-                        const qText = rightTeam.q?.image ? rightTeam.q?.text || "" : (parsedQ.text || rightTeam.q?.text || "");
-                        return (
-                          <>
-                            {qImg && (
-                              <img
-                                src={qImg}
-                                alt="Question"
-                                className="max-h-12 sm:max-h-16 md:max-h-20 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
-                              />
-                            )}
-                            {qText && (
-                              <div className={`${getQuestionFontSize(qText, true)} font-black text-[#0f172a] leading-snug px-1.5 break-words`}>
-                                {renderQuestionText(qText)}
-                              </div>
-                            )}
-                          </>
-                        );
-                      })()}
+                <div
+                  className={`relative flex-1 bg-[#cc0000] rounded-2xl sm:rounded-3xl md:rounded-[2rem] p-2 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#990000] flex flex-col justify-between transition-all ${
+                    teamPenaltyNotice.right ? 'ring-4 ring-amber-300' : ''
+                  }`}
+                >
+                  {/* Red Team Live Penalty Warning Notice (Floating Overlay - Zero Layout Shift) */}
+                  {teamPenaltyNotice.right && (
+                    <div
+                      key={teamPenaltyNotice.right.key}
+                      className="absolute -top-12 sm:-top-14 left-2 right-2 z-50 pointer-events-none rounded-xl bg-slate-950 border-2 border-amber-300 text-white px-3 py-1.5 shadow-2xl flex items-center justify-between gap-2 animate-in fade-in slide-in-from-bottom-2 duration-150"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <AlertTriangle size={16} className="text-amber-300 shrink-0" />
+                        <div className="min-w-0 leading-tight">
+                          <div className="text-xs sm:text-sm font-black uppercase tracking-wide text-rose-300 truncate">
+                            {teamPenaltyNotice.right.title}
+                          </div>
+                          <div className="text-[10px] sm:text-xs font-bold text-slate-200 truncate">
+                            {teamPenaltyNotice.right.subtitle}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="shrink-0 px-2 py-0.5 rounded-lg bg-rose-600 text-white font-black text-xs sm:text-sm tabular-nums border border-amber-300/60">
+                        -{teamPenaltyNotice.right.hpLost} HP
+                      </span>
                     </div>
                   )}
 
-                  <div className={`grid gap-1.5 sm:gap-2.5 md:gap-3.5 ${
-                    (rightTeam.q?.options?.length || 4) === 2 
-                      ? 'grid-cols-2' 
-                      : (rightTeam.q?.options?.length || 4) === 3 
-                        ? 'grid-cols-3' 
-                        : 'grid-cols-4'
-                  }`}>
-                    {(() => {
-                      const redKeys = getRedKeyHints(rightTeam.q?.options?.length || 4);
-                      return rightTeam.q?.options.map((opt: string, idx: number) => {
-                        const isKeyActive = activeKey?.team === 'right' && activeKey?.index === idx;
-                        const keyLabel = redKeys[idx] || '';
-                        return (
-                          <button
-                            key={idx}
-                            onClick={() => {
-                              setActiveKey({ team: 'right', index: idx });
-                              setTimeout(() => setActiveKey(null), 160);
-                              handleAnswer('right', idx);
-                            }}
-                            disabled={rightTeam.stunned || rightTeam.frozen || Boolean(winner)}
-                            className={`relative bg-white hover:bg-red-50 active:translate-y-1.5 rounded-xl sm:rounded-2xl md:rounded-3xl pt-6 sm:pt-7 pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[54px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer ${
-                              isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-red-100 ring-4 ring-white' : ''
-                            } ${rightTeam.stunned || rightTeam.frozen || winner ? 'opacity-40 cursor-not-allowed' : ''}`}
-                          >
-                            {keyLabel && (
-                              <span className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#cc0000] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#990000] shadow-sm flex items-center justify-center leading-none">
-                                {keyLabel}
-                              </span>
-                            )}
-                            <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
-                              {(() => {
-                                const parsedOpt = parseOptionContent(typeof opt === 'string' ? opt : '');
-                                const cleanText = (parsedOpt.text || '').replace(/^[A-Da-d][.)]\s+/, '');
-                                return (
-                                  <>
-                                    {parsedOpt.imageUrl && (
-                                      <img
-                                        src={parsedOpt.imageUrl}
-                                        alt={cleanText || `Option ${idx + 1}`}
-                                        className="max-h-10 sm:max-h-14 w-auto object-contain rounded-lg"
-                                      />
-                                    )}
-                                    {cleanText && (
-                                      <span className={`${getOptionFontSize(cleanText, rightTeam.q?.options?.length || 4)} font-black text-[#0f172a] text-center leading-tight break-words whitespace-normal line-clamp-2`}>
-                                        {cleanText}
-                                      </span>
-                                    )}
-                                  </>
-                                );
-                              })()}
-                            </div>
-                          </button>
-                        );
-                      });
-                    })()}
-                  </div>
+                  {/* Split Mode: Red Question (or 3s Countdown) displayed directly on Red side */}
+                  {questionMode === 'split' && (
+                    nextQuestionCountdown.right > 0 && !winner ? (
+                      <div className="bg-slate-950/95 rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-amber-400 text-center flex items-center justify-center gap-2.5 min-h-[48px] sm:min-h-[72px]">
+                        <Clock size={18} className="text-amber-400 shrink-0" />
+                        <span className="text-xs sm:text-base font-black uppercase tracking-wide text-amber-200">
+                          Next Question In
+                        </span>
+                        <span className="inline-flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-amber-400 text-slate-950 font-black text-lg sm:text-2xl tabular-nums">
+                          {nextQuestionCountdown.right}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-red-400/40 text-center flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] gap-1">
+                        {(() => {
+                          const parsedQ = parseOptionContent(rightTeam.q?.text || "");
+                          const qImg = rightTeam.q?.image || parsedQ.imageUrl;
+                          const qText = rightTeam.q?.image ? rightTeam.q?.text || "" : (parsedQ.text || rightTeam.q?.text || "");
+                          return (
+                            <>
+                              {qImg && (
+                                <img
+                                  src={qImg}
+                                  alt="Question"
+                                  className="max-h-12 sm:max-h-16 md:max-h-20 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
+                                />
+                              )}
+                              {qText && (
+                                <div className={`${getQuestionFontSize(qText, true)} font-black text-[#0f172a] leading-snug px-1.5 break-words`}>
+                                  {renderQuestionText(qText)}
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
+                    )
+                  )}
+
+                  {(() => {
+                    const rightCountdownActive =
+                      (questionMode === 'single' ? nextQuestionCountdown.single : nextQuestionCountdown.right) > 0 && !winner;
+                    return (
+                      <div className={`grid gap-1.5 sm:gap-2.5 md:gap-3.5 ${
+                        (rightTeam.q?.options?.length || 4) === 2 
+                          ? 'grid-cols-2' 
+                          : (rightTeam.q?.options?.length || 4) === 3 
+                            ? 'grid-cols-3' 
+                            : 'grid-cols-4'
+                      }`}>
+                        {(() => {
+                          const redKeys = getRedKeyHints(rightTeam.q?.options?.length || 4);
+                          return rightTeam.q?.options.map((opt: string, idx: number) => {
+                            const isKeyActive = activeKey?.team === 'right' && activeKey?.index === idx;
+                            const keyLabel = redKeys[idx] || '';
+                            return (
+                              <button
+                                key={idx}
+                                onClick={() => {
+                                  setActiveKey({ team: 'right', index: idx });
+                                  setTimeout(() => setActiveKey(null), 160);
+                                  handleAnswer('right', idx);
+                                }}
+                                disabled={Boolean(winner)}
+                                className={`relative bg-white hover:bg-red-50 active:translate-y-1.5 rounded-xl sm:rounded-2xl md:rounded-3xl pt-6 sm:pt-7 pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[54px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer ${
+                                  isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-red-100 ring-4 ring-white' : ''
+                                } ${rightTeam.stunned || rightTeam.frozen || rightCountdownActive || winner ? 'opacity-45' : ''}`}
+                              >
+                                {keyLabel && (
+                                  <span className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#cc0000] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#990000] shadow-sm flex items-center justify-center leading-none">
+                                    {keyLabel}
+                                  </span>
+                                )}
+                                <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
+                                  {rightCountdownActive ? (
+                                    <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-400">
+                                      Wait {questionMode === 'single' ? nextQuestionCountdown.single : nextQuestionCountdown.right}s
+                                    </span>
+                                  ) : (
+                                    (() => {
+                                      const parsedOpt = parseOptionContent(typeof opt === 'string' ? opt : '');
+                                      const cleanText = (parsedOpt.text || '').replace(/^[A-Da-d][.)]\s+/, '');
+                                      return (
+                                        <>
+                                          {parsedOpt.imageUrl && (
+                                            <img
+                                              src={parsedOpt.imageUrl}
+                                              alt={cleanText || `Option ${idx + 1}`}
+                                              className="max-h-10 sm:max-h-14 w-auto object-contain rounded-lg"
+                                            />
+                                          )}
+                                          {cleanText && (
+                                            <span className={`${getOptionFontSize(cleanText, rightTeam.q?.options?.length || 4)} font-black text-[#0f172a] text-center leading-tight break-words whitespace-normal line-clamp-2`}>
+                                              {cleanText}
+                                            </span>
+                                          )}
+                                        </>
+                                      );
+                                    })()
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          });
+                        })()}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             </>

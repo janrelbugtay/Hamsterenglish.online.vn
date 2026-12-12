@@ -4,6 +4,20 @@ import path from "path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type, ThinkingLevel, GenerateVideosOperation } from "@google/genai";
 import multer from "multer";
+import { WebSocketServer, WebSocket } from "ws";
+import {
+  MAX_AI_BOTS,
+  BotTeamId,
+  BotPlayerLike,
+  BotRuntimeBrain,
+  normalizeAiDifficulty,
+  normalizeBotTeam,
+  getActiveBotTeams,
+  getBotSpawnPosition,
+  createPaintballBotPlayer,
+  applyDamageToBotPlayer,
+  stepPaintballBots
+} from "./src/utils/paintballBots";
 
 const getResolvedGeminiKey = () => {
   const raw = (process.env.GEMINI_API_KEY || process.env.API_KEY || "").trim();
@@ -5779,6 +5793,118 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     }
   >();
 
+  interface PaintballWsClient {
+    ws: WebSocket;
+    roomCode: string;
+    playerId: string;
+    isHost: boolean;
+    isAlive: boolean;
+  }
+
+  const paintballWsRooms = new Map<string, Set<PaintballWsClient>>();
+  const paintballDirtyKinematics = new Map<string, Map<string, Record<string, any>>>();
+
+  function broadcastPaintballWs(
+    roomCode: string,
+    payload: Record<string, any>,
+    excludeWs?: WebSocket
+  ) {
+    const cleanCode = normalizeRoomCodeParam(roomCode);
+    const clients = paintballWsRooms.get(cleanCode);
+    if (!clients || clients.size === 0) return;
+    let serialized = "";
+    try {
+      serialized = JSON.stringify(payload);
+    } catch {
+      return;
+    }
+    clients.forEach((client) => {
+      if (excludeWs && client.ws === excludeWs) return;
+      if (client.ws.readyState === WebSocket.OPEN && client.ws.bufferedAmount < 65536) {
+        try {
+          client.ws.send(serialized);
+        } catch {
+          // Ignore transient closed-socket send errors
+        }
+      }
+    });
+  }
+
+  function packCompactKinematicPlayer(p: Record<string, any>, now: number) {
+    const immuneRemainingMs =
+      typeof p.serverImmuneUntil === "number"
+        ? Math.max(0, p.serverImmuneUntil - now)
+        : typeof p.immuneRemainingMs === "number"
+        ? p.immuneRemainingMs
+        : 0;
+    return {
+      id: p.id,
+      x: typeof p.x === "number" ? Math.round(p.x * 100) / 100 : 0,
+      y: typeof p.y === "number" ? Math.round(p.y * 100) / 100 : 0,
+      z: typeof p.z === "number" ? Math.round(p.z * 100) / 100 : 0,
+      vx: typeof p.vx === "number" ? Math.round(p.vx * 100) / 100 : 0,
+      vz: typeof p.vz === "number" ? Math.round(p.vz * 100) / 100 : 0,
+      rotY: typeof p.rotY === "number" ? Math.round(p.rotY * 1000) / 1000 : 0,
+      hp: p.hp,
+      maxHp: p.maxHp,
+      shield: p.shield,
+      ammo: p.ammo,
+      score: p.score,
+      eliminations: p.eliminations,
+      deaths: p.deaths,
+      team: p.team,
+      isBot: Boolean(p.isBot),
+      alive: p.alive,
+      isAlive: p.isAlive,
+      isMoving: p.isMoving,
+      isCrouching: p.isCrouching,
+      isAnswering: p.isAnswering,
+      stance: p.stance,
+      seq: p.seq || 0,
+      immuneRemainingMs,
+      matchEpoch: p.matchEpoch || p.lastStartedAt || 0,
+      updatedAt: now
+    };
+  }
+
+  function queuePaintballKinematicBroadcast(roomCode: string, player: Record<string, any>, now: number) {
+    const cleanCode = normalizeRoomCodeParam(roomCode);
+    const clients = paintballWsRooms.get(cleanCode);
+    if (!clients || clients.size === 0 || !player?.id) return;
+    let dirtyMap = paintballDirtyKinematics.get(cleanCode);
+    if (!dirtyMap) {
+      dirtyMap = new Map();
+      paintballDirtyKinematics.set(cleanCode, dirtyMap);
+    }
+    dirtyMap.set(String(player.id), packCompactKinematicPlayer(player, now));
+  }
+
+  // 18Hz server tick: flushes compact kinematic batches only for active dirty rooms
+  const paintballWsTickTimer = setInterval(() => {
+    if (paintballDirtyKinematics.size === 0) return;
+    const now = Date.now();
+    paintballDirtyKinematics.forEach((dirtyMap, roomCode) => {
+      if (dirtyMap.size === 0) {
+        paintballDirtyKinematics.delete(roomCode);
+        return;
+      }
+      const clients = paintballWsRooms.get(roomCode);
+      if (!clients || clients.size === 0) {
+        paintballDirtyKinematics.delete(roomCode);
+        return;
+      }
+      const players = Array.from(dirtyMap.values());
+      dirtyMap.clear();
+      paintballDirtyKinematics.delete(roomCode);
+      broadcastPaintballWs(roomCode, {
+        type: "kinematics",
+        serverNow: now,
+        players
+      });
+    });
+  }, 55);
+  paintballWsTickTimer.unref?.();
+
   const ROOM_ACTIVE_TTL_MS = 30 * 60 * 1000;
 
   function normalizeRoomCodeParam(rawCode: string) {
@@ -5805,6 +5931,18 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     return entry!;
   }
 
+  const paintballBotBrains = new Map<string, Map<string, BotRuntimeBrain>>();
+
+  function getRoomBotBrains(roomCode: string): Map<string, BotRuntimeBrain> {
+    const clean = normalizeRoomCodeParam(roomCode);
+    let m = paintballBotBrains.get(clean);
+    if (!m) {
+      m = new Map();
+      paintballBotBrains.set(clean, m);
+    }
+    return m;
+  }
+
   function getOrCreatePaintballRoom(rawCode: string) {
     const cleanCode = normalizeRoomCodeParam(rawCode);
     if (!cleanCode) return null;
@@ -5817,6 +5955,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
           hostName: "Teacher Jan",
           matchMode: "teams",
           teamCount: 2,
+          aiDifficulty: "easy",
           cameraViewPreset: "balanced",
           aimControlMode: "shoulder",
           matchStatus: "lobby",
@@ -5843,8 +5982,9 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       events: Array<Record<string, any>>;
     },
     incomingEvents: Array<Record<string, any>>
-  ) {
+  ): Array<Record<string, any>> {
     const now = Date.now();
+    const addedEvents: Array<Record<string, any>> = [];
     // Prune events older than 8 seconds
     entry.events = entry.events.filter(ev => now - (ev.serverTs || now) < 8000);
     for (const ev of incomingEvents) {
@@ -5853,7 +5993,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       if (!evId) continue;
       const evType = ev.type || ev.kind || "shot";
       if (!entry.events.some(existingEv => (existingEv.id || existingEv.eventId) === evId)) {
-        entry.events.push({
+        const normalizedEv: Record<string, any> = {
           ...ev,
           id: evId,
           eventId: evId,
@@ -5866,13 +6006,147 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
           attackerName: ev.attackerName || ev.actorName || "Student",
           ts: ev.ts || now,
           serverTs: now
-        });
+        };
+        entry.events.push(normalizedEv);
+        addedEvents.push(normalizedEv);
+
+        // Server-authoritative hit resolution when a student/bot hits an AI bot
+        if (evType === "hit" && normalizedEv.targetId) {
+          const targetPlayer = entry.players.get(String(normalizedEv.targetId));
+          if (targetPlayer && targetPlayer.isBot && !targetPlayer.kicked) {
+            const rMode = entry.room.matchMode === "solo" ? "solo" : "teams";
+            const rTeamCount = Number(entry.room.teamCount) || 2;
+            const brainMap = getRoomBotBrains(entry.room.roomCode);
+            const dmg = Math.max(5, Math.min(60, Number(normalizedEv.damage) || 24));
+            const dmgRes = applyDamageToBotPlayer(
+              targetPlayer as BotPlayerLike,
+              brainMap,
+              dmg,
+              rMode,
+              rTeamCount,
+              now
+            );
+            if (dmgRes.hitApplied && entry.room?.roomCode) {
+              queuePaintballKinematicBroadcast(entry.room.roomCode, targetPlayer, now);
+              if (dmgRes.koTriggered) {
+                const koId = `ko-bot-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+                const koEv = {
+                  id: koId,
+                  eventId: koId,
+                  type: "ko",
+                  kind: "ko",
+                  ownerId: targetPlayer.id,
+                  ownerName: targetPlayer.name,
+                  victimName: targetPlayer.name,
+                  attackerId: normalizedEv.attackerId || normalizedEv.ownerId || "",
+                  attackerName: normalizedEv.attackerName || normalizedEv.ownerName || "Player",
+                  ts: now,
+                  serverTs: now
+                };
+                entry.events.push(koEv);
+                addedEvents.push(koEv);
+                const attackerObj = entry.players.get(String(koEv.attackerId));
+                if (attackerObj && attackerObj.isBot) {
+                  attackerObj.score = (Number(attackerObj.score) || 0) + 100;
+                  attackerObj.kos = (Number(attackerObj.kos) || 0) + 1;
+                  attackerObj.updatedAt = now;
+                  queuePaintballKinematicBroadcast(entry.room.roomCode, attackerObj, now);
+                }
+              }
+            }
+          }
+        }
       }
     }
     if (entry.events.length > 40) {
       entry.events = entry.events.slice(-40);
     }
+    if (addedEvents.length > 0 && entry.room?.roomCode) {
+      broadcastPaintballWs(entry.room.roomCode, {
+        type: "events",
+        serverNow: now,
+        events: addedEvents
+      });
+    }
+    return addedEvents;
   }
+
+  // 10Hz Server-Authoritative Lightweight AI Bot Simulation Loop (zero AI CPU load on student phones!)
+  const paintballBotTickTimer = setInterval(() => {
+    if (paintballRoomsMemory.size === 0) return;
+    const now = Date.now();
+    paintballRoomsMemory.forEach((entry, roomCode) => {
+      if (!isPaintballRoomActive(entry)) return;
+      if (entry.players.size === 0) return;
+      let hasBots = false;
+      entry.players.forEach(p => {
+        if (p && p.isBot && !p.kicked) hasBots = true;
+      });
+      if (!hasBots) return;
+
+      const matchStatus: "lobby" | "playing" | "results" =
+        entry.room.matchStatus === "playing"
+          ? "playing"
+          : entry.room.matchStatus === "results"
+          ? "results"
+          : "lobby";
+      const matchMode: "solo" | "teams" = entry.room.matchMode === "solo" ? "solo" : "teams";
+      const teamCount = Number(entry.room.teamCount) || 2;
+      const difficulty = normalizeAiDifficulty(entry.room.aiDifficulty);
+      const brainMap = getRoomBotBrains(roomCode);
+      const playersArr = Array.from(entry.players.values()) as BotPlayerLike[];
+
+      const { movedBots, emittedShots } = stepPaintballBots({
+        players: playersArr,
+        brainMap,
+        matchStatus,
+        matchMode,
+        teamCount,
+        difficulty,
+        dtSec: 0.1,
+        now
+      });
+
+      for (let i = 0; i < movedBots.length; i++) {
+        queuePaintballKinematicBroadcast(roomCode, movedBots[i], now);
+      }
+
+      if (emittedShots.length > 0) {
+        const extraEvents: Array<Record<string, any>> = [...emittedShots];
+        // Lightweight bot-vs-bot skirmish resolution so AI teams also battle & score against each other
+        const botVsBotHitChance =
+          difficulty === "hard" ? 0.42 : difficulty === "medium" ? 0.28 : 0.16;
+        for (let si = 0; si < emittedShots.length; si++) {
+          const sh = emittedShots[si];
+          const shooter = entry.players.get(sh.ownerId);
+          const brain = brainMap.get(sh.ownerId);
+          if (!shooter || !brain?.lastTargetId) continue;
+          const targetBot = entry.players.get(brain.lastTargetId);
+          if (targetBot && targetBot.isBot && !targetBot.kicked && Math.random() < botVsBotHitChance) {
+            const hitId = `bhit-${now.toString(36)}-${si}-${Math.random().toString(36).slice(2, 5)}`;
+            extraEvents.push({
+              id: hitId,
+              type: "hit",
+              ownerId: sh.ownerId,
+              ownerName: sh.ownerName,
+              targetId: targetBot.id,
+              attackerId: sh.ownerId,
+              attackerName: sh.ownerName,
+              attackerX: sh.x,
+              attackerZ: sh.z,
+              damage: sh.damage,
+              ts: now
+            });
+            shooter.score = (Number(shooter.score) || 0) + 20;
+            shooter.updatedAt = now;
+            queuePaintballKinematicBroadcast(roomCode, shooter, now);
+          }
+        }
+        appendPaintballRoomEvents(entry, extraEvents);
+      }
+    });
+  }, 100);
+  paintballBotTickTimer.unref?.();
 
   function serializePaintballRoom(
     entry: {
@@ -5884,11 +6158,11 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
   ) {
     const now = Date.now();
     entry.events = entry.events.filter(ev => now - (ev.serverTs || now) < 8000);
-    // Prune stale disconnected players who haven't updated in > 120 seconds
+    // Prune stale disconnected human players who haven't updated in > 120 seconds (keep active AI bots)
     entry.players.forEach((p, id) => {
       if (p.kicked && now - (p.updatedAt || 0) > 5000) {
         entry.players.delete(id);
-      } else if (now - (p.updatedAt || 0) > 120000) {
+      } else if (!p.isBot && now - (p.updatedAt || 0) > 120000) {
         entry.players.delete(id);
       }
     });
@@ -5976,6 +6250,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       entry.room = {
         ...entry.room,
         ...normalizedPatch,
+        aiDifficulty: normalizeAiDifficulty(normalizedPatch.aiDifficulty ?? entry.room.aiDifficulty),
         matchEpoch: Math.max(entry.room.matchEpoch || 0, nextEpoch),
         roomCode: entry.room.roomCode,
         isUninitialized: false,
@@ -5983,6 +6258,28 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         hostHeartbeatAt: now,
         updatedAt: now
       };
+
+      // Re-normalize any existing AI bots whenever mode or teamCount changes
+      if (normalizedPatch.matchMode || normalizedPatch.teamCount) {
+        const nextMode: "solo" | "teams" = entry.room.matchMode === "solo" ? "solo" : "teams";
+        const nextTeamCount = Number(entry.room.teamCount) || 2;
+        const activeTeams = getActiveBotTeams(nextMode, nextTeamCount);
+        let bIdx = 0;
+        entry.players.forEach(p => {
+          if (!p || !p.isBot || p.kicked) return;
+          if (nextMode === "solo") {
+            p.team = "solo";
+          } else if (!activeTeams.includes(p.team as BotTeamId)) {
+            p.team = activeTeams[bIdx % activeTeams.length] || "red";
+          }
+          const sp = getBotSpawnPosition(p.team as BotTeamId, nextMode, bIdx);
+          p.x = sp.x;
+          p.z = sp.z;
+          p.rotY = sp.rotY;
+          p.updatedAt = now;
+          bIdx++;
+        });
+      }
     }
 
     if (Array.isArray(playersPatch)) {
@@ -5994,6 +6291,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         entry.players.set(pPatch.id, {
           ...existing,
           ...pPatch,
+          isBot: Boolean(pPatch.isBot ?? existing.isBot),
           role: pPatch.role || existing.role || "player",
           lastStartedAt: Math.max(existing.lastStartedAt || 0, resetEpoch),
           serverImmuneUntil: 0,
@@ -6012,7 +6310,14 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       appendPaintballRoomEvents(entry, incomingRoomEvents);
     }
 
-    res.json({ exists: isPaintballRoomActive(entry), ...serializePaintballRoom(entry) });
+    const roomSnapshot = serializePaintballRoom(entry);
+    const exists = isPaintballRoomActive(entry);
+    broadcastPaintballWs(entry.room.roomCode, {
+      type: "snapshot",
+      exists,
+      ...roomSnapshot
+    });
+    res.json({ exists, ...roomSnapshot });
   });
 
   // POST /api/paintball/room/:code/player -> Student joins/heartbeats state OR Host updates/moves/kicks a player
@@ -6245,6 +6550,24 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       entry.room.latestEvent = body.latestEvent;
     }
 
+    if (!isStaleStudentPacket) {
+      queuePaintballKinematicBroadcast(entry.room.roomCode, mergedPlayer, now);
+      if (!hasExistingPlayer || isHostAction || playerData.kicked) {
+        broadcastPaintballWs(entry.room.roomCode, {
+          type: "player_upsert",
+          serverNow: now,
+          player: {
+            ...mergedPlayer,
+            role: mergedPlayer.role || "player",
+            immuneRemainingMs:
+              typeof mergedPlayer.serverImmuneUntil === "number"
+                ? Math.max(0, mergedPlayer.serverImmuneUntil - now)
+                : 0
+          }
+        });
+      }
+    }
+
     const sinceEventTs = typeof body.sinceEventTs === "number" ? body.sinceEventTs : 0;
     res.json(serializePaintballRoom(entry, sinceEventTs));
   });
@@ -6256,6 +6579,11 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     const playerId = String(req.params.playerId || "").trim();
     if (playerId) {
       entry.players.delete(playerId);
+      broadcastPaintballWs(entry.room.roomCode, {
+        type: "player_left",
+        playerId,
+        serverNow: Date.now()
+      });
     }
     res.json(serializePaintballRoom(entry));
   });
@@ -6266,8 +6594,141 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     const playerId = String(req.params.playerId || "").trim();
     if (playerId) {
       entry.players.delete(playerId);
+      broadcastPaintballWs(entry.room.roomCode, {
+        type: "player_left",
+        playerId,
+        serverNow: Date.now()
+      });
     }
     res.json({ ok: true });
+  });
+
+  // POST /api/paintball/room/:code/bots -> Host manages low-lag AI players & AI teams (max 8 bots)
+  app.post("/api/paintball/room/:code/bots", (req, res) => {
+    const entry = getOrCreatePaintballRoom(req.params.code);
+    if (!entry) return res.status(400).json({ error: "Invalid room code" });
+
+    const now = Date.now();
+    const { action, team, count, difficulty } = req.body || {};
+    const matchMode: "solo" | "teams" = entry.room.matchMode === "solo" ? "solo" : "teams";
+    const teamCount = Number(entry.room.teamCount) || 2;
+    const matchEpoch = Number(entry.room.matchEpoch) || 0;
+    const brainMap = getRoomBotBrains(entry.room.roomCode);
+
+    const getActiveBots = () =>
+      Array.from(entry.players.values()).filter(p => p && p.isBot && !p.kicked);
+
+    if (difficulty) {
+      entry.room.aiDifficulty = normalizeAiDifficulty(difficulty);
+    }
+
+    entry.room.isUninitialized = false;
+    entry.room.hostClosed = false;
+    entry.room.hostHeartbeatAt = now;
+    entry.room.updatedAt = now;
+
+    if (action === "clear") {
+      const bots = getActiveBots();
+      bots.forEach(b => {
+        entry.players.delete(b.id);
+        brainMap.delete(b.id);
+        broadcastPaintballWs(entry.room.roomCode, {
+          type: "player_left",
+          playerId: b.id,
+          serverNow: now
+        });
+      });
+    } else if (action === "remove_one") {
+      const targetTeam = team ? normalizeBotTeam(String(team), matchMode, teamCount) : undefined;
+      const bots = getActiveBots().filter(b => (!targetTeam ? true : b.team === targetTeam));
+      const lastBot = bots[bots.length - 1];
+      if (lastBot) {
+        entry.players.delete(lastBot.id);
+        brainMap.delete(lastBot.id);
+        broadcastPaintballWs(entry.room.roomCode, {
+          type: "player_left",
+          playerId: lastBot.id,
+          serverNow: now
+        });
+      }
+    } else if (action === "fill_teams") {
+      const currentBots = getActiveBots();
+      let remainingBudget = Math.max(0, MAX_AI_BOTS - currentBots.length);
+      if (matchMode === "solo") {
+        const toAdd = Math.min(remainingBudget, Math.max(1, 4 - currentBots.length));
+        for (let i = 0; i < toAdd; i++) {
+          const bot = createPaintballBotPlayer(
+            Array.from(entry.players.values()) as BotPlayerLike[],
+            "solo",
+            teamCount,
+            "solo",
+            now,
+            matchEpoch
+          );
+          entry.players.set(bot.id, bot);
+        }
+      } else {
+        const activeTeams = getActiveBotTeams("teams", teamCount);
+        const teamCounts: Record<string, number> = {};
+        activeTeams.forEach(t => {
+          teamCounts[t] = 0;
+        });
+        entry.players.forEach(p => {
+          if (!p || p.kicked || p.role === "host") return;
+          const nt = normalizeBotTeam(p.team, "teams", teamCount);
+          if (teamCounts[nt] !== undefined) teamCounts[nt]++;
+        });
+        const maxPerTeam = Math.max(2, ...activeTeams.map(t => teamCounts[t] || 0));
+        for (const t of activeTeams) {
+          while ((teamCounts[t] || 0) < maxPerTeam && remainingBudget > 0) {
+            const bot = createPaintballBotPlayer(
+              Array.from(entry.players.values()) as BotPlayerLike[],
+              "teams",
+              teamCount,
+              t,
+              now,
+              matchEpoch
+            );
+            entry.players.set(bot.id, bot);
+            teamCounts[t] = (teamCounts[t] || 0) + 1;
+            remainingBudget--;
+          }
+        }
+      }
+    } else if (action === "add" || action === "add_team") {
+      const currentBots = getActiveBots();
+      const remainingBudget = Math.max(0, MAX_AI_BOTS - currentBots.length);
+      const reqCount = Math.max(
+        1,
+        Math.min(remainingBudget, Number(count) || (action === "add_team" ? 3 : 1))
+      );
+      const preferredTeam: BotTeamId | undefined =
+        team && matchMode === "teams"
+          ? normalizeBotTeam(String(team), matchMode, teamCount)
+          : matchMode === "solo"
+          ? "solo"
+          : undefined;
+      for (let i = 0; i < reqCount; i++) {
+        const bot = createPaintballBotPlayer(
+          Array.from(entry.players.values()) as BotPlayerLike[],
+          matchMode,
+          teamCount,
+          preferredTeam,
+          now,
+          matchEpoch
+        );
+        entry.players.set(bot.id, bot);
+      }
+    }
+
+    const roomSnapshot = serializePaintballRoom(entry);
+    const exists = isPaintballRoomActive(entry);
+    broadcastPaintballWs(entry.room.roomCode, {
+      type: "snapshot",
+      exists,
+      ...roomSnapshot
+    });
+    res.json({ exists, ...roomSnapshot });
   });
 
   // Tic-Tac-Toe hosted room validation registry (authoritative check alongside Firestore `ttt_rooms`)
@@ -8845,6 +9306,328 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
         void getViteServer();
       });
     }
+  });
+
+  // Attach real-time WebSocket server for Hamster Paintball (/ws/paintball)
+  const paintballWss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 });
+
+  httpServer.on("upgrade", (request, socket, head) => {
+    try {
+      const reqUrl = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`);
+      if (reqUrl.pathname === "/ws/paintball") {
+        paintballWss.handleUpgrade(request, socket, head, (ws) => {
+          paintballWss.emit("connection", ws, request, reqUrl);
+        });
+      }
+    } catch {
+      // Ignore malformed upgrade URLs
+    }
+  });
+
+  const paintballWsHeartbeat = setInterval(() => {
+    paintballWsRooms.forEach((clients, roomCode) => {
+      clients.forEach((client) => {
+        if (!client.isAlive) {
+          clients.delete(client);
+          try {
+            client.ws.terminate();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        client.isAlive = false;
+        try {
+          client.ws.ping();
+        } catch {
+          // ignore
+        }
+      });
+      if (clients.size === 0) {
+        paintballWsRooms.delete(roomCode);
+      }
+    });
+  }, 25000);
+  paintballWsHeartbeat.unref?.();
+
+  paintballWss.on("connection", (ws: WebSocket, _req: any, reqUrl?: URL) => {
+    const client: PaintballWsClient = {
+      ws,
+      roomCode: "",
+      playerId: "",
+      isHost: false,
+      isAlive: true
+    };
+
+    const detachClient = () => {
+      if (client.roomCode) {
+        const set = paintballWsRooms.get(client.roomCode);
+        if (set) {
+          set.delete(client);
+          if (set.size === 0) {
+            paintballWsRooms.delete(client.roomCode);
+          }
+        }
+      }
+    };
+
+    const attachClientToRoom = (rawCode: string, playerId: string, isHost: boolean) => {
+      const cleanCode = normalizeRoomCodeParam(rawCode);
+      if (!cleanCode) return null;
+      if (client.roomCode && client.roomCode !== cleanCode) {
+        detachClient();
+      }
+      client.roomCode = cleanCode;
+      client.playerId = String(playerId || "").trim();
+      client.isHost = Boolean(isHost);
+      let set = paintballWsRooms.get(cleanCode);
+      if (!set) {
+        set = new Set();
+        paintballWsRooms.set(cleanCode, set);
+      }
+      set.add(client);
+      return cleanCode;
+    };
+
+    if (reqUrl) {
+      const qRoom = reqUrl.searchParams.get("room") || "";
+      const qPlayerId = reqUrl.searchParams.get("playerId") || "";
+      const qIsHost = reqUrl.searchParams.get("isHost") === "1";
+      const attachedCode = attachClientToRoom(qRoom, qPlayerId, qIsHost);
+      if (attachedCode) {
+        const entry = qIsHost
+          ? getOrCreatePaintballRoom(attachedCode)
+          : getExistingPaintballRoom(attachedCode);
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify(
+              entry
+                ? { type: "snapshot", exists: isPaintballRoomActive(entry), ...serializePaintballRoom(entry) }
+                : {
+                    type: "snapshot",
+                    exists: false,
+                    serverNow: Date.now(),
+                    room: { roomCode: attachedCode, isUninitialized: true, hostClosed: false },
+                    players: [],
+                    events: []
+                  }
+            )
+          );
+        }
+      }
+    }
+
+    ws.on("pong", () => {
+      client.isAlive = true;
+    });
+
+    ws.on("message", (raw) => {
+      client.isAlive = true;
+      let msg: any = null;
+      try {
+        msg = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf8"));
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== "object") return;
+      const now = Date.now();
+      const msgType = String(msg.type || "");
+
+      if (msgType === "ping") {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "pong", serverNow: now, clientTs: msg.clientTs || 0 }));
+        }
+        return;
+      }
+
+      if (msgType === "join") {
+        const cleanCode = attachClientToRoom(msg.roomCode, msg.playerId, Boolean(msg.isHost));
+        if (!cleanCode) return;
+        const entry = msg.isHost
+          ? getOrCreatePaintballRoom(cleanCode)
+          : getExistingPaintballRoom(cleanCode);
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify(
+              entry
+                ? { type: "snapshot", exists: isPaintballRoomActive(entry), ...serializePaintballRoom(entry) }
+                : {
+                    type: "snapshot",
+                    exists: false,
+                    serverNow: now,
+                    room: { roomCode: cleanCode, isUninitialized: true, hostClosed: false },
+                    players: [],
+                    events: []
+                  }
+            )
+          );
+        }
+        return;
+      }
+
+      const activeCode = normalizeRoomCodeParam(msg.roomCode || client.roomCode);
+      if (!activeCode) return;
+
+      if (msgType === "kinematic" || msgType === "player_full") {
+        const entry =
+          getExistingPaintballRoom(activeCode) ||
+          (msg.isHostAction || client.isHost ? getOrCreatePaintballRoom(activeCode) : null);
+        if (!entry) return;
+        const pData = msg.player || msg;
+        const pid = String(pData.id || client.playerId || "").trim();
+        if (!pid) return;
+        const existing = entry.players.get(pid) || {};
+        const hasExisting = Boolean(existing && existing.id);
+        const isHostAction = Boolean(msg.isHostAction);
+
+        const hostOverrideAt = isHostAction
+          ? now
+          : typeof existing.hostOverrideAt === "number"
+          ? existing.hostOverrideAt
+          : 0;
+        const clientAckOverrideAt =
+          typeof msg.ackHostOverrideAt === "number" ? msg.ackHostOverrideAt : 0;
+        const preserveHostTeam =
+          !isHostAction &&
+          hostOverrideAt > clientAckOverrideAt &&
+          existing.team &&
+          now - hostOverrideAt < 10000;
+
+        const incomingSeq = typeof pData.seq === "number" ? pData.seq : 0;
+        const existingSeq = typeof existing.seq === "number" ? existing.seq : 0;
+        const existingPlayerEpoch = Math.max(
+          existing.matchEpoch || 0,
+          existing.lastStartedAt || 0,
+          existing.matchStartResetAt || 0
+        );
+        const activeEpoch = Math.max(
+          existingPlayerEpoch,
+          entry.room.matchStatus === "playing" ? entry.room.matchEpoch || 0 : 0
+        );
+        const incomingEpoch =
+          typeof pData.matchEpoch === "number" && pData.matchEpoch > 0
+            ? pData.matchEpoch
+            : typeof pData.lastStartedAt === "number" && pData.lastStartedAt > 0
+            ? pData.lastStartedAt
+            : existingPlayerEpoch || activeEpoch;
+
+        const isOlderMatchEpoch =
+          !isHostAction &&
+          hasExisting &&
+          activeEpoch > 1000 &&
+          incomingEpoch > 0 &&
+          incomingEpoch < activeEpoch;
+        const isNewerMatchEpoch = incomingEpoch > existingPlayerEpoch && incomingEpoch > 1000;
+        const sameMatchSession = !isNewerMatchEpoch && incomingEpoch === existingPlayerEpoch;
+        const recentExistingMs = now - (existing.updatedAt || 0);
+        const isStaleSeqPacket =
+          !isHostAction &&
+          hasExisting &&
+          sameMatchSession &&
+          recentExistingMs < 1500 &&
+          incomingSeq > 0 &&
+          existingSeq > 0 &&
+          incomingSeq < existingSeq &&
+          existingSeq - incomingSeq < 5000;
+
+        if (isOlderMatchEpoch || isStaleSeqPacket) {
+          entry.players.set(pid, { ...existing, updatedAt: now });
+          return;
+        }
+
+        let nextServerImmuneUntil =
+          typeof existing.serverImmuneUntil === "number" ? existing.serverImmuneUntil : 0;
+        if (typeof pData.immuneRemainingMs === "number") {
+          nextServerImmuneUntil =
+            pData.immuneRemainingMs > 0 ? now + Math.min(18000, pData.immuneRemainingMs) : 0;
+        }
+
+        const cleanPatch: Record<string, any> = {};
+        Object.keys(pData).forEach((k) => {
+          if (pData[k] !== undefined && k !== "type" && k !== "roomCode") {
+            cleanPatch[k] = pData[k];
+          }
+        });
+
+        const mergedPlayer: Record<string, any> = {
+          ...existing,
+          ...cleanPatch,
+          id: pid,
+          role: cleanPatch.role || existing.role || "player",
+          x: typeof cleanPatch.x === "number" ? cleanPatch.x : existing.x,
+          y: typeof cleanPatch.y === "number" ? cleanPatch.y : existing.y,
+          z: typeof cleanPatch.z === "number" ? cleanPatch.z : existing.z,
+          vx: typeof cleanPatch.vx === "number" ? cleanPatch.vx : existing.vx ?? 0,
+          vz: typeof cleanPatch.vz === "number" ? cleanPatch.vz : existing.vz ?? 0,
+          rotY: typeof cleanPatch.rotY === "number" ? cleanPatch.rotY : existing.rotY ?? 0,
+          seq:
+            incomingSeq > 0 && (isNewerMatchEpoch || recentExistingMs >= 1500)
+              ? incomingSeq
+              : Math.max(incomingSeq, existingSeq),
+          matchEpoch: Math.max(incomingEpoch, existingPlayerEpoch, activeEpoch),
+          lastStartedAt: Math.max(incomingEpoch, existingPlayerEpoch, activeEpoch),
+          team: preserveHostTeam ? existing.team : cleanPatch.team || existing.team || "red",
+          kicked: isHostAction
+            ? Boolean(cleanPatch.kicked)
+            : Boolean(existing.kicked || cleanPatch.kicked),
+          serverImmuneUntil: nextServerImmuneUntil,
+          hostOverrideAt,
+          updatedAt: now
+        };
+
+        entry.players.set(pid, mergedPlayer);
+        queuePaintballKinematicBroadcast(activeCode, mergedPlayer, now);
+
+        if (msgType === "player_full" || !hasExisting || isHostAction) {
+          broadcastPaintballWs(activeCode, {
+            type: "player_upsert",
+            serverNow: now,
+            player: {
+              ...mergedPlayer,
+              immuneRemainingMs:
+                typeof mergedPlayer.serverImmuneUntil === "number"
+                  ? Math.max(0, mergedPlayer.serverImmuneUntil - now)
+                  : 0
+            }
+          });
+        }
+
+        if (Array.isArray(msg.events) && msg.events.length > 0) {
+          appendPaintballRoomEvents(entry, msg.events);
+        }
+        return;
+      }
+
+      if (msgType === "events" && Array.isArray(msg.events) && msg.events.length > 0) {
+        const entry = getExistingPaintballRoom(activeCode);
+        if (!entry) return;
+        appendPaintballRoomEvents(entry, msg.events);
+        return;
+      }
+
+      if (msgType === "request_snapshot") {
+        const entry = getExistingPaintballRoom(activeCode);
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify(
+              entry
+                ? { type: "snapshot", exists: isPaintballRoomActive(entry), ...serializePaintballRoom(entry) }
+                : {
+                    type: "snapshot",
+                    exists: false,
+                    serverNow: now,
+                    room: { roomCode: activeCode, isUninitialized: true, hostClosed: false },
+                    players: [],
+                    events: []
+                  }
+            )
+          );
+        }
+      }
+    });
+
+    ws.on("close", detachClient);
+    ws.on("error", detachClient);
   });
 
   httpServer.on("error", (err) => {
