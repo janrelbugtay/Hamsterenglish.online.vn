@@ -1118,6 +1118,8 @@ export function SumoRoyaleMultiplayer({
   phaseRef.current = phase;
   const roundNumberRef = useRef<number>(roundNumber);
   roundNumberRef.current = roundNumber;
+  const currentQuestionRef = useRef<SumoRoyaleQuestion | null>(currentQuestion);
+  currentQuestionRef.current = currentQuestion;
   const roundQuestionPoolRef = useRef<SumoRoyaleQuestion[]>(roundQuestionPool);
   roundQuestionPoolRef.current = roundQuestionPool;
   const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
@@ -1693,7 +1695,7 @@ export function SumoRoyaleMultiplayer({
         currentQuestion:
           overrideRoom?.currentQuestion !== undefined
             ? overrideRoom.currentQuestion
-            : currentQuestion,
+            : currentQuestionRef.current,
         questionPool:
           overrideRoom?.questionPool !== undefined
             ? overrideRoom.questionPool
@@ -2493,6 +2495,7 @@ export function SumoRoyaleMultiplayer({
       hostSyncSeqRef.current++;
       resolvingRoundRef.current = 0;
       roundNumberRef.current = nextRound;
+      currentQuestionRef.current = firstQ;
       roundQuestionPoolRef.current = deck;
       matchupsRef.current = newMatchups;
       nextMatchupsRef.current = [];
@@ -4618,8 +4621,8 @@ export function SumoRoyaleMultiplayer({
               />
             </div>
 
-            {/* CENTER: LIVE-ACTION CIRCULAR SUMO DOHYO ARENA(S) + QUESTION CARD */}
-            <div className="flex-1 w-full max-w-[1380px] mx-auto flex flex-col items-center justify-center relative min-h-[190px] sm:min-h-[250px] overflow-visible">
+            {/* CENTER: LIVE-ACTION 3D FIGHTING ARENA(S) — flex-1 min-h-0 so Question & Answers below are ALWAYS visible on every device */}
+            <div className="flex-1 w-full max-w-[1380px] mx-auto flex flex-col items-center justify-center relative min-h-0 overflow-hidden">
               {isDoubleArena && canStudentPlay ? (
                 <div className="w-full grid grid-cols-1 md:grid-cols-2 gap-2.5 px-2 items-center">
                   {myMatchups.map((m, idx) => {
@@ -4720,6 +4723,7 @@ export function SumoRoyaleMultiplayer({
                   leftShield={Boolean(arenaLeft?.shield)}
                   rightShield={Boolean(arenaRight?.shield)}
                   powerCallout={studentPowerCallout}
+                  compact
                 />
               )}
 
@@ -4734,20 +4738,20 @@ export function SumoRoyaleMultiplayer({
                   😵 STUNNED! Wait 1.4s...
                 </div>
               )}
+            </div>
 
-              {/* Question Card Centered Directly Under the Circular Dohyo Ring */}
-              <div className="w-full max-w-4xl mx-auto pt-1 pb-1.5 px-3 text-center z-20 shrink-0">
-                <div className="bg-white/95 backdrop-blur-md rounded-2xl sm:rounded-3xl py-2 sm:py-3 px-5 sm:px-8 shadow-xl border-2 border-amber-900/15 flex flex-col sm:flex-row items-center justify-center gap-3">
-                  {qImg && (
-                    <img
-                      src={qImg}
-                      alt="Question"
-                      className="max-h-12 sm:max-h-16 object-contain rounded-xl border border-slate-200 bg-slate-50 p-1 shadow-xs"
-                    />
-                  )}
-                  <div className="text-base sm:text-xl md:text-2xl font-black text-[#0f172a] leading-snug">
-                    {qText}
-                  </div>
+            {/* GUARANTEED VISIBLE QUESTION CARD (Pinned right above Player's 4 Answer Buttons on Player Device Only) */}
+            <div className="w-full max-w-4xl mx-auto pt-1 pb-1.5 px-2 sm:px-3 text-center z-30 shrink-0">
+              <div className="bg-white/95 backdrop-blur-md rounded-2xl sm:rounded-3xl py-2 sm:py-3 px-4 sm:px-8 shadow-xl border-2 border-amber-400/80 flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                {qImg && (
+                  <img
+                    src={qImg}
+                    alt="Question"
+                    className="max-h-12 sm:max-h-16 object-contain rounded-xl border border-slate-200 bg-slate-50 p-1 shadow-xs"
+                  />
+                )}
+                <div className="text-base sm:text-xl md:text-2xl font-black text-[#0f172a] leading-snug">
+                  {qText || 'Choose the correct answer:'}
                 </div>
               </div>
             </div>
@@ -6393,13 +6397,13 @@ export function SumoRoyaleMultiplayer({
                         </span>
                       </div>
                       <span className="font-black text-xs sm:text-sm text-amber-300 tabular-nums shrink-0">
-                        {primaryBout.leftPushes || 0} Hits
+                        {primaryBout.leftPushes || 0}/10 Hits
                       </span>
                     </div>
 
                     <div className="bg-[#cc0000]/95 border-b-4 border-[#990000] rounded-2xl px-4 py-2 text-white shadow-xl flex items-center justify-between">
                       <span className="font-black text-xs sm:text-sm text-amber-300 tabular-nums shrink-0">
-                        {primaryBout.rightPushes || 0} Hits
+                        {primaryBout.rightPushes || 0}/10 Hits
                       </span>
                       <div className="flex items-center gap-2 min-w-0 justify-end">
                         <span className="font-black text-xs sm:text-sm uppercase truncate">
