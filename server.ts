@@ -35,6 +35,81 @@ const getResolvedGeminiKey = () => {
 
 const hasValidGeminiKey = () => Boolean(getResolvedGeminiKey());
 
+let geminiCooldownUntil = 0;
+let geminiCooldownReason = "";
+
+const isGeminiAvailable = () => hasValidGeminiKey() && Date.now() >= geminiCooldownUntil;
+
+const recordGeminiFailure = (err: any): { status: number; message: string; isBillingOrQuota: boolean } => {
+  const rawMsg = String(err?.message || err || "");
+  let parsedCode = Number(err?.status || err?.code || 0);
+  let innerStatus = "";
+  let innerMessage = rawMsg;
+
+  const jsonStart = rawMsg.indexOf("{");
+  if (jsonStart >= 0) {
+    try {
+      const parsed = JSON.parse(rawMsg.slice(jsonStart));
+      const eObj = parsed?.error || parsed;
+      if (typeof eObj?.code === "number") parsedCode = eObj.code;
+      if (typeof eObj?.status === "string") innerStatus = eObj.status;
+      if (typeof eObj?.message === "string" && eObj.message.trim()) {
+        innerMessage = eObj.message.trim();
+      }
+    } catch {}
+  }
+
+  const isBilling =
+    parsedCode === 402 ||
+    /prepayment credits|billing#prepay|billing/i.test(innerMessage);
+  const isAuth =
+    parsedCode === 401 ||
+    parsedCode === 403 ||
+    innerStatus === "PERMISSION_DENIED" ||
+    /API_KEY_INVALID/i.test(innerMessage);
+  const isQuota =
+    parsedCode === 429 ||
+    innerStatus === "RESOURCE_EXHAUSTED" ||
+    /quota/i.test(innerMessage);
+
+  if (isBilling) {
+    geminiCooldownUntil = Date.now() + 5 * 60 * 1000;
+    geminiCooldownReason = "BILLING_REQUIRED";
+    return {
+      status: 402,
+      message:
+        "Gemini API credits are depleted on this project. Top up billing at ai.studio/projects or configure another GEMINI_API_KEY in Settings > Secrets.",
+      isBillingOrQuota: true,
+    };
+  }
+  if (isAuth) {
+    geminiCooldownUntil = Date.now() + 5 * 60 * 1000;
+    geminiCooldownReason = "API_KEY_INVALID";
+    return {
+      status: parsedCode === 401 ? 401 : 403,
+      message:
+        "Gemini API authentication failed. Please check your GEMINI_API_KEY in Settings > Secrets.",
+      isBillingOrQuota: true,
+    };
+  }
+  if (isQuota) {
+    geminiCooldownUntil = Date.now() + 60 * 1000;
+    geminiCooldownReason = "QUOTA_EXCEEDED";
+    return {
+      status: 429,
+      message:
+        "Gemini API quota limit reached. Please wait a moment and try again, or switch to another GEMINI_API_KEY in Settings > Secrets.",
+      isBillingOrQuota: true,
+    };
+  }
+
+  return {
+    status: parsedCode >= 400 && parsedCode < 600 ? parsedCode : 500,
+    message: innerMessage || "Gemini API request failed.",
+    isBillingOrQuota: false,
+  };
+};
+
 const getAiClient = () =>
   new GoogleGenAI({
     apiKey: getResolvedGeminiKey(),
@@ -3878,24 +3953,25 @@ async function startServer() {
     });
   };
 
-  // Emoji Generation Endpoint (gemini-3.1-flash-lite)
+  // Emoji Generation Endpoint (gemini-3.5-flash-lite)
   app.post("/api/generate-emoji", async (req, res) => {
     try {
       const { prompt } = req.body;
       if (!prompt) return res.status(400).json({ error: "Prompt is required" });
-      if (!hasValidGeminiKey()) {
+      if (!isGeminiAvailable()) {
         return res.json({ emoji: "✨" });
       }
 
       const ai = getAiClient();
       const response = await ai.models.generateContent({
-        model: "gemini-3.1-flash-lite",
+        model: "gemini-3.5-flash-lite",
         contents: `You are an emoji generator. Reply with EXACTLY ONE emoji that best represents the following text, and nothing else. Text: "${prompt}"`,
       });
 
       const emoji = response.text?.trim() || "✨";
       res.json({ emoji });
     } catch (err: any) {
+      recordGeminiFailure(err);
       res.json({ emoji: "✨" });
     }
   });
@@ -3937,10 +4013,9 @@ async function startServer() {
         res.status(500).json({ error: "Failed to generate image" });
       }
     } catch (err: any) {
-      res.status(500).json({
-        error:
-          err?.message ||
-          "Image generation failed. Please check your API key in Settings > Secrets.",
+      const info = recordGeminiFailure(err);
+      res.status(info.status).json({
+        error: info.message,
       });
     }
   });
@@ -4003,7 +4078,8 @@ async function startServer() {
 
       res.json({ operationName: operation.name });
     } catch (err: any) {
-      res.status(500).json({ error: err.message });
+      const info = recordGeminiFailure(err);
+      res.status(info.status).json({ error: info.message });
     }
   });
 
@@ -4091,7 +4167,8 @@ async function startServer() {
 
       res.json({ text: response.text });
     } catch (err: any) {
-      res.status(500).json({ error: err.message });
+      const info = recordGeminiFailure(err);
+      res.status(info.status).json({ error: info.message });
     }
   });
 
@@ -4116,7 +4193,7 @@ async function startServer() {
         correctOptionIndex: 0,
       }));
 
-    if (!hasValidGeminiKey()) {
+    if (!isGeminiAvailable()) {
       return res.json({ questions: buildMysteryFallback() });
     }
 
@@ -4167,7 +4244,8 @@ async function startServer() {
         return res.json({ questions: questions.slice(0, 30) });
       }
       return res.json({ questions: buildMysteryFallback() });
-    } catch {
+    } catch (err: any) {
+      recordGeminiFailure(err);
       return res.json({ questions: buildMysteryFallback() });
     }
   });
@@ -4573,7 +4651,7 @@ async function startServer() {
       }
 
       // If no spoken transcript was found (or if we want an AI scene summary), try Gemini analysis
-      if (hasValidGeminiKey() && (!transcriptText || visualParts.length > 0)) {
+      if (isGeminiAvailable() && (!transcriptText || visualParts.length > 0)) {
         try {
           const ai = getAiClient();
           const metaContext = [
@@ -4631,11 +4709,16 @@ ${metaContext}`;
 
           let parsedScan: any = null;
           try {
-            parsedScan = await runScanModel("gemini-3.1-flash-lite");
-          } catch {
-            try {
-              parsedScan = await runScanModel("gemini-4-hydrogen");
-            } catch {}
+            parsedScan = await runScanModel("gemini-3.5-flash-lite");
+          } catch (scanErr: any) {
+            const info = recordGeminiFailure(scanErr);
+            if (!info.isBillingOrQuota) {
+              try {
+                parsedScan = await runScanModel("gemini-4-hydrogen");
+              } catch (hydErr: any) {
+                recordGeminiFailure(hydErr);
+              }
+            }
           }
 
           if (parsedScan) {
@@ -5106,6 +5189,22 @@ ${metaContext}`;
         .filter(Boolean) as any[];
     };
 
+    if (!isGeminiAvailable()) {
+      const builtInQuestions = generateBuiltInVideoQuestions();
+      return res.json({
+        questions: builtInQuestions,
+        videoTitle: resolvedVideoTitle,
+        videoDuration: resolvedDuration,
+        hasTranscript: Boolean(effectiveTranscript),
+        usedStoryboard: scanned.storyboardSheets.length > 0,
+        usedVisualFramesCount:
+          scanned.storyboardSheets.length > 0
+            ? scanned.storyboardSheets.length
+            : parsedClientFrames.length || scanned.frameParts.length,
+        usedBuiltInGenerator: true,
+      });
+    }
+
     try {
       const durationSec = resolvedDuration;
       const stepSec = Math.max(3, Math.floor((durationSec * 0.88) / (targetCount + 1)));
@@ -5327,11 +5426,12 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         let lastErr: any = null;
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
-            return await runModel("gemini-3.1-flash-lite", primaryParts, false);
+            return await runModel("gemini-3.5-flash-lite", primaryParts, false);
           } catch (err: any) {
             lastErr = err;
             const info = extractCleanGeminiError(err);
-            if (info.status === 402 || info.status === 401 || info.status === 403) {
+            recordGeminiFailure(err);
+            if (info.status === 402 || info.status === 401 || info.status === 403 || info.status === 429) {
               break;
             }
             try {
@@ -5339,6 +5439,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
             } catch (hydErr: any) {
               lastErr = hydErr;
               const hydInfo = extractCleanGeminiError(hydErr);
+              recordGeminiFailure(hydErr);
               if (attempt === 0 && hydInfo.status >= 500) {
                 await new Promise((r) => setTimeout(r, 800));
                 continue;
@@ -5426,10 +5527,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
             : parsedClientFrames.length || scanned.frameParts.length,
       });
     } catch (err: any) {
-      console.warn(
-        "Gemini API unavailable for Video Quiz (falling back to transcript/scene video generator):",
-        err?.message || err
-      );
+      recordGeminiFailure(err);
       const builtInQuestions = generateBuiltInVideoQuestions();
       return res.json({
         questions: builtInQuestions,
@@ -8790,19 +8888,19 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
   }
 
   app.get("/api/form3d/status", (_req, res) => {
-    const geminiConnected = hasValidGeminiKey();
+    const geminiConnected = isGeminiAvailable();
     res.json({
       ok: true,
       engine: "FORM3D 3-Stage Gemini Pipeline (Image → 3D Sculpt → Skeletal Animation)",
       gemini: {
         connected: true,
-        imageModels: ["gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image"],
+        imageModels: ["gemini-nano-banana-3", "gemini-3.1-flash-lite-image"],
         sculptModel: "gemini-4-neon",
         fastModel: "gemini-4-hydrogen",
         status: geminiConnected ? "CONNECTED" : "DIRECT_SCULPT_READY",
       },
       capabilities: [
-        "Stage 1: Reference Image Generation (gemini-nano-banana-2.1 & gemini-3.1-flash-lite-image)",
+        "Stage 1: Reference Image Generation (gemini-nano-banana-3 & gemini-3.1-flash-lite-image)",
         "Stage 2: High-Detail 15-Bone Multi-Layer 3D Sculpt & Image Texture Projection (gemini-4-neon)",
         "Stage 3: AI Skeletal Keyframe Animation Synthesis & Animated GLB Export",
       ],
@@ -8885,12 +8983,15 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       : [];
 
     // Fast path: Instant Studio 3D Render or cached billing/key block (< 2ms response!)
-    if (model === "studio-instant" || !hasValidGeminiKey() || Date.now() < geminiImageBlockedUntil) {
+    if (model === "studio-instant" || !isGeminiAvailable() || Date.now() < geminiImageBlockedUntil) {
       return res.json({
         ok: true,
         isAiGenerated: false,
         fallbackStudioRender: true,
-        errorCode: model === "studio-instant" ? "" : geminiImageBlockCode || "API_KEY_MISSING",
+        errorCode:
+          model === "studio-instant"
+            ? ""
+            : geminiImageBlockCode || geminiCooldownReason || "API_KEY_MISSING",
         source: "Instant 3D Studio Render",
         model: "Studio 3D Render",
         imageSize: chosenSize,
@@ -8901,8 +9002,8 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       });
     }
 
-    const primaryModel = model === "gemini-3.1-flash-lite-image" ? "gemini-3.1-flash-lite-image" : "gemini-nano-banana-2.1";
-    const secondaryModel = primaryModel === "gemini-nano-banana-2.1" ? "gemini-3.1-flash-lite-image" : "gemini-nano-banana-2.1";
+    const primaryModel = model === "gemini-3.1-flash-lite-image" ? "gemini-3.1-flash-lite-image" : "gemini-nano-banana-3";
+    const secondaryModel = primaryModel === "gemini-nano-banana-3" ? "gemini-3.1-flash-lite-image" : "gemini-nano-banana-3";
     const refImageParts = rawRefList
       .map((b64) => buildImagePartFromBase64(b64))
       .filter((part): part is NonNullable<ReturnType<typeof buildImagePartFromBase64>> => Boolean(part));
@@ -8931,7 +9032,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         const imageConfig: Record<string, any> = {
           aspectRatio: "1:1",
         };
-        if (candidateModel === "gemini-nano-banana-2.1") {
+        if (candidateModel === "gemini-nano-banana-3") {
           imageConfig.imageSize = chosenSize;
         }
 
@@ -8972,36 +9073,19 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         }
         lastErrorMessage = `Model ${candidateModel} returned no image data.`;
       } catch (err: any) {
-        const rawMsg = String(err?.message || err || "Unknown image generation error");
-        console.warn(`FORM3D Image Generation (${candidateModel}) attempt failed:`, rawMsg);
-        lastErrorMessage = rawMsg;
+        const info = recordGeminiFailure(err);
+        lastErrorMessage = info.message;
 
-        let parsedCode = Number(err?.status || err?.code || 0);
-        let parsedMsg = rawMsg;
-        try {
-          const jsonStart = rawMsg.indexOf("{");
-          if (jsonStart !== -1) {
-            const parsed = JSON.parse(rawMsg.slice(jsonStart));
-            if (parsed?.error?.code) parsedCode = Number(parsed.error.code);
-            if (parsed?.error?.message) parsedMsg = String(parsed.error.message);
-          }
-        } catch {}
-
-        if (
-          parsedCode === 402 ||
-          /prepayment credits|billing|RESOURCE_EXHAUSTED/i.test(rawMsg)
-        ) {
+        if (info.status === 402 || info.status === 429) {
           errorCode = "BILLING_REQUIRED";
           geminiImageBlockedUntil = Date.now() + 5 * 60 * 1000;
           geminiImageBlockCode = errorCode;
-          lastErrorMessage = parsedMsg;
           break;
         }
-        if (parsedCode === 401 || parsedCode === 403 || /API_KEY_INVALID|permission/i.test(rawMsg)) {
+        if (info.status === 401 || info.status === 403) {
           errorCode = "API_KEY_INVALID";
           geminiImageBlockedUntil = Date.now() + 5 * 60 * 1000;
           geminiImageBlockCode = errorCode;
-          lastErrorMessage = parsedMsg;
           break;
         }
       }
@@ -9036,7 +9120,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     }
 
     try {
-      if (hasValidGeminiKey()) {
+      if (isGeminiAvailable()) {
         const ai = getAiClient();
         const parts: any[] = [];
         if (imagePart) parts.push(imagePart);
@@ -9064,7 +9148,8 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
           return res.json({ ok: true, source: "gemini-4-hydrogen", enhancedPrompt });
         }
       }
-    } catch (_err) {
+    } catch (err: any) {
+      recordGeminiFailure(err);
       // Fall through to deterministic prompt enhancer on 402/429/timeout
     }
 
@@ -9106,7 +9191,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     });
 
     try {
-      if (hasValidGeminiKey()) {
+      if (isGeminiAvailable()) {
         const ai = getAiClient();
         const parts: any[] = [];
         if (imagePart) parts.push(imagePart);
@@ -9179,7 +9264,7 @@ Include balanced 2.2-head chibi athlete proportions, layered armor/cloth flags, 
         }
       }
     } catch (err: any) {
-      console.warn("FORM3D Stage 2 using instant Prompt-Faithful 3D Compiler:", err?.message || err);
+      recordGeminiFailure(err);
     }
 
     return res.json({
@@ -9201,7 +9286,7 @@ Include balanced 2.2-head chibi athlete proportions, layered armor/cloth flags, 
     const fallbackSpec = compileCustomAnimationSpec(promptText, dur);
 
     try {
-      if (hasValidGeminiKey()) {
+      if (isGeminiAvailable()) {
         const ai = getAiClient();
         const charTitle = activeBlueprint?.title || "3D Anime Character";
         const response = await withFastTimeout(
@@ -9242,7 +9327,8 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
           });
         }
       }
-    } catch (_err) {
+    } catch (err: any) {
+      recordGeminiFailure(err);
       // Use deterministic skeletal motion compiler
     }
 

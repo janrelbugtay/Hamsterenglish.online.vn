@@ -3,6 +3,11 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import {
+  buildProceduralFighterAsset,
+  createHamsterBodyClips,
+  ProceduralFighterKey,
+} from './ProceduralFighters3D';
 
 export type SumoCharacterType =
   | 'warrior_mouse'
@@ -14,6 +19,9 @@ export type SumoCharacterType =
   | 'annie'
   | 'hamster_blue'
   | 'hamster_red'
+  | 'cyber_bot'
+  | 'shadow_ninja'
+  | 'dragon_knight'
   | string;
 
 export type SumoAnimPreset =
@@ -52,9 +60,20 @@ export type SumoFighterKey =
   | 'messi'
   | 'mia'
   | 'mike'
-  | 'annie';
+  | 'annie'
+  | 'hamster_blue'
+  | 'hamster_red'
+  | 'cyber_bot'
+  | 'shadow_ninja'
+  | 'dragon_knight';
 
-export const SUMO_MODEL_URLS: Record<SumoFighterKey, string> = {
+const PROCEDURAL_FIGHTER_KEYS = new Set<ProceduralFighterKey>([
+  'cyber_bot',
+  'shadow_ninja',
+  'dragon_knight',
+]);
+
+export const SUMO_MODEL_URLS: Partial<Record<SumoFighterKey, string>> = {
   warrior_mouse: '/models/warrior-mouse.glb?v=10anims',
   fighter: '/models/fighter.glb?v=10anims',
   ronaldo: '/models/ronaldo.glb?v=12anims',
@@ -62,6 +81,8 @@ export const SUMO_MODEL_URLS: Record<SumoFighterKey, string> = {
   mia: '/models/mia.glb?v=14anims',
   mike: '/models/mike.glb?v=11anims',
   annie: '/models/annie.glb?v=12anims',
+  hamster_blue: '/models/sumo-hamster-blue.glb',
+  hamster_red: '/models/sumo-hamster-red.glb',
 };
 
 export const FIGHTER_DISPLAY_NAMES: Record<SumoFighterKey, string> = {
@@ -72,6 +93,11 @@ export const FIGHTER_DISPLAY_NAMES: Record<SumoFighterKey, string> = {
   mia: 'Mia',
   mike: 'Mike',
   annie: 'Annie',
+  hamster_blue: 'Silver Hamster',
+  hamster_red: 'Golden Hamster',
+  cyber_bot: 'Cyber Mech',
+  shadow_ninja: 'Shadow Ninja',
+  dragon_knight: 'Dragon Knight',
 };
 
 // Target height in scene units matching the arena stage scale
@@ -80,33 +106,32 @@ const NORMALIZED_MAX_HORIZONTAL = 2.45;
 
 /**
  * Resolves any character ID (including legacy IDs from older saves or multiplayer rooms)
- * onto one of the rigged animated fighting characters.
+ * onto one of the 12 animated 3D fighting characters.
  */
 export function resolveSumoFighterKey(
   character?: SumoCharacterType,
   team: 'left' | 'right' = 'left'
 ): SumoFighterKey {
-  if (character === 'warrior_mouse' || character === 'hamster_blue') return 'warrior_mouse';
-  if (character === 'fighter' || character === 'hamster_red') return 'fighter';
+  if (character === 'warrior_mouse') return 'warrior_mouse';
+  if (character === 'fighter') return 'fighter';
   if (character === 'ronaldo') return 'ronaldo';
   if (character === 'messi') return 'messi';
   if (character === 'mia') return 'mia';
   if (character === 'mike') return 'mike';
   if (character === 'annie') return 'annie';
-  if (
-    character === 'rikishi' ||
-    character === 'kitsune' ||
-    character === 'shiba' ||
-    character === 'bear'
-  ) {
+  if (character === 'hamster_blue' || character === 'sumo_hamster_blue' || character === 'hamster') {
+    return 'hamster_blue';
+  }
+  if (character === 'hamster_red' || character === 'sumo_hamster_red') {
+    return 'hamster_red';
+  }
+  if (character === 'cyber_bot') return 'cyber_bot';
+  if (character === 'shadow_ninja' || character === 'kitsune') return 'shadow_ninja';
+  if (character === 'dragon_knight' || character === 'knight') return 'dragon_knight';
+  if (character === 'rikishi' || character === 'shiba' || character === 'bear') {
     return 'warrior_mouse';
   }
-  if (
-    character === 'panda' ||
-    character === 'knight' ||
-    character === 'tiger' ||
-    character === 'hamster'
-  ) {
+  if (character === 'panda' || character === 'tiger') {
     return 'fighter';
   }
   return team === 'right' ? 'fighter' : 'warrior_mouse';
@@ -127,7 +152,20 @@ export function loadFighterGlbAsset(fighterKey: SumoFighterKey): Promise<CachedG
   const existing = modelCachePromises.get(fighterKey);
   if (existing) return existing;
 
+  // Articulated composite procedural 3D fighters (instant, zero network wait)
+  if (PROCEDURAL_FIGHTER_KEYS.has(fighterKey as ProceduralFighterKey)) {
+    const procPromise = Promise.resolve(
+      buildProceduralFighterAsset(fighterKey as ProceduralFighterKey)
+    );
+    modelCachePromises.set(fighterKey, procPromise);
+    return procPromise;
+  }
+
   const url = SUMO_MODEL_URLS[fighterKey];
+  if (!url) {
+    return Promise.reject(new Error(`Missing model URL for fighter: ${fighterKey}`));
+  }
+
   const promise = new Promise<CachedGlbAsset>((resolve, reject) => {
     gltfLoader.load(
       url,
@@ -137,9 +175,23 @@ export function loadFighterGlbAsset(fighterKey: SumoFighterKey): Promise<CachedG
           reject(new Error(`Loaded GLB has no scene: ${url}`));
           return;
         }
+        const rawAnims = gltf.animations || [];
+        // Static sculpted Hamster GLBs get a named body wrapper + lively procedural combat AnimationClips
+        if (rawAnims.length === 0 && (fighterKey === 'hamster_blue' || fighterKey === 'hamster_red')) {
+          const wrapper = new THREE.Group();
+          const hamsterBody = new THREE.Group();
+          hamsterBody.name = 'hamsterBody';
+          hamsterBody.add(root);
+          wrapper.add(hamsterBody);
+          resolve({
+            scene: wrapper,
+            animations: createHamsterBodyClips(),
+          });
+          return;
+        }
         resolve({
           scene: root,
-          animations: gltf.animations || [],
+          animations: rawAnims,
         });
       },
       undefined,
@@ -159,13 +211,23 @@ export function loadFighterGlbAsset(fighterKey: SumoFighterKey): Promise<CachedG
  */
 export function preloadSumoModels(): void {
   if (typeof window === 'undefined') return;
-  loadFighterGlbAsset('warrior_mouse').catch(() => {});
-  loadFighterGlbAsset('fighter').catch(() => {});
-  loadFighterGlbAsset('ronaldo').catch(() => {});
-  loadFighterGlbAsset('messi').catch(() => {});
-  loadFighterGlbAsset('mia').catch(() => {});
-  loadFighterGlbAsset('mike').catch(() => {});
-  loadFighterGlbAsset('annie').catch(() => {});
+  const allKeys: SumoFighterKey[] = [
+    'warrior_mouse',
+    'fighter',
+    'ronaldo',
+    'messi',
+    'mia',
+    'mike',
+    'annie',
+    'hamster_blue',
+    'hamster_red',
+    'cyber_bot',
+    'shadow_ninja',
+    'dragon_knight',
+  ];
+  allKeys.forEach((k) => {
+    loadFighterGlbAsset(k).catch(() => {});
+  });
 }
 
 // ============================================================================
@@ -892,7 +954,7 @@ export async function renderSumo3DSnapshotAsync(
   viewMode: 'library' | 'side' | 'tekken_hero'
 ): Promise<string> {
   const fighterKey = resolveSumoFighterKey(character, team);
-  const cacheKey = `${fighterKey}__${team}__${viewMode}__v6`;
+  const cacheKey = `${fighterKey}__${team}__${viewMode}__v7`;
   const cached = snapshotCache.get(cacheKey);
   if (cached) return cached;
 
@@ -1045,7 +1107,7 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [useStaticSnapshot, setUseStaticSnapshot] = useState<boolean>(!wantsLiveWebGL);
   const [snapshotUrl, setSnapshotUrl] = useState<string>(() => {
-    const key = `${fighterKey}__${team}__${resolvedViewMode}__v6`;
+    const key = `${fighterKey}__${team}__${resolvedViewMode}__v7`;
     return snapshotCache.get(key) || '';
   });
   const [modelReady, setModelReady] = useState<boolean>(false);
@@ -1098,7 +1160,7 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
   useEffect(() => {
     if (!wantsLiveWebGL || useStaticSnapshot) {
       let cancelled = false;
-      const cacheKey = `${fighterKey}__${team}__${resolvedViewMode}__v6`;
+      const cacheKey = `${fighterKey}__${team}__${resolvedViewMode}__v7`;
       const cached = snapshotCache.get(cacheKey);
       if (cached) {
         setSnapshotUrl(cached);

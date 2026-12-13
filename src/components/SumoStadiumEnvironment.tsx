@@ -69,6 +69,36 @@ export const SUMO_CHARACTER_OPTIONS: SumoCharacterOption[] = [
     title: 'Front kicks, dance, press-ups, goalkeeper save & laugh • Arena Star',
     badge: 'AN',
   },
+  {
+    id: 'hamster_blue',
+    name: 'Silver Hamster',
+    title: 'Frost-armored sumo hamster mascot & spinning slam • Blue Dojo',
+    badge: 'SH',
+  },
+  {
+    id: 'hamster_red',
+    name: 'Golden Hamster',
+    title: 'Champion golden sumo hamster & thunder tackle • Red Dojo',
+    badge: 'GH',
+  },
+  {
+    id: 'cyber_bot',
+    name: 'Cyber Mech',
+    title: 'Titanium exo-armor, neon visor & plasma beam punches • Tech Core',
+    badge: 'CM',
+  },
+  {
+    id: 'shadow_ninja',
+    name: 'Shadow Ninja',
+    title: 'Stealth shinobi, crimson headband & spinning shuriken storm • Shadow Clan',
+    badge: 'SN',
+  },
+  {
+    id: 'dragon_knight',
+    name: 'Dragon Knight',
+    title: 'Horned dragon helm, crimson-gold plate & blazing wave strikes • Royal Guard',
+    badge: 'DK',
+  },
 ];
 
 export const SUMO_CAMERA_OPTIONS: { id: SumoCameraMode; label: string; shortLabel: string }[] = [

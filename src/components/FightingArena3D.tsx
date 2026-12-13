@@ -1067,7 +1067,15 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         shurikenGroup.position.set(startX, startY, 0.38);
         shurikenGroup.scale.setScalar(1.22);
       } else if (kind === 'katana_wave') {
-        katanaWaveMat.color.set(attackerKey === 'mia' ? '#ec4899' : '#fbbf24');
+        katanaWaveMat.color.set(
+          attackerKey === 'mia'
+            ? '#ec4899'
+            : attackerKey === 'cyber_bot' || attackerKey === 'hamster_blue'
+              ? '#38bdf8'
+              : attackerKey === 'dragon_knight'
+                ? '#ef4444'
+                : '#fbbf24'
+        );
         katanaWaveGroup.position.set(startX, startY, 0.38);
         katanaWaveGroup.scale.set(dir * 1.18, 1.18, 1);
       }
@@ -1147,15 +1155,17 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                 ? '#fb7185'
                 : attackerKey === 'ronaldo'
                   ? '#34d399'
-                  : attackerKey === 'messi'
+                  : attackerKey === 'messi' || attackerKey === 'cyber_bot' || attackerKey === 'hamster_blue'
                     ? '#38bdf8'
                     : attackerKey === 'mia'
                       ? '#ec4899'
                       : attackerKey === 'mike'
                         ? '#f97316'
-                        : attackerKey === 'annie'
+                        : attackerKey === 'annie' || attackerKey === 'shadow_ninja'
                           ? '#a855f7'
-                          : '#fbbf24';
+                          : attackerKey === 'dragon_knight'
+                            ? '#ef4444'
+                            : '#fbbf24';
       const secondaryColor = isKO
         ? '#fde047'
         : isMega
@@ -1442,7 +1452,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           if (useProjectileNow) {
             projectileType = isSoccerStriker
               ? 'soccer_ball'
-              : attackerKey === 'warrior_mouse'
+              : attackerKey === 'warrior_mouse' || attackerKey === 'shadow_ninja'
                 ? 'shuriken'
                 : 'katana_wave';
           }
@@ -1815,10 +1825,18 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                   ? projType === 'soccer_ball'
                     ? 'GOAL STRIKE K.O.!'
                     : projType === 'shuriken'
-                      ? 'SHURIKEN STAR K.O.!'
+                      ? attackerKey === 'shadow_ninja'
+                        ? 'SHADOW SHURIKEN K.O.!'
+                        : 'SHURIKEN STAR K.O.!'
                       : attackerKey === 'mia'
                         ? 'HEARTBREAKER WAVE K.O.!'
-                        : 'KATANA WAVE K.O.!'
+                        : attackerKey === 'cyber_bot'
+                          ? 'PLASMA BEAM K.O.!'
+                          : attackerKey === 'dragon_knight'
+                            ? 'DRAGON FLAME K.O.!'
+                            : attackerKey === 'hamster_blue' || attackerKey === 'hamster_red'
+                              ? 'SUMO SHOCKWAVE K.O.!'
+                              : 'KATANA WAVE K.O.!'
                   : defenderGuarded
                     ? 'PARRY DEFLECTED 60%!'
                     : projType === 'soccer_ball'
@@ -1830,10 +1848,20 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                             ? 'ANNIE POWER KICK SHOT!'
                             : 'GOAT TOP-CORNER SHOT!'
                       : projType === 'shuriken'
-                        ? 'NINJA SHURIKEN THROW!'
+                        ? attackerKey === 'shadow_ninja'
+                          ? 'SHADOW SHURIKEN STORM!'
+                          : 'NINJA SHURIKEN THROW!'
                         : attackerKey === 'mia'
                           ? 'MIA BOXING SONIC WAVE!'
-                          : 'CRESCENT BLADE WAVE!';
+                          : attackerKey === 'cyber_bot'
+                            ? 'CYBER PLASMA WAVE!'
+                            : attackerKey === 'dragon_knight'
+                              ? 'DRAGON FLAME WAVE!'
+                              : attackerKey === 'hamster_blue'
+                                ? 'SILVER SUMO SHOCKWAVE!'
+                                : attackerKey === 'hamster_red'
+                                  ? 'GOLDEN SUMO SHOCKWAVE!'
+                                  : 'CRESCENT BLADE WAVE!';
 
                 pushHitPopup(
                   'proj-shot',
@@ -1969,7 +1997,15 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                               ? 'MIKE SNAP KICK!'
                               : attackerKey === 'annie'
                                 ? 'ANNIE FRONT KICK!'
-                                : 'POWER STRIKE!',
+                                : attackerKey === 'cyber_bot'
+                                  ? 'MECH PLASMA PUNCH!'
+                                  : attackerKey === 'shadow_ninja'
+                                    ? 'SHADOW PALM STRIKE!'
+                                    : attackerKey === 'dragon_knight'
+                                      ? 'DRAGON GAUNTLET SLAM!'
+                                      : attackerKey === 'hamster_blue' || attackerKey === 'hamster_red'
+                                        ? 'SUMO HAMSTER SLAM!'
+                                        : 'POWER STRIKE!',
                     defenderGuarded ? 2 : 1,
                     isKO
                   );

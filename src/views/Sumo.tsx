@@ -1939,7 +1939,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             });
           }}
           teamAvatars={teamAvatars}
-          teamsSubtitle="Click a fighter portrait to pick between Warrior Mouse, Fighter, Ronaldo, Messi GOAT, Mia, Mike, and Annie — or click any team name to edit it!"
+          teamsSubtitle="Click a fighter portrait to pick from 12 3D fighters — including Warrior Mouse, Fighter, Ronaldo, Messi GOAT, Mia, Mike, Annie, Silver & Golden Hamsters, Cyber Mech, Shadow Ninja, and Dragon Knight!"
           customCharacterOptions={SUMO_CHARACTER_OPTIONS.map((opt, i) => {
             const swatchMap: Record<string, string[]> = {
               warrior_mouse: ['#ef4444', '#1e293b', '#f8fafc', '#94a3b8'],
@@ -1949,6 +1949,11 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               mia: ['#ec4899', '#f472b6', '#ffffff', '#1e293b'],
               mike: ['#f97316', '#38bdf8', '#facc15', '#0f172a'],
               annie: ['#a855f7', '#f472b6', '#38bdf8', '#1e293b'],
+              hamster_blue: ['#38bdf8', '#cbd5e1', '#1e3a8a', '#f8fafc'],
+              hamster_red: ['#f59e0b', '#dc2626', '#fde047', '#78350f'],
+              cyber_bot: ['#0284c7', '#cbd5e1', '#38bdf8', '#0f172a'],
+              shadow_ninja: ['#1e1b4b', '#dc2626', '#f59e0b', '#0f172a'],
+              dragon_knight: ['#b91c1c', '#f59e0b', '#fde047', '#334155'],
             };
             return {
               id: i + 1,

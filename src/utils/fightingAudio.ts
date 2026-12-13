@@ -415,6 +415,11 @@ export function playFighterBattleCry(
     | 'mia'
     | 'mike'
     | 'annie'
+    | 'hamster_blue'
+    | 'hamster_red'
+    | 'cyber_bot'
+    | 'shadow_ninja'
+    | 'dragon_knight'
     | (string & {}),
   kind: FighterBattleCryKind
 ): void {
@@ -431,6 +436,10 @@ export function playFighterBattleCry(
     const isMia = fighter === 'mia';
     const isMike = fighter === 'mike';
     const isAnnie = fighter === 'annie';
+    const isHamster = fighter === 'hamster_blue' || fighter === 'hamster_red';
+    const isCyber = fighter === 'cyber_bot';
+    const isShadow = fighter === 'shadow_ninja';
+    const isDragon = fighter === 'dragon_knight';
 
     const dur =
       kind === 'ko'
@@ -446,7 +455,7 @@ export function playFighterBattleCry(
                 : 0.19;
 
     const osc = ctx.createOscillator();
-    osc.type = 'sawtooth';
+    osc.type = isCyber ? 'square' : 'sawtooth';
 
     // Sub-octave throat harmonic for richer Tekken martial-arts kiai
     const subVocal = ctx.createOscillator();
@@ -457,15 +466,23 @@ export function playFighterBattleCry(
       ? 268
       : isAnnie
         ? 254
-        : isMouse
-          ? 235
-          : isMessi
-            ? 198
-            : isRonaldo
-              ? 185
-              : isMike
-                ? 168
-                : 142;
+        : isHamster
+          ? 246
+          : isMouse
+            ? 235
+            : isShadow
+              ? 212
+              : isMessi
+                ? 198
+                : isRonaldo
+                  ? 185
+                  : isMike
+                    ? 168
+                    : isCyber
+                      ? 128
+                      : isDragon
+                        ? 118
+                        : 142;
 
     if (kind === 'punch' || kind === 'attack') {
       // Sharp snapping punch kiai ("HAH!")
@@ -533,13 +550,21 @@ export function playFighterBattleCry(
       ? 2150
       : isAnnie
         ? 2080
-        : isMouse
-          ? 1920
-          : isRonaldo
-            ? 1620
-            : isMike
-              ? 1540
-              : 1420;
+        : isHamster
+          ? 2020
+          : isMouse
+            ? 1920
+            : isShadow
+              ? 1780
+              : isRonaldo
+                ? 1620
+                : isMike
+                  ? 1540
+                  : isCyber
+                    ? 1360
+                    : isDragon
+                      ? 1240
+                      : 1420;
     f2.frequency.setValueAtTime(kind === 'hurt' || kind === 'ko' ? 1080 : f2Base, now);
     f2.frequency.linearRampToValueAtTime(
       kind === 'hurt' || kind === 'ko' ? 840 : f2Base * 0.78,
