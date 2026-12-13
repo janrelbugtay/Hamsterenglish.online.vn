@@ -1107,7 +1107,7 @@ export const SumoStadiumEnvironment: React.FC<SumoStadiumEnvironmentProps> = ({
       </div>
 
       {/* FOREGROUND GAME CONTENT */}
-      <div className="relative z-30 flex flex-col justify-between h-full max-h-screen p-2 sm:p-3 overflow-hidden">
+      <div className="relative z-30 flex flex-col justify-between h-full max-h-[100dvh] p-1 sm:p-3 overflow-hidden">
         {children}
       </div>
     </div>

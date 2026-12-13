@@ -768,38 +768,42 @@ function SinglePlayerTekkenHud({
   return (
     <div
       className={`w-full ${
-        compact ? 'max-w-full px-2 py-1.5' : 'max-w-[1320px] mx-auto px-1 sm:px-2'
-      } grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-3 z-30`}
+        compact ? 'max-w-full px-1 sm:px-2 py-1 sm:py-1.5' : 'max-w-[1320px] mx-auto px-0.5 sm:px-2'
+      } grid grid-cols-[1fr_auto_1fr] items-center gap-1 sm:gap-3 z-30`}
     >
       {/* LEFT FIGHTER (1P BLUE TEAM) HEALTH BAR */}
-      <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+      <div className="flex items-center gap-1 sm:gap-2.5 min-w-0">
         <div
           className={`shrink-0 ${
-            compact ? 'w-9 h-9 sm:w-11 sm:h-11' : 'w-11 h-11 sm:w-14 sm:h-14'
-          } rounded-lg bg-gradient-to-br from-[#2563eb] via-[#1d4ed8] to-[#0f172a] border-2 ${
+            compact ? 'w-7 h-7 sm:w-11 sm:h-11' : 'w-8 h-8 sm:w-14 sm:h-14'
+          } rounded-md sm:rounded-lg bg-gradient-to-br from-[#2563eb] via-[#1d4ed8] to-[#0f172a] border-2 ${
             leftWon ? 'border-amber-300 ring-2 ring-amber-300' : 'border-[#38bdf8]'
-          } shadow-[0_0_14px_rgba(37,99,235,0.75)] flex items-center justify-center overflow-hidden`}
+          } shadow-[0_0_12px_rgba(37,99,235,0.75)] flex items-center justify-center overflow-hidden`}
         >
           <SumoCharacter team="left" character={leftCharacter} size="icon" />
         </div>
 
         <div className="flex-1 min-w-0 flex flex-col gap-0.5 sm:gap-1">
           {/* Blue Fighter Name, HP & Energy */}
-          <div className="flex items-center justify-between gap-1.5 px-0.5">
-            <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center justify-between gap-1 sm:gap-1.5 px-0.5">
+            <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
               <span
                 className={`font-black italic ${
-                  compact ? 'text-xs sm:text-sm' : 'text-sm sm:text-lg md:text-xl'
-                } text-sky-100 uppercase tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]`}
+                  compact ? 'text-[11px] sm:text-sm' : 'text-xs sm:text-lg md:text-xl'
+                } text-sky-100 uppercase tracking-tight sm:tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]`}
               >
                 {leftWon ? '🏆 ' : ''}
                 {leftName}
               </span>
-              <span className="text-[10px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-sky-300 border border-[#38bdf8]/60 shrink-0">
-                {leftHp} HP
+              <span className="text-[9px] sm:text-xs font-black tabular-nums px-1 sm:px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-sky-300 border border-[#38bdf8]/60 shrink-0 leading-none">
+                {leftHp}<span className="hidden sm:inline"> HP</span>
               </span>
             </div>
-            <div className="shrink-0 scale-90 sm:scale-100 origin-right">
+            {/* Compact Energy Counter on Phones, Full Segmented EnergyBar on sm+ */}
+            <span className="inline-flex sm:hidden items-center text-[9px] font-black tabular-nums px-1 py-0.5 rounded bg-sky-950/90 text-amber-300 border border-sky-400/50 shrink-0 leading-none">
+              ⚡{leftEnergy}
+            </span>
+            <div className="hidden sm:block shrink-0 scale-90 sm:scale-100 origin-right">
               <EnergyBar
                 energy={leftEnergy}
                 maxEnergy={leftMaxEnergy}
@@ -813,7 +817,7 @@ function SinglePlayerTekkenHud({
           {/* Blue Fighter Slanted Health Bar Track */}
           <div
             className={`relative ${
-              compact ? 'h-4 sm:h-5' : 'h-5 sm:h-6 md:h-7'
+              compact ? 'h-3.5 sm:h-5' : 'h-4 sm:h-6 md:h-7'
             } w-full bg-slate-950/90 border-2 border-[#38bdf8] -skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(37,99,235,0.45)]`}
           >
             <div
@@ -832,9 +836,9 @@ function SinglePlayerTekkenHud({
           </div>
 
           {/* Sleek Rage / Super Gauge + Guard Parry & Hits Strip */}
-          <div className="flex items-center justify-between gap-1.5 px-0.5">
-            <div className="flex items-center gap-1.5 flex-1 min-w-0">
-              <div className="relative h-1.5 sm:h-2 flex-1 bg-slate-950/90 border border-sky-300/35 -skew-x-12 overflow-hidden">
+          <div className="flex items-center justify-between gap-1 sm:gap-1.5 px-0.5">
+            <div className="flex items-center gap-1 sm:gap-1.5 flex-1 min-w-0">
+              <div className="hidden sm:block relative h-1.5 sm:h-2 flex-1 bg-slate-950/90 border border-sky-300/35 -skew-x-12 overflow-hidden">
                 <div
                   className={`absolute inset-y-0 right-0 transition-all duration-300 ${
                     leftRageReady
@@ -845,7 +849,7 @@ function SinglePlayerTekkenHud({
                 />
               </div>
               <span
-                className={`text-[9px] sm:text-[10px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded border shrink-0 ${
+                className={`text-[8px] sm:text-[10px] font-black uppercase tracking-wider px-1 sm:px-1.5 py-0.2 rounded border shrink-0 ${
                   leftRageReady
                     ? 'bg-[#2563eb] text-white border-sky-200 shadow-[0_0_8px_rgba(56,189,248,0.85)]'
                     : leftShield
@@ -854,15 +858,17 @@ function SinglePlayerTekkenHud({
                 }`}
               >
                 {leftShield
-                  ? '🛡️ GUARD'
+                  ? '🛡️'
                   : leftRageReady
-                  ? '⚡ RAGE ART'
-                  : `RAGE ${leftRageVal}%`}
+                  ? '⚡ RAGE'
+                  : `${leftRageVal}%`}
               </span>
             </div>
-            <div className="flex items-center gap-1 text-[10px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] shrink-0">
-              <span className="text-sky-300">{leftPushes}/10 Hits</span>
-              {leftStreak >= 2 && <span className="text-amber-300">· {leftStreak}x</span>}
+            <div className="flex items-center gap-1 text-[9px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] shrink-0">
+              <span className="text-sky-300">
+                {leftPushes}/10<span className="hidden sm:inline"> Hits</span>
+              </span>
+              {leftStreak >= 2 && <span className="text-amber-300">·{leftStreak}x</span>}
             </div>
           </div>
         </div>
@@ -871,19 +877,21 @@ function SinglePlayerTekkenHud({
       {/* CENTER BOLD ARCADE TIMER */}
       <div
         className={`${
-          compact ? 'px-2.5 py-1 min-w-[64px]' : 'px-3 sm:px-4 py-1 sm:py-1.5 min-w-[74px] sm:min-w-[90px]'
-        } rounded-xl border-2 shadow-xl flex flex-col items-center justify-center ${
+          compact
+            ? 'px-1.5 sm:px-2.5 py-0.5 sm:py-1 min-w-[50px] sm:min-w-[64px]'
+            : 'px-2 sm:px-4 py-0.5 sm:py-1.5 min-w-[56px] sm:min-w-[90px]'
+        } rounded-lg sm:rounded-xl border-2 shadow-xl flex flex-col items-center justify-center ${
           isUrgent
             ? 'bg-red-600 text-white border-amber-300'
             : 'bg-slate-950/90 text-white border-amber-400'
         }`}
       >
-        <span className="text-[8px] sm:text-[9px] font-black uppercase tracking-widest text-amber-300 leading-none">
-          {arenaLabel ? arenaLabel : `R${roundNumber} · TIME`}
+        <span className="text-[7px] sm:text-[9px] font-black uppercase tracking-wider sm:tracking-widest text-amber-300 leading-none">
+          {arenaLabel ? arenaLabel : `R${roundNumber}`}
         </span>
         <span
           className={`font-black tabular-nums ${
-            compact ? 'text-sm sm:text-base' : 'text-base sm:text-xl md:text-2xl'
+            compact ? 'text-xs sm:text-base' : 'text-sm sm:text-xl md:text-2xl'
           } leading-tight tracking-tight`}
         >
           {leftWon || rightWon ? 'K.O.!' : formatMatchTimer(secondsLeft)}
@@ -891,11 +899,14 @@ function SinglePlayerTekkenHud({
       </div>
 
       {/* RIGHT FIGHTER (2P RED TEAM) HEALTH BAR */}
-      <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+      <div className="flex items-center gap-1 sm:gap-2.5 min-w-0">
         <div className="flex-1 min-w-0 flex flex-col gap-0.5 sm:gap-1">
           {/* Red Fighter Energy, HP & Name */}
-          <div className="flex items-center justify-between gap-1.5 px-0.5">
-            <div className="shrink-0 scale-90 sm:scale-100 origin-left">
+          <div className="flex items-center justify-between gap-1 sm:gap-1.5 px-0.5">
+            <span className="inline-flex sm:hidden items-center text-[9px] font-black tabular-nums px-1 py-0.5 rounded bg-rose-950/90 text-amber-300 border border-rose-400/50 shrink-0 leading-none">
+              ⚡{rightEnergy}
+            </span>
+            <div className="hidden sm:block shrink-0 scale-90 sm:scale-100 origin-left">
               <EnergyBar
                 energy={rightEnergy}
                 maxEnergy={rightMaxEnergy}
@@ -904,14 +915,14 @@ function SinglePlayerTekkenHud({
                 justLostEnergy={rightLostEnergy}
               />
             </div>
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-[10px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-rose-300 border border-[#ef4444]/60 shrink-0">
-                {rightHp} HP
+            <div className="flex items-center gap-1 sm:gap-1.5 min-w-0">
+              <span className="text-[9px] sm:text-xs font-black tabular-nums px-1 sm:px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-rose-300 border border-[#ef4444]/60 shrink-0 leading-none">
+                {rightHp}<span className="hidden sm:inline"> HP</span>
               </span>
               <span
                 className={`font-black italic ${
-                  compact ? 'text-xs sm:text-sm' : 'text-sm sm:text-lg md:text-xl'
-                } text-rose-100 uppercase tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]`}
+                  compact ? 'text-[11px] sm:text-sm' : 'text-xs sm:text-lg md:text-xl'
+                } text-rose-100 uppercase tracking-tight sm:tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]`}
               >
                 {rightWon ? '🏆 ' : ''}
                 {rightName}
@@ -922,7 +933,7 @@ function SinglePlayerTekkenHud({
           {/* Red Fighter Slanted Health Bar Track */}
           <div
             className={`relative ${
-              compact ? 'h-4 sm:h-5' : 'h-5 sm:h-6 md:h-7'
+              compact ? 'h-3.5 sm:h-5' : 'h-4 sm:h-6 md:h-7'
             } w-full bg-slate-950/90 border-2 border-[#ef4444] skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(239,68,68,0.45)]`}
           >
             <div
@@ -941,14 +952,16 @@ function SinglePlayerTekkenHud({
           </div>
 
           {/* Sleek Rage / Super Gauge + Guard Parry & Hits Strip */}
-          <div className="flex items-center justify-between gap-1.5 px-0.5">
-            <div className="flex items-center gap-1 text-[10px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] shrink-0">
-              {rightStreak >= 2 && <span className="text-amber-300">{rightStreak}x ·</span>}
-              <span className="text-rose-300">{rightPushes}/10 Hits</span>
+          <div className="flex items-center justify-between gap-1 sm:gap-1.5 px-0.5">
+            <div className="flex items-center gap-1 text-[9px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] shrink-0">
+              {rightStreak >= 2 && <span className="text-amber-300">{rightStreak}x·</span>}
+              <span className="text-rose-300">
+                {rightPushes}/10<span className="hidden sm:inline"> Hits</span>
+              </span>
             </div>
-            <div className="flex items-center gap-1.5 flex-1 min-w-0 justify-end">
+            <div className="flex items-center gap-1 sm:gap-1.5 flex-1 min-w-0 justify-end">
               <span
-                className={`text-[9px] sm:text-[10px] font-black uppercase tracking-wider px-1.5 py-0.2 rounded border shrink-0 ${
+                className={`text-[8px] sm:text-[10px] font-black uppercase tracking-wider px-1 sm:px-1.5 py-0.2 rounded border shrink-0 ${
                   rightRageReady
                     ? 'bg-[#ef4444] text-white border-rose-200 shadow-[0_0_8px_rgba(239,68,68,0.85)]'
                     : rightShield
@@ -957,12 +970,12 @@ function SinglePlayerTekkenHud({
                 }`}
               >
                 {rightShield
-                  ? '🛡️ GUARD'
+                  ? '🛡️'
                   : rightRageReady
-                  ? '🔥 RAGE ART'
-                  : `RAGE ${rightRageVal}%`}
+                  ? '🔥 RAGE'
+                  : `${rightRageVal}%`}
               </span>
-              <div className="relative h-1.5 sm:h-2 flex-1 bg-slate-950/90 border border-rose-300/35 skew-x-12 overflow-hidden">
+              <div className="hidden sm:block relative h-1.5 sm:h-2 flex-1 bg-slate-950/90 border border-rose-300/35 skew-x-12 overflow-hidden">
                 <div
                   className={`absolute inset-y-0 left-0 transition-all duration-300 ${
                     rightRageReady
@@ -978,10 +991,10 @@ function SinglePlayerTekkenHud({
 
         <div
           className={`shrink-0 ${
-            compact ? 'w-9 h-9 sm:w-11 sm:h-11' : 'w-11 h-11 sm:w-14 sm:h-14'
-          } rounded-lg bg-gradient-to-br from-[#ef4444] via-[#dc2626] to-[#0f172a] border-2 ${
+            compact ? 'w-7 h-7 sm:w-11 sm:h-11' : 'w-8 h-8 sm:w-14 sm:h-14'
+          } rounded-md sm:rounded-lg bg-gradient-to-br from-[#ef4444] via-[#dc2626] to-[#0f172a] border-2 ${
             rightWon ? 'border-amber-300 ring-2 ring-amber-300' : 'border-[#fb7185]'
-          } shadow-[0_0_14px_rgba(239,68,68,0.75)] flex items-center justify-center overflow-hidden`}
+          } shadow-[0_0_12px_rgba(239,68,68,0.75)] flex items-center justify-center overflow-hidden`}
         >
           <SumoCharacter team="right" character={rightCharacter} size="icon" />
         </div>
@@ -3996,24 +4009,24 @@ export function SumoRoyaleMultiplayer({
       return (
         <GameBackground>
           {/* Top Bar */}
-          <div className="relative z-30 w-[95%] sm:w-[92%] max-w-[920px] mx-auto pt-2.5 flex items-center justify-between gap-2">
+          <div className="relative z-30 w-full sm:w-[92%] max-w-[920px] mx-auto px-2 sm:px-0 pt-2 sm:pt-2.5 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={onExit}
-              className="relative px-4 py-1.5 rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:from-white hover:to-[#e0f2fe] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1,0_6px_12px_rgba(3,105,161,0.28)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5"
+              className="relative px-3.5 sm:px-4 py-1.5 min-h-[40px] rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:from-white hover:to-[#e0f2fe] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1,0_6px_12px_rgba(3,105,161,0.28)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5 touch-manipulation"
             >
               <ArrowLeft className="w-4 h-4 stroke-[3]" />
               <span>Back</span>
             </button>
 
-            <div className="px-4 py-1.5 rounded-full bg-gradient-to-b from-[#38bdf8] via-[#0284c7] to-[#0369a1] text-white font-black text-xs sm:text-sm border-[2.5px] border-[#bae6fd] shadow-[0_4px_0_#075985] flex items-center gap-1.5">
-              <Swords className="w-4 h-4" />
-              <span>Hamster Combat • Live Arena</span>
+            <div className="px-3 sm:px-4 py-1.5 rounded-full bg-gradient-to-b from-[#38bdf8] via-[#0284c7] to-[#0369a1] text-white font-black text-[11px] sm:text-sm border-[2.5px] border-[#bae6fd] shadow-[0_4px_0_#075985] flex items-center gap-1.5">
+              <Swords className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <span>Hamster Combat</span>
             </div>
           </div>
 
-          <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center py-2 px-3">
-            <div className="w-full max-w-[360px] sm:max-w-[440px] -mb-3">
+          <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center py-1.5 sm:py-2 px-2 sm:px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+            <div className="w-full max-w-[240px] sm:max-w-[440px] -mb-2 sm:-mb-3">
               <GameLogo
                 src="/images/mb3d/hamster-combat-banner-cutout.png"
                 alt="Hamster Combat"
@@ -4021,26 +4034,27 @@ export function SumoRoyaleMultiplayer({
             </div>
 
             <div
-              className="relative z-20 w-full max-w-[680px] mx-auto rounded-[32px] sm:rounded-[40px] p-4 sm:p-6 border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_22px_55px_rgba(7,48,94,0.42),0_8px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)]"
+              className="relative z-20 w-full max-w-[680px] mx-auto rounded-2xl sm:rounded-[40px] p-3 sm:p-6 border-4 sm:border-[6px] border-white ring-2 sm:ring-4 ring-[#6bc2ff]/85 shadow-[0_22px_55px_rgba(7,48,94,0.42),0_6px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)]"
               style={{
                 background:
                   'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
               }}
             >
-              <form onSubmit={handleStudentJoin} className="space-y-3.5">
+              <form onSubmit={handleStudentJoin} className="space-y-2.5 sm:space-y-3.5">
                 {joinError && (
-                  <div className="p-2.5 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-700 text-xs sm:text-sm font-black text-center">
+                  <div className="p-2 rounded-xl bg-rose-50 border-2 border-rose-300 text-rose-700 text-xs sm:text-sm font-black text-center">
                     {joinError}
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-2 sm:gap-3">
                   <div>
-                    <label className="block text-xs font-black uppercase tracking-wider text-[#0c2d57] mb-1">
-                      Arena Room ID (6 Digits)
+                    <label className="block text-[10px] sm:text-xs font-black uppercase tracking-wider text-[#0c2d57] mb-1">
+                      Room ID
                     </label>
                     <input
                       type="text"
+                      inputMode="numeric"
                       maxLength={6}
                       value={studentRoomInput}
                       onChange={(e) =>
@@ -4049,30 +4063,30 @@ export function SumoRoyaleMultiplayer({
                         )
                       }
                       placeholder="800803"
-                      className="w-full px-3.5 py-2.5 text-xl sm:text-2xl font-black tracking-widest text-center uppercase rounded-2xl border-[3px] border-[#0284c7] focus:border-[#0c2d57] focus:outline-none bg-white text-[#0c2d57] shadow-inner tabular-nums"
+                      className="w-full px-2 sm:px-3.5 py-2 sm:py-2.5 text-lg sm:text-2xl font-black tracking-widest text-center uppercase rounded-xl sm:rounded-2xl border-[2.5px] sm:border-[3px] border-[#0284c7] focus:border-[#0c2d57] focus:outline-none bg-white text-[#0c2d57] shadow-inner tabular-nums"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-black uppercase tracking-wider text-[#0c2d57] mb-1">
-                      Your Fighter Nickname
+                    <label className="block text-[10px] sm:text-xs font-black uppercase tracking-wider text-[#0c2d57] mb-1">
+                      Fighter Name
                     </label>
                     <input
                       type="text"
                       maxLength={18}
                       value={studentName}
                       onChange={(e) => setStudentName(e.target.value)}
-                      placeholder="Enter your name..."
-                      className="w-full px-3.5 py-2.5 text-lg sm:text-xl font-black text-center rounded-2xl border-[3px] border-[#0284c7] focus:border-[#0c2d57] focus:outline-none bg-white text-[#0c2d57] shadow-inner"
+                      placeholder="Your name..."
+                      className="w-full px-2 sm:px-3.5 py-2 sm:py-2.5 text-base sm:text-xl font-black text-center rounded-xl sm:rounded-2xl border-[2.5px] sm:border-[3px] border-[#0284c7] focus:border-[#0c2d57] focus:outline-none bg-white text-[#0c2d57] shadow-inner"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-black uppercase tracking-wider text-[#0c2d57] mb-1.5 text-center">
+                  <label className="block text-[11px] sm:text-xs font-black uppercase tracking-wider text-[#0c2d57] mb-1.5 text-center">
                     Pick Your Fighter
                   </label>
-                  <div className="grid grid-cols-4 gap-2 sm:gap-2.5">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 sm:gap-2.5">
                     {SUMO_CHARACTER_OPTIONS.map((opt) => {
                       const selected = studentCharacter === opt.id;
                       return (
@@ -4083,14 +4097,14 @@ export function SumoRoyaleMultiplayer({
                             unlockFightingAudio();
                             setStudentCharacter(opt.id);
                           }}
-                          className={`p-1.5 sm:p-2 rounded-2xl border-[3px] flex flex-col items-center justify-between transition-all cursor-pointer ${
+                          className={`p-1 sm:p-2 rounded-xl sm:rounded-2xl border-[2.5px] sm:border-[3px] flex flex-col items-center justify-between transition-all cursor-pointer touch-manipulation ${
                             selected
-                              ? 'bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] text-white border-[#0c2d57] ring-2 ring-[#fde047] shadow-[0_5px_0_#0c2d57] -translate-y-0.5'
-                              : 'bg-white/95 hover:bg-sky-50 text-[#0c2d57] border-[#7dd3fc] shadow-[0_4px_0_#38bdf8]'
+                              ? 'bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] text-white border-[#0c2d57] ring-2 ring-[#fde047] shadow-[0_4px_0_#0c2d57] -translate-y-0.5'
+                              : 'bg-white/95 hover:bg-sky-50 text-[#0c2d57] border-[#7dd3fc] shadow-[0_3px_0_#38bdf8]'
                           }`}
                         >
-                          <div className="h-20 sm:h-24 flex items-center justify-center overflow-visible">
-                            <div className="scale-75">
+                          <div className="h-16 sm:h-24 flex items-center justify-center overflow-visible">
+                            <div className="scale-[0.65] sm:scale-75">
                               <SumoCharacter team="left" character={opt.id} size="card" />
                             </div>
                           </div>
@@ -4111,11 +4125,11 @@ export function SumoRoyaleMultiplayer({
                   <button
                     type="submit"
                     disabled={isJoining}
-                    className="group relative w-full sm:w-auto min-w-[260px] rounded-2xl px-8 py-3.5 bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] border-[3px] border-[#0c2d57] shadow-[0_6px_0_#0c2d57,0_10px_18px_rgba(12,45,87,0.28)] hover:brightness-105 hover:-translate-y-0.5 active:translate-y-1 active:shadow-[0_2px_0_#0c2d57] transition-all duration-150 flex items-center justify-center gap-2.5 cursor-pointer text-white font-black tracking-wide"
+                    className="group relative w-full sm:w-auto min-w-[240px] min-h-[50px] rounded-xl sm:rounded-2xl px-6 sm:px-8 py-3 sm:py-3.5 bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] border-[3px] border-[#0c2d57] shadow-[0_5px_0_#0c2d57,0_10px_18px_rgba(12,45,87,0.28)] hover:brightness-105 hover:-translate-y-0.5 active:translate-y-1 active:shadow-[0_2px_0_#0c2d57] transition-all duration-150 flex items-center justify-center gap-2.5 cursor-pointer text-white font-black tracking-wide touch-manipulation"
                   >
                     <div className="pointer-events-none absolute inset-x-3 top-1 h-2.5 rounded-full bg-gradient-to-b from-white/70 to-transparent" />
-                    <ArrowRight className="w-6 h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[3.2]" />
-                    <span className="text-xl sm:text-2xl font-black text-white uppercase drop-shadow-[0_2px_0_#035388]">
+                    <ArrowRight className="w-5 h-5 sm:w-6 sm:h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[3.2]" />
+                    <span className="text-lg sm:text-2xl font-black text-white uppercase drop-shadow-[0_2px_0_#035388]">
                       {isJoining ? 'Entering...' : 'Enter Arena'}
                     </span>
                   </button>
@@ -4136,21 +4150,23 @@ export function SumoRoyaleMultiplayer({
 
       return (
         <GameBackground>
-          <div className="relative z-30 w-[95%] sm:w-[92%] max-w-[920px] mx-auto pt-3 flex items-center justify-between gap-2">
-            <div className="px-4 py-2 rounded-full bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white font-black text-xs sm:text-sm border-[2.5px] border-white shadow-[0_4px_0_rgba(12,45,87,0.35)] flex items-center gap-2">
-              <span>ROOM ID: {roomCode}</span>
+          <div className="relative z-30 w-full sm:w-[92%] max-w-[920px] mx-auto px-2 sm:px-0 pt-2 sm:pt-3 flex items-center justify-between gap-2">
+            <div className="px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-full bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white font-black text-xs sm:text-sm border-[2.5px] border-white shadow-[0_4px_0_rgba(12,45,87,0.35)] flex items-center gap-2">
+              <span>ROOM: {roomCode}</span>
             </div>
 
-            <div className="flex items-center gap-2.5">
-              <EnergyBar
-                energy={me?.energy ?? startingEnergy}
-                maxEnergy={me?.maxEnergy ?? startingEnergy}
-                side="left"
-                size="sm"
-              />
+            <div className="flex items-center gap-2">
+              <div className="hidden sm:block">
+                <EnergyBar
+                  energy={me?.energy ?? startingEnergy}
+                  maxEnergy={me?.maxEnergy ?? startingEnergy}
+                  side="left"
+                  size="sm"
+                />
+              </div>
               <button
                 onClick={onExit}
-                className="px-4 py-1.5 rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1] flex items-center gap-1 cursor-pointer"
+                className="px-3.5 sm:px-4 py-1.5 min-h-[40px] rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1] flex items-center gap-1 cursor-pointer touch-manipulation"
               >
                 <X className="w-4 h-4 stroke-[3]" />
                 <span>Leave</span>
@@ -4158,32 +4174,32 @@ export function SumoRoyaleMultiplayer({
             </div>
           </div>
 
-          <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center py-2 px-3">
+          <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center py-2 px-2 sm:px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
             <div
-              className="w-full max-w-[540px] mx-auto rounded-[34px] p-5 sm:p-6 border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_22px_55px_rgba(7,48,94,0.42),0_8px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] flex flex-col items-center text-center"
+              className="w-full max-w-[540px] mx-auto rounded-2xl sm:rounded-[34px] p-3.5 sm:p-6 border-4 sm:border-[6px] border-white ring-2 sm:ring-4 ring-[#6bc2ff]/85 shadow-[0_22px_55px_rgba(7,48,94,0.42),0_6px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] flex flex-col items-center text-center"
               style={{
                 background:
                   'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
               }}
             >
-              <div className="px-3.5 py-1 rounded-full bg-[#0284c7]/15 border border-[#0284c7]/30 text-[#0369a1] text-xs font-black uppercase tracking-widest mb-1.5">
+              <div className="px-3 py-0.5 rounded-full bg-[#0284c7]/15 border border-[#0284c7]/30 text-[#0369a1] text-[11px] sm:text-xs font-black uppercase tracking-widest mb-1">
                 {matchType === 'teams' ? 'Combat Squad Battle' : 'Solo 1v1 Live Arena'}
               </div>
-              <h2 className="text-2xl sm:text-3xl font-black text-[#0c2d57] mb-2">
+              <h2 className="text-xl sm:text-3xl font-black text-[#0c2d57] mb-1.5 sm:mb-2">
                 {me?.name || studentName}
               </h2>
 
               {myTeam && (
-                <div className="mb-2 px-4 py-1 rounded-xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-2 border-white text-white font-black text-xs uppercase tracking-wider shadow">
+                <div className="mb-1.5 px-3.5 py-1 rounded-xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-2 border-white text-white font-black text-xs uppercase tracking-wider shadow">
                   Squad: {myTeam.name}
                 </div>
               )}
 
-              <div className="my-1.5 p-3 rounded-3xl bg-white/90 border-[3px] border-[#7dd3fc] shadow-inner">
+              <div className="my-1 p-2.5 sm:p-3 rounded-2xl sm:rounded-3xl bg-white/90 border-[3px] border-[#7dd3fc] shadow-inner">
                 <SumoCharacter team="left" character={studentCharacter} compact />
               </div>
 
-              <div className="my-2">
+              <div className="my-1.5 sm:my-2">
                 <EnergyBar
                   energy={me?.energy ?? startingEnergy}
                   maxEnergy={me?.maxEnergy ?? startingEnergy}
@@ -4192,10 +4208,10 @@ export function SumoRoyaleMultiplayer({
                 />
               </div>
 
-              <p className="text-xs font-extrabold text-[#0369a1] mb-2">
-                Switch your Fighter while waiting for the host:
+              <p className="text-[11px] sm:text-xs font-extrabold text-[#0369a1] mb-1.5 sm:mb-2">
+                Switch your Fighter while waiting:
               </p>
-              <div className="grid grid-cols-4 gap-2 w-full">
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 sm:gap-2 w-full">
                 {SUMO_CHARACTER_OPTIONS.map((opt) => {
                   const active = studentCharacter === opt.id;
                   return (
@@ -4203,7 +4219,7 @@ export function SumoRoyaleMultiplayer({
                       key={opt.id}
                       type="button"
                       onClick={() => handleStudentCharacterChange(opt.id)}
-                      className={`px-2 py-2 rounded-xl border-[2.5px] font-black text-[11px] uppercase truncate cursor-pointer transition-all ${
+                      className={`px-2 py-2 min-h-[42px] rounded-xl border-[2.5px] font-black text-[11px] uppercase truncate cursor-pointer transition-all touch-manipulation ${
                         active
                           ? 'bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] text-white border-[#0c2d57] shadow-[0_3px_0_#0c2d57]'
                           : 'bg-white hover:bg-sky-50 text-[#0c2d57] border-[#7dd3fc]'
@@ -4216,8 +4232,8 @@ export function SumoRoyaleMultiplayer({
               </div>
             </div>
 
-            <div className="mt-4 px-5 py-2 rounded-full bg-white/90 border-2 border-[#7dd3fc] text-[#0c2d57] font-black text-sm sm:text-base shadow">
-              Waiting for host to start the battle... ({players.length} fighter{players.length === 1 ? '' : 's'} ready)
+            <div className="mt-3 sm:mt-4 px-4 sm:px-5 py-2 rounded-full bg-white/90 border-2 border-[#7dd3fc] text-[#0c2d57] font-black text-xs sm:text-base shadow text-center">
+              Waiting for host to start... ({players.length} fighter{players.length === 1 ? '' : 's'} ready)
             </div>
           </div>
         </GameBackground>
@@ -4230,43 +4246,43 @@ export function SumoRoyaleMultiplayer({
       const isLateSoloSpectator = canStudentPlay && !myMatchup && matchType === 'solo';
       return (
         <GameBackground>
-          <div className="relative z-20 w-full flex-1 flex flex-col justify-between p-4 sm:p-6 select-none">
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="px-3 py-1 rounded-full bg-slate-950/85 border-2 border-white/80 text-white font-black text-xs tracking-wider shadow-md tabular-nums">
+          <div className="relative z-20 w-full flex-1 flex flex-col justify-between p-2 sm:p-6 select-none">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 pt-0.5 sm:pt-1">
+              <div className="px-2.5 sm:px-3 py-1 rounded-full bg-slate-950/85 border-2 border-white/80 text-white font-black text-[11px] sm:text-xs tracking-wider shadow-md tabular-nums">
                 Room: <span className="text-amber-300">{roomCode}</span>
               </div>
-              <div className="inline-block px-5 py-1.5 rounded-2xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white font-black text-sm uppercase tracking-widest border-[3px] border-white shadow-lg">
+              <div className="inline-block px-3 sm:px-5 py-1 sm:py-1.5 rounded-xl sm:rounded-2xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white font-black text-xs sm:text-sm uppercase tracking-wider sm:tracking-widest border-2 sm:border-[3px] border-white shadow-lg">
                 Round {roundNumber} •{' '}
                 {isLateSoloSpectator
-                  ? 'Joined Mid-Round • Entering Next Round'
+                  ? 'Entering Next Round'
                   : isMyBye
-                  ? 'Bye Round • Full Energy Protected'
+                  ? 'Bye Round'
                   : isDoubleArena
-                  ? 'Double-Arena Challenger (2 Simultaneous Bouts!)'
+                  ? 'Double-Arena!'
                   : matchType === 'teams'
-                  ? 'Team Squad Live Arena Match'
-                  : '1:00 Live Arena Match'}
+                  ? 'Squad Battle'
+                  : '1v1 Live Match'}
               </div>
               <div className="hidden sm:block w-24" />
             </div>
 
             {!canStudentPlay ? (
-              <div className="my-auto max-w-md mx-auto bg-white/95 border-[5px] border-white ring-4 ring-[#6bc2ff] rounded-3xl p-6 text-center shadow-2xl text-[#0c2d57]">
+              <div className="my-auto max-w-md mx-auto bg-white/95 border-[5px] border-white ring-4 ring-[#6bc2ff] rounded-3xl p-5 sm:p-6 text-center shadow-2xl text-[#0c2d57]">
                 <Eye className="w-12 h-12 text-[#0284c7] mx-auto mb-2" />
-                <h2 className="text-2xl font-black uppercase mb-1">
+                <h2 className="text-xl sm:text-2xl font-black uppercase mb-1">
                   Out of Energy — Eliminated
                 </h2>
-                <p className="text-sm text-[#0369a1] font-bold">
+                <p className="text-xs sm:text-sm text-[#0369a1] font-bold">
                   Your fighter has 0 energy and cannot play anymore. Spectate the remaining battles!
                 </p>
               </div>
             ) : isLateSoloSpectator ? (
-              <div className="my-auto max-w-md mx-auto bg-white/95 border-[5px] border-white ring-4 ring-amber-400 rounded-3xl p-6 text-center shadow-2xl text-[#0c2d57]">
+              <div className="my-auto max-w-md mx-auto bg-white/95 border-[5px] border-white ring-4 ring-amber-400 rounded-3xl p-5 sm:p-6 text-center shadow-2xl text-[#0c2d57]">
                 <Clock className="w-12 h-12 text-amber-500 mx-auto mb-2" />
-                <h2 className="text-2xl font-black uppercase mb-1">
+                <h2 className="text-xl sm:text-2xl font-black uppercase mb-1">
                   Joined Mid-Round!
                 </h2>
-                <p className="text-sm text-[#0369a1] font-bold mb-3">
+                <p className="text-xs sm:text-sm text-[#0369a1] font-bold mb-3">
                   Watch this live clash — your fighter will automatically enter the arena in Round{' '}
                   {roundNumber + 1}!
                 </p>
@@ -4281,55 +4297,55 @@ export function SumoRoyaleMultiplayer({
               </div>
             ) : isMyBye ? (
               <div
-                className="my-auto max-w-lg mx-auto w-full rounded-[36px] p-6 border-[6px] border-white ring-4 ring-emerald-400 shadow-2xl flex flex-col items-center text-center text-[#0c2d57]"
+                className="my-auto max-w-lg mx-auto w-full rounded-3xl sm:rounded-[36px] p-4 sm:p-6 border-4 sm:border-[6px] border-white ring-4 ring-emerald-400 shadow-2xl flex flex-col items-center text-center text-[#0c2d57]"
                 style={{
                   background:
                     'linear-gradient(180deg, #d1fae5 0%, #ecfdf5 35%, #ffffff 70%, #a7f3d0 100%)'
                 }}
               >
-                <div className="px-4 py-1 rounded-full bg-emerald-600 text-white font-black text-xs uppercase tracking-widest mb-3 border border-white">
+                <div className="px-3.5 py-1 rounded-full bg-emerald-600 text-white font-black text-xs uppercase tracking-widest mb-2.5 border border-white">
                   🛡️ BYE ROUND — AUTO-ADVANCE!
                 </div>
-                <div className="p-4 rounded-3xl bg-white/95 border-[3px] border-emerald-400 shadow-md mb-3">
+                <div className="p-3 sm:p-4 rounded-3xl bg-white/95 border-[3px] border-emerald-400 shadow-md mb-2.5">
                   <SumoCharacter
                     team="left"
                     character={myContender?.character || studentCharacter}
                     compact
                   />
                 </div>
-                <h2 className="text-2xl font-black uppercase text-emerald-900 mb-1">
+                <h2 className="text-xl sm:text-2xl font-black uppercase text-emerald-900 mb-1">
                   {myContender?.name || studentName}
                 </h2>
-                <p className="text-sm font-bold text-emerald-700 mb-3">
+                <p className="text-xs sm:text-sm font-bold text-emerald-700 mb-3">
                   Odd number of fighters this round! Your energy is protected while you watch the live arena.
                 </p>
                 <EnergyBar
                   energy={myContender?.energy ?? startingEnergy}
                   maxEnergy={myContender?.maxEnergy ?? startingEnergy}
                   side="left"
-                  size="lg"
+                  size="md"
                 />
               </div>
             ) : isDoubleArena ? (
-              <div className="my-auto grid grid-cols-1 md:grid-cols-2 gap-4 max-w-5xl mx-auto w-full">
+              <div className="my-auto grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 max-w-5xl mx-auto w-full">
                 {myMatchups.map((m, bIdx) => {
                   const bLeft = getContenderDisplay(m.leftId);
                   const bRight = getContenderDisplay(m.rightId);
                   return (
                     <div
                       key={m.id}
-                      className="rounded-3xl p-4 border-[5px] border-white ring-4 ring-[#6bc2ff] shadow-2xl flex flex-col items-center text-[#0c2d57]"
+                      className="rounded-2xl sm:rounded-3xl p-3 sm:p-4 border-4 sm:border-[5px] border-white ring-2 sm:ring-4 ring-[#6bc2ff] shadow-2xl flex flex-col items-center text-[#0c2d57]"
                       style={{
                         background:
                           'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
                       }}
                     >
-                      <div className="px-3 py-0.5 rounded-full bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white font-black text-xs uppercase tracking-widest mb-3 border border-white">
+                      <div className="px-3 py-0.5 rounded-full bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white font-black text-xs uppercase tracking-widest mb-2 sm:mb-3 border border-white">
                         Arena {bIdx + 1} of {myMatchups.length}
                       </div>
-                      <div className="grid grid-cols-11 items-center gap-2 w-full">
+                      <div className="grid grid-cols-11 items-center gap-1.5 sm:gap-2 w-full">
                         <div className="col-span-5 flex flex-col items-center">
-                          <div className="bg-[#0055fe] text-white border border-white px-2.5 py-0.5 rounded-lg font-black text-xs uppercase truncate max-w-full mb-1.5">
+                          <div className="bg-[#0055fe] text-white border border-white px-2 py-0.5 rounded-lg font-black text-[11px] sm:text-xs uppercase truncate max-w-full mb-1">
                             {bLeft?.name || 'Blue'} {m.leftId === myContenderId ? '(YOU)' : ''}
                           </div>
                           <SumoCharacter
@@ -4337,7 +4353,7 @@ export function SumoRoyaleMultiplayer({
                             character={bLeft?.character || studentCharacter}
                             size="card"
                           />
-                          <div className="mt-1.5">
+                          <div className="mt-1 scale-90 sm:scale-100">
                             <EnergyBar
                               energy={bLeft?.energy ?? startingEnergy}
                               maxEnergy={bLeft?.maxEnergy ?? startingEnergy}
@@ -4347,12 +4363,12 @@ export function SumoRoyaleMultiplayer({
                           </div>
                         </div>
                         <div className="col-span-1 flex justify-center">
-                          <div className="w-10 h-10 rounded-xl bg-gradient-to-b from-[#ffd166] via-[#ff8c42] to-[#e04819] text-white font-black italic text-base flex items-center justify-center border-2 border-white shadow">
+                          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-b from-[#ffd166] via-[#ff8c42] to-[#e04819] text-white font-black italic text-sm sm:text-base flex items-center justify-center border-2 border-white shadow">
                             VS
                           </div>
                         </div>
                         <div className="col-span-5 flex flex-col items-center">
-                          <div className="bg-[#cc0000] text-white border border-white px-2.5 py-0.5 rounded-lg font-black text-xs uppercase truncate max-w-full mb-1.5">
+                          <div className="bg-[#cc0000] text-white border border-white px-2 py-0.5 rounded-lg font-black text-[11px] sm:text-xs uppercase truncate max-w-full mb-1">
                             {bRight?.name || 'Red'} {m.rightId === myContenderId ? '(YOU)' : ''}
                           </div>
                           <SumoCharacter
@@ -4360,7 +4376,7 @@ export function SumoRoyaleMultiplayer({
                             character={bRight?.character || 'fighter'}
                             size="card"
                           />
-                          <div className="mt-1.5">
+                          <div className="mt-1 scale-90 sm:scale-100">
                             <EnergyBar
                               energy={bRight?.energy ?? startingEnergy}
                               maxEnergy={bRight?.maxEnergy ?? startingEnergy}
@@ -4376,37 +4392,37 @@ export function SumoRoyaleMultiplayer({
               </div>
             ) : (
               <div
-                className="my-auto grid grid-cols-1 sm:grid-cols-11 items-center gap-4 max-w-4xl mx-auto w-full rounded-[36px] p-6 border-[6px] border-white ring-4 ring-[#6bc2ff] shadow-2xl"
+                className="my-auto grid grid-cols-11 items-center gap-1.5 sm:gap-4 max-w-4xl mx-auto w-full rounded-2xl sm:rounded-[36px] p-3 sm:p-6 border-4 sm:border-[6px] border-white ring-2 sm:ring-4 ring-[#6bc2ff] shadow-2xl"
                 style={{
                   background:
                     'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
                 }}
               >
-                <div className="sm:col-span-5 flex flex-col items-center">
-                  <div className="bg-[#0055fe] text-white border-2 border-white px-5 py-1 rounded-xl font-black text-base sm:text-lg uppercase tracking-wide shadow-md mb-3">
-                    {leftFighter?.name || 'Blue Fighter'} {amILeft ? '(YOU)' : ''}
+                <div className="col-span-5 flex flex-col items-center min-w-0">
+                  <div className="bg-[#0055fe] text-white border-2 border-white px-2.5 sm:px-5 py-0.5 sm:py-1 rounded-lg sm:rounded-xl font-black text-xs sm:text-lg uppercase tracking-wide shadow-md mb-2 sm:mb-3 max-w-full truncate">
+                    {leftFighter?.name || 'Blue'} {amILeft ? '(YOU)' : ''}
                   </div>
-                  <div className="p-4 rounded-3xl bg-white/95 border-[3px] border-[#38bdf8] shadow-md">
+                  <div className="p-2 sm:p-4 rounded-2xl sm:rounded-3xl bg-white/95 border-[2.5px] sm:border-[3px] border-[#38bdf8] shadow-md">
                     <SumoCharacter
                       team="left"
                       character={leftFighter?.character || studentCharacter}
                       compact
                     />
                   </div>
-                  <div className="mt-3">
+                  <div className="mt-2 sm:mt-3 scale-[0.82] sm:scale-100">
                     <EnergyBar
                       energy={leftFighter?.energy ?? startingEnergy}
                       maxEnergy={leftFighter?.maxEnergy ?? startingEnergy}
                       side="left"
-                      size="lg"
+                      size="md"
                     />
                   </div>
                   {matchType === 'teams' && leftFighter?.members && leftFighter.members.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1 max-w-full">
+                    <div className="mt-2 flex flex-wrap items-center justify-center gap-1 max-w-full">
                       {leftFighter.members.map((tm) => (
                         <span
                           key={tm.id}
-                          className="px-2 py-0.5 rounded-lg bg-[#0055fe]/15 border border-[#0055fe]/35 text-[#0c2d57] font-black text-[11px] truncate max-w-[110px]"
+                          className="px-1.5 sm:px-2 py-0.5 rounded-lg bg-[#0055fe]/15 border border-[#0055fe]/35 text-[#0c2d57] font-black text-[10px] sm:text-[11px] truncate max-w-[90px] sm:max-w-[110px]"
                         >
                           {tm.name}
                         </span>
@@ -4415,37 +4431,37 @@ export function SumoRoyaleMultiplayer({
                   )}
                 </div>
 
-                <div className="sm:col-span-1 flex items-center justify-center">
-                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-b from-[#ffd166] via-[#ff8c42] to-[#e04819] border-4 border-white shadow-xl flex items-center justify-center font-black italic text-3xl text-white">
+                <div className="col-span-1 flex items-center justify-center">
+                  <div className="w-10 h-10 sm:w-16 sm:h-16 rounded-xl sm:rounded-2xl bg-gradient-to-b from-[#ffd166] via-[#ff8c42] to-[#e04819] border-2 sm:border-4 border-white shadow-xl flex items-center justify-center font-black italic text-lg sm:text-3xl text-white">
                     VS
                   </div>
                 </div>
 
-                <div className="sm:col-span-5 flex flex-col items-center">
-                  <div className="bg-[#cc0000] text-white border-2 border-white px-5 py-1 rounded-xl font-black text-base sm:text-lg uppercase tracking-wide shadow-md mb-3">
-                    {rightFighter?.name || 'Red Fighter'} {!amILeft ? '(YOU)' : ''}
+                <div className="col-span-5 flex flex-col items-center min-w-0">
+                  <div className="bg-[#cc0000] text-white border-2 border-white px-2.5 sm:px-5 py-0.5 sm:py-1 rounded-lg sm:rounded-xl font-black text-xs sm:text-lg uppercase tracking-wide shadow-md mb-2 sm:mb-3 max-w-full truncate">
+                    {rightFighter?.name || 'Red'} {!amILeft ? '(YOU)' : ''}
                   </div>
-                  <div className="p-4 rounded-3xl bg-white/95 border-[3px] border-rose-400 shadow-md">
+                  <div className="p-2 sm:p-4 rounded-2xl sm:rounded-3xl bg-white/95 border-[2.5px] sm:border-[3px] border-rose-400 shadow-md">
                     <SumoCharacter
                       team="right"
                       character={rightFighter?.character || 'fighter'}
                       compact
                     />
                   </div>
-                  <div className="mt-3">
+                  <div className="mt-2 sm:mt-3 scale-[0.82] sm:scale-100">
                     <EnergyBar
                       energy={rightFighter?.energy ?? startingEnergy}
                       maxEnergy={rightFighter?.maxEnergy ?? startingEnergy}
                       side="right"
-                      size="lg"
+                      size="md"
                     />
                   </div>
                   {matchType === 'teams' && rightFighter?.members && rightFighter.members.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1 max-w-full">
+                    <div className="mt-2 flex flex-wrap items-center justify-center gap-1 max-w-full">
                       {rightFighter.members.map((tm) => (
                         <span
                           key={tm.id}
-                          className="px-2 py-0.5 rounded-lg bg-[#cc0000]/15 border border-[#cc0000]/35 text-[#7f1d1d] font-black text-[11px] truncate max-w-[110px]"
+                          className="px-1.5 sm:px-2 py-0.5 rounded-lg bg-[#cc0000]/15 border border-[#cc0000]/35 text-[#7f1d1d] font-black text-[10px] sm:text-[11px] truncate max-w-[90px] sm:max-w-[110px]"
                         >
                           {tm.name}
                         </span>
@@ -4456,8 +4472,8 @@ export function SumoRoyaleMultiplayer({
               </div>
             )}
 
-            <div className="text-center font-black text-[#0c2d57] uppercase tracking-widest text-sm drop-shadow-[0_1px_0_rgba(255,255,255,0.9)]">
-              1-Minute Live Arena Clash! Answer Fast to Strike Your Opponent!
+            <div className="text-center font-black text-[#0c2d57] uppercase tracking-wider sm:tracking-widest text-xs sm:text-sm drop-shadow-[0_1px_0_rgba(255,255,255,0.9)] pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+              Answer Fast to Strike Your Opponent! 10 Hits = K.O.!
             </div>
           </div>
         </GameBackground>
@@ -4540,7 +4556,7 @@ export function SumoRoyaleMultiplayer({
       return (
         <div
           id="sumo-royale-container"
-          className="w-full h-screen max-h-screen flex-1 relative overflow-hidden select-none flex flex-col"
+          className="w-full h-[100dvh] max-h-[100dvh] flex-1 relative overflow-hidden select-none flex flex-col"
         >
           <SumoStadiumEnvironment
             battlePos={liveBattlePos}
@@ -4548,28 +4564,30 @@ export function SumoRoyaleMultiplayer({
             isRumbling={isLeftPushingNow || isRightPushingNow}
           >
             {/* TOP FIGHTING ARENA HUD: Single-Player Tekken Dual Slanted Health Bars, Portraits & Timer */}
-            <div className="w-full flex flex-col gap-1 shrink-0 z-50 relative px-1 sm:px-2">
-              <div className="w-full flex items-center justify-between gap-2">
+            <div className="w-full flex flex-col gap-0.5 sm:gap-1 shrink-0 z-50 relative px-0.5 sm:px-2">
+              <div className="w-full flex items-center justify-between gap-1.5">
                 <button
                   type="button"
                   onClick={onExit}
-                  className="p-1.5 sm:p-2 rounded-lg bg-slate-950/80 hover:bg-slate-900 text-white shadow-md border border-white/20 transition-all cursor-pointer"
+                  className="p-1.5 sm:p-2 min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg bg-slate-950/80 hover:bg-slate-900 text-white shadow-md border border-white/20 transition-all cursor-pointer touch-manipulation"
                   title="Leave Game"
                 >
                   <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
                 </button>
 
-                <div className="flex items-center gap-1.5 bg-slate-950/85 px-2.5 py-1 rounded-lg shadow-md border border-white/25 text-white">
-                  <span className="text-[11px] font-black uppercase tracking-wider text-amber-300">
-                    Round {roundNumber}
+                <div className="flex items-center gap-1 sm:gap-1.5 bg-slate-950/85 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg shadow-md border border-white/25 text-white">
+                  <span className="text-[10px] sm:text-[11px] font-black uppercase tracking-wider text-amber-300">
+                    <span className="sm:hidden">R{roundNumber}</span>
+                    <span className="hidden sm:inline">Round {roundNumber}</span>
                   </span>
                   <span className="text-white/30">•</span>
-                  <span className="text-[11px] font-black text-sky-200 tabular-nums">
-                    Room: <strong className="text-white">{roomCode}</strong>
+                  <span className="text-[10px] sm:text-[11px] font-black text-sky-200 tabular-nums">
+                    <span className="hidden sm:inline">Room: </span>
+                    <strong className="text-white">{roomCode}</strong>
                   </span>
                   <FullscreenButton
                     targetId="sumo-royale-container"
-                    className="!p-1.5 !rounded-md !bg-white/15 hover:!bg-white/25 !text-white !border-0 !shadow-none cursor-pointer"
+                    className="!p-1 sm:!p-1.5 !rounded-md !bg-white/15 hover:!bg-white/25 !text-white !border-0 !shadow-none cursor-pointer touch-manipulation"
                   />
                   <button
                     type="button"
@@ -4577,13 +4595,13 @@ export function SumoRoyaleMultiplayer({
                       unlockFightingAudio();
                       setSoundMuted((m) => !m);
                     }}
-                    className="p-1.5 rounded-md hover:bg-white/15 text-white transition-all cursor-pointer"
+                    className="p-1 sm:p-1.5 rounded-md hover:bg-white/15 text-white transition-all cursor-pointer touch-manipulation"
                     title={soundMuted ? 'Unmute Sound' : 'Mute Sound'}
                   >
                     {soundMuted ? (
-                      <VolumeX className="w-4 h-4 text-rose-400" />
+                      <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-rose-400" />
                     ) : (
-                      <Volume2 className="w-4 h-4 text-emerald-400" />
+                      <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400" />
                     )}
                   </button>
                 </div>
@@ -4741,26 +4759,26 @@ export function SumoRoyaleMultiplayer({
             </div>
 
             {/* GUARANTEED VISIBLE QUESTION CARD (Pinned right above Player's 4 Answer Buttons on Player Device Only) */}
-            <div className="w-full max-w-4xl mx-auto pt-1 pb-1.5 px-2 sm:px-3 text-center z-30 shrink-0">
-              <div className="bg-white/95 backdrop-blur-md rounded-2xl sm:rounded-3xl py-2 sm:py-3 px-4 sm:px-8 shadow-xl border-2 border-amber-400/80 flex flex-col sm:flex-row items-center justify-center gap-2.5">
+            <div className="w-full max-w-4xl mx-auto pt-0.5 pb-1 sm:pt-1 sm:pb-1.5 px-0.5 sm:px-3 text-center z-30 shrink-0">
+              <div className="bg-white/95 backdrop-blur-md rounded-xl sm:rounded-3xl py-2 sm:py-3 px-3 sm:px-8 shadow-xl border-2 border-amber-400/80 flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2.5">
                 {qImg && (
                   <img
                     src={qImg}
                     alt="Question"
-                    className="max-h-12 sm:max-h-16 object-contain rounded-xl border border-slate-200 bg-slate-50 p-1 shadow-xs"
+                    className="max-h-11 sm:max-h-16 object-contain rounded-lg sm:rounded-xl border border-slate-200 bg-slate-50 p-0.5 sm:p-1 shadow-xs"
                   />
                 )}
-                <div className="text-base sm:text-xl md:text-2xl font-black text-[#0f172a] leading-snug">
+                <div className="text-[15px] sm:text-xl md:text-2xl font-black text-[#0f172a] leading-snug">
                   {qText || 'Choose the correct answer:'}
                 </div>
               </div>
             </div>
 
             {/* BOTTOM: PLAYER'S 4 SUMO ANSWER BUTTONS (Without Letter/Number Badges) + COMBO STREAK HUD */}
-            <div className="w-full max-w-5xl mx-auto pb-1 z-20 shrink-0">
+            <div className="w-full max-w-5xl mx-auto px-0.5 sm:px-2 pb-[max(0.25rem,env(safe-area-inset-bottom))] z-20 shrink-0">
               {!canStudentPlay ? (
-                <div className="bg-slate-900/95 text-white rounded-3xl p-4 text-center border-2 border-rose-500 shadow-xl">
-                  <div className="font-black text-base sm:text-lg uppercase text-rose-400">
+                <div className="bg-slate-900/95 text-white rounded-2xl sm:rounded-3xl p-3 sm:p-4 text-center border-2 border-rose-500 shadow-xl">
+                  <div className="font-black text-sm sm:text-lg uppercase text-rose-400">
                     ⚡ 0 Energy — Eliminated from Tournament
                   </div>
                   <p className="text-xs text-slate-300">
@@ -4768,8 +4786,8 @@ export function SumoRoyaleMultiplayer({
                   </p>
                 </div>
               ) : isMyBye ? (
-                <div className="bg-emerald-950/95 text-white rounded-3xl p-4 text-center border-2 border-emerald-400 shadow-xl">
-                  <div className="font-black text-base sm:text-lg uppercase text-emerald-300">
+                <div className="bg-emerald-950/95 text-white rounded-2xl sm:rounded-3xl p-3 sm:p-4 text-center border-2 border-emerald-400 shadow-xl">
+                  <div className="font-black text-sm sm:text-lg uppercase text-emerald-300">
                     🛡️ Bye Round — Full Energy Protected!
                   </div>
                   <p className="text-xs text-emerald-100 mt-0.5">
@@ -4777,8 +4795,8 @@ export function SumoRoyaleMultiplayer({
                   </p>
                 </div>
               ) : isLateSoloSpectator ? (
-                <div className="bg-slate-900/95 text-white rounded-3xl p-4 text-center border-2 border-amber-400 shadow-xl">
-                  <div className="font-black text-base sm:text-lg uppercase text-amber-300">
+                <div className="bg-slate-900/95 text-white rounded-2xl sm:rounded-3xl p-3 sm:p-4 text-center border-2 border-amber-400 shadow-xl">
+                  <div className="font-black text-sm sm:text-lg uppercase text-amber-300">
                     🎟️ Joined Mid-Round! Entering in Round {roundNumber + 1}
                   </div>
                   <p className="text-xs text-slate-200 mt-0.5">
@@ -4786,9 +4804,9 @@ export function SumoRoyaleMultiplayer({
                   </p>
                 </div>
               ) : allMyArenasFinished ? (
-                <div className="bg-slate-900/95 text-white rounded-3xl p-4 text-center border-2 border-amber-400 shadow-xl">
-                  <div className="font-black text-base sm:text-xl uppercase text-amber-300">
-                    🏆 OSHIDASHI RING-OUT! Arena Complete!
+                <div className="bg-slate-900/95 text-white rounded-2xl sm:rounded-3xl p-3 sm:p-4 text-center border-2 border-amber-400 shadow-xl">
+                  <div className="font-black text-sm sm:text-xl uppercase text-amber-300">
+                    🏆 K.O.! Arena Complete!
                   </div>
                   <p className="text-xs text-slate-300 mt-0.5">
                     Waiting for remaining arenas or timer to finish...
@@ -4796,16 +4814,16 @@ export function SumoRoyaleMultiplayer({
                 </div>
               ) : (
                 <div
-                  className={`${mySideTheme.deckBg} rounded-2xl sm:rounded-3xl md:rounded-[2.25rem] p-2 sm:p-3.5 md:p-4 shadow-2xl border-b-4 md:border-b-8`}
+                  className={`${mySideTheme.deckBg} rounded-2xl sm:rounded-3xl md:rounded-[2.25rem] p-1.5 sm:p-3.5 md:p-4 shadow-2xl border-b-4 md:border-b-8`}
                 >
                   {/* Live Combo Streak & Power-Up Status Strip */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-2 pb-2 mb-2 border-b border-white/20 text-white">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] sm:text-xs font-black uppercase tracking-wider text-white/90">
-                        Combo Streak:
+                  <div className="flex items-center justify-between gap-1.5 px-1.5 sm:px-2 pb-1 sm:pb-2 mb-1.5 sm:mb-2 border-b border-white/20 text-white">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[10px] sm:text-xs font-black uppercase tracking-wider text-white/90 shrink-0">
+                        Streak:
                       </span>
                       <span
-                        className={`px-2.5 py-0.5 rounded-full font-black text-xs uppercase ${
+                        className={`px-2 py-0.5 rounded-full font-black text-[10px] sm:text-xs uppercase truncate ${
                           studentStreak >= 4
                             ? 'bg-gradient-to-r from-amber-300 via-yellow-400 to-rose-500 text-slate-950 animate-pulse'
                             : studentStreak >= 2
@@ -4814,29 +4832,29 @@ export function SumoRoyaleMultiplayer({
                         }`}
                       >
                         {studentStreak >= 4
-                          ? `⚡ ${studentStreak}x YOKOZUNA FURY`
+                          ? `⚡ ${studentStreak}x FURY`
                           : studentStreak === 3
-                          ? '🔥 3x STREAK + SHIELD'
+                          ? '🔥 3x + SHIELD'
                           : studentStreak === 2
-                          ? '🔥 2x COMBO STREAK'
+                          ? '🔥 2x COMBO'
                           : `${studentStreak}x`}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       {studentShield ? (
-                        <span className="px-2.5 py-0.5 rounded-full bg-cyan-400 text-slate-950 font-black text-[11px] sm:text-xs uppercase shadow-xs border border-white">
-                          🛡️ Iron Mawashi Shield Ready
+                        <span className="px-2 py-0.5 rounded-full bg-cyan-400 text-slate-950 font-black text-[10px] sm:text-xs uppercase shadow-xs border border-white">
+                          🛡️ Shield Ready
                         </span>
                       ) : (
-                        <span className="text-[11px] font-bold text-white/80">
+                        <span className="text-[10px] sm:text-[11px] font-bold text-white/85">
                           {studentStreak < 3
-                            ? `${3 - studentStreak} more in a row for 🛡️ Shield`
-                            : '10 hits to K.O. — keep striking!'}
+                            ? `${3 - studentStreak} more for 🛡️`
+                            : '10 hits = K.O.!'}
                         </span>
                       )}
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-3">
                     {activeQ.options.map((opt, idx) => {
                       const parsedOpt = parseOptionContent(opt);
                       const cleanOptText = (parsedOpt.text || '').replace(
@@ -4857,20 +4875,20 @@ export function SumoRoyaleMultiplayer({
                               canStudentPlay
                             )
                           }
-                          className={`bg-white ${mySideTheme.btnHover} active:translate-y-1.5 rounded-xl sm:rounded-2xl p-2 sm:p-3 flex flex-col items-center justify-center min-h-[64px] sm:min-h-[84px] md:min-h-[96px] shadow-[0_4px_0_#cbd5e1] sm:shadow-[0_6px_0_#94a3b8] transition-all cursor-pointer ${
+                          className={`bg-white ${mySideTheme.btnHover} active:translate-y-1 rounded-xl sm:rounded-2xl p-2 sm:p-3 flex flex-col items-center justify-center min-h-[60px] sm:min-h-[84px] md:min-h-[96px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_6px_0_#94a3b8] transition-all cursor-pointer touch-manipulation ${
                             studentStunned ? 'opacity-45 cursor-not-allowed' : ''
                           }`}
                         >
-                          <div className="flex-1 flex flex-col items-center justify-center px-1 gap-1">
+                          <div className="flex-1 flex flex-col items-center justify-center px-0.5 sm:px-1 gap-1">
                             {parsedOpt.imageUrl && (
                               <img
                                 src={parsedOpt.imageUrl}
                                 alt={cleanOptText || `Option ${idx + 1}`}
-                                className="max-h-12 sm:max-h-14 object-contain rounded-lg"
+                                className="max-h-11 sm:max-h-14 object-contain rounded-lg"
                               />
                             )}
                             {cleanOptText && (
-                              <span className="font-black text-slate-900 text-sm sm:text-lg md:text-xl text-center leading-tight line-clamp-2">
+                              <span className="font-black text-slate-900 text-[15px] sm:text-lg md:text-xl text-center leading-tight line-clamp-2">
                                 {cleanOptText}
                               </span>
                             )}
@@ -4913,7 +4931,7 @@ export function SumoRoyaleMultiplayer({
       return (
         <div
           id="sumo-royale-container"
-          className="w-full h-screen max-h-screen flex-1 relative overflow-hidden select-none flex flex-col"
+          className="w-full h-[100dvh] max-h-[100dvh] flex-1 relative overflow-hidden select-none flex flex-col"
         >
           <SumoStadiumEnvironment
             battlePos={showcaseMatchup?.battlePos ?? 50}
@@ -4921,18 +4939,18 @@ export function SumoRoyaleMultiplayer({
             isRumbling={false}
           >
             {/* Top Status Header + Single-Player Tekken Dual Fighter HUD */}
-            <div className="w-full flex flex-col gap-1 shrink-0 z-30 px-1 sm:px-2">
-              <div className="w-full flex items-center justify-between gap-2">
-                <div className="px-3.5 py-1 rounded-xl bg-slate-950/90 border border-amber-400 text-amber-300 font-black text-xs uppercase tracking-wider">
-                  Round {roundNumber} • Arena Winner Showcase
+            <div className="w-full flex flex-col gap-0.5 sm:gap-1 shrink-0 z-30 px-0.5 sm:px-2">
+              <div className="w-full flex items-center justify-between gap-1.5">
+                <div className="px-2.5 sm:px-3.5 py-0.5 sm:py-1 rounded-lg sm:rounded-xl bg-slate-950/90 border border-amber-400 text-amber-300 font-black text-[10px] sm:text-xs uppercase tracking-wider truncate">
+                  R{roundNumber} • Winner Showcase
                 </div>
-                <div className="flex items-center gap-1.5 bg-slate-950/85 px-2.5 py-1 rounded-lg border border-white/25 text-white">
-                  <span className="text-[11px] font-black text-sky-200 tabular-nums">
-                    Room: <strong className="text-white">{roomCode}</strong>
+                <div className="flex items-center gap-1 sm:gap-1.5 bg-slate-950/85 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg border border-white/25 text-white shrink-0">
+                  <span className="text-[10px] sm:text-[11px] font-black text-sky-200 tabular-nums">
+                    <strong className="text-white">{roomCode}</strong>
                   </span>
                   <FullscreenButton
                     targetId="sumo-royale-container"
-                    className="!p-1.5 !rounded-md !bg-white/15 hover:!bg-white/25 !text-white !border-0 !shadow-none cursor-pointer"
+                    className="!p-1 sm:!p-1.5 !rounded-md !bg-white/15 hover:!bg-white/25 !text-white !border-0 !shadow-none cursor-pointer touch-manipulation"
                   />
                   <button
                     type="button"
@@ -4940,12 +4958,12 @@ export function SumoRoyaleMultiplayer({
                       unlockFightingAudio();
                       setSoundMuted((m) => !m);
                     }}
-                    className="p-1.5 rounded-md hover:bg-white/15 text-white transition-all cursor-pointer"
+                    className="p-1 sm:p-1.5 rounded-md hover:bg-white/15 text-white transition-all cursor-pointer touch-manipulation"
                   >
                     {soundMuted ? (
-                      <VolumeX className="w-4 h-4 text-rose-400" />
+                      <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-rose-400" />
                     ) : (
-                      <Volume2 className="w-4 h-4 text-emerald-400" />
+                      <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-400" />
                     )}
                   </button>
                 </div>
@@ -4980,7 +4998,7 @@ export function SumoRoyaleMultiplayer({
             </div>
 
             {/* Live Dohyo Arena(s) Showing the Winner & Loser Position */}
-            <div className="w-full max-w-5xl mx-auto my-auto flex flex-col items-center px-2">
+            <div className="flex-1 min-h-0 w-full max-w-5xl mx-auto flex flex-col items-center justify-between px-0.5 sm:px-2 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
               {isDoubleArena ? (
                 <div className="w-full grid grid-cols-1 md:grid-cols-2 gap-3 mb-2">
                   {myMatchups.map((m, idx) => {
@@ -5055,7 +5073,7 @@ export function SumoRoyaleMultiplayer({
               )}
 
               {/* Winner Announcement + Next Match Pair + Auto-Start Countdown Card */}
-              <div className="max-w-2xl w-full bg-white/95 backdrop-blur-md text-slate-900 rounded-[2rem] p-4 sm:p-5 text-center shadow-2xl border-4 border-amber-400 mt-2">
+              <div className="max-w-2xl w-full shrink-0 max-h-[54vh] overflow-y-auto bg-white/95 backdrop-blur-md text-slate-900 rounded-2xl sm:rounded-[2rem] p-3 sm:p-5 text-center shadow-2xl border-2 sm:border-4 border-amber-400 mt-1 sm:mt-2">
                 <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-amber-100 text-amber-900 font-black text-xs uppercase tracking-widest mb-1.5">
                   <Trophy className="w-4 h-4 text-amber-600" />
                   <span>
@@ -5228,24 +5246,24 @@ export function SumoRoyaleMultiplayer({
         myContender && !myContender.eliminated && myContender.energy > 0;
       return (
         <GameBackground>
-          <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center p-4 sm:p-6 select-none">
+          <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center p-2.5 sm:p-6 select-none">
             <div
-              className="max-w-md w-full rounded-[36px] p-6 sm:p-8 text-center border-[6px] border-white ring-4 ring-[#6bc2ff] shadow-[0_26px_65px_rgba(7,48,94,0.46),0_10px_0_#4ca6ee]"
+              className="max-w-md w-full rounded-2xl sm:rounded-[36px] p-5 sm:p-8 text-center border-4 sm:border-[6px] border-white ring-2 sm:ring-4 ring-[#6bc2ff] shadow-[0_26px_65px_rgba(7,48,94,0.46),0_10px_0_#4ca6ee]"
               style={{
                 background:
                   'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
               }}
             >
-              <Crown className="w-14 h-14 text-amber-500 fill-amber-400 mx-auto mb-2 drop-shadow" />
+              <Crown className="w-12 h-12 sm:w-14 sm:h-14 text-amber-500 fill-amber-400 mx-auto mb-2 drop-shadow" />
               <h1 className="text-2xl sm:text-3xl font-black text-[#0c2d57] uppercase mb-1">
                 {isGrandChampion ? '🏆 GRAND CHAMPION!' : 'Tournament Complete!'}
               </h1>
-              <p className="text-xs sm:text-sm font-extrabold text-[#0369a1] mb-4">
+              <p className="text-xs sm:text-sm font-extrabold text-[#0369a1] mb-3 sm:mb-4">
                 {isGrandChampion
                   ? 'You conquered the Hamster Combat Arena!'
                   : `You won ${me?.wins || 0} arena match${(me?.wins || 0) === 1 ? '' : 'es'}!`}
               </p>
-              <div className="my-4 p-4 rounded-3xl bg-white/95 border-[3px] border-[#7dd3fc] flex justify-center shadow-inner">
+              <div className="my-3 sm:my-4 p-3 sm:p-4 rounded-2xl sm:rounded-3xl bg-white/95 border-[3px] border-[#7dd3fc] flex justify-center shadow-inner">
                 <SumoCharacter
                   team="left"
                   character={myContender?.character || studentCharacter}

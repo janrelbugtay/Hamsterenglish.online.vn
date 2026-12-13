@@ -388,7 +388,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     const scene = new THREE.Scene();
     const initialAspect = w / h;
     const computeBaseCamZ = (aspect: number) =>
-      (8.15 + squadCamExtraZ) * Math.max(1, Math.min(1.32, 1.55 / Math.max(0.85, aspect)));
+      (8.15 + squadCamExtraZ) * Math.max(1, Math.min(1.56, 1.55 / Math.max(0.68, aspect)));
     const camera = new THREE.PerspectiveCamera(36, initialAspect, 0.1, 60);
     const baseCamPos = new THREE.Vector3(0, isSquadBattle ? 2.02 : 1.86, computeBaseCamZ(initialAspect));
     const baseLookAt = new THREE.Vector3(0, isSquadBattle ? 1.46 : 1.54, 0);
@@ -3555,10 +3555,10 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     <div
       className={`w-full max-w-[1440px] mx-auto relative flex items-center justify-center overflow-visible z-10 ${
         mini
-          ? 'h-[155px] sm:h-[185px] md:h-[210px]'
+          ? 'h-[150px] sm:h-[185px] md:h-[210px]'
           : compact
-            ? 'h-[240px] sm:h-[285px] md:h-[325px]'
-            : 'h-[310px] sm:h-[380px] md:h-[435px] lg:h-[490px] xl:h-[535px] max-h-full'
+            ? 'h-full min-h-[175px] max-h-full sm:h-[285px] md:h-[325px]'
+            : 'h-full min-h-[180px] max-h-full sm:h-[380px] md:h-[435px] lg:h-[490px] xl:h-[535px]'
       }`}
     >
       {/* Unified 3D Fighting Arena Canvas */}

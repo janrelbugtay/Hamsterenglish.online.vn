@@ -2304,28 +2304,28 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     const currentQImage = leftTeam.q?.image || rightTeam.q?.image;
 
     return (
-      <div id="game-container" className="w-full h-screen max-h-screen select-none overflow-hidden font-sans relative flex flex-col">
+      <div id="game-container" className="w-full h-[100dvh] max-h-[100dvh] select-none overflow-hidden font-sans relative flex flex-col">
         <SumoStadiumEnvironment 
           battlePos={battlePos} 
           winner={winner} 
           isRumbling={isRumbling}
         >
           {/* TOP FIGHTING ARENA HUD: Tekken-Inspired Dual Slanted Health Bars, Center Timer, Fighter Portraits & Utility Controls */}
-          <div className="w-full flex flex-col gap-1.5 shrink-0 z-50 relative px-1 sm:px-2">
+          <div className="w-full flex flex-col gap-0.5 sm:gap-1.5 shrink-0 z-50 relative px-0.5 sm:px-2">
             {/* Compact Corner Controls Strip */}
-            <div className="w-full flex items-center justify-between gap-2">
+            <div className="w-full flex items-center justify-between gap-1 sm:gap-2">
               <button 
                 onClick={() => onViewChange("home")}
-                className="p-1.5 sm:p-2 rounded-lg bg-slate-950/80 hover:bg-slate-900 text-white shadow-md border border-white/20 transition-all cursor-pointer hover:scale-105 active:scale-95"
+                className="p-1.5 sm:p-2 min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg bg-slate-950/80 hover:bg-slate-900 text-white shadow-md border border-white/20 transition-all cursor-pointer hover:scale-105 active:scale-95 touch-manipulation"
                 title="Exit to Games"
               >
-                <ArrowLeft size={18} className="stroke-[2.5]" />
+                <ArrowLeft size={16} className="sm:w-[18px] sm:h-[18px] stroke-[2.5]" />
               </button>
 
-              <div className="relative flex items-center gap-1.5 bg-slate-950/80 px-2 py-1 rounded-lg shadow-md border border-white/20 text-white">
+              <div className="relative flex items-center gap-1 sm:gap-1.5 bg-slate-950/80 px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-lg shadow-md border border-white/20 text-white">
                 <button
                   onClick={() => setShowCharacterModal(true)}
-                  className="px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] flex items-center gap-1.5 transition-all cursor-pointer"
+                  className="px-2 sm:px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] flex items-center gap-1 sm:gap-1.5 transition-all cursor-pointer touch-manipulation"
                   title="Choose Fighters"
                 >
                   <Users size={14} />
@@ -2413,56 +2413,57 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 <button
                   onClick={handleEndMatchEarly}
                   disabled={Boolean(winner)}
-                  className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-black text-[11px] flex items-center gap-1.5 shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0"
+                  className="px-2 sm:px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white font-black text-[10px] sm:text-[11px] flex items-center gap-1 sm:gap-1.5 shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0 touch-manipulation"
                   title="End Match & View Scoreboard"
                 >
                   <Trophy size={13} />
-                  <span>End Match</span>
+                  <span className="hidden sm:inline">End Match</span>
+                  <span className="sm:hidden">End</span>
                 </button>
               </div>
             </div>
 
             {/* TEKKEN-STYLE DUAL HEALTH BAR FIGHTING HUD (BLUE 1P LEFT vs RED 2P RIGHT) */}
-            <div className="w-full max-w-[1320px] mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4 px-1 sm:px-2">
+            <div className="w-full max-w-[1320px] mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-1 sm:gap-4 px-0.5 sm:px-2">
               {/* LEFT FIGHTER (1P BLUE TEAM) HEALTH BAR */}
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+              <div className="flex items-center gap-1 sm:gap-3 min-w-0">
                 <button
                   onClick={() => setShowCharacterModal(true)}
-                  className="shrink-0 w-11 h-11 sm:w-14 sm:h-14 rounded-lg bg-gradient-to-br from-[#2563eb] via-[#1d4ed8] to-[#0f172a] border-2 border-[#38bdf8] shadow-[0_0_14px_rgba(37,99,235,0.75)] flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer"
+                  className="shrink-0 w-8 h-8 sm:w-14 sm:h-14 rounded-md sm:rounded-lg bg-gradient-to-br from-[#2563eb] via-[#1d4ed8] to-[#0f172a] border-2 border-[#38bdf8] shadow-[0_0_12px_rgba(37,99,235,0.75)] flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer touch-manipulation"
                   title="Change Blue Team (1P) Fighter"
                 >
                   <SumoCharacter team="left" character={leftCharacter} size="icon" />
                 </button>
 
-                <div className="flex-1 min-w-0 flex flex-col gap-1">
+                <div className="flex-1 min-w-0 flex flex-col gap-0.5 sm:gap-1">
                   {/* Blue Team Name, HP & Wins Badge */}
-                  <div className="flex items-center justify-between gap-2 px-1">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-black italic text-sm sm:text-lg md:text-xl text-sky-100 uppercase tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]">
+                  <div className="flex items-center justify-between gap-1 sm:gap-2 px-0.5 sm:px-1">
+                    <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+                      <span className="font-black italic text-xs sm:text-lg md:text-xl text-sky-100 uppercase tracking-tight sm:tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]">
                         {blueDisplayName}
                       </span>
-                      <span className="text-[11px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-sky-300 border border-[#38bdf8]/60">
-                        {leftHp} HP
+                      <span className="text-[9px] sm:text-xs font-black tabular-nums px-1 sm:px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-sky-300 border border-[#38bdf8]/60 shrink-0 leading-none">
+                        {leftHp}<span className="hidden sm:inline"> HP</span>
                       </span>
                       {hpPenaltyFlash.left && (
                         <span
                           key={hpPenaltyFlash.left.key}
-                          className="text-xs sm:text-sm font-black tabular-nums px-1.5 py-0.5 rounded bg-rose-600 text-white border border-amber-300 shadow-md animate-bounce"
+                          className="text-[10px] sm:text-sm font-black tabular-nums px-1 sm:px-1.5 py-0.5 rounded bg-rose-600 text-white border border-amber-300 shadow-md animate-bounce shrink-0"
                         >
-                          {hpPenaltyFlash.left.val} HP
+                          {hpPenaltyFlash.left.val}
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0f172a]/90 border border-amber-400/70 text-[11px] sm:text-xs font-black uppercase tracking-wider text-amber-300 tabular-nums shadow-sm">
-                        <Trophy size={12} className="text-amber-400 shrink-0" />
-                        <span>WINS: {leftTeam.wins || 0}</span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-0.5 rounded bg-[#0f172a]/90 border border-amber-400/70 text-[9px] sm:text-xs font-black uppercase tracking-wider text-amber-300 tabular-nums shadow-sm leading-none">
+                        <Trophy size={10} className="sm:w-3 sm:h-3 text-amber-400 shrink-0" />
+                        <span><span className="hidden sm:inline">WINS: </span>{leftTeam.wins || 0}</span>
                       </span>
                     </div>
                   </div>
 
                   {/* Blue Team Slanted Health Bar Track */}
-                  <div className="relative h-5 sm:h-6 md:h-7 w-full bg-slate-950/90 border-2 border-[#38bdf8] -skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(37,99,235,0.45)]">
+                  <div className="relative h-4 sm:h-6 md:h-7 w-full bg-slate-950/90 border-2 border-[#38bdf8] -skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(37,99,235,0.45)]">
                     {/* Delayed Damage Trail Bar */}
                     <div
                       className="absolute inset-y-0 right-0 bg-gradient-to-l from-amber-400 via-yellow-400 to-orange-500 transition-all duration-700 ease-out"
@@ -2482,8 +2483,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                   </div>
 
                   {/* Clean Live Score & Wins Strip */}
-                  <div className="flex items-center justify-between gap-2 px-1 text-xs sm:text-sm font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-center justify-between gap-1 sm:gap-2 px-0.5 sm:px-1 text-[10px] sm:text-sm font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                    <div className="flex items-center gap-1.5 sm:gap-2">
                       <span className="text-sky-300">{(leftTeam.points || 0).toLocaleString()} PTS</span>
                       {scoreDeltaFlash.left && (
                         <span
@@ -2507,17 +2508,17 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 const isUrgent = isCountdown && displaySecs <= 15;
                 return (
                   <div
-                    className={`px-3 sm:px-4 py-1 sm:py-1.5 rounded-xl border-2 shadow-xl flex flex-col items-center justify-center min-w-[78px] sm:min-w-[96px] ${
+                    className={`px-1.5 sm:px-4 py-0.5 sm:py-1.5 rounded-lg sm:rounded-xl border-2 shadow-xl flex flex-col items-center justify-center min-w-[56px] sm:min-w-[96px] ${
                       isUrgent
                         ? 'bg-red-600 text-white border-amber-300'
                         : 'bg-slate-950/90 text-white border-amber-400'
                     }`}
                     title="Current Round & Match Timer"
                   >
-                    <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-widest text-amber-300 leading-none">
-                      ROUND {roundNumber}
+                    <span className="text-[7px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest text-amber-300 leading-none">
+                      R{roundNumber}
                     </span>
-                    <span className="font-black tabular-nums text-base sm:text-xl md:text-2xl leading-tight tracking-tight">
+                    <span className="font-black tabular-nums text-sm sm:text-xl md:text-2xl leading-tight tracking-tight">
                       {formatTimer(displaySecs)}
                     </span>
                   </div>
@@ -2525,36 +2526,36 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               })()}
 
               {/* RIGHT FIGHTER (2P RED TEAM) HEALTH BAR */}
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                <div className="flex-1 min-w-0 flex flex-col gap-1">
+              <div className="flex items-center gap-1 sm:gap-3 min-w-0">
+                <div className="flex-1 min-w-0 flex flex-col gap-0.5 sm:gap-1">
                   {/* Red Team Wins Badge, HP & Name */}
-                  <div className="flex items-center justify-between gap-2 px-1">
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0f172a]/90 border border-amber-400/70 text-[11px] sm:text-xs font-black uppercase tracking-wider text-amber-300 tabular-nums shadow-sm">
-                        <Trophy size={12} className="text-amber-400 shrink-0" />
-                        <span>WINS: {rightTeam.wins || 0}</span>
+                  <div className="flex items-center justify-between gap-1 sm:gap-2 px-0.5 sm:px-1">
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-0.5 rounded bg-[#0f172a]/90 border border-amber-400/70 text-[9px] sm:text-xs font-black uppercase tracking-wider text-amber-300 tabular-nums shadow-sm leading-none">
+                        <Trophy size={10} className="sm:w-3 sm:h-3 text-amber-400 shrink-0" />
+                        <span><span className="hidden sm:inline">WINS: </span>{rightTeam.wins || 0}</span>
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-1 sm:gap-2 min-w-0">
                       {hpPenaltyFlash.right && (
                         <span
                           key={hpPenaltyFlash.right.key}
-                          className="text-xs sm:text-sm font-black tabular-nums px-1.5 py-0.5 rounded bg-rose-600 text-white border border-amber-300 shadow-md animate-bounce"
+                          className="text-[10px] sm:text-sm font-black tabular-nums px-1 sm:px-1.5 py-0.5 rounded bg-rose-600 text-white border border-amber-300 shadow-md animate-bounce shrink-0"
                         >
-                          {hpPenaltyFlash.right.val} HP
+                          {hpPenaltyFlash.right.val}
                         </span>
                       )}
-                      <span className="text-[11px] sm:text-xs font-black tabular-nums px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-rose-300 border border-[#ef4444]/60">
-                        {rightHp} HP
+                      <span className="text-[9px] sm:text-xs font-black tabular-nums px-1 sm:px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-rose-300 border border-[#ef4444]/60 shrink-0 leading-none">
+                        {rightHp}<span className="hidden sm:inline"> HP</span>
                       </span>
-                      <span className="font-black italic text-sm sm:text-lg md:text-xl text-rose-100 uppercase tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]">
+                      <span className="font-black italic text-xs sm:text-lg md:text-xl text-rose-100 uppercase tracking-tight sm:tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]">
                         {redDisplayName}
                       </span>
                     </div>
                   </div>
 
                   {/* Red Team Slanted Health Bar Track */}
-                  <div className="relative h-5 sm:h-6 md:h-7 w-full bg-slate-950/90 border-2 border-[#ef4444] skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(239,68,68,0.45)]">
+                  <div className="relative h-4 sm:h-6 md:h-7 w-full bg-slate-950/90 border-2 border-[#ef4444] skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(239,68,68,0.45)]">
                     {/* Delayed Damage Trail Bar */}
                     <div
                       className="absolute inset-y-0 left-0 bg-gradient-to-r from-amber-400 via-yellow-400 to-orange-500 transition-all duration-700 ease-out"
@@ -2574,8 +2575,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                   </div>
 
                   {/* Clean Live Score & Wins Strip */}
-                  <div className="flex items-center justify-end gap-2 px-1 text-xs sm:text-sm font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-center justify-end gap-1 sm:gap-2 px-0.5 sm:px-1 text-[10px] sm:text-sm font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                    <div className="flex items-center gap-1.5 sm:gap-2">
                       {scoreDeltaFlash.right && (
                         <span
                           key={scoreDeltaFlash.right.key}
@@ -2593,7 +2594,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
                 <button
                   onClick={() => setShowCharacterModal(true)}
-                  className="shrink-0 w-11 h-11 sm:w-14 sm:h-14 rounded-lg bg-gradient-to-br from-[#ef4444] via-[#dc2626] to-[#0f172a] border-2 border-[#fb7185] shadow-[0_0_14px_rgba(239,68,68,0.75)] flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer"
+                  className="shrink-0 w-8 h-8 sm:w-14 sm:h-14 rounded-md sm:rounded-lg bg-gradient-to-br from-[#ef4444] via-[#dc2626] to-[#0f172a] border-2 border-[#fb7185] shadow-[0_0_12px_rgba(239,68,68,0.75)] flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer touch-manipulation"
                   title="Change Red Team (2P) Fighter"
                 >
                   <SumoCharacter team="right" character={rightCharacter} size="icon" />
@@ -2702,19 +2703,19 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             <>
               {/* DEDICATED NON-OVERLAPPING QUESTION ROW (ABOVE ANSWER CONTAINERS) */}
               {questionMode === 'single' && (
-                <div className="w-full max-w-5xl mx-auto my-1 sm:my-1.5 px-3 sm:px-4 text-center z-30 shrink-0 pointer-events-none">
+                <div className="w-full max-w-5xl mx-auto my-0.5 sm:my-1.5 px-0.5 sm:px-4 text-center z-30 shrink-0 pointer-events-none">
                   {nextQuestionCountdown.single > 0 && !winner ? (
-                    <div className="bg-slate-950/92 rounded-2xl sm:rounded-3xl py-2.5 sm:py-3 px-5 sm:px-8 shadow-2xl border-2 border-amber-400 flex flex-col items-center justify-center gap-2 animate-in fade-in zoom-in-95 duration-150">
-                      <div className="flex items-center justify-center gap-3">
-                        <Clock size={26} className="text-amber-400 animate-spin" style={{ animationDuration: '3s' }} />
+                    <div className="bg-slate-950/92 rounded-xl sm:rounded-3xl py-2 sm:py-3 px-4 sm:px-8 shadow-2xl border-2 border-amber-400 flex flex-col items-center justify-center gap-1.5 sm:gap-2 animate-in fade-in zoom-in-95 duration-150">
+                      <div className="flex items-center justify-center gap-2.5 sm:gap-3">
+                        <Clock size={22} className="sm:w-[26px] sm:h-[26px] text-amber-400 animate-spin" style={{ animationDuration: '3s' }} />
                         <span
                           key={nextQuestionCountdown.single}
-                          className="inline-flex items-center justify-center w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-amber-400 text-slate-950 font-black text-3xl sm:text-4xl tabular-nums shadow-[0_3px_0_#b45309] animate-in zoom-in-75 duration-150"
+                          className="inline-flex items-center justify-center w-10 h-10 sm:w-14 sm:h-14 rounded-xl bg-amber-400 text-slate-950 font-black text-2xl sm:text-4xl tabular-nums shadow-[0_3px_0_#b45309] animate-in zoom-in-75 duration-150"
                         >
                           {nextQuestionCountdown.single}
                         </span>
                       </div>
-                      <div className="w-48 sm:w-64 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                      <div className="w-40 sm:w-64 h-1.5 rounded-full bg-white/15 overflow-hidden">
                         <div
                           className="h-full bg-gradient-to-r from-amber-400 to-yellow-300 transition-all duration-1000 ease-linear"
                           style={{ width: `${(nextQuestionCountdown.single / NEXT_QUESTION_DELAY_SEC) * 100}%` }}
@@ -2722,7 +2723,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                       </div>
                     </div>
                   ) : (
-                    <div className="bg-white/95 rounded-2xl sm:rounded-3xl py-2 sm:py-2.5 md:py-3 px-5 sm:px-8 shadow-xl border-2 border-amber-900/15 flex flex-col items-center justify-center gap-1.5">
+                    <div className="bg-white/95 rounded-xl sm:rounded-3xl py-1.5 sm:py-2.5 md:py-3 px-3 sm:px-8 shadow-xl border-2 border-amber-900/15 flex flex-col items-center justify-center gap-1 sm:gap-1.5">
                       {(() => {
                         const parsedQ = parseOptionContent(currentQText);
                         const qImg = currentQImage || parsedQ.imageUrl;
@@ -2733,7 +2734,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                               <img
                                 src={qImg}
                                 alt="Question"
-                                className="max-h-14 sm:max-h-20 md:max-h-24 object-contain rounded-xl border border-slate-200 bg-slate-50 p-1 shadow-sm"
+                                className="max-h-11 sm:max-h-20 md:max-h-24 object-contain rounded-lg sm:rounded-xl border border-slate-200 bg-slate-50 p-0.5 sm:p-1 shadow-sm"
                               />
                             )}
                             {qText && (
@@ -2750,10 +2751,10 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               )}
 
               {/* BOTTOM ANSWER AREA (TWO HORIZONTAL CONTAINERS SIDE BY SIDE) */}
-              <div className="w-full flex flex-col md:flex-row gap-2 sm:gap-3 md:gap-4 shrink-0 z-30">
+              <div className="w-full flex flex-col md:flex-row gap-1.5 sm:gap-3 md:gap-4 shrink-0 z-30 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
                 {/* BLUE ANSWER CONTAINER */}
                 <div
-                  className={`relative flex-1 bg-[#0055fe] rounded-2xl sm:rounded-3xl md:rounded-[2rem] p-2 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#0038b3] flex flex-col justify-between transition-all ${
+                  className={`relative flex-1 bg-[#0055fe] rounded-xl sm:rounded-3xl md:rounded-[2rem] p-1.5 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#0038b3] flex flex-col justify-between transition-all ${
                     teamPenaltyNotice.left ? 'ring-4 ring-rose-500' : ''
                   }`}
                 >
@@ -2802,7 +2803,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                           ? 'grid-cols-2' 
                           : (leftTeam.q?.options?.length || 4) === 3 
                             ? 'grid-cols-3' 
-                            : 'grid-cols-4'
+                            : 'grid-cols-2 sm:grid-cols-4'
                       }`}>
                         {(() => {
                           const blueKeys = getBlueKeyHints(leftTeam.q?.options?.length || 4);
@@ -2818,12 +2819,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                                   handleAnswer('left', idx);
                                 }}
                                 disabled={Boolean(winner)}
-                                className={`relative bg-white hover:bg-blue-50 active:translate-y-1.5 rounded-xl sm:rounded-2xl md:rounded-3xl pt-6 sm:pt-7 pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[54px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer ${
+                                className={`relative bg-white hover:bg-blue-50 active:translate-y-1 rounded-xl sm:rounded-2xl md:rounded-3xl py-2 sm:pt-7 sm:pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer touch-manipulation ${
                                   isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-blue-100 ring-4 ring-white' : ''
                                 } ${leftTeam.stunned || leftTeam.frozen || leftCountdownActive || winner ? 'opacity-45' : ''}`}
                               >
                                 {keyLabel && (
-                                  <span className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#0055fe] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#0038b3] shadow-sm flex items-center justify-center leading-none">
+                                  <span className="hidden sm:flex absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#0055fe] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#0038b3] shadow-sm items-center justify-center leading-none">
                                     {keyLabel}
                                   </span>
                                 )}
@@ -2866,7 +2867,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
                 {/* RED ANSWER CONTAINER */}
                 <div
-                  className={`relative flex-1 bg-[#cc0000] rounded-2xl sm:rounded-3xl md:rounded-[2rem] p-2 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#990000] flex flex-col justify-between transition-all ${
+                  className={`relative flex-1 bg-[#cc0000] rounded-xl sm:rounded-3xl md:rounded-[2rem] p-1.5 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#990000] flex flex-col justify-between transition-all ${
                     teamPenaltyNotice.right ? 'ring-4 ring-amber-300' : ''
                   }`}
                 >
@@ -2915,7 +2916,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                           ? 'grid-cols-2' 
                           : (rightTeam.q?.options?.length || 4) === 3 
                             ? 'grid-cols-3' 
-                            : 'grid-cols-4'
+                            : 'grid-cols-2 sm:grid-cols-4'
                       }`}>
                         {(() => {
                           const redKeys = getRedKeyHints(rightTeam.q?.options?.length || 4);
@@ -2931,12 +2932,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                                   handleAnswer('right', idx);
                                 }}
                                 disabled={Boolean(winner)}
-                                className={`relative bg-white hover:bg-red-50 active:translate-y-1.5 rounded-xl sm:rounded-2xl md:rounded-3xl pt-6 sm:pt-7 pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[54px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer ${
+                                className={`relative bg-white hover:bg-red-50 active:translate-y-1 rounded-xl sm:rounded-2xl md:rounded-3xl py-2 sm:pt-7 sm:pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer touch-manipulation ${
                                   isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-red-100 ring-4 ring-white' : ''
                                 } ${rightTeam.stunned || rightTeam.frozen || rightCountdownActive || winner ? 'opacity-45' : ''}`}
                               >
                                 {keyLabel && (
-                                  <span className="absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#cc0000] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#990000] shadow-sm flex items-center justify-center leading-none">
+                                  <span className="hidden sm:flex absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#cc0000] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#990000] shadow-sm items-center justify-center leading-none">
                                     {keyLabel}
                                   </span>
                                 )}
