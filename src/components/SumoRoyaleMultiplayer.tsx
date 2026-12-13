@@ -392,11 +392,43 @@ const DOJO_TEAM_PRESETS: Array<{
   },
   {
     id: 'team-golden-4',
-    name: 'Blaze Warriors',
-    character: 'warrior_mouse',
+    name: 'Finn Adventurers',
+    character: 'finn',
+    colorHex: '#0EA5E9',
+    bgClass: 'from-sky-500 to-blue-600',
+    borderClass: 'border-sky-300'
+  },
+  {
+    id: 'team-silver-5',
+    name: 'Shrimpken Brawlers',
+    character: 'shrimpken',
     colorHex: '#EA580C',
-    bgClass: 'from-orange-600 to-red-600',
+    bgClass: 'from-orange-500 to-amber-600',
     borderClass: 'border-orange-300'
+  },
+  {
+    id: 'team-golden-5',
+    name: 'Cyber Mechs',
+    character: 'cyber_bot',
+    colorHex: '#0284C7',
+    bgClass: 'from-sky-600 to-cyan-700',
+    borderClass: 'border-sky-300'
+  },
+  {
+    id: 'team-silver-6',
+    name: 'Shadow Ninjas',
+    character: 'shadow_ninja',
+    colorHex: '#4F46E5',
+    bgClass: 'from-indigo-700 to-slate-800',
+    borderClass: 'border-indigo-300'
+  },
+  {
+    id: 'team-golden-6',
+    name: 'Dragon Knights',
+    character: 'dragon_knight',
+    colorHex: '#B91C1C',
+    bgClass: 'from-amber-600 to-red-700',
+    borderClass: 'border-amber-300'
   }
 ];
 

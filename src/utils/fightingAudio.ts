@@ -11,6 +11,12 @@ export type FightingSfxType =
   | 'jump_kick'
   | 'shuriken'
   | 'katana_wave'
+  | 'kamehameha_charge'
+  | 'kamehameha_beam'
+  | 'prop_throw'
+  | 'prop_smash'
+  | 'sky_launch'
+  | 'knockdown'
   | 'parry'
   | 'rage_ignite'
   | 'rage_art'
@@ -415,6 +421,10 @@ export function playFighterBattleCry(
     | 'mia'
     | 'mike'
     | 'annie'
+    | 'finn'
+    | 'shrimpken'
+    | 'red_shooter'
+    | 'green_shooter'
     | 'hamster_blue'
     | 'hamster_red'
     | 'cyber_bot'
@@ -436,6 +446,10 @@ export function playFighterBattleCry(
     const isMia = fighter === 'mia';
     const isMike = fighter === 'mike';
     const isAnnie = fighter === 'annie';
+    const isFinn = fighter === 'finn';
+    const isShrimpken = fighter === 'shrimpken';
+    const isRedShooter = fighter === 'red_shooter';
+    const isGreenShooter = fighter === 'green_shooter';
     const isHamster = fighter === 'hamster_blue' || fighter === 'hamster_red';
     const isCyber = fighter === 'cyber_bot';
     const isShadow = fighter === 'shadow_ninja';
@@ -466,23 +480,31 @@ export function playFighterBattleCry(
       ? 268
       : isAnnie
         ? 254
-        : isHamster
-          ? 246
-          : isMouse
-            ? 235
-            : isShadow
-              ? 212
-              : isMessi
-                ? 198
-                : isRonaldo
-                  ? 185
-                  : isMike
-                    ? 168
-                    : isCyber
-                      ? 128
-                      : isDragon
-                        ? 118
-                        : 142;
+        : isShrimpken
+          ? 260
+          : isHamster
+            ? 246
+            : isMouse
+              ? 235
+              : isFinn
+                ? 224
+                : isShadow
+                  ? 212
+                  : isMessi
+                    ? 198
+                    : isGreenShooter
+                      ? 192
+                      : isRonaldo
+                        ? 185
+                        : isRedShooter
+                          ? 176
+                          : isMike
+                            ? 168
+                            : isCyber
+                              ? 128
+                              : isDragon
+                                ? 118
+                                : 142;
 
     if (kind === 'punch' || kind === 'attack') {
       // Sharp snapping punch kiai ("HAH!")
@@ -691,6 +713,176 @@ export function playFightingSFX(type: FightingSfxType): void {
       bg.connect(echoBus);
       blade.start(now);
       blade.stop(now + 0.3);
+      return;
+    }
+
+    if (type === 'kamehameha_charge') {
+      // Rising Dragon Ball energy charge hum + high-frequency plasma shimmer
+      [180, 360, 720].forEach((baseF, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = idx === 0 ? 'sawtooth' : 'sine';
+        osc.frequency.setValueAtTime(baseF, now);
+        osc.frequency.exponentialRampToValueAtTime(baseF * 2.45, now + 0.52);
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'bandpass';
+        lp.frequency.setValueAtTime(baseF * 2.1, now);
+        lp.frequency.exponentialRampToValueAtTime(baseF * 4.5, now + 0.52);
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime((0.18 - idx * 0.04) * vol, now + 0.16);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(echoBus);
+        osc.start(now);
+        osc.stop(now + 0.58);
+      });
+      return;
+    }
+
+    if (type === 'kamehameha_beam') {
+      // Roaring plasma energy beam eruption + electric crackle
+      const beam = ctx.createOscillator();
+      const beamG = ctx.createGain();
+      beam.type = 'sawtooth';
+      beam.frequency.setValueAtTime(320, now);
+      beam.frequency.exponentialRampToValueAtTime(78, now + 0.58);
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = createDistortionCurve(62);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2800, now);
+      lp.frequency.exponentialRampToValueAtTime(480, now + 0.58);
+      beamG.gain.setValueAtTime(0.46 * vol, now);
+      beamG.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+      beam.connect(shaper);
+      shaper.connect(lp);
+      lp.connect(beamG);
+      beamG.connect(echoBus);
+      beam.start(now);
+      beam.stop(now + 0.62);
+
+      const roar = ctx.createBufferSource();
+      roar.buffer = createNoiseBuffer(ctx, 0.54, 0.18);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 1.4;
+      bp.frequency.setValueAtTime(1600, now);
+      bp.frequency.exponentialRampToValueAtTime(620, now + 0.52);
+      const rg = ctx.createGain();
+      rg.gain.setValueAtTime(0.42 * vol, now);
+      rg.gain.exponentialRampToValueAtTime(0.001, now + 0.54);
+      roar.connect(bp);
+      bp.connect(rg);
+      rg.connect(echoBus);
+      roar.start(now);
+      return;
+    }
+
+    if (type === 'prop_throw') {
+      // Tumbling airborne whoosh for thrown book / bag / pen / pencil / chair / table
+      const whoosh = ctx.createBufferSource();
+      whoosh.buffer = createNoiseBuffer(ctx, 0.24, 0.08);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 2.0;
+      bp.frequency.setValueAtTime(520, now);
+      bp.frequency.exponentialRampToValueAtTime(2200, now + 0.12);
+      bp.frequency.exponentialRampToValueAtTime(480, now + 0.24);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.32 * vol, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      whoosh.connect(bp);
+      bp.connect(g);
+      g.connect(echoBus);
+      whoosh.start(now);
+      return;
+    }
+
+    if (type === 'prop_smash') {
+      // Crisp wooden/classroom prop impact smack + comic clatter
+      const thwack = ctx.createOscillator();
+      const tg = ctx.createGain();
+      thwack.type = 'triangle';
+      thwack.frequency.setValueAtTime(340, now);
+      thwack.frequency.exponentialRampToValueAtTime(58, now + 0.22);
+      tg.gain.setValueAtTime(0.52 * vol, now);
+      tg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      thwack.connect(tg);
+      tg.connect(echoBus);
+      thwack.start(now);
+      thwack.stop(now + 0.25);
+
+      const clatter = ctx.createBufferSource();
+      clatter.buffer = createNoiseBuffer(ctx, 0.2, 0.035);
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(1450, now);
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.46 * vol, now);
+      cg.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      clatter.connect(hp);
+      hp.connect(cg);
+      cg.connect(echoBus);
+      clatter.start(now);
+      return;
+    }
+
+    if (type === 'sky_launch') {
+      // High-energy jet liftoff whoosh for Shrimpken flying into the air
+      const jet = ctx.createOscillator();
+      const jg = ctx.createGain();
+      jet.type = 'sawtooth';
+      jet.frequency.setValueAtTime(160, now);
+      jet.frequency.exponentialRampToValueAtTime(980, now + 0.34);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(600, now);
+      bp.frequency.exponentialRampToValueAtTime(2400, now + 0.34);
+      jg.gain.setValueAtTime(0.28 * vol, now);
+      jg.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+      jet.connect(bp);
+      bp.connect(jg);
+      jg.connect(echoBus);
+      jet.start(now);
+      jet.stop(now + 0.38);
+
+      const rush = ctx.createBufferSource();
+      rush.buffer = createNoiseBuffer(ctx, 0.34, 0.1);
+      const rg = ctx.createGain();
+      rg.gain.setValueAtTime(0.32 * vol, now);
+      rg.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      rush.connect(bp);
+      rush.start(now);
+      return;
+    }
+
+    if (type === 'knockdown') {
+      // Heavy body-hits-arena-floor knockdown thud
+      const thud = ctx.createOscillator();
+      const tg = ctx.createGain();
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(135, now);
+      thud.frequency.exponentialRampToValueAtTime(28, now + 0.28);
+      tg.gain.setValueAtTime(0.56 * vol, now);
+      tg.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+      thud.connect(tg);
+      tg.connect(echoBus);
+      thud.start(now);
+      thud.stop(now + 0.32);
+
+      const sand = ctx.createBufferSource();
+      sand.buffer = createNoiseBuffer(ctx, 0.22, 0.055);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(950, now);
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.36 * vol, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      sand.connect(lp);
+      lp.connect(sg);
+      sg.connect(echoBus);
+      sand.start(now);
       return;
     }
 

@@ -12,9 +12,24 @@ import {
   detectSoftwareWebGL,
 } from './Sumo3DCharacter';
 import { playFighterBattleCry, playFightingSFX } from '../utils/fightingAudio';
+import {
+  ClassroomPropKind,
+  CLASSROOM_PROP_KINDS,
+  CLASSROOM_PROP_LABELS,
+  createClassroomPropRig,
+  createKamehamehaRig,
+  createShrimpkenFlightRig,
+} from './FightingArenaProps3D';
 
 export type FightingStrikeStyle = 'punch' | 'kick' | 'jump_kick' | 'super_combo';
-export type FightingProjectileType = 'none' | 'soccer_ball' | 'shuriken' | 'katana_wave';
+export type FightingProjectileType =
+  | 'none'
+  | 'soccer_ball'
+  | 'shuriken'
+  | 'katana_wave'
+  | 'classroom_prop'
+  | 'kamehameha'
+  | 'sky_dash';
 
 export interface FightingAttackEvent {
   id: number;
@@ -96,7 +111,10 @@ interface ActiveAttackSequence {
   strikeStyle: FightingStrikeStyle;
   comboTier: 1 | 2 | 3;
   projectileType: FightingProjectileType;
+  classroomPropKind?: ClassroomPropKind;
   ballLaunched: boolean;
+  kameChargeStarted?: boolean;
+  skyLaunchSfxFired?: boolean;
   stage1Started: boolean;
   stage2Started: boolean;
   stage3Started: boolean;
@@ -880,6 +898,12 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     rightRageMesh.visible = false;
     vfxGroup.add(leftRageMesh, rightRageMesh);
 
+    // Modular 3D Special Attack Rigs: Classroom Props (Mia/Annie/Mike), Kamehameha (Finn), Sky-Dash (Shrimpken)
+    const classroomPropRig = createClassroomPropRig();
+    const kamehamehaRig = createKamehamehaRig();
+    const shrimpkenFlightRig = createShrimpkenFlightRig();
+    vfxGroup.add(classroomPropRig.group, kamehamehaRig.group, shrimpkenFlightRig.group);
+
     disposables.geometries.push(
       slashGeo,
       crossSlashGeo,
@@ -995,8 +1019,10 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     let slashShowVortex = false;
     let lightningTimer = 0;
 
-    // Active 3D Signature Projectile flight state (Soccer Ball, Ninja Shuriken, or Katana Crescent Wave)
+    // Active 3D Signature Projectile flight state (Soccer Ball, Shuriken, Katana Wave, Classroom Props)
     let activeProjectileKind: FightingProjectileType = 'none';
+    let activeClassroomProp: ClassroomPropKind = 'book';
+    let classroomPropCursor = 0;
     let soccerShotTimer = 0;
     let soccerShotDuration = 0.22;
     let soccerShotStartX = 0;
@@ -1018,7 +1044,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       dir: 1 | -1,
       attackerKey: SumoFighterKey,
       isSuper: boolean,
-      customDuration?: number
+      customDuration?: number,
+      propKind?: ClassroomPropKind
     ) => {
       activeProjectileKind = kind;
       soccerShotDuration = customDuration ?? (isSuper ? 0.25 : 0.22);
@@ -1032,8 +1059,14 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       soccerBallGroup.visible = kind === 'soccer_ball';
       shurikenGroup.visible = kind === 'shuriken';
       katanaWaveGroup.visible = kind === 'katana_wave';
+      classroomPropRig.setActiveProp(kind === 'classroom_prop' ? (propKind || 'book') : null);
 
-      if (kind === 'soccer_ball') {
+      if (kind === 'classroom_prop' && propKind) {
+        activeClassroomProp = propKind;
+        classroomPropRig.group.position.set(startX, startY, 0.44);
+        classroomPropRig.group.rotation.set(0, dir === 1 ? 0 : Math.PI, 0);
+        classroomPropRig.group.scale.setScalar(propKind === 'table' || propKind === 'chair' ? 1.12 : 1.18);
+      } else if (kind === 'soccer_ball') {
         const primary =
           isSuper
             ? '#f97316'
@@ -1070,11 +1103,15 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         katanaWaveMat.color.set(
           attackerKey === 'mia'
             ? '#ec4899'
-            : attackerKey === 'cyber_bot' || attackerKey === 'hamster_blue'
+            : attackerKey === 'cyber_bot' || attackerKey === 'hamster_blue' || attackerKey === 'finn'
               ? '#38bdf8'
-              : attackerKey === 'dragon_knight'
+              : attackerKey === 'dragon_knight' || attackerKey === 'red_shooter'
                 ? '#ef4444'
-                : '#fbbf24'
+                : attackerKey === 'green_shooter'
+                  ? '#22c55e'
+                  : attackerKey === 'shrimpken'
+                    ? '#fb923c'
+                    : '#fbbf24'
         );
         katanaWaveGroup.position.set(startX, startY, 0.38);
         katanaWaveGroup.scale.set(dir * 1.18, 1.18, 1);
@@ -1089,6 +1126,16 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
     let leftHurtTimer = 0;
     let rightHurtTimer = 0;
+    let leftHitMode: 'none' | 'step_back' | 'fall' = 'none';
+    let rightHitMode: 'none' | 'step_back' | 'fall' = 'none';
+    let leftHitDuration = 0.72;
+    let rightHitDuration = 0.72;
+    let leftHitForceRestart = false;
+    let rightHitForceRestart = false;
+    let leftFallThudPlayed = false;
+    let rightFallThudPlayed = false;
+    let leftHitCounter = 0;
+    let rightHitCounter = 0;
     let leftRecoilX = 0;
     let rightRecoilX = 0;
     let leftDefeated = false;
@@ -1153,17 +1200,17 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               ? '#10b981'
               : attackerKey === 'warrior_mouse'
                 ? '#fb7185'
-                : attackerKey === 'ronaldo'
-                  ? '#34d399'
-                  : attackerKey === 'messi' || attackerKey === 'cyber_bot' || attackerKey === 'hamster_blue'
+                : attackerKey === 'ronaldo' || attackerKey === 'green_shooter'
+                  ? '#22c55e'
+                  : attackerKey === 'messi' || attackerKey === 'cyber_bot' || attackerKey === 'hamster_blue' || attackerKey === 'finn'
                     ? '#38bdf8'
                     : attackerKey === 'mia'
                       ? '#ec4899'
-                      : attackerKey === 'mike'
+                      : attackerKey === 'mike' || attackerKey === 'shrimpken'
                         ? '#f97316'
                         : attackerKey === 'annie' || attackerKey === 'shadow_ninja'
                           ? '#a855f7'
-                          : attackerKey === 'dragon_knight'
+                          : attackerKey === 'dragon_knight' || attackerKey === 'red_shooter'
                             ? '#ef4444'
                             : '#fbbf24';
       const secondaryColor = isKO
@@ -1409,11 +1456,10 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         const dir: 1 | -1 = isLeftAttacker ? 1 : -1;
 
         const rawCombo = nextEv.comboCount ?? (nextEv.isCrit ? 2 : 1);
-        const isSoccerStriker =
-          attackerKey === 'ronaldo' ||
-          attackerKey === 'messi' ||
-          attackerKey === 'mike' ||
-          attackerKey === 'annie';
+        const isSoccerStriker = attackerKey === 'ronaldo' || attackerKey === 'messi';
+        const isClassroomThrower =
+          attackerKey === 'mia' || attackerKey === 'annie' || attackerKey === 'mike';
+        const isPureBrawler = attackerKey === 'warrior_mouse' || attackerKey === 'fighter';
         const rawStyle: FightingStrikeStyle =
           nextEv.isRageArt || nextEv.strikeStyle === 'super_combo' || rawCombo >= 3
             ? 'super_combo'
@@ -1431,13 +1477,24 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               ? 2
               : 1;
 
-        // Character-Specific Alternating Choreography:
-        // - Combos (2x / 3x+ / Rage Art) are ALWAYS close combat (dash forward -> combo -> dash back).
-        // - Single attacks (comboTier === 1) alternate between:
-        //   * Stationary Signature 3D Projectile (Ronaldo/Messi/Mike: 3D Soccer Ball, Warrior Mouse: 3D Ninja Shuriken, Fighter/Mia: 3D Crescent Wave)
-        //   * Close Combat Dash Forward & Back
-        let projectileType: 'none' | 'soccer_ball' | 'shuriken' | 'katana_wave' = 'none';
-        if (comboTier >= 2 || nextEv.isRageArt) {
+        // Character-Specific Choreography:
+        // - Warrior Mouse & Fighter: Pure close-combat kicking & punching!
+        // - Ronaldo & Messi: Alternate Soccer Ball kicks + close-combat kicking & punching!
+        // - Mia, Annie & Mike: Alternate throwing Books, Bags, Pens, Pencils, Chairs & Tables + close-combat kicking & punching!
+        // - Finn: Dragon Ball Kamehameha energy beam (on alternating hits & 3x/Rage supers) + karate chops & kicks!
+        // - Shrimpken: Flies high into the sky & rocket-dashes into opponent (on alternating hits & 3x/Rage supers) + boxing & kicks!
+        let projectileType: FightingProjectileType = 'none';
+        let classroomPropKind: ClassroomPropKind | undefined;
+
+        if (attackerKey === 'finn' && (comboTier >= 3 || nextEv.isRageArt)) {
+          projectileType = 'kamehameha';
+          if (isLeftAttacker) leftLastAttackWasProjectile = true;
+          else rightLastAttackWasProjectile = true;
+        } else if (attackerKey === 'shrimpken' && (comboTier >= 3 || nextEv.isRageArt)) {
+          projectileType = 'sky_dash';
+          if (isLeftAttacker) leftLastAttackWasProjectile = true;
+          else rightLastAttackWasProjectile = true;
+        } else if (isPureBrawler || comboTier >= 2 || nextEv.isRageArt) {
           projectileType = 'none';
           if (isLeftAttacker) leftLastAttackWasProjectile = false;
           else rightLastAttackWasProjectile = false;
@@ -1450,19 +1507,36 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           else rightLastAttackWasProjectile = useProjectileNow;
 
           if (useProjectileNow) {
-            projectileType = isSoccerStriker
-              ? 'soccer_ball'
-              : attackerKey === 'warrior_mouse' || attackerKey === 'shadow_ninja'
-                ? 'shuriken'
-                : 'katana_wave';
+            if (isSoccerStriker) {
+              projectileType = 'soccer_ball';
+            } else if (isClassroomThrower) {
+              projectileType = 'classroom_prop';
+              classroomPropKind =
+                CLASSROOM_PROP_KINDS[classroomPropCursor % CLASSROOM_PROP_KINDS.length];
+              classroomPropCursor++;
+            } else if (attackerKey === 'finn') {
+              projectileType = 'kamehameha';
+            } else if (attackerKey === 'shrimpken') {
+              projectileType = 'sky_dash';
+            } else if (attackerKey === 'shadow_ninja') {
+              projectileType = 'shuriken';
+            } else {
+              projectileType = 'katana_wave';
+            }
           }
         }
 
         const isProjectileAttack = projectileType !== 'none';
         const resolvedStyle: FightingStrikeStyle =
-          projectileType === 'soccer_ball' ? 'kick' : isProjectileAttack ? 'punch' : rawStyle;
+          projectileType === 'soccer_ball'
+            ? 'kick'
+            : projectileType === 'sky_dash'
+              ? 'jump_kick'
+              : isProjectileAttack
+                ? 'punch'
+                : rawStyle;
 
-        // Measure actual GLB clip lengths so every projectile and close-combat attack completes 100% cleanly!
+        // Measure actual GLB clip lengths so every special, projectile, and close-combat attack completes cleanly!
         const atkClipDur = getClipDuration(attackerInst, 'Attack', 0.96);
         const kickClipDur = getClipDuration(attackerInst, 'Kick', 1.04);
 
@@ -1481,13 +1555,36 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         let stage2TimeScale = 1.1;
         let stage3TimeScale = 1.1;
         let ballLaunchAt = 0.28;
-        const ballFlightDur = 0.25;
+        let ballFlightDur = 0.25;
 
-        if (isProjectileAttack) {
-          const projClipDur = projectileType === 'soccer_ball' ? kickClipDur : atkClipDur;
+        if (projectileType === 'kamehameha') {
+          // Dragon Ball Kamehameha: 0.56s energy charge-up -> 0.78s full-arena plasma beam blast!
+          ballLaunchAt = 0.56;
+          ballFlightDur = 0.78;
+          stage1TimeScale = 1.1;
+          stage1Dur = ballLaunchAt + ballFlightDur + 0.12;
+        } else if (projectileType === 'sky_dash') {
+          // Shrimpken Sky-Dash: 0.44s fly high up -> 0.14s apex lock-on -> 0.34s meteor dive straight into opponent!
+          ballLaunchAt = 0.58;
+          ballFlightDur = 0.34;
+          stage1TimeScale = 1.25;
+          stage1Dur = ballLaunchAt + ballFlightDur + 0.24;
+        } else if (isProjectileAttack) {
+          const nativeProjClip =
+            projectileType === 'soccer_ball'
+              ? 'Kick'
+              : projectileType === 'classroom_prop'
+                ? 'Attack'
+                : 'Attack';
+          const projClipDur = getClipDuration(
+            attackerInst,
+            nativeProjClip,
+            projectileType === 'soccer_ball' ? kickClipDur : atkClipDur
+          );
           stage1TimeScale = Math.max(1.0, Math.min(1.85, projClipDur / 0.86));
           const fullAnimDur = projClipDur / stage1TimeScale;
           ballLaunchAt = Math.max(0.22, Math.min(0.36, fullAnimDur * 0.34));
+          ballFlightDur = projectileType === 'classroom_prop' ? 0.34 : 0.25;
           stage1Dur = Math.max(fullAnimDur + 0.08, ballLaunchAt + ballFlightDur + 0.32);
         } else if (comboTier === 1) {
           const primaryDur = resolvedStyle === 'punch' ? atkClipDur : kickClipDur;
@@ -1510,20 +1607,27 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         const stage1End = runEnd + stage1Dur;
         const stage2End = stage1End + stage2Dur;
         const strikeEnd = stage2End + stage3Dur;
-        const returnEnd = isProjectileAttack ? strikeEnd : strikeEnd + 0.38;
+        const returnEnd =
+          isProjectileAttack && projectileType !== 'sky_dash' ? strikeEnd : strikeEnd + 0.38;
 
         activeAttack = {
           event: nextEv,
           strikeStyle: resolvedStyle,
           comboTier,
           projectileType,
+          classroomPropKind,
           ballLaunched: false,
+          kameChargeStarted: false,
+          skyLaunchSfxFired: false,
           stage1Started: false,
           stage2Started: false,
           stage3Started: false,
           elapsed: 0,
           startX: attackerInst.root.position.x,
-          strikeX: isProjectileAttack ? attackerHomeX : defenderHomeX - dir * 1.38,
+          strikeX:
+            isProjectileAttack && projectileType !== 'sky_dash'
+              ? attackerHomeX
+              : defenderHomeX - dir * 1.38,
           homeX: attackerHomeX,
           hit1Fired: false,
           hit2Fired: false,
@@ -1552,6 +1656,9 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           soccerBallGroup.visible = false;
           shurikenGroup.visible = false;
           katanaWaveGroup.visible = false;
+          classroomPropRig.setActiveProp(null);
+          kamehamehaRig.hide();
+          shrimpkenFlightRig.hide();
           playFightingSFX('dash');
         }
       }
@@ -1565,8 +1672,17 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
         let leftTargetX = leftWon ? -1.05 : leftDefeated ? LEFT_HOME_X - 0.72 : LEFT_HOME_X;
         let rightTargetX = rightWon ? 1.05 : rightDefeated ? RIGHT_HOME_X + 0.72 : RIGHT_HOME_X;
-        let leftTargetY = leftDefeated && !leftHasFallClip ? 0.34 : 0;
-        let rightTargetY = rightDefeated && !rightHasFallClip ? 0.34 : 0;
+        // Relax pose grooves rhythmically while dancing instead of standing stiff!
+        const leftGrooveY =
+          !leftDefeated && !leftWon && !p.leftStunned && !p.leftFrozen && leftHurtTimer <= 0
+            ? Math.abs(Math.sin(elapsed * 5.2)) * 0.055
+            : 0;
+        const rightGrooveY =
+          !rightDefeated && !rightWon && !p.rightStunned && !p.rightFrozen && rightHurtTimer <= 0
+            ? Math.abs(Math.sin(elapsed * 5.2 + 1.1)) * 0.055
+            : 0;
+        let leftTargetY = leftDefeated && !leftHasFallClip ? 0.34 : leftGrooveY;
+        let rightTargetY = rightDefeated && !rightHasFallClip ? 0.34 : rightGrooveY;
         let leftTargetYaw = leftWon ? 0.22 : Math.PI * 0.48;
         let rightTargetYaw = rightWon ? -0.22 : -Math.PI * 0.48;
         let leftTargetRotZ = leftDefeated && !leftHasFallClip ? 1.48 : 0;
@@ -1580,7 +1696,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
             ? 'Victory'
             : p.leftStunned
               ? 'Hurt'
-              : 'Idle';
+              : 'Dance';
         let rightDesiredClip = rightDefeated
           ? rightHasFallClip
             ? 'Fall'
@@ -1589,20 +1705,20 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
             ? 'Victory'
             : p.rightStunned
               ? 'Hurt'
-              : 'Idle';
+              : 'Dance';
 
         let leftClipOptions: {
           fadeDuration?: number;
           loopOnce?: boolean;
           timeScale?: number;
           forceRestart?: boolean;
-        } = { fadeDuration: 0.12, loopOnce: leftDefeated, timeScale: 1 };
+        } = { fadeDuration: 0.14, loopOnce: leftDefeated, timeScale: leftDesiredClip === 'Dance' ? 1.05 : 1 };
         let rightClipOptions: {
           fadeDuration?: number;
           loopOnce?: boolean;
           timeScale?: number;
           forceRestart?: boolean;
-        } = { fadeDuration: 0.12, loopOnce: rightDefeated, timeScale: 1 };
+        } = { fadeDuration: 0.14, loopOnce: rightDefeated, timeScale: rightDesiredClip === 'Dance' ? 1.05 : 1 };
 
         attackerAuraMesh.visible = false;
 
@@ -1656,7 +1772,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
             isKO: boolean,
             baseHurtTime: number,
             baseRecoil: number,
-            koRecoil: number
+            koRecoil: number,
+            forceFall = false
           ) => {
             if (defenderGuarded && !isKO) {
               playFightingSFX('parry');
@@ -1666,25 +1783,88 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               parryBarrierMat.opacity = 0.92;
               parryBarrierTimer = 0.42;
 
-              // Sidestep / counter-parry minimal recoil
+              // Guarded hit: crisp hit animation + short step-back
               if (isLeft) {
-                rightHurtTimer = 0.22;
-                rightRecoilX = baseRecoil * 0.35;
+                rightHitMode = 'step_back';
+                rightHitDuration = 0.42;
+                rightHurtTimer = 0.42;
+                rightHitForceRestart = true;
+                rightRecoilX = baseRecoil * 0.52;
               } else {
-                leftHurtTimer = 0.22;
-                leftRecoilX = -baseRecoil * 0.35;
+                leftHitMode = 'step_back';
+                leftHitDuration = 0.42;
+                leftHurtTimer = 0.42;
+                leftHitForceRestart = true;
+                leftRecoilX = -baseRecoil * 0.52;
               }
               return;
             }
 
+            // Decide whether this hit causes a dramatic Knockdown Fall or a crisp Hurt + Step Back
+            const nextCount = isLeft ? ++rightHitCounter : ++leftHitCounter;
+            const shouldFall =
+              !isKO &&
+              (forceFall ||
+                activeAttack.comboTier >= 2 ||
+                style === 'jump_kick' ||
+                nextCount % 3 === 0);
+
+            // Kick up sand dust around the defender's feet as they stumble back or fall!
+            for (let dIdx = 0; dIdx < (shouldFall ? 4 : 2); dIdx++) {
+              spawnDustPuff(
+                defenderHomeX + dir * (0.1 + dIdx * 0.18),
+                0.16,
+                (Math.random() - 0.5) * 0.45,
+                dir * (1.2 + Math.random() * 1.4),
+                0.75 + Math.random() * 0.55,
+                shouldFall ? 1.2 : 0.9
+              );
+            }
+
             if (isLeft) {
-              rightHurtTimer = isKO ? 2.6 : baseHurtTime;
-              rightRecoilX = isKO ? koRecoil : baseRecoil;
-              if (isKO) rightDefeated = true;
+              if (isKO) {
+                rightDefeated = true;
+                rightHitMode = 'fall';
+                rightHitDuration = 2.6;
+                rightHurtTimer = 2.6;
+                rightHitForceRestart = true;
+                rightRecoilX = koRecoil * 1.25;
+              } else if (shouldFall) {
+                rightHitMode = 'fall';
+                rightHitDuration = 1.28;
+                rightHurtTimer = 1.28;
+                rightHitForceRestart = true;
+                rightFallThudPlayed = false;
+                rightRecoilX = Math.max(baseRecoil * 1.65, 1.38);
+              } else {
+                rightHitMode = 'step_back';
+                rightHitDuration = Math.max(baseHurtTime + 0.24, 0.76);
+                rightHurtTimer = rightHitDuration;
+                rightHitForceRestart = true;
+                rightRecoilX = Math.max(baseRecoil * 1.5, 1.05);
+              }
             } else {
-              leftHurtTimer = isKO ? 2.6 : baseHurtTime;
-              leftRecoilX = isKO ? -koRecoil : -baseRecoil;
-              if (isKO) leftDefeated = true;
+              if (isKO) {
+                leftDefeated = true;
+                leftHitMode = 'fall';
+                leftHitDuration = 2.6;
+                leftHurtTimer = 2.6;
+                leftHitForceRestart = true;
+                leftRecoilX = -koRecoil * 1.25;
+              } else if (shouldFall) {
+                leftHitMode = 'fall';
+                leftHitDuration = 1.28;
+                leftHurtTimer = 1.28;
+                leftHitForceRestart = true;
+                leftFallThudPlayed = false;
+                leftRecoilX = -Math.max(baseRecoil * 1.65, 1.38);
+              } else {
+                leftHitMode = 'step_back';
+                leftHitDuration = Math.max(baseHurtTime + 0.24, 0.76);
+                leftHurtTimer = leftHitDuration;
+                leftHitForceRestart = true;
+                leftRecoilX = -Math.max(baseRecoil * 1.5, 1.05);
+              }
             }
           };
 
@@ -1724,28 +1904,270 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
             const strikeTime = t - activeAttack.runEnd;
             const impactX = defenderHomeX - dir * 0.38;
 
-            let moveClip: 'Attack' | 'Kick' =
+            const signatureRangedClip =
               projType === 'soccer_ball'
                 ? 'Kick'
-                : isProjectileAttack
-                  ? 'Attack'
-                  : activeAttack.event.move;
+                : projType === 'kamehameha'
+                  ? 'CastSpell'
+                  : projType === 'sky_dash'
+                    ? 'Flip'
+                    : projType === 'classroom_prop'
+                      ? 'Attack'
+                      : 'Attack';
+
+            let moveClip: string = isProjectileAttack
+              ? signatureRangedClip
+              : activeAttack.event.move;
             let clipTimeScale = activeAttack.stage1TimeScale;
             let forceRestartClip = false;
             let lunge = 0;
             let hopY = 0;
             let bodyTiltZ = 0;
+            let customAttackerX: number | null = null;
 
             if (!activeAttack.stage1Started) {
               activeAttack.stage1Started = true;
               forceRestartClip = true;
             }
 
-            if (isProjectileAttack) {
-              // STATIONARY 3D SIGNATURE PROJECTILE (Soccer Ball / Ninja Shuriken / Katana Wave)
-              moveClip = projType === 'soccer_ball' ? 'Kick' : 'Attack';
+            if (projType === 'kamehameha') {
+              // ===============================================================
+              // FINN SIGNATURE: DRAGON BALL KAMEHAMEHA CHARGE + PLASMA BEAM!
+              // ===============================================================
+              const chargeDur = activeAttack.ballLaunchAt;
+              const beamDur = activeAttack.ballFlightDur;
+              const handX = activeAttack.homeX + dir * 0.58;
+              const handY = 1.44;
+              const isSuperKame = activeAttack.comboTier >= 2 || isRageArt;
+
+              if (strikeTime < chargeDur) {
+                // Phase A: Pull hands back, gather glowing blue-white Kamehameha energy sphere!
+                const cProg = Math.max(0, Math.min(1, strikeTime / chargeDur));
+                moveClip = 'WarmUp';
+                clipTimeScale = 1.15;
+                bodyTiltZ = dir * 0.14 * cProg;
+                lunge = -0.18 * cProg;
+
+                if (!activeAttack.kameChargeStarted) {
+                  activeAttack.kameChargeStarted = true;
+                  playFightingSFX('kamehameha_charge');
+                  playFighterBattleCry('finn', 'attack');
+                  zoomPulse = 0.72;
+                  zoomFocusX = activeAttack.homeX * 0.55;
+                }
+
+                kamehamehaRig.updateCharge(activeAttack.homeX - dir * 0.12, 1.32, cProg, elapsed);
+                shakeTime = Math.max(shakeTime, 0.08);
+                shakeIntensity = Math.max(shakeIntensity, 0.07 * cProg);
+
+                if (t - activeAttack.lastDustTime >= 0.08) {
+                  activeAttack.lastDustTime = t;
+                  spawnDustPuff(
+                    activeAttack.homeX + (Math.random() - 0.5) * 0.9,
+                    0.16,
+                    (Math.random() - 0.5) * 0.5,
+                    -dir * (0.8 + Math.random() * 0.9),
+                    1.1 + Math.random() * 0.7,
+                    0.95
+                  );
+                }
+              } else {
+                // Phase B: Unleash full-arena roaring Dragon Ball Kamehameha energy beam!
+                const bProg = Math.max(0, Math.min(1, (strikeTime - chargeDur) / beamDur));
+                moveClip = 'CastSpell';
+                clipTimeScale = 1.1;
+                lunge = 0.34;
+                bodyTiltZ = -dir * 0.12;
+
+                if (!activeAttack.ballLaunched) {
+                  activeAttack.ballLaunched = true;
+                  forceRestartClip = true;
+                  playFightingSFX('kamehameha_beam');
+                  playFighterBattleCry('finn', 'heavy');
+                  zoomPulse = 1.1;
+                  zoomFocusX = (activeAttack.homeX + defenderHomeX) * 0.5;
+                }
+
+                kamehamehaRig.updateBeam(
+                  handX + dir * 0.25,
+                  handY,
+                  defenderHomeX,
+                  dir,
+                  bProg,
+                  elapsed,
+                  isSuperKame
+                );
+                shakeTime = Math.max(shakeTime, 0.12);
+                shakeIntensity = Math.max(shakeIntensity, isSuperKame ? 0.24 : 0.16);
+
+                if (!activeAttack.hit1Fired && bProg >= 0.2) {
+                  activeAttack.hit1Fired = true;
+                  const isKO = Boolean(activeAttack.event.targetDefeated);
+                  playFightingSFX(isKO ? 'ko' : defenderGuarded ? 'parry' : 'combo3_super');
+                  window.setTimeout(
+                    () => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'),
+                    55
+                  );
+
+                  triggerImpactVFX(
+                    impactX,
+                    dir,
+                    'super_combo',
+                    isSuperKame ? 3 : 2,
+                    true,
+                    isKO,
+                    'finn'
+                  );
+                  pushHitPopup(
+                    'kamehameha-hit',
+                    defenderSide,
+                    isKO
+                      ? 'K.O.!'
+                      : defenderGuarded
+                        ? `PARRY! -${activeAttack.event.damage}`
+                        : `-${activeAttack.event.damage}`,
+                    isKO
+                      ? 'KAMEHAMEHA K.O.!!'
+                      : defenderGuarded
+                        ? 'KAMEHAMEHA GUARDED!'
+                        : isSuperKame
+                          ? 'SUPER KAMEHAMEHA!!'
+                          : 'KAMEHAMEHA WAVE!!',
+                    isSuperKame ? 3 : 2,
+                    isKO
+                  );
+                  if (isKO) triggerComboBannerOverlay(4, 'K.O.!');
+                  else if (isSuperKame) triggerComboBannerOverlay(3, 'KAMEHAMEHA!!');
+
+                  // Kamehameha blasts the opponent off their feet into a knockdown fall!
+                  applyDefenderImpactReaction(isKO, 0.65, 0.92, 1.18, true);
+                }
+              }
+            } else if (projType === 'sky_dash') {
+              // ===============================================================
+              // SHRIMPKEN SIGNATURE: FLY HIGH UP INTO THE SKY -> METEOR DASH TO OPPONENT!
+              // ===============================================================
+              const ascendDur = 0.44;
+              const apexHoldEnd = activeAttack.ballLaunchAt; // 0.58s
+              const diveDur = activeAttack.ballFlightDur; // 0.34s
+              const apexY = 2.68;
+              const apexX = activeAttack.homeX - dir * 0.28;
+              const diveEndX = defenderHomeX - dir * 1.18;
+
+              if (strikeTime < ascendDur) {
+                // Phase A: Launch high into the sky with Flip animation + jet boost rings!
+                const aU = easeOutCubic(Math.max(0, Math.min(1, strikeTime / ascendDur)));
+                moveClip = 'Flip';
+                clipTimeScale = 1.45;
+                customAttackerX = activeAttack.homeX + (apexX - activeAttack.homeX) * aU;
+                hopY = apexY * aU;
+                bodyTiltZ = dir * 0.24 * aU;
+
+                if (!activeAttack.skyLaunchSfxFired) {
+                  activeAttack.skyLaunchSfxFired = true;
+                  playFightingSFX('sky_launch');
+                  playFighterBattleCry('shrimpken', 'jump_kick');
+                  for (let k = 0; k < 5; k++) {
+                    spawnDustPuff(
+                      activeAttack.homeX + (Math.random() - 0.5) * 0.8,
+                      0.14,
+                      (Math.random() - 0.5) * 0.5,
+                      (Math.random() - 0.5) * 2.2,
+                      1.1 + Math.random() * 0.8,
+                      1.1
+                    );
+                  }
+                }
+                shrimpkenFlightRig.updateAscend(customAttackerX, hopY, elapsed);
+              } else if (strikeTime < apexHoldEnd) {
+                // Phase B: Brief airborne hover & lock-on at high apex!
+                const hU = (strikeTime - ascendDur) / Math.max(0.01, apexHoldEnd - ascendDur);
+                moveClip = 'Jump';
+                clipTimeScale = 1.0;
+                customAttackerX = apexX;
+                hopY = apexY + Math.sin(hU * Math.PI) * 0.16;
+                bodyTiltZ = -dir * 0.42 * hU;
+                shrimpkenFlightRig.updateAscend(customAttackerX, hopY, elapsed);
+              } else if (strikeTime < apexHoldEnd + diveDur) {
+                // Phase C: Rocket diagonal meteor-dash straight into the opponent!
+                const dU = easeInOutQuad(
+                  Math.max(0, Math.min(1, (strikeTime - apexHoldEnd) / diveDur))
+                );
+                moveClip = 'Kick';
+                clipTimeScale = 1.4;
+                customAttackerX = apexX + (diveEndX - apexX) * dU;
+                hopY = apexY * (1 - dU) + 0.14 * dU;
+                bodyTiltZ = -dir * 0.68;
+
+                if (!activeAttack.ballLaunched) {
+                  activeAttack.ballLaunched = true;
+                  forceRestartClip = true;
+                  playFightingSFX('dash');
+                  zoomPulse = 0.85;
+                  zoomFocusX = (apexX + diveEndX) * 0.5;
+                }
+
+                shrimpkenFlightRig.updateDive(
+                  customAttackerX,
+                  hopY,
+                  diveEndX - apexX,
+                  -apexY,
+                  elapsed
+                );
+
+                if (!activeAttack.hit1Fired && dU >= 0.78) {
+                  activeAttack.hit1Fired = true;
+                  const isKO = Boolean(activeAttack.event.targetDefeated);
+                  playFighterBattleCry('shrimpken', isKO ? 'heavy' : 'jump_kick');
+                  playFightingSFX(isKO ? 'ko' : defenderGuarded ? 'parry' : 'jump_kick');
+                  window.setTimeout(
+                    () => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'),
+                    55
+                  );
+
+                  triggerImpactVFX(
+                    impactX,
+                    dir,
+                    'jump_kick',
+                    activeAttack.comboTier >= 2 ? 3 : 2,
+                    true,
+                    isKO,
+                    'shrimpken'
+                  );
+                  pushHitPopup(
+                    'sky-dash-hit',
+                    defenderSide,
+                    isKO
+                      ? 'K.O.!'
+                      : defenderGuarded
+                        ? `PARRY! -${activeAttack.event.damage}`
+                        : `-${activeAttack.event.damage}`,
+                    isKO
+                      ? 'SKY DASH K.O.!!'
+                      : defenderGuarded
+                        ? 'SKY DASH PARRIED!'
+                        : 'SHRIMPKEN SKY DASH!!',
+                    2,
+                    isKO
+                  );
+                  if (isKO) triggerComboBannerOverlay(4, 'K.O.!');
+
+                  // High-speed aerial dive-dash sends opponent crashing to the ground!
+                  applyDefenderImpactReaction(isKO, 0.62, 0.88, 1.15, true);
+                }
+              } else {
+                // Brief landing follow-through before sprinting back
+                shrimpkenFlightRig.hide();
+                moveClip = 'Kick';
+                customAttackerX = diveEndX;
+                hopY = 0;
+                bodyTiltZ = 0;
+              }
+            } else if (isProjectileAttack) {
+              // STATIONARY 3D SIGNATURE PROJECTILE (Soccer Ball / Classroom Objects / Shuriken / Wave)
+              moveClip = signatureRangedClip;
               clipTimeScale = activeAttack.stage1TimeScale;
-              lunge = 0;
+              lunge = projType === 'classroom_prop' ? Math.sin(Math.min(1, strikeTime / 0.45) * Math.PI) * 0.24 : 0;
               hopY = 0;
 
               if (
@@ -1761,12 +2183,14 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                 soccerBallGroup.scale.setScalar(1.0);
               }
 
-              // Launch blazing 3D signature projectile across the arena!
+              // Launch 3D signature projectile across the arena!
               if (!activeAttack.ballLaunched && strikeTime >= activeAttack.ballLaunchAt) {
                 activeAttack.ballLaunched = true;
                 if (projType === 'soccer_ball') {
                   soccerWakeConeMesh.visible = true;
                   playFightingSFX('kick');
+                } else if (projType === 'classroom_prop') {
+                  playFightingSFX('prop_throw');
                 } else if (projType === 'shuriken') {
                   playFightingSFX('shuriken');
                 } else {
@@ -1774,19 +2198,20 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                 }
 
                 launchSignatureProjectile(
-                  projType as 'soccer_ball' | 'shuriken' | 'katana_wave',
+                  projType,
                   activeAttack.strikeX + dir * 0.68,
-                  projType === 'soccer_ball' ? 0.44 : 1.38,
+                  projType === 'soccer_ball' ? 0.44 : projType === 'classroom_prop' ? 1.52 : 1.38,
                   impactX,
                   1.46,
                   dir,
                   attackerKey,
                   false,
-                  activeAttack.ballFlightDur
+                  activeAttack.ballFlightDur,
+                  activeAttack.classroomPropKind
                 );
               }
 
-              // Projectile arrives at opponent -> impact VFX, parry check, damage popup & recoil!
+              // Projectile arrives at opponent -> impact VFX, parry check, damage popup & hit/fall reaction!
               const ballImpactAt = activeAttack.ballLaunchAt + activeAttack.ballFlightDur;
               if (!activeAttack.hit1Fired && strikeTime >= ballImpactAt) {
                 activeAttack.hit1Fired = true;
@@ -1802,9 +2227,11 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                       ? 'parry'
                       : projType === 'soccer_ball'
                         ? 'kick'
-                        : projType === 'shuriken'
-                          ? 'shuriken'
-                          : 'slash'
+                        : projType === 'classroom_prop'
+                          ? 'prop_smash'
+                          : projType === 'shuriken'
+                            ? 'shuriken'
+                            : 'slash'
                 );
                 window.setTimeout(
                   () => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'),
@@ -1821,47 +2248,40 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                   attackerKey
                 );
 
+                const propMeta = activeAttack.classroomPropKind
+                  ? CLASSROOM_PROP_LABELS[activeAttack.classroomPropKind]
+                  : null;
+                const isHeavyProp =
+                  activeAttack.classroomPropKind === 'chair' ||
+                  activeAttack.classroomPropKind === 'table';
+
                 const sigSublabel = isKO
                   ? projType === 'soccer_ball'
                     ? 'GOAL STRIKE K.O.!'
-                    : projType === 'shuriken'
-                      ? attackerKey === 'shadow_ninja'
+                    : projType === 'classroom_prop' && propMeta
+                      ? propMeta.ko
+                      : projType === 'shuriken'
                         ? 'SHADOW SHURIKEN K.O.!'
-                        : 'SHURIKEN STAR K.O.!'
-                      : attackerKey === 'mia'
-                        ? 'HEARTBREAKER WAVE K.O.!'
                         : attackerKey === 'cyber_bot'
                           ? 'PLASMA BEAM K.O.!'
                           : attackerKey === 'dragon_knight'
                             ? 'DRAGON FLAME K.O.!'
-                            : attackerKey === 'hamster_blue' || attackerKey === 'hamster_red'
-                              ? 'SUMO SHOCKWAVE K.O.!'
-                              : 'KATANA WAVE K.O.!'
+                            : 'ENERGY WAVE K.O.!'
                   : defenderGuarded
                     ? 'PARRY DEFLECTED 60%!'
                     : projType === 'soccer_ball'
                       ? attackerKey === 'ronaldo'
                         ? 'CR7 POWER SHOT!'
-                        : attackerKey === 'mike'
-                          ? 'MIKE POWER KICK SHOT!'
-                          : attackerKey === 'annie'
-                            ? 'ANNIE POWER KICK SHOT!'
-                            : 'GOAT TOP-CORNER SHOT!'
-                      : projType === 'shuriken'
-                        ? attackerKey === 'shadow_ninja'
+                        : 'MESSI TOP-CORNER SHOT!'
+                      : projType === 'classroom_prop' && propMeta
+                        ? `${attackerKey.toUpperCase()} ${propMeta.hit}`
+                        : projType === 'shuriken'
                           ? 'SHADOW SHURIKEN STORM!'
-                          : 'NINJA SHURIKEN THROW!'
-                        : attackerKey === 'mia'
-                          ? 'MIA BOXING SONIC WAVE!'
                           : attackerKey === 'cyber_bot'
                             ? 'CYBER PLASMA WAVE!'
                             : attackerKey === 'dragon_knight'
                               ? 'DRAGON FLAME WAVE!'
-                              : attackerKey === 'hamster_blue'
-                                ? 'SILVER SUMO SHOCKWAVE!'
-                                : attackerKey === 'hamster_red'
-                                  ? 'GOLDEN SUMO SHOCKWAVE!'
-                                  : 'CRESCENT BLADE WAVE!';
+                              : 'CRESCENT BLADE WAVE!';
 
                 pushHitPopup(
                   'proj-shot',
@@ -1872,12 +2292,13 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                       ? `PARRY! -${activeAttack.event.damage}`
                       : `-${activeAttack.event.damage}`,
                   sigSublabel,
-                  defenderGuarded ? 2 : 1,
+                  defenderGuarded ? 2 : isHeavyProp ? 2 : 1,
                   isKO
                 );
                 if (isKO) triggerComboBannerOverlay(4, 'K.O.!');
 
-                applyDefenderImpactReaction(isKO, 0.52, 0.68, 0.92);
+                // Heavy classroom furniture (Chair/Table) knocks the opponent flat on the ground!
+                applyDefenderImpactReaction(isKO, 0.56, 0.72, 0.96, isHeavyProp);
               }
             } else if (activeAttack.comboTier === 1) {
               // SINGLE CLOSE-COMBAT ATTACK (Punch/Slash, Power Kick, or Aerial Jump Kick)
@@ -1948,7 +2369,15 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                           ? 'MIA BOXING COMBO!'
                           : attackerKey === 'mike'
                             ? 'MIKE POWER FRONT KICK!'
-                            : 'HIGH POWER KICK!',
+                            : attackerKey === 'finn'
+                              ? 'FINN FLYING FRONT KICK!'
+                              : attackerKey === 'shrimpken'
+                                ? 'SHRIMPKEN SNAP KICK!'
+                                : attackerKey === 'red_shooter'
+                                  ? 'RED SHOOTER POWER KICK!'
+                                  : attackerKey === 'green_shooter'
+                                    ? 'GREEN SHOOTER SNAP KICK!'
+                                    : 'HIGH POWER KICK!',
                     defenderGuarded ? 2 : 1,
                     isKO
                   );
@@ -1957,7 +2386,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                   applyDefenderImpactReaction(isKO, 0.48, 0.65, 0.88);
                 }
               } else {
-                moveClip = 'Attack';
+                moveClip = attackerKey === 'finn' ? 'Chop' : 'Attack';
                 lunge = Math.sin(stageU * Math.PI) * 0.36;
                 hopY = Math.sin(stageU * Math.PI) * 0.06;
 
@@ -2003,9 +2432,17 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                                     ? 'SHADOW PALM STRIKE!'
                                     : attackerKey === 'dragon_knight'
                                       ? 'DRAGON GAUNTLET SLAM!'
-                                      : attackerKey === 'hamster_blue' || attackerKey === 'hamster_red'
-                                        ? 'SUMO HAMSTER SLAM!'
-                                        : 'POWER STRIKE!',
+                                      : attackerKey === 'finn'
+                                        ? 'FINN KARATE CHOP!'
+                                        : attackerKey === 'shrimpken'
+                                          ? 'SHRIMPKEN BOXING FURY!'
+                                          : attackerKey === 'red_shooter'
+                                            ? 'RED SHOOTER UPPERCUT!'
+                                            : attackerKey === 'green_shooter'
+                                              ? 'GREEN SHOOTER CHOP!'
+                                              : attackerKey === 'hamster_blue' || attackerKey === 'hamster_red'
+                                                ? 'SUMO HAMSTER SLAM!'
+                                                : 'POWER STRIKE!',
                     defenderGuarded ? 2 : 1,
                     isKO
                   );
@@ -2204,7 +2641,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               }
             }
 
-            const strikePosX = activeAttack.strikeX + dir * lunge;
+            const strikePosX =
+              customAttackerX !== null ? customAttackerX : activeAttack.strikeX + dir * lunge;
             if (isLeft) {
               leftTargetX = strikePosX;
               leftTargetY = Math.max(0, hopY);
@@ -2213,7 +2651,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               leftDesiredClip = moveClip;
               leftClipOptions = {
                 fadeDuration: 0.05,
-                loopOnce: true,
+                loopOnce: projType !== 'kamehameha' || strikeTime >= activeAttack.ballLaunchAt,
                 timeScale: clipTimeScale,
                 forceRestart: forceRestartClip,
               };
@@ -2225,17 +2663,20 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               rightDesiredClip = moveClip;
               rightClipOptions = {
                 fadeDuration: 0.05,
-                loopOnce: true,
+                loopOnce: projType !== 'kamehameha' || strikeTime >= activeAttack.ballLaunchAt,
                 timeScale: clipTimeScale,
                 forceRestart: forceRestartClip,
               };
             }
           } else if (t < activeAttack.returnEnd) {
-            // PHASE 3: Turn & sprint back to home stance (close-combat & combos only, after full strike completes!)
+            // PHASE 3: Turn & sprint back to home stance (close-combat, sky-dash & combos)
+            kamehamehaRig.hide();
+            shrimpkenFlightRig.hide();
             if (soccerShotTimer <= 0) {
               soccerBallGroup.visible = false;
               shurikenGroup.visible = false;
               katanaWaveGroup.visible = false;
+              classroomPropRig.setActiveProp(null);
             }
             if (activeAttack.event.targetDefeated) {
               activeAttack = null;
@@ -2273,37 +2714,167 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               }
             }
           } else {
+            kamehamehaRig.hide();
+            shrimpkenFlightRig.hide();
             if (soccerShotTimer <= 0) {
               soccerBallGroup.visible = false;
               shurikenGroup.visible = false;
               katanaWaveGroup.visible = false;
+              classroomPropRig.setActiveProp(null);
             }
             activeAttack = null;
           }
-        } else if (soccerShotTimer <= 0) {
-          soccerBallGroup.visible = false;
-          shurikenGroup.visible = false;
-          katanaWaveGroup.visible = false;
+        } else {
+          kamehamehaRig.hide();
+          shrimpkenFlightRig.hide();
+          if (soccerShotTimer <= 0) {
+            soccerBallGroup.visible = false;
+            shurikenGroup.visible = false;
+            katanaWaveGroup.visible = false;
+            classroomPropRig.setActiveProp(null);
+          }
         }
 
-        // Defender Recoil & Hurt reaction
+        // =====================================================================
+        // UPGRADED DEFENDER HIT REACTION:
+        // - Step-Back Hit: Crisp 'Hurt' clip restart + backward stagger/slide + lean + step back
+        // - Knockdown Fall: Airborne knockback -> floor impact ('Fall' clip or 90deg knockdown) -> scramble up!
+        // =====================================================================
         if (leftHurtTimer > 0) {
           leftHurtTimer = Math.max(0, leftHurtTimer - dt);
           if (!leftDefeated) {
-            leftDesiredClip = 'Hurt';
-            leftClipOptions = { fadeDuration: 0.05, loopOnce: false, timeScale: 1.25 };
-          }
-        }
-        if (rightHurtTimer > 0) {
-          rightHurtTimer = Math.max(0, rightHurtTimer - dt);
-          if (!rightDefeated) {
-            rightDesiredClip = 'Hurt';
-            rightClipOptions = { fadeDuration: 0.05, loopOnce: false, timeScale: 1.25 };
+            const prog = 1 - leftHurtTimer / Math.max(0.01, leftHitDuration);
+            if (leftHitMode === 'fall') {
+              if (prog < 0.24) {
+                // Knocked off feet flying backward!
+                const airU = prog / 0.24;
+                leftTargetY = Math.sin(airU * Math.PI) * 0.56 + (leftHasFallClip ? 0 : 0.26 * airU);
+                leftTargetRotZ = leftHasFallClip ? 0.14 * airU : 1.44 * airU;
+                leftDesiredClip = leftHasFallClip ? 'Fall' : 'Hurt';
+                leftClipOptions = {
+                  fadeDuration: 0.04,
+                  loopOnce: true,
+                  timeScale: 1.15,
+                  forceRestart: leftHitForceRestart,
+                };
+              } else if (prog < 0.78) {
+                // Crashed onto the arena floor!
+                if (!leftFallThudPlayed) {
+                  leftFallThudPlayed = true;
+                  playFightingSFX('knockdown');
+                  for (let dk = 0; dk < 4; dk++) {
+                    spawnDustPuff(
+                      leftInst.root.position.x + (Math.random() - 0.5) * 0.9,
+                      0.14,
+                      (Math.random() - 0.5) * 0.5,
+                      (Math.random() - 0.5) * 1.8,
+                      0.65 + Math.random() * 0.5,
+                      1.15
+                    );
+                  }
+                }
+                const bounce = prog < 0.34 ? Math.sin(((prog - 0.24) / 0.1) * Math.PI) * 0.16 : 0;
+                leftTargetY = (leftHasFallClip ? 0 : 0.34) + bounce;
+                leftTargetRotZ = leftHasFallClip ? 0 : 1.44;
+                leftDesiredClip = leftHasFallClip ? 'Fall' : 'Hurt';
+                leftClipOptions = { fadeDuration: 0.06, loopOnce: true, timeScale: 1.0 };
+              } else {
+                // Recovering and scrambling back up to fighting stance!
+                const upU = (prog - 0.78) / 0.22;
+                leftTargetY = (leftHasFallClip ? 0 : 0.34 * (1 - upU)) + Math.sin(upU * Math.PI) * 0.18;
+                leftTargetRotZ = leftHasFallClip ? 0 : 1.44 * (1 - upU);
+                leftDesiredClip = 'Jump';
+                leftClipOptions = { fadeDuration: 0.08, loopOnce: true, timeScale: 1.35 };
+              }
+            } else {
+              // Crisp Hit Animation + Backward Step-Back Stagger
+              const lean = Math.sin(prog * Math.PI) * 0.22;
+              leftTargetRotZ = lean;
+              leftDesiredClip = 'Hurt';
+              leftClipOptions = {
+                fadeDuration: 0.04,
+                loopOnce: false,
+                timeScale: 1.28,
+                forceRestart: leftHitForceRestart,
+              };
+            }
+            leftHitForceRestart = false;
+            if (leftHurtTimer <= 0) {
+              leftHitMode = 'none';
+            }
           }
         }
 
-        if (!leftDefeated) leftRecoilX *= Math.exp(-7.5 * dt);
-        if (!rightDefeated) rightRecoilX *= Math.exp(-7.5 * dt);
+        if (rightHurtTimer > 0) {
+          rightHurtTimer = Math.max(0, rightHurtTimer - dt);
+          if (!rightDefeated) {
+            const prog = 1 - rightHurtTimer / Math.max(0.01, rightHitDuration);
+            if (rightHitMode === 'fall') {
+              if (prog < 0.24) {
+                const airU = prog / 0.24;
+                rightTargetY = Math.sin(airU * Math.PI) * 0.56 + (rightHasFallClip ? 0 : 0.26 * airU);
+                rightTargetRotZ = rightHasFallClip ? -0.14 * airU : -1.44 * airU;
+                rightDesiredClip = rightHasFallClip ? 'Fall' : 'Hurt';
+                rightClipOptions = {
+                  fadeDuration: 0.04,
+                  loopOnce: true,
+                  timeScale: 1.15,
+                  forceRestart: rightHitForceRestart,
+                };
+              } else if (prog < 0.78) {
+                if (!rightFallThudPlayed) {
+                  rightFallThudPlayed = true;
+                  playFightingSFX('knockdown');
+                  for (let dk = 0; dk < 4; dk++) {
+                    spawnDustPuff(
+                      rightInst.root.position.x + (Math.random() - 0.5) * 0.9,
+                      0.14,
+                      (Math.random() - 0.5) * 0.5,
+                      (Math.random() - 0.5) * 1.8,
+                      0.65 + Math.random() * 0.5,
+                      1.15
+                    );
+                  }
+                }
+                const bounce = prog < 0.34 ? Math.sin(((prog - 0.24) / 0.1) * Math.PI) * 0.16 : 0;
+                rightTargetY = (rightHasFallClip ? 0 : 0.34) + bounce;
+                rightTargetRotZ = rightHasFallClip ? 0 : -1.44;
+                rightDesiredClip = rightHasFallClip ? 'Fall' : 'Hurt';
+                rightClipOptions = { fadeDuration: 0.06, loopOnce: true, timeScale: 1.0 };
+              } else {
+                const upU = (prog - 0.78) / 0.22;
+                rightTargetY = (rightHasFallClip ? 0 : 0.34 * (1 - upU)) + Math.sin(upU * Math.PI) * 0.18;
+                rightTargetRotZ = rightHasFallClip ? 0 : -1.44 * (1 - upU);
+                rightDesiredClip = 'Jump';
+                rightClipOptions = { fadeDuration: 0.08, loopOnce: true, timeScale: 1.35 };
+              }
+            } else {
+              const lean = -Math.sin(prog * Math.PI) * 0.22;
+              rightTargetRotZ = lean;
+              rightDesiredClip = 'Hurt';
+              rightClipOptions = {
+                fadeDuration: 0.04,
+                loopOnce: false,
+                timeScale: 1.28,
+                forceRestart: rightHitForceRestart,
+              };
+            }
+            rightHitForceRestart = false;
+            if (rightHurtTimer <= 0) {
+              rightHitMode = 'none';
+            }
+          }
+        }
+
+        // Hold knockback further back while stunned/fallen, then step smoothly back to stance
+        if (!leftDefeated) {
+          const decay = leftHitMode === 'fall' && leftHurtTimer > 0.3 ? 1.8 : 4.2;
+          leftRecoilX *= Math.exp(-decay * dt);
+        }
+        if (!rightDefeated) {
+          const decay = rightHitMode === 'fall' && rightHurtTimer > 0.3 ? 1.8 : 4.2;
+          rightRecoilX *= Math.exp(-decay * dt);
+        }
 
         leftTargetX += leftDefeated ? 0 : leftRecoilX;
         rightTargetX += rightDefeated ? 0 : rightRecoilX;
@@ -2434,11 +3005,11 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                   ? i % 2 === 0
                     ? 'Attack'
                     : 'Victory'
-                  : 'Idle';
+                  : 'Dance';
           playNormalizedFighterClip(m.inst, desiredClip, {
             fadeDuration: leftDefeated ? 0.1 : 0.16,
             loopOnce: leftDefeated,
-            timeScale: leftTeamAttacking ? 1.15 : 1,
+            timeScale: leftTeamAttacking ? 1.15 : 1.05,
           });
           m.inst.mixer?.update(dt);
         }
@@ -2477,11 +3048,11 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                   ? i % 2 === 0
                     ? 'Attack'
                     : 'Victory'
-                  : 'Idle';
+                  : 'Dance';
           playNormalizedFighterClip(m.inst, desiredClip, {
             fadeDuration: rightDefeated ? 0.1 : 0.16,
             loopOnce: rightDefeated,
-            timeScale: rightTeamAttacking ? 1.15 : 1,
+            timeScale: rightTeamAttacking ? 1.15 : 1.05,
           });
           m.inst.mixer?.update(dt);
         }
@@ -2506,13 +3077,32 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         const progress = 1 - soccerShotTimer / soccerShotDuration;
         const curProjX =
           soccerShotStartX + (soccerShotTargetX - soccerShotStartX) * progress;
-        const arcHeight = activeProjectileKind === 'soccer_ball' ? 0.42 : 0.16;
+        const arcHeight =
+          activeProjectileKind === 'soccer_ball'
+            ? 0.42
+            : activeProjectileKind === 'classroom_prop'
+              ? 0.68
+              : 0.16;
         const curProjY =
           soccerShotStartY +
           (soccerShotTargetY - soccerShotStartY) * progress +
           Math.sin(progress * Math.PI) * arcHeight;
 
-        if (activeProjectileKind === 'soccer_ball') {
+        if (activeProjectileKind === 'classroom_prop') {
+          classroomPropRig.group.position.set(curProjX, curProjY, 0.44);
+          // Pens & pencils fly like supersonic darts; books/bags/chairs/tables tumble wildly end-over-end!
+          if (activeClassroomProp === 'pen' || activeClassroomProp === 'pencil') {
+            classroomPropRig.group.rotation.x += rawDt * 26;
+            classroomPropRig.group.rotation.z = soccerShotDir === 1 ? -0.15 + (0.5 - progress) * 0.4 : Math.PI + 0.15 - (0.5 - progress) * 0.4;
+          } else {
+            classroomPropRig.group.rotation.z -= rawDt * 18 * soccerShotDir;
+            classroomPropRig.group.rotation.x += rawDt * 12;
+            classroomPropRig.group.rotation.y += rawDt * 8;
+          }
+          classroomPropRig.trailRing.rotation.x += rawDt * 16;
+          classroomPropRig.trailRing.rotation.y += rawDt * 14;
+          classroomPropRig.trailMat.opacity = Math.max(0, 1 - progress * 0.25) * 0.85;
+        } else if (activeProjectileKind === 'soccer_ball') {
           soccerBallGroup.position.set(curProjX, curProjY, 0.38);
           soccerBallMesh.rotation.z -= rawDt * 36 * soccerShotDir;
           soccerBallMesh.rotation.x += rawDt * 18;
@@ -2538,6 +3128,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           soccerBallGroup.visible = false;
           shurikenGroup.visible = false;
           katanaWaveGroup.visible = false;
+          classroomPropRig.setActiveProp(null);
           activeProjectileKind = 'none';
         }
       }
@@ -2809,6 +3400,9 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         inst.disposables.materials.forEach((m) => m.dispose());
       });
 
+      classroomPropRig.dispose();
+      kamehamehaRig.dispose();
+      shrimpkenFlightRig.dispose();
       disposables.geometries.forEach((g) => g.dispose());
       disposables.materials.forEach((m) => m.dispose());
       disposables.textures.forEach((t) => t.dispose());

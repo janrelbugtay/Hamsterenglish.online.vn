@@ -17,6 +17,10 @@ export type SumoCharacterType =
   | 'mia'
   | 'mike'
   | 'annie'
+  | 'finn'
+  | 'shrimpken'
+  | 'red_shooter'
+  | 'green_shooter'
   | 'hamster_blue'
   | 'hamster_red'
   | 'cyber_bot'
@@ -46,6 +50,22 @@ export type SumoAnimPreset =
   | 'football_save'
   | 'swim'
   | 'sit'
+  | 'shoot'
+  | 'fire'
+  | 'cast_a_spell'
+  | 'chop'
+  | 'flip'
+  | 'bow'
+  | 'cheer'
+  | 'angry'
+  | 'basketball_shot'
+  | 'pitch_baseball'
+  | 'football_pass'
+  | 'dribble'
+  | 'hug'
+  | 'wave_goodbye'
+  | 'flee'
+  | 'clap'
   | 'blink'
   | 'bounce'
   | 'stance'
@@ -61,6 +81,10 @@ export type SumoFighterKey =
   | 'mia'
   | 'mike'
   | 'annie'
+  | 'finn'
+  | 'shrimpken'
+  | 'red_shooter'
+  | 'green_shooter'
   | 'hamster_blue'
   | 'hamster_red'
   | 'cyber_bot'
@@ -81,6 +105,10 @@ export const SUMO_MODEL_URLS: Partial<Record<SumoFighterKey, string>> = {
   mia: '/models/mia.glb?v=14anims',
   mike: '/models/mike.glb?v=11anims',
   annie: '/models/annie.glb?v=12anims',
+  finn: '/models/finn.glb?v=27anims',
+  shrimpken: '/models/shrimpken.glb?v=17anims',
+  red_shooter: '/models/red-shooter.glb?v=26anims',
+  green_shooter: '/models/green-shooter.glb?v=26anims',
   hamster_blue: '/models/sumo-hamster-blue.glb',
   hamster_red: '/models/sumo-hamster-red.glb',
 };
@@ -93,6 +121,10 @@ export const FIGHTER_DISPLAY_NAMES: Record<SumoFighterKey, string> = {
   mia: 'Mia',
   mike: 'Mike',
   annie: 'Annie',
+  finn: 'Finn',
+  shrimpken: 'Shrimpken',
+  red_shooter: 'Red Shooter',
+  green_shooter: 'Green Shooter',
   hamster_blue: 'Silver Hamster',
   hamster_red: 'Golden Hamster',
   cyber_bot: 'Cyber Mech',
@@ -119,6 +151,10 @@ export function resolveSumoFighterKey(
   if (character === 'mia') return 'mia';
   if (character === 'mike') return 'mike';
   if (character === 'annie') return 'annie';
+  if (character === 'finn') return 'finn';
+  if (character === 'shrimpken') return 'shrimpken';
+  if (character === 'red_shooter' || character === 'red-shooter') return 'red_shooter';
+  if (character === 'green_shooter' || character === 'green-shooter') return 'green_shooter';
   if (character === 'hamster_blue' || character === 'sumo_hamster_blue' || character === 'hamster') {
     return 'hamster_blue';
   }
@@ -219,8 +255,8 @@ export function preloadSumoModels(): void {
     'mia',
     'mike',
     'annie',
-    'hamster_blue',
-    'hamster_red',
+    'finn',
+    'shrimpken',
     'cyber_bot',
     'shadow_ninja',
     'dragon_knight',
@@ -596,9 +632,9 @@ export function buildNormalizedFighterInstance(
       }
     });
 
-    // Only true lying-down native "Fall" clips (e.g. Ronaldo, Messi) keep upright root rotation;
-    // characters without a native Fall clip (Warrior Mouse, Fighter, Mia, Mike, Annie) use procedural KO fall tilt!
-    hasNativeFallClip = actions.has('Fall');
+    // True lying-down native "Fall" clips (Ronaldo, Messi, Finn, Shrimpken, Procedural fighters) keep upright root rotation;
+    // characters without a native Fall clip (Warrior Mouse, Fighter, Mia, Mike, Annie) use procedural knockdown/KO fall tilt!
+    hasNativeFallClip = actions.has('Fall') || actions.has('fall.001') || actions.has('fall');
 
     const registerAlias = (canonical: string, candidates: string[]) => {
       if (actions.has(canonical)) return;
@@ -616,27 +652,71 @@ export function buildNormalizedFighterInstance(
       'fold_arms',
       'agree.001',
       'agree',
+      'bow.001',
+      'bow',
+      'warm_up.001',
+      'warm_up',
+      'scratch.001',
+      'scratch',
       'clap.001',
       'clap',
       'greet_04.001',
-      'warm_up.001',
+      'greet_04',
     ]);
-    registerAlias('Walk', ['walk.001', 'walk', 'swagger.001', 'run.001']);
-    registerAlias('Run', ['run.001', 'run', 'walk.001']);
-    registerAlias('Jump', ['run_upstairs.001', 'run_upstairs', 'dance_03.001', 'front_kick_01.001']);
-    registerAlias('Attack', ['box_02.001', 'box_02', 'front_kick_02.001', 'front_kick_02', 'box_03.001']);
-    registerAlias('Kick', ['box_03.001', 'box_03', 'front_kick_01.001', 'front_kick_01', 'front_kick_02.001']);
+    registerAlias('Walk', ['walk.001', 'walk', 'swagger.001', 'run.001', 'run']);
+    registerAlias('Run', ['run.001', 'run', 'flee_02.001', 'walk.001']);
+    registerAlias('Jump', [
+      'jump.001',
+      'jump',
+      'flip.001',
+      'flip',
+      'jump_down.001',
+      'jump_down',
+      'run_upstairs.001',
+      'run_upstairs',
+      'dance_03.001',
+      'front_kick_01.001',
+    ]);
+    registerAlias('Attack', [
+      'box_02.001',
+      'box_02',
+      'box_01.001',
+      'box_01',
+      'chop.001',
+      'chop',
+      'shoot.001',
+      'shoot',
+      'fire.001',
+      'fire',
+      'front_kick_02.001',
+      'front_kick_02',
+      'box_03.001',
+    ]);
+    registerAlias('Kick', [
+      'front_kick_02.001',
+      'front_kick_02',
+      'front_kick_01.001',
+      'front_kick_01',
+      'box_03.001',
+      'box_03',
+    ]);
     registerAlias('Guard', [
       'football_save.001',
       'football_save',
+      'football_catch.001',
+      'football_catch',
       'fold_arms.001',
       'fold_arms',
+      'bow.001',
+      'bow',
       'afraid.001',
       'afraid',
     ]);
     registerAlias('Hurt', [
       'hit_to_body_01.001',
       'hit_to_body_01',
+      'hit_to_body_02.001',
+      'hit_to_body_02',
       'hit_to_head.001',
       'hit_to_head',
       'hit_to_side.001',
@@ -647,19 +727,45 @@ export function buildNormalizedFighterInstance(
       'afraid',
     ]);
     registerAlias('Victory', [
+      'cheer.001',
+      'cheer',
       'heart_pose.001',
       'heart_pose',
       'laugh_02.001',
       'laugh_02',
       'clap.001',
       'clap',
+      'hug.001',
+      'hug',
+      'dance_04.001',
+      'dance_05.001',
+      'dance_01.001',
       'agree.001',
       'greet_04.001',
     ]);
-    registerAlias('Dance', ['dance_01.001', 'dance_01', 'dance_03.001', 'dance_03', 'warm_up.001', 'warm_up']);
+    registerAlias('Dance', [
+      'dance_01.001',
+      'dance_01',
+      'dance_02.001',
+      'dance_02',
+      'dance_03.001',
+      'dance_03',
+      'dance_04.001',
+      'dance_04',
+      'dance_05.001',
+      'dance_05',
+      'dance_06.001',
+      'dance_06',
+      'warm_up.001',
+      'warm_up',
+    ]);
     registerAlias('Fall', [
+      'fall.001',
+      'fall',
       'defeat_03.001',
       'defeat_03',
+      'defeat_02.001',
+      'defeat_02',
       'hit_to_head.001',
       'hit_to_side.001',
       'hit_to_body_01.001',
@@ -667,14 +773,30 @@ export function buildNormalizedFighterInstance(
     ]);
     registerAlias('Frightened', ['frightened.001', 'frightened', 'afraid.001', 'afraid', 'Hurt']);
     registerAlias('Swagger', ['swagger.001', 'swagger', 'fold_arms.001', 'dance_03.001', 'Walk', 'Dance']);
-    registerAlias('Greet', ['greet_04.001', 'greet_04', 'agree.001', 'clap.001', 'Victory']);
-    registerAlias('HeartPose', ['heart_pose.001', 'heart_pose', 'laugh_02.001', 'Victory']);
+    registerAlias('Greet', ['greet_04.001', 'greet_04', 'bow.001', 'bow', 'agree.001', 'clap.001', 'Victory']);
+    registerAlias('HeartPose', ['heart_pose.001', 'heart_pose', 'hug.001', 'laugh_02.001', 'Victory']);
     registerAlias('WarmUp', ['warm_up.001', 'warm_up', 'press-up.001', 'press-up', 'dance_03.001', 'Dance']);
     registerAlias('PressUp', ['press-up.001', 'press-up', 'warm_up.001', 'WarmUp']);
-    registerAlias('Laugh', ['laugh_02.001', 'laugh_02', 'heart_pose.001', 'Victory']);
-    registerAlias('FootballSave', ['football_save.001', 'football_save', 'Guard']);
+    registerAlias('Laugh', ['laugh_02.001', 'laugh_02', 'cheer.001', 'heart_pose.001', 'Victory']);
+    registerAlias('FootballSave', ['football_save.001', 'football_save', 'football_catch.001', 'Guard']);
     registerAlias('Swim', ['swim.001', 'swim', 'Run']);
     registerAlias('Sit', ['sit.001', 'sit', 'Idle']);
+    registerAlias('Shoot', ['shoot.001', 'shoot', 'fire.001', 'fire', 'cast_a_spell.001', 'Attack']);
+    registerAlias('Fire', ['fire.001', 'fire', 'shoot.001', 'shoot', 'cast_a_spell.001', 'Attack']);
+    registerAlias('CastSpell', ['cast_a_spell.001', 'cast_a_spell', 'shoot.001', 'Attack']);
+    registerAlias('Chop', ['chop.001', 'chop', 'box_01.001', 'Attack']);
+    registerAlias('Flip', ['flip.001', 'flip', 'jump.001', 'Jump']);
+    registerAlias('Bow', ['bow.001', 'bow', 'greet_04.001', 'Greet']);
+    registerAlias('Cheer', ['cheer.001', 'cheer', 'clap.001', 'Victory']);
+    registerAlias('Angry', ['angry_01.001', 'angry_01', 'angry_03.001', 'angry_03', 'Attack']);
+    registerAlias('Basketball', ['basketball_shot.001', 'basketball_shot', 'pitch_baseball.001', 'Jump']);
+    registerAlias('Pitch', ['pitch_baseball.001', 'pitch_baseball', 'football_pass.001', 'Attack']);
+    registerAlias('FootballPass', ['football_pass.001', 'football_pass', 'pitch_baseball.001', 'Attack']);
+    registerAlias('Dribble', ['dribble.001', 'dribble', 'run.001', 'Run']);
+    registerAlias('Hug', ['hug.001', 'hug', 'heart_pose.001', 'Victory']);
+    registerAlias('WaveGoodbye', ['wave_goodbye_02.001', 'wave_goodbye_02', 'greet_04.001', 'Greet']);
+    registerAlias('Flee', ['flee_02.001', 'flee_02', 'run.001', 'Run']);
+    registerAlias('Clap', ['clap.001', 'clap', 'cheer.001', 'Victory']);
 
     const initialName = actions.has('Idle') ? 'Idle' : asset.animations[0].name;
     const initAction = actions.get(initialName);
@@ -829,6 +951,22 @@ function mapPresetToClipName(
   if (state.previewAnim === 'football_save') return 'FootballSave';
   if (state.previewAnim === 'swim') return 'Swim';
   if (state.previewAnim === 'sit') return 'Sit';
+  if (state.previewAnim === 'shoot') return 'Shoot';
+  if (state.previewAnim === 'fire') return 'Fire';
+  if (state.previewAnim === 'cast_a_spell') return 'CastSpell';
+  if (state.previewAnim === 'chop') return 'Chop';
+  if (state.previewAnim === 'flip') return 'Flip';
+  if (state.previewAnim === 'bow') return 'Bow';
+  if (state.previewAnim === 'cheer') return 'Cheer';
+  if (state.previewAnim === 'angry') return 'Angry';
+  if (state.previewAnim === 'basketball_shot') return 'Basketball';
+  if (state.previewAnim === 'pitch_baseball') return 'Pitch';
+  if (state.previewAnim === 'football_pass') return 'FootballPass';
+  if (state.previewAnim === 'dribble') return 'Dribble';
+  if (state.previewAnim === 'hug') return 'Hug';
+  if (state.previewAnim === 'wave_goodbye') return 'WaveGoodbye';
+  if (state.previewAnim === 'flee') return 'Flee';
+  if (state.previewAnim === 'clap') return 'Clap';
   if (state.isWinner || state.previewAnim === 'victory') return 'Victory';
   if (inLatchKick || state.previewAnim === 'kick') return 'Kick';
   if (state.previewAnim === 'run') return 'Run';
