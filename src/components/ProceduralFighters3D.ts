@@ -49,7 +49,7 @@ function makeScaleTrack(
 }
 
 // ============================================================================
-// PROCEDURAL ANIMATION CLIPS FOR STATIC HAMSTER GLBs (Silver & Golden Hamster)
+// PROCEDURAL ANIMATION CLIPS FOR STATIC HAMSTER GLBs (Legacy fallback)
 // ============================================================================
 export function createHamsterBodyClips(): THREE.AnimationClip[] {
   const idle = new THREE.AnimationClip('Idle', 1.4, [
@@ -250,481 +250,939 @@ export function createHamsterBodyClips(): THREE.AnimationClip[] {
 }
 
 // ============================================================================
-// ARTICULATED BIPEDAL FIGHTER ANIMATION CLIPS (Cyber Mech, Shadow Ninja, Dragon Knight)
-// Nodes: rootBody, torso, head, leftArm, rightArm, leftLeg, rightLeg
+// FULL MULTI-JOINT ARTICULATED AI FIGHTER ANIMATION CLIPS
+// Nodes: rootBody, torso, head, eyeGlow, leftArm, leftForearm, rightArm, rightForearm,
+//        leftLeg, leftShin, rightLeg, rightShin, backAccent
 // ============================================================================
 function createArticulatedFighterClips(): THREE.AnimationClip[] {
-  const HIP_Y = 0.86;
+  const HIP_Y = 0.88;
 
-  // 1. IDLE — Ready martial-arts combat stance
-  const idle = new THREE.AnimationClip('Idle', 1.5, [
-    makePosTrack('rootBody', [0, 0.75, 1.5], [
-      [0, HIP_Y, 0],
-      [0, HIP_Y + 0.045, 0],
-      [0, HIP_Y, 0],
+  // 1. IDLE — Fluid combat-ready breathing stance with bent knees, guard elbows, and pulsing eyes
+  const idle = new THREE.AnimationClip('Idle', 1.4, [
+    makePosTrack('rootBody', [0, 0.7, 1.4], [
+      [0, HIP_Y - 0.04, 0],
+      [0, HIP_Y + 0.03, 0],
+      [0, HIP_Y - 0.04, 0],
     ]),
-    makeQuatTrack('torso', [0, 0.75, 1.5], [
-      [0.06, 0.14, 0],
-      [0.02, 0.06, 0],
-      [0.06, 0.14, 0],
+    makeQuatTrack('torso', [0, 0.7, 1.4], [
+      [0.1, 0.2, 0],
+      [0.04, 0.1, 0],
+      [0.1, 0.2, 0],
     ]),
-    makeQuatTrack('head', [0, 0.75, 1.5], [
-      [-0.04, -0.1, 0],
-      [-0.01, -0.04, 0],
-      [-0.04, -0.1, 0],
+    makeQuatTrack('head', [0, 0.7, 1.4], [
+      [-0.06, -0.16, 0],
+      [-0.02, -0.08, 0],
+      [-0.06, -0.16, 0],
     ]),
-    makeQuatTrack('leftArm', [0, 0.75, 1.5], [
-      [-0.85, 0.28, 0.26],
-      [-0.72, 0.22, 0.22],
-      [-0.85, 0.28, 0.26],
+    makeScaleTrack('eyeGlow', [0, 0.7, 1.4], [
+      [1.0, 1.0, 1.0],
+      [1.14, 1.18, 1.1],
+      [1.0, 1.0, 1.0],
     ]),
-    makeQuatTrack('rightArm', [0, 0.75, 1.5], [
-      [-1.02, -0.24, -0.22],
-      [-0.88, -0.18, -0.18],
-      [-1.02, -0.24, -0.22],
+    makeQuatTrack('leftArm', [0, 0.7, 1.4], [
+      [-0.52, 0.24, 0.24],
+      [-0.42, 0.18, 0.2],
+      [-0.52, 0.24, 0.24],
     ]),
-    makeQuatTrack('leftLeg', [0, 0.75, 1.5], [
-      [-0.1, 0.08, 0.06],
-      [-0.05, 0.06, 0.05],
-      [-0.1, 0.08, 0.06],
+    makeQuatTrack('leftForearm', [0, 0.7, 1.4], [
+      [-1.08, 0, 0.12],
+      [-0.95, 0, 0.1],
+      [-1.08, 0, 0.12],
     ]),
-    makeQuatTrack('rightLeg', [0, 0.75, 1.5], [
-      [0.12, -0.08, -0.06],
-      [0.07, -0.06, -0.05],
-      [0.12, -0.08, -0.06],
+    makeQuatTrack('rightArm', [0, 0.7, 1.4], [
+      [-0.64, -0.22, -0.22],
+      [-0.52, -0.16, -0.18],
+      [-0.64, -0.22, -0.22],
+    ]),
+    makeQuatTrack('rightForearm', [0, 0.7, 1.4], [
+      [-1.24, 0, -0.12],
+      [-1.12, 0, -0.1],
+      [-1.24, 0, -0.12],
+    ]),
+    makeQuatTrack('leftLeg', [0, 0.7, 1.4], [
+      [-0.24, 0.08, 0.08],
+      [-0.14, 0.06, 0.06],
+      [-0.24, 0.08, 0.08],
+    ]),
+    makeQuatTrack('leftShin', [0, 0.7, 1.4], [
+      [0.32, 0, 0],
+      [0.18, 0, 0],
+      [0.32, 0, 0],
+    ]),
+    makeQuatTrack('rightLeg', [0, 0.7, 1.4], [
+      [0.12, -0.08, -0.08],
+      [0.06, -0.06, -0.06],
+      [0.12, -0.08, -0.08],
+    ]),
+    makeQuatTrack('rightShin', [0, 0.7, 1.4], [
+      [0.24, 0, 0],
+      [0.14, 0, 0],
+      [0.24, 0, 0],
+    ]),
+    makeQuatTrack('backAccent', [0, 0.7, 1.4], [
+      [0.16, 0, 0.04],
+      [0.26, 0, -0.04],
+      [0.16, 0, 0.04],
     ]),
   ]);
 
-  // 2. WALK
-  const walk = new THREE.AnimationClip('Walk', 0.8, [
-    makePosTrack('rootBody', [0, 0.2, 0.4, 0.6, 0.8], [
-      [0, HIP_Y, 0],
-      [0, HIP_Y + 0.06, 0],
-      [0, HIP_Y, 0],
-      [0, HIP_Y + 0.06, 0],
-      [0, HIP_Y, 0],
+  // 2. WALK — Natural bipedal knee-bend & arm-swing stride
+  const walk = new THREE.AnimationClip('Walk', 0.76, [
+    makePosTrack('rootBody', [0, 0.19, 0.38, 0.57, 0.76], [
+      [0, HIP_Y - 0.04, 0],
+      [0, HIP_Y + 0.04, 0],
+      [0, HIP_Y - 0.04, 0],
+      [0, HIP_Y + 0.04, 0],
+      [0, HIP_Y - 0.04, 0],
     ]),
-    makeQuatTrack('torso', [0, 0.4, 0.8], [
-      [0.12, 0.1, 0],
-      [0.12, -0.1, 0],
-      [0.12, 0.1, 0],
+    makeQuatTrack('torso', [0, 0.38, 0.76], [
+      [0.12, 0.14, 0.04],
+      [0.12, -0.14, -0.04],
+      [0.12, 0.14, 0.04],
     ]),
-    makeQuatTrack('leftLeg', [0, 0.4, 0.8], [
-      [-0.45, 0, 0],
-      [0.45, 0, 0],
-      [-0.45, 0, 0],
+    makeQuatTrack('leftLeg', [0, 0.19, 0.38, 0.57, 0.76], [
+      [-0.52, 0, 0],
+      [-0.08, 0, 0],
+      [0.44, 0, 0],
+      [-0.18, 0, 0],
+      [-0.52, 0, 0],
     ]),
-    makeQuatTrack('rightLeg', [0, 0.4, 0.8], [
-      [0.45, 0, 0],
-      [-0.45, 0, 0],
-      [0.45, 0, 0],
+    makeQuatTrack('leftShin', [0, 0.19, 0.38, 0.57, 0.76], [
+      [0.16, 0, 0],
+      [0.12, 0, 0],
+      [0.32, 0, 0],
+      [0.72, 0, 0],
+      [0.16, 0, 0],
     ]),
-    makeQuatTrack('leftArm', [0, 0.4, 0.8], [
-      [0.35, 0, 0.14],
-      [-0.55, 0, 0.14],
-      [0.35, 0, 0.14],
+    makeQuatTrack('rightLeg', [0, 0.19, 0.38, 0.57, 0.76], [
+      [0.44, 0, 0],
+      [-0.18, 0, 0],
+      [-0.52, 0, 0],
+      [-0.08, 0, 0],
+      [0.44, 0, 0],
     ]),
-    makeQuatTrack('rightArm', [0, 0.4, 0.8], [
-      [-0.55, 0, -0.14],
-      [0.35, 0, -0.14],
-      [-0.55, 0, -0.14],
+    makeQuatTrack('rightShin', [0, 0.19, 0.38, 0.57, 0.76], [
+      [0.32, 0, 0],
+      [0.72, 0, 0],
+      [0.16, 0, 0],
+      [0.12, 0, 0],
+      [0.32, 0, 0],
+    ]),
+    makeQuatTrack('leftArm', [0, 0.38, 0.76], [
+      [0.38, 0, 0.14],
+      [-0.52, 0, 0.14],
+      [0.38, 0, 0.14],
+    ]),
+    makeQuatTrack('leftForearm', [0, 0.38, 0.76], [
+      [-0.36, 0, 0],
+      [-0.78, 0, 0],
+      [-0.36, 0, 0],
+    ]),
+    makeQuatTrack('rightArm', [0, 0.38, 0.76], [
+      [-0.52, 0, -0.14],
+      [0.38, 0, -0.14],
+      [-0.52, 0, -0.14],
+    ]),
+    makeQuatTrack('rightForearm', [0, 0.38, 0.76], [
+      [-0.78, 0, 0],
+      [-0.36, 0, 0],
+      [-0.78, 0, 0],
     ]),
   ]);
 
-  // 3. RUN — High-energy combat dash
-  const run = new THREE.AnimationClip('Run', 0.44, [
-    makePosTrack('rootBody', [0, 0.11, 0.22, 0.33, 0.44], [
-      [0, HIP_Y - 0.04, 0],
-      [0, HIP_Y + 0.1, 0],
-      [0, HIP_Y - 0.04, 0],
-      [0, HIP_Y + 0.1, 0],
-      [0, HIP_Y - 0.04, 0],
+  // 3. RUN — Explosive anime-style combat sprint with high knee drive & elbow pump
+  const run = new THREE.AnimationClip('Run', 0.42, [
+    makePosTrack('rootBody', [0, 0.105, 0.21, 0.315, 0.42], [
+      [0, HIP_Y - 0.08, 0],
+      [0, HIP_Y + 0.12, 0],
+      [0, HIP_Y - 0.08, 0],
+      [0, HIP_Y + 0.12, 0],
+      [0, HIP_Y - 0.08, 0],
     ]),
-    makeQuatTrack('torso', [0, 0.22, 0.44], [
-      [0.32, 0.16, 0],
-      [0.32, -0.16, 0],
-      [0.32, 0.16, 0],
+    makeQuatTrack('torso', [0, 0.21, 0.42], [
+      [0.38, 0.22, 0.06],
+      [0.38, -0.22, -0.06],
+      [0.38, 0.22, 0.06],
     ]),
-    makeQuatTrack('head', [0, 0.22, 0.44], [
-      [-0.22, 0, 0],
-      [-0.22, 0, 0],
-      [-0.22, 0, 0],
+    makeQuatTrack('head', [0, 0.21, 0.42], [
+      [-0.3, -0.12, 0],
+      [-0.3, 0.12, 0],
+      [-0.3, -0.12, 0],
     ]),
-    makeQuatTrack('leftLeg', [0, 0.22, 0.44], [
-      [-0.78, 0, 0],
-      [0.72, 0, 0],
-      [-0.78, 0, 0],
+    makeQuatTrack('leftLeg', [0, 0.105, 0.21, 0.315, 0.42], [
+      [-0.95, 0, 0],
+      [-0.1, 0, 0],
+      [0.78, 0, 0],
+      [-0.35, 0, 0],
+      [-0.95, 0, 0],
     ]),
-    makeQuatTrack('rightLeg', [0, 0.22, 0.44], [
-      [0.72, 0, 0],
-      [-0.78, 0, 0],
-      [0.72, 0, 0],
+    makeQuatTrack('leftShin', [0, 0.105, 0.21, 0.315, 0.42], [
+      [0.55, 0, 0],
+      [0.2, 0, 0],
+      [0.92, 0, 0],
+      [1.25, 0, 0],
+      [0.55, 0, 0],
     ]),
-    makeQuatTrack('leftArm', [0, 0.22, 0.44], [
-      [0.65, 0, 0.2],
+    makeQuatTrack('rightLeg', [0, 0.105, 0.21, 0.315, 0.42], [
+      [0.78, 0, 0],
+      [-0.35, 0, 0],
+      [-0.95, 0, 0],
+      [-0.1, 0, 0],
+      [0.78, 0, 0],
+    ]),
+    makeQuatTrack('rightShin', [0, 0.105, 0.21, 0.315, 0.42], [
+      [0.92, 0, 0],
+      [1.25, 0, 0],
+      [0.55, 0, 0],
+      [0.2, 0, 0],
+      [0.92, 0, 0],
+    ]),
+    makeQuatTrack('leftArm', [0, 0.21, 0.42], [
+      [0.75, 0, 0.2],
       [-0.95, 0, 0.2],
-      [0.65, 0, 0.2],
+      [0.75, 0, 0.2],
     ]),
-    makeQuatTrack('rightArm', [0, 0.22, 0.44], [
+    makeQuatTrack('leftForearm', [0, 0.21, 0.42], [
+      [-1.2, 0, 0],
+      [-1.45, 0, 0],
+      [-1.2, 0, 0],
+    ]),
+    makeQuatTrack('rightArm', [0, 0.21, 0.42], [
       [-0.95, 0, -0.2],
-      [0.65, 0, -0.2],
+      [0.75, 0, -0.2],
       [-0.95, 0, -0.2],
     ]),
-  ]);
-
-  // 4. JUMP
-  const jump = new THREE.AnimationClip('Jump', 0.85, [
-    makePosTrack('rootBody', [0, 0.16, 0.44, 0.72, 0.85], [
-      [0, HIP_Y, 0],
-      [0, HIP_Y - 0.16, 0],
-      [0, HIP_Y + 0.56, 0.08],
-      [0, HIP_Y - 0.1, 0],
-      [0, HIP_Y, 0],
+    makeQuatTrack('rightForearm', [0, 0.21, 0.42], [
+      [-1.45, 0, 0],
+      [-1.2, 0, 0],
+      [-1.45, 0, 0],
     ]),
-    makeQuatTrack('leftArm', [0, 0.16, 0.44, 0.85], [
-      [-0.7, 0, 0.2],
-      [0.45, 0, 0.3],
-      [-2.1, 0, 0.35],
-      [-0.7, 0, 0.2],
-    ]),
-    makeQuatTrack('rightArm', [0, 0.16, 0.44, 0.85], [
-      [-0.7, 0, -0.2],
-      [0.45, 0, -0.3],
-      [-2.1, 0, -0.35],
-      [-0.7, 0, -0.2],
-    ]),
-    makeQuatTrack('leftLeg', [0, 0.44, 0.85], [
-      [0, 0, 0],
-      [-0.75, 0, 0.12],
-      [0, 0, 0],
-    ]),
-    makeQuatTrack('rightLeg', [0, 0.44, 0.85], [
-      [0, 0, 0],
-      [0.35, 0, -0.12],
-      [0, 0, 0],
+    makeQuatTrack('backAccent', [0, 0.21, 0.42], [
+      [0.78, 0, 0.14],
+      [0.92, 0, -0.14],
+      [0.78, 0, 0.14],
     ]),
   ]);
 
-  // 5. ATTACK — Snappy 1-2 power punch combo
-  const attack = new THREE.AnimationClip('Attack', 0.76, [
-    makePosTrack('rootBody', [0, 0.18, 0.38, 0.6, 0.76], [
+  // 4. JUMP — Athletic crouch -> airborne tuck -> spring landing
+  const jump = new THREE.AnimationClip('Jump', 0.8, [
+    makePosTrack('rootBody', [0, 0.14, 0.42, 0.68, 0.8], [
       [0, HIP_Y, 0],
-      [0, HIP_Y - 0.04, -0.08],
-      [0, HIP_Y + 0.04, 0.24],
-      [0, HIP_Y, 0.08],
-      [0, HIP_Y, 0],
-    ]),
-    makeQuatTrack('torso', [0, 0.18, 0.38, 0.6, 0.76], [
-      [0.06, 0.15, 0],
-      [0.04, -0.58, 0],
-      [0.24, 0.66, -0.06],
-      [0.12, 0.22, 0],
-      [0.06, 0.15, 0],
-    ]),
-    makeQuatTrack('rightArm', [0, 0.18, 0.38, 0.6, 0.76], [
-      [-0.95, -0.2, -0.2],
-      [-0.45, -0.35, -0.45],
-      [-1.65, 0.24, -0.06],
-      [-1.1, 0, -0.18],
-      [-0.95, -0.2, -0.2],
-    ]),
-    makeQuatTrack('leftArm', [0, 0.18, 0.38, 0.6, 0.76], [
-      [-0.85, 0.22, 0.22],
-      [-1.55, -0.1, 0.1],
-      [0.45, 0.2, 0.42],
-      [-0.65, 0.18, 0.24],
-      [-0.85, 0.22, 0.22],
-    ]),
-    makeQuatTrack('leftLeg', [0, 0.38, 0.76], [
-      [-0.1, 0, 0.06],
-      [-0.36, 0, 0.08],
-      [-0.1, 0, 0.06],
-    ]),
-    makeQuatTrack('rightLeg', [0, 0.38, 0.76], [
-      [0.12, 0, -0.06],
-      [0.42, 0, -0.08],
-      [0.12, 0, -0.06],
-    ]),
-  ]);
-
-  // 6. KICK — High soaring martial-arts strike kick
-  const kick = new THREE.AnimationClip('Kick', 0.84, [
-    makePosTrack('rootBody', [0, 0.2, 0.44, 0.68, 0.84], [
-      [0, HIP_Y, 0],
-      [0, HIP_Y - 0.05, -0.06],
-      [0, HIP_Y + 0.18, 0.2],
-      [0, HIP_Y + 0.02, 0.05],
+      [0, HIP_Y - 0.2, 0],
+      [0, HIP_Y + 0.62, 0.1],
+      [0, HIP_Y - 0.12, 0],
       [0, HIP_Y, 0],
     ]),
-    makeQuatTrack('torso', [0, 0.2, 0.44, 0.68, 0.84], [
-      [0.06, 0.12, 0],
-      [0.12, 0.4, 0.08],
-      [-0.34, -0.52, -0.22],
-      [-0.08, -0.1, -0.05],
-      [0.06, 0.12, 0],
+    makeQuatTrack('torso', [0, 0.14, 0.42, 0.8], [
+      [0.08, 0, 0],
+      [0.34, 0, 0],
+      [-0.14, 0, 0],
+      [0.08, 0, 0],
     ]),
-    makeQuatTrack('rightLeg', [0, 0.2, 0.44, 0.68, 0.84], [
-      [0.1, 0, -0.06],
-      [0.35, 0, -0.1],
-      [-1.58, 0.18, -0.22],
-      [-0.4, 0, -0.08],
-      [0.1, 0, -0.06],
+    makeQuatTrack('leftArm', [0, 0.14, 0.42, 0.8], [
+      [-0.5, 0, 0.2],
+      [0.55, 0, 0.3],
+      [-2.25, 0, 0.35],
+      [-0.5, 0, 0.2],
     ]),
-    makeQuatTrack('leftLeg', [0, 0.44, 0.84], [
-      [-0.08, 0, 0.06],
-      [0.18, 0, 0.12],
-      [-0.08, 0, 0.06],
+    makeQuatTrack('leftForearm', [0, 0.14, 0.42, 0.8], [
+      [-0.9, 0, 0],
+      [-0.4, 0, 0],
+      [-0.55, 0, 0],
+      [-0.9, 0, 0],
     ]),
-    makeQuatTrack('leftArm', [0, 0.44, 0.84], [
-      [-0.85, 0.2, 0.2],
-      [0.52, 0.2, 0.55],
-      [-0.85, 0.2, 0.2],
+    makeQuatTrack('rightArm', [0, 0.14, 0.42, 0.8], [
+      [-0.5, 0, -0.2],
+      [0.55, 0, -0.3],
+      [-2.25, 0, -0.35],
+      [-0.5, 0, -0.2],
     ]),
-    makeQuatTrack('rightArm', [0, 0.44, 0.84], [
-      [-0.95, -0.2, -0.2],
-      [-0.35, -0.25, -0.68],
-      [-0.95, -0.2, -0.2],
+    makeQuatTrack('rightForearm', [0, 0.14, 0.42, 0.8], [
+      [-0.9, 0, 0],
+      [-0.4, 0, 0],
+      [-0.55, 0, 0],
+      [-0.9, 0, 0],
     ]),
-  ]);
-
-  // 7. GUARD — Crossed forearms defensive brace
-  const guard = new THREE.AnimationClip('Guard', 0.9, [
-    makePosTrack('rootBody', [0, 0.45, 0.9], [
-      [0, HIP_Y - 0.1, -0.06],
-      [0, HIP_Y - 0.13, -0.08],
-      [0, HIP_Y - 0.1, -0.06],
+    makeQuatTrack('leftLeg', [0, 0.14, 0.42, 0.8], [
+      [-0.15, 0, 0],
+      [-0.65, 0, 0],
+      [-1.05, 0, 0.12],
+      [-0.15, 0, 0],
     ]),
-    makeQuatTrack('torso', [0, 0.45, 0.9], [
-      [0.18, 0, 0],
+    makeQuatTrack('leftShin', [0, 0.14, 0.42, 0.8], [
       [0.22, 0, 0],
-      [0.18, 0, 0],
+      [1.1, 0, 0],
+      [1.45, 0, 0],
+      [0.22, 0, 0],
     ]),
-    makeQuatTrack('leftArm', [0, 0.45, 0.9], [
-      [-1.35, 0.65, -0.2],
-      [-1.4, 0.68, -0.22],
-      [-1.35, 0.65, -0.2],
+    makeQuatTrack('rightLeg', [0, 0.14, 0.42, 0.8], [
+      [0.12, 0, 0],
+      [-0.55, 0, 0],
+      [0.32, 0, -0.12],
+      [0.12, 0, 0],
     ]),
-    makeQuatTrack('rightArm', [0, 0.45, 0.9], [
-      [-1.35, -0.65, 0.2],
-      [-1.4, -0.68, 0.22],
-      [-1.35, -0.65, 0.2],
-    ]),
-    makeQuatTrack('leftLeg', [0, 0.9], [
-      [-0.24, 0, 0.16],
-      [-0.24, 0, 0.16],
-    ]),
-    makeQuatTrack('rightLeg', [0, 0.9], [
-      [0.24, 0, -0.16],
-      [0.24, 0, -0.16],
+    makeQuatTrack('rightShin', [0, 0.14, 0.42, 0.8], [
+      [0.2, 0, 0],
+      [0.98, 0, 0],
+      [0.85, 0, 0],
+      [0.2, 0, 0],
     ]),
   ]);
 
-  // 8. HURT — Knockback impact recoil
+  // 5. ATTACK — Snappy boxing 1-2 jab-cross with full shoulder twist & elbow snap
+  const attack = new THREE.AnimationClip('Attack', 0.72, [
+    makePosTrack('rootBody', [0, 0.14, 0.34, 0.56, 0.72], [
+      [0, HIP_Y - 0.04, 0],
+      [0, HIP_Y - 0.08, -0.1],
+      [0, HIP_Y + 0.04, 0.28],
+      [0, HIP_Y - 0.02, 0.08],
+      [0, HIP_Y - 0.04, 0],
+    ]),
+    makeQuatTrack('torso', [0, 0.14, 0.34, 0.56, 0.72], [
+      [0.08, 0.18, 0],
+      [0.06, -0.68, 0.06],
+      [0.26, 0.74, -0.1],
+      [0.12, 0.25, 0],
+      [0.08, 0.18, 0],
+    ]),
+    makeQuatTrack('rightArm', [0, 0.14, 0.34, 0.56, 0.72], [
+      [-0.65, -0.2, -0.2],
+      [0.25, -0.4, -0.55],
+      [-1.65, 0.26, -0.05],
+      [-0.95, 0, -0.18],
+      [-0.65, -0.2, -0.2],
+    ]),
+    makeQuatTrack('rightForearm', [0, 0.14, 0.34, 0.56, 0.72], [
+      [-1.2, 0, 0],
+      [-1.65, 0, 0],
+      [-0.08, 0, 0],
+      [-0.85, 0, 0],
+      [-1.2, 0, 0],
+    ]),
+    makeQuatTrack('leftArm', [0, 0.14, 0.34, 0.56, 0.72], [
+      [-0.52, 0.22, 0.22],
+      [-1.48, -0.15, 0.1],
+      [0.52, 0.22, 0.48],
+      [-0.42, 0.18, 0.24],
+      [-0.52, 0.22, 0.22],
+    ]),
+    makeQuatTrack('leftForearm', [0, 0.14, 0.34, 0.56, 0.72], [
+      [-1.08, 0, 0],
+      [-0.18, 0, 0],
+      [-1.35, 0, 0],
+      [-1.0, 0, 0],
+      [-1.08, 0, 0],
+    ]),
+    makeQuatTrack('leftLeg', [0, 0.34, 0.72], [
+      [-0.22, 0, 0.08],
+      [-0.52, 0, 0.1],
+      [-0.22, 0, 0.08],
+    ]),
+    makeQuatTrack('leftShin', [0, 0.34, 0.72], [
+      [0.3, 0, 0],
+      [0.52, 0, 0],
+      [0.3, 0, 0],
+    ]),
+    makeQuatTrack('rightLeg', [0, 0.34, 0.72], [
+      [0.14, 0, -0.08],
+      [0.55, 0, -0.1],
+      [0.14, 0, -0.08],
+    ]),
+    makeQuatTrack('rightShin', [0, 0.34, 0.72], [
+      [0.22, 0, 0],
+      [0.24, 0, 0],
+      [0.22, 0, 0],
+    ]),
+  ]);
+
+  // 6. KICK — Chambered-knee whip roundhouse kick with full leg extension
+  const kick = new THREE.AnimationClip('Kick', 0.8, [
+    makePosTrack('rootBody', [0, 0.18, 0.42, 0.64, 0.8], [
+      [0, HIP_Y - 0.04, 0],
+      [0, HIP_Y - 0.06, -0.08],
+      [0, HIP_Y + 0.22, 0.24],
+      [0, HIP_Y + 0.02, 0.06],
+      [0, HIP_Y - 0.04, 0],
+    ]),
+    makeQuatTrack('torso', [0, 0.18, 0.42, 0.64, 0.8], [
+      [0.08, 0.14, 0],
+      [0.14, 0.48, 0.12],
+      [-0.38, -0.62, -0.26],
+      [-0.08, -0.12, -0.06],
+      [0.08, 0.14, 0],
+    ]),
+    makeQuatTrack('rightLeg', [0, 0.18, 0.42, 0.64, 0.8], [
+      [0.12, 0, -0.06],
+      [-0.85, 0.1, -0.22],
+      [-1.72, 0.24, -0.26],
+      [-0.55, 0, -0.1],
+      [0.12, 0, -0.06],
+    ]),
+    makeQuatTrack('rightShin', [0, 0.18, 0.42, 0.64, 0.8], [
+      [0.22, 0, 0],
+      [1.45, 0, 0],
+      [0.06, 0, 0],
+      [0.85, 0, 0],
+      [0.22, 0, 0],
+    ]),
+    makeQuatTrack('leftLeg', [0, 0.42, 0.8], [
+      [-0.2, 0, 0.06],
+      [0.14, 0, 0.14],
+      [-0.2, 0, 0.06],
+    ]),
+    makeQuatTrack('leftShin', [0, 0.42, 0.8], [
+      [0.28, 0, 0],
+      [0.16, 0, 0],
+      [0.28, 0, 0],
+    ]),
+    makeQuatTrack('leftArm', [0, 0.42, 0.8], [
+      [-0.55, 0.2, 0.2],
+      [0.58, 0.2, 0.62],
+      [-0.55, 0.2, 0.2],
+    ]),
+    makeQuatTrack('rightArm', [0, 0.42, 0.8], [
+      [-0.65, -0.2, -0.2],
+      [-0.45, -0.25, -0.78],
+      [-0.65, -0.2, -0.2],
+    ]),
+  ]);
+
+  // 7. LASER EYES — Iconic AI power stance: arms flung wide, head locks on & sweeps, eyes flare blazing!
+  const laserEyes = new THREE.AnimationClip('LaserEyes', 1.15, [
+    makePosTrack('rootBody', [0, 0.28, 0.48, 0.92, 1.15], [
+      [0, HIP_Y - 0.04, 0],
+      [0, HIP_Y - 0.12, -0.12],
+      [0, HIP_Y + 0.14, 0.14],
+      [0, HIP_Y + 0.12, 0.12],
+      [0, HIP_Y - 0.04, 0],
+    ]),
+    makeQuatTrack('torso', [0, 0.28, 0.48, 0.92, 1.15], [
+      [0.06, 0, 0],
+      [0.26, 0, 0],
+      [-0.22, 0, 0],
+      [-0.18, 0, 0],
+      [0.06, 0, 0],
+    ]),
+    makeQuatTrack('head', [0, 0.28, 0.48, 0.7, 0.92, 1.15], [
+      [0, 0, 0],
+      [0.28, 0, 0],
+      [0.08, -0.14, 0],
+      [0.12, 0.14, 0],
+      [0.06, 0, 0],
+      [0, 0, 0],
+    ]),
+    makeScaleTrack('eyeGlow', [0, 0.28, 0.48, 0.92, 1.15], [
+      [1.0, 1.0, 1.0],
+      [1.45, 1.65, 1.4],
+      [1.75, 2.0, 1.8],
+      [1.65, 1.85, 1.7],
+      [1.0, 1.0, 1.0],
+    ]),
+    makeQuatTrack('leftArm', [0, 0.28, 0.48, 0.92, 1.15], [
+      [-0.5, 0.2, 0.22],
+      [-0.85, 0.45, 0.12],
+      [0.35, -0.25, 1.18],
+      [0.32, -0.22, 1.12],
+      [-0.5, 0.2, 0.22],
+    ]),
+    makeQuatTrack('leftForearm', [0, 0.28, 0.48, 0.92, 1.15], [
+      [-1.0, 0, 0],
+      [-1.4, 0, 0],
+      [-0.22, 0, 0],
+      [-0.25, 0, 0],
+      [-1.0, 0, 0],
+    ]),
+    makeQuatTrack('rightArm', [0, 0.28, 0.48, 0.92, 1.15], [
+      [-0.5, -0.2, -0.22],
+      [-0.85, -0.45, -0.12],
+      [0.35, 0.25, -1.18],
+      [0.32, 0.22, -1.12],
+      [-0.5, -0.2, -0.22],
+    ]),
+    makeQuatTrack('rightForearm', [0, 0.28, 0.48, 0.92, 1.15], [
+      [-1.0, 0, 0],
+      [-1.4, 0, 0],
+      [-0.22, 0, 0],
+      [-0.25, 0, 0],
+      [-1.0, 0, 0],
+    ]),
+    makeQuatTrack('leftLeg', [0, 0.28, 0.48, 1.15], [
+      [-0.2, 0, 0.08],
+      [-0.45, 0, 0.18],
+      [-0.18, 0, 0.22],
+      [-0.2, 0, 0.08],
+    ]),
+    makeQuatTrack('leftShin', [0, 0.28, 0.48, 1.15], [
+      [0.28, 0, 0],
+      [0.75, 0, 0],
+      [0.24, 0, 0],
+      [0.28, 0, 0],
+    ]),
+    makeQuatTrack('rightLeg', [0, 0.28, 0.48, 1.15], [
+      [0.14, 0, -0.08],
+      [-0.42, 0, -0.18],
+      [0.18, 0, -0.22],
+      [0.14, 0, -0.08],
+    ]),
+    makeQuatTrack('rightShin', [0, 0.28, 0.48, 1.15], [
+      [0.22, 0, 0],
+      [0.72, 0, 0],
+      [0.24, 0, 0],
+      [0.22, 0, 0],
+    ]),
+    makeQuatTrack('backAccent', [0, 0.28, 0.48, 0.92, 1.15], [
+      [0.18, 0, 0],
+      [0.42, 0, 0],
+      [1.05, 0, 0.12],
+      [0.95, 0, -0.12],
+      [0.18, 0, 0],
+    ]),
+  ]);
+
+  // 8. GUARD — Tight X-forearms block with bent knees
+  const guard = new THREE.AnimationClip('Guard', 0.85, [
+    makePosTrack('rootBody', [0, 0.425, 0.85], [
+      [0, HIP_Y - 0.14, -0.08],
+      [0, HIP_Y - 0.18, -0.1],
+      [0, HIP_Y - 0.14, -0.08],
+    ]),
+    makeQuatTrack('torso', [0, 0.425, 0.85], [
+      [0.22, 0, 0],
+      [0.26, 0, 0],
+      [0.22, 0, 0],
+    ]),
+    makeQuatTrack('leftArm', [0, 0.425, 0.85], [
+      [-1.05, 0.52, -0.12],
+      [-1.1, 0.56, -0.14],
+      [-1.05, 0.52, -0.12],
+    ]),
+    makeQuatTrack('leftForearm', [0, 0.425, 0.85], [
+      [-1.45, 0, -0.35],
+      [-1.5, 0, -0.38],
+      [-1.45, 0, -0.35],
+    ]),
+    makeQuatTrack('rightArm', [0, 0.425, 0.85], [
+      [-1.05, -0.52, 0.12],
+      [-1.1, -0.56, 0.14],
+      [-1.05, -0.52, 0.12],
+    ]),
+    makeQuatTrack('rightForearm', [0, 0.425, 0.85], [
+      [-1.45, 0, 0.35],
+      [-1.5, 0, 0.38],
+      [-1.45, 0, 0.35],
+    ]),
+    makeQuatTrack('leftLeg', [0, 0.85], [
+      [-0.42, 0, 0.18],
+      [-0.42, 0, 0.18],
+    ]),
+    makeQuatTrack('leftShin', [0, 0.85], [
+      [0.68, 0, 0],
+      [0.68, 0, 0],
+    ]),
+    makeQuatTrack('rightLeg', [0, 0.85], [
+      [-0.36, 0, -0.18],
+      [-0.36, 0, -0.18],
+    ]),
+    makeQuatTrack('rightShin', [0, 0.85], [
+      [0.62, 0, 0],
+      [0.62, 0, 0],
+    ]),
+  ]);
+
+  // 9. HURT — Expressive stumble-back recoil with head snap & arm flail
   const hurt = new THREE.AnimationClip('Hurt', 0.56, [
     makePosTrack('rootBody', [0, 0.16, 0.38, 0.56], [
-      [0, HIP_Y, 0],
-      [0, HIP_Y - 0.04, -0.24],
-      [0, HIP_Y - 0.02, -0.12],
-      [0, HIP_Y, 0],
+      [0, HIP_Y - 0.04, 0],
+      [0, HIP_Y - 0.1, -0.28],
+      [0, HIP_Y - 0.06, -0.14],
+      [0, HIP_Y - 0.04, 0],
     ]),
     makeQuatTrack('torso', [0, 0.16, 0.38, 0.56], [
       [0, 0, 0],
-      [-0.46, -0.2, 0.14],
-      [-0.22, 0.12, -0.08],
+      [-0.52, -0.22, 0.18],
+      [-0.24, 0.14, -0.1],
       [0, 0, 0],
     ]),
     makeQuatTrack('head', [0, 0.16, 0.56], [
       [0, 0, 0],
-      [-0.48, 0.18, 0],
+      [-0.58, 0.24, 0],
       [0, 0, 0],
     ]),
     makeQuatTrack('leftArm', [0, 0.16, 0.56], [
-      [-0.8, 0, 0.2],
-      [-0.3, 0, 0.95],
-      [-0.8, 0, 0.2],
+      [-0.6, 0, 0.2],
+      [-0.2, 0, 1.15],
+      [-0.6, 0, 0.2],
+    ]),
+    makeQuatTrack('leftForearm', [0, 0.16, 0.56], [
+      [-0.9, 0, 0],
+      [-0.3, 0, 0],
+      [-0.9, 0, 0],
     ]),
     makeQuatTrack('rightArm', [0, 0.16, 0.56], [
-      [-0.8, 0, -0.2],
-      [-0.3, 0, -0.95],
-      [-0.8, 0, -0.2],
+      [-0.6, 0, -0.2],
+      [-0.2, 0, -1.15],
+      [-0.6, 0, -0.2],
+    ]),
+    makeQuatTrack('rightForearm', [0, 0.16, 0.56], [
+      [-0.9, 0, 0],
+      [-0.3, 0, 0],
+      [-0.9, 0, 0],
+    ]),
+    makeQuatTrack('leftLeg', [0, 0.16, 0.56], [
+      [-0.18, 0, 0],
+      [-0.48, 0, 0.12],
+      [-0.18, 0, 0],
+    ]),
+    makeQuatTrack('leftShin', [0, 0.16, 0.56], [
+      [0.25, 0, 0],
+      [0.65, 0, 0],
+      [0.25, 0, 0],
     ]),
   ]);
 
-  // 9. FALL — Dramatic K.O. backwards collapse flat onto the mat
+  // 10. FALL — Dramatic airborne launch & flat mat collapse with limp limbs
   const fall = new THREE.AnimationClip('Fall', 0.72, [
     makePosTrack('rootBody', [0, 0.22, 0.52, 0.72], [
       [0, HIP_Y, 0],
-      [0, HIP_Y + 0.18, -0.26],
-      [0, 0.22, -0.58],
-      [0, 0.2, -0.62],
+      [0, HIP_Y + 0.24, -0.28],
+      [0, 0.22, -0.62],
+      [0, 0.2, -0.66],
     ]),
     makeQuatTrack('rootBody', [0, 0.22, 0.52, 0.72], [
       [0, 0, 0],
-      [-0.58, 0, 0.08],
+      [-0.62, 0, 0.08],
       [-1.52, 0, 0.12],
       [-1.56, 0, 0.12],
     ]),
     makeQuatTrack('leftArm', [0, 0.52, 0.72], [
-      [-0.6, 0, 0.2],
-      [-0.25, 0, 1.15],
-      [-0.15, 0, 1.25],
+      [-0.5, 0, 0.2],
+      [-0.2, 0, 1.28],
+      [-0.12, 0, 1.38],
+    ]),
+    makeQuatTrack('leftForearm', [0, 0.52, 0.72], [
+      [-0.8, 0, 0],
+      [-0.25, 0, 0],
+      [-0.18, 0, 0],
     ]),
     makeQuatTrack('rightArm', [0, 0.52, 0.72], [
-      [-0.6, 0, -0.2],
-      [-0.25, 0, -1.15],
-      [-0.15, 0, -1.25],
+      [-0.5, 0, -0.2],
+      [-0.2, 0, -1.28],
+      [-0.12, 0, -1.38],
+    ]),
+    makeQuatTrack('rightForearm', [0, 0.52, 0.72], [
+      [-0.8, 0, 0],
+      [-0.25, 0, 0],
+      [-0.18, 0, 0],
     ]),
     makeQuatTrack('leftLeg', [0, 0.52, 0.72], [
       [0, 0, 0],
-      [0.14, 0, 0.26],
-      [0.1, 0, 0.3],
+      [0.16, 0, 0.28],
+      [0.1, 0, 0.34],
+    ]),
+    makeQuatTrack('leftShin', [0, 0.52, 0.72], [
+      [0.2, 0, 0],
+      [0.52, 0, 0],
+      [0.28, 0, 0],
     ]),
     makeQuatTrack('rightLeg', [0, 0.52, 0.72], [
       [0, 0, 0],
-      [0.18, 0, -0.22],
-      [0.12, 0, -0.26],
+      [0.22, 0, -0.24],
+      [0.14, 0, -0.28],
+    ]),
+    makeQuatTrack('rightShin', [0, 0.52, 0.72], [
+      [0.2, 0, 0],
+      [0.44, 0, 0],
+      [0.22, 0, 0],
     ]),
   ]);
 
-  // 10. VICTORY — Triumphant fist-pump celebration
-  const victory = new THREE.AnimationClip('Victory', 1.2, [
-    makePosTrack('rootBody', [0, 0.26, 0.52, 0.82, 1.05, 1.2], [
+  // 11. VICTORY — Triumphant fist-pump leaps & glowing eyes
+  const victory = new THREE.AnimationClip('Victory', 1.15, [
+    makePosTrack('rootBody', [0, 0.24, 0.5, 0.78, 1.0, 1.15], [
       [0, HIP_Y, 0],
-      [0, HIP_Y + 0.36, 0],
-      [0, HIP_Y, 0],
-      [0, HIP_Y + 0.42, 0],
-      [0, HIP_Y, 0],
-      [0, HIP_Y, 0],
-    ]),
-    makeQuatTrack('leftArm', [0, 0.26, 0.6, 0.85, 1.2], [
-      [-0.8, 0, 0.2],
-      [-2.75, 0, 0.36],
-      [-2.2, 0, 0.25],
-      [-2.85, 0, 0.42],
-      [-2.5, 0, 0.3],
-    ]),
-    makeQuatTrack('rightArm', [0, 0.26, 0.6, 0.85, 1.2], [
-      [-0.8, 0, -0.2],
-      [-2.75, 0, -0.36],
-      [-2.2, 0, -0.25],
-      [-2.85, 0, -0.42],
-      [-2.5, 0, -0.3],
-    ]),
-    makeQuatTrack('torso', [0, 0.3, 0.85, 1.2], [
-      [0, 0, 0],
-      [-0.14, 0.16, 0],
-      [-0.18, -0.16, 0],
-      [0, 0, 0],
-    ]),
-  ]);
-
-  // 11. DANCE — Energetic martial groove
-  const dance = new THREE.AnimationClip('Dance', 1.0, [
-    makePosTrack('rootBody', [0, 0.25, 0.5, 0.75, 1.0], [
-      [0, HIP_Y, 0],
-      [0.08, HIP_Y + 0.1, 0],
+      [0, HIP_Y + 0.38, 0],
+      [0, HIP_Y - 0.06, 0],
+      [0, HIP_Y + 0.44, 0],
       [0, HIP_Y - 0.04, 0],
-      [-0.08, HIP_Y + 0.1, 0],
       [0, HIP_Y, 0],
     ]),
-    makeQuatTrack('torso', [0, 0.25, 0.5, 0.75, 1.0], [
-      [0, 0, 0],
-      [0.06, 0.24, -0.14],
-      [0, 0, 0],
-      [0.06, -0.24, 0.14],
-      [0, 0, 0],
+    makeScaleTrack('eyeGlow', [0, 0.35, 0.78, 1.15], [
+      [1.0, 1.0, 1.0],
+      [1.45, 1.55, 1.4],
+      [1.55, 1.65, 1.5],
+      [1.0, 1.0, 1.0],
     ]),
-    makeQuatTrack('leftArm', [0, 0.25, 0.5, 0.75, 1.0], [
-      [-1.1, 0, 0.3],
-      [-2.2, 0, 0.5],
-      [-0.9, 0, 0.2],
-      [-1.4, 0, 0.7],
-      [-1.1, 0, 0.3],
+    makeQuatTrack('leftArm', [0, 0.24, 0.56, 0.82, 1.15], [
+      [-0.6, 0, 0.2],
+      [-2.75, 0, 0.38],
+      [-2.15, 0, 0.26],
+      [-2.88, 0, 0.44],
+      [-2.45, 0, 0.3],
     ]),
-    makeQuatTrack('rightArm', [0, 0.25, 0.5, 0.75, 1.0], [
-      [-1.1, 0, -0.3],
-      [-1.4, 0, -0.7],
-      [-0.9, 0, -0.2],
-      [-2.2, 0, -0.5],
-      [-1.1, 0, -0.3],
+    makeQuatTrack('leftForearm', [0, 0.24, 0.82, 1.15], [
+      [-0.9, 0, 0],
+      [-0.28, 0, 0],
+      [-0.22, 0, 0],
+      [-0.45, 0, 0],
+    ]),
+    makeQuatTrack('rightArm', [0, 0.24, 0.56, 0.82, 1.15], [
+      [-0.6, 0, -0.2],
+      [-2.75, 0, -0.38],
+      [-2.15, 0, -0.26],
+      [-2.88, 0, -0.44],
+      [-2.45, 0, -0.3],
+    ]),
+    makeQuatTrack('rightForearm', [0, 0.24, 0.82, 1.15], [
+      [-0.9, 0, 0],
+      [-0.28, 0, 0],
+      [-0.22, 0, 0],
+      [-0.45, 0, 0],
+    ]),
+    makeQuatTrack('torso', [0, 0.28, 0.8, 1.15], [
+      [0, 0, 0],
+      [-0.14, 0.18, 0],
+      [-0.18, -0.18, 0],
+      [0, 0, 0],
     ]),
   ]);
 
-  return [idle, walk, run, jump, attack, kick, guard, hurt, fall, victory, dance];
+  // 12. DANCE — Fluid hip-hop / cyber groove with knee dips, alternating elbow pumps & glowing eye pulse!
+  const dance = new THREE.AnimationClip('Dance', 0.96, [
+    makePosTrack('rootBody', [0, 0.24, 0.48, 0.72, 0.96], [
+      [0, HIP_Y - 0.08, 0],
+      [0.11, HIP_Y + 0.08, 0],
+      [0, HIP_Y - 0.1, 0],
+      [-0.11, HIP_Y + 0.08, 0],
+      [0, HIP_Y - 0.08, 0],
+    ]),
+    makeQuatTrack('torso', [0, 0.24, 0.48, 0.72, 0.96], [
+      [0.08, 0, 0],
+      [0.04, 0.28, -0.16],
+      [0.1, 0, 0],
+      [0.04, -0.28, 0.16],
+      [0.08, 0, 0],
+    ]),
+    makeQuatTrack('head', [0, 0.24, 0.48, 0.72, 0.96], [
+      [0.06, 0, 0],
+      [-0.08, -0.22, 0.12],
+      [0.08, 0, 0],
+      [-0.08, 0.22, -0.12],
+      [0.06, 0, 0],
+    ]),
+    makeScaleTrack('eyeGlow', [0, 0.24, 0.48, 0.72, 0.96], [
+      [1.0, 1.0, 1.0],
+      [1.24, 1.3, 1.18],
+      [1.0, 1.0, 1.0],
+      [1.24, 1.3, 1.18],
+      [1.0, 1.0, 1.0],
+    ]),
+    makeQuatTrack('leftArm', [0, 0.24, 0.48, 0.72, 0.96], [
+      [-0.65, 0.2, 0.34],
+      [-1.95, 0.1, 0.56],
+      [-0.55, 0.2, 0.28],
+      [-0.95, 0.1, 0.85],
+      [-0.65, 0.2, 0.34],
+    ]),
+    makeQuatTrack('leftForearm', [0, 0.24, 0.48, 0.72, 0.96], [
+      [-1.15, 0, 0.18],
+      [-0.45, 0, 0.1],
+      [-1.25, 0, 0.2],
+      [-0.95, 0, 0.22],
+      [-1.15, 0, 0.18],
+    ]),
+    makeQuatTrack('rightArm', [0, 0.24, 0.48, 0.72, 0.96], [
+      [-0.65, -0.2, -0.34],
+      [-0.95, -0.1, -0.85],
+      [-0.55, -0.2, -0.28],
+      [-1.95, -0.1, -0.56],
+      [-0.65, -0.2, -0.34],
+    ]),
+    makeQuatTrack('rightForearm', [0, 0.24, 0.48, 0.72, 0.96], [
+      [-1.15, 0, -0.18],
+      [-0.95, 0, -0.22],
+      [-1.25, 0, -0.2],
+      [-0.45, 0, -0.1],
+      [-1.15, 0, -0.18],
+    ]),
+    makeQuatTrack('leftLeg', [0, 0.24, 0.48, 0.72, 0.96], [
+      [-0.36, 0, 0.1],
+      [-0.1, 0, 0.04],
+      [-0.42, 0, 0.12],
+      [-0.12, 0, 0.04],
+      [-0.36, 0, 0.1],
+    ]),
+    makeQuatTrack('leftShin', [0, 0.24, 0.48, 0.72, 0.96], [
+      [0.62, 0, 0],
+      [0.16, 0, 0],
+      [0.7, 0, 0],
+      [0.2, 0, 0],
+      [0.62, 0, 0],
+    ]),
+    makeQuatTrack('rightLeg', [0, 0.24, 0.48, 0.72, 0.96], [
+      [-0.36, 0, -0.1],
+      [-0.12, 0, -0.04],
+      [-0.42, 0, -0.12],
+      [-0.1, 0, -0.04],
+      [-0.36, 0, -0.1],
+    ]),
+    makeQuatTrack('rightShin', [0, 0.24, 0.48, 0.72, 0.96], [
+      [0.62, 0, 0],
+      [0.2, 0, 0],
+      [0.7, 0, 0],
+      [0.16, 0, 0],
+      [0.62, 0, 0],
+    ]),
+    makeQuatTrack('backAccent', [0, 0.24, 0.48, 0.72, 0.96], [
+      [0.22, 0, 0],
+      [0.34, 0, 0.24],
+      [0.2, 0, 0],
+      [0.34, 0, -0.24],
+      [0.22, 0, 0],
+    ]),
+  ]);
+
+  return [idle, walk, run, jump, attack, kick, laserEyes, guard, hurt, fall, victory, dance];
 }
 
 // ============================================================================
-// BUILD COMPOSITE ARTICULATED 3D FIGHTER RIGS (Grounded y=0, Facing +Z)
+// BUILD MULTI-JOINT ARTICULATED AI FIGHTER RIGS (Grounded y=0, Facing +Z)
+// Includes real elbow joints, knee joints, eyeGlow laser emitters, and dynamic back accents!
 // ============================================================================
 function buildLimbRigBase() {
   const scene = new THREE.Group();
   const rootBody = new THREE.Group();
   rootBody.name = 'rootBody';
-  rootBody.position.set(0, 0.86, 0);
+  rootBody.position.set(0, 0.88, 0);
   scene.add(rootBody);
 
   const torso = new THREE.Group();
   torso.name = 'torso';
   rootBody.add(torso);
 
+  const backAccent = new THREE.Group();
+  backAccent.name = 'backAccent';
+  backAccent.position.set(0, 0.54, -0.26);
+  torso.add(backAccent);
+
   const head = new THREE.Group();
   head.name = 'head';
   head.position.set(0, 0.72, 0);
   torso.add(head);
 
+  const eyeGlow = new THREE.Group();
+  eyeGlow.name = 'eyeGlow';
+  eyeGlow.position.set(0, 0.28, 0.235);
+  head.add(eyeGlow);
+
   const leftArm = new THREE.Group();
   leftArm.name = 'leftArm';
-  leftArm.position.set(0.45, 0.56, 0);
+  leftArm.position.set(0.46, 0.56, 0);
   torso.add(leftArm);
+
+  const leftForearm = new THREE.Group();
+  leftForearm.name = 'leftForearm';
+  leftForearm.position.set(0, -0.3, 0);
+  leftArm.add(leftForearm);
 
   const rightArm = new THREE.Group();
   rightArm.name = 'rightArm';
-  rightArm.position.set(-0.45, 0.56, 0);
+  rightArm.position.set(-0.46, 0.56, 0);
   torso.add(rightArm);
+
+  const rightForearm = new THREE.Group();
+  rightForearm.name = 'rightForearm';
+  rightForearm.position.set(0, -0.3, 0);
+  rightArm.add(rightForearm);
 
   const leftLeg = new THREE.Group();
   leftLeg.name = 'leftLeg';
   leftLeg.position.set(0.2, 0, 0);
   rootBody.add(leftLeg);
 
+  const leftShin = new THREE.Group();
+  leftShin.name = 'leftShin';
+  leftShin.position.set(0, -0.42, 0);
+  leftLeg.add(leftShin);
+
   const rightLeg = new THREE.Group();
   rightLeg.name = 'rightLeg';
   rightLeg.position.set(-0.2, 0, 0);
   rootBody.add(rightLeg);
 
-  return { scene, rootBody, torso, head, leftArm, rightArm, leftLeg, rightLeg };
+  const rightShin = new THREE.Group();
+  rightShin.name = 'rightShin';
+  rightShin.position.set(0, -0.42, 0);
+  rightLeg.add(rightShin);
+
+  return {
+    scene,
+    rootBody,
+    torso,
+    backAccent,
+    head,
+    eyeGlow,
+    leftArm,
+    leftForearm,
+    rightArm,
+    rightForearm,
+    leftLeg,
+    leftShin,
+    rightLeg,
+    rightShin,
+  };
 }
 
 function buildCyberMech(): ProceduralFighterAsset {
-  const { scene, torso, head, leftArm, rightArm, leftLeg, rightLeg } = buildLimbRigBase();
+  const {
+    scene,
+    torso,
+    backAccent,
+    head,
+    eyeGlow,
+    leftArm,
+    leftForearm,
+    rightArm,
+    rightForearm,
+    leftLeg,
+    leftShin,
+    rightLeg,
+    rightShin,
+  } = buildLimbRigBase();
 
   const titaniumMat = new THREE.MeshPhysicalMaterial({
     color: '#cbd5e1',
-    metalness: 0.86,
-    roughness: 0.2,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.16,
+    metalness: 0.88,
+    roughness: 0.18,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.14,
   });
   const cobaltArmorMat = new THREE.MeshPhysicalMaterial({
     color: '#0284c7',
-    metalness: 0.72,
-    roughness: 0.26,
-    clearcoat: 0.8,
+    metalness: 0.74,
+    roughness: 0.24,
+    clearcoat: 0.85,
   });
   const darkJointMat = new THREE.MeshStandardMaterial({
     color: '#1e293b',
-    metalness: 0.35,
-    roughness: 0.72,
+    metalness: 0.4,
+    roughness: 0.68,
   });
   const neonCyanMat = new THREE.MeshStandardMaterial({
-    color: '#38bdf8',
+    color: '#e0f2fe',
     emissive: '#06b6d4',
-    emissiveIntensity: 1.65,
-    roughness: 0.15,
-    metalness: 0.2,
+    emissiveIntensity: 2.2,
+    roughness: 0.1,
+    metalness: 0.1,
+  });
+  const laserEyeHaloMat = new THREE.MeshBasicMaterial({
+    color: '#38bdf8',
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
   });
 
-  // Torso: armored chestplate, waist joint, glowing arc reactor core, jetpack thrusters
+  // Torso: armored chestplate, waist joint, glowing arc reactor core, dynamic jetpack thrusters
   const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.22, 0.22, 16), darkJointMat);
   waist.position.y = 0.08;
   torso.add(waist);
@@ -750,17 +1208,17 @@ function buildCyberMech(): ProceduralFighterAsset {
   coreGlow.position.set(0, 0.45, 0.245);
   torso.add(coreGlow);
 
-  // Back twin jetpack thrusters
-  for (const sx of [-0.17, 0.17]) {
+  // Back twin jetpack thrusters + exhaust glow cones
+  for (const sx of [-0.18, 0.18]) {
     const pack = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.36, 14), darkJointMat);
-    pack.position.set(sx, 0.44, -0.28);
-    torso.add(pack);
+    pack.position.set(sx, -0.08, -0.02);
+    backAccent.add(pack);
     const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.095, 0.08, 14), neonCyanMat);
-    nozzle.position.set(sx, 0.24, -0.28);
-    torso.add(nozzle);
+    nozzle.position.set(sx, -0.28, -0.02);
+    backAccent.add(nozzle);
   }
 
-  // Head: sleek cyber helmet, glowing visor, twin side antennae
+  // Head: sleek cyber helmet, dark visor housing, blazing twin laser eyes + halo
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.12, 12), darkJointMat);
   neck.position.y = 0.03;
   head.add(neck);
@@ -777,9 +1235,17 @@ function buildCyberMech(): ProceduralFighterAsset {
   visorFrame.position.set(0, 0.28, 0.19);
   head.add(visorFrame);
 
-  const visorGlow = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.095, 0.06), neonCyanMat);
-  visorGlow.position.set(0, 0.28, 0.235);
-  head.add(visorGlow);
+  // Twin Glowing Laser Eyes + Additive Eye Flares inside eyeGlow
+  const visorBar = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.045, 0.04), neonCyanMat);
+  eyeGlow.add(visorBar);
+  for (const sx of [-0.11, 0.11]) {
+    const laserLens = new THREE.Mesh(new THREE.SphereGeometry(0.048, 12, 10), neonCyanMat);
+    laserLens.position.set(sx, 0, 0.02);
+    eyeGlow.add(laserLens);
+    const flare = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), laserEyeHaloMat);
+    flare.position.set(sx, 0, 0.03);
+    eyeGlow.add(flare);
+  }
 
   for (const sx of [-0.25, 0.25]) {
     const earPod = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.07, 14), cobaltArmorMat);
@@ -792,53 +1258,73 @@ function buildCyberMech(): ProceduralFighterAsset {
     head.add(antenna);
   }
 
-  // Arms: armored pauldrons, biceps, plasma gauntlets, glowing knuckles
-  for (const [armGroup, sign] of [
-    [leftArm, 1],
-    [rightArm, -1],
+  // Articulated Arms (upper arm + elbow joint + plasma gauntlet forearm)
+  for (const [armGroup, forearmGroup, sign] of [
+    [leftArm, leftForearm, 1],
+    [rightArm, rightForearm, -1],
   ] as const) {
     const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 14), cobaltArmorMat);
     pauldron.scale.set(1.1, 0.9, 1.05);
     pauldron.position.set(sign * 0.05, 0.04, 0);
     armGroup.add(pauldron);
 
-    const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.09, 0.28, 12), darkJointMat);
-    upperArm.position.y = -0.16;
+    const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.088, 0.28, 12), darkJointMat);
+    upperArm.position.y = -0.15;
     armGroup.add(upperArm);
 
-    const gauntlet = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.3, 0.24), titaniumMat);
-    gauntlet.position.set(0, -0.44, 0.03);
-    armGroup.add(gauntlet);
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.092, 12, 10), cobaltArmorMat);
+    forearmGroup.add(elbow);
+
+    const gauntlet = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.28, 0.23), titaniumMat);
+    gauntlet.position.set(0, -0.17, 0.02);
+    forearmGroup.add(gauntlet);
 
     const knuckleStrip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.07, 0.16), neonCyanMat);
-    knuckleStrip.position.set(0, -0.6, 0.05);
-    armGroup.add(knuckleStrip);
+    knuckleStrip.position.set(0, -0.33, 0.04);
+    forearmGroup.add(knuckleStrip);
   }
 
-  // Legs: thigh armor, knee caps, heavy mech boots grounded at y = -0.86
-  for (const legGroup of [leftLeg, rightLeg]) {
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.11, 0.36, 12), darkJointMat);
-    thigh.position.y = -0.2;
+  // Articulated Legs (thigh + knee joint + shin + heavy boot grounded at y = -0.88)
+  for (const [legGroup, shinGroup] of [
+    [leftLeg, leftShin],
+    [rightLeg, rightShin],
+  ] as const) {
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.108, 0.4, 12), darkJointMat);
+    thigh.position.y = -0.21;
     legGroup.add(thigh);
 
     const knee = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.19), cobaltArmorMat);
-    knee.position.set(0, -0.4, 0.05);
-    legGroup.add(knee);
+    knee.position.set(0, 0.0, 0.05);
+    shinGroup.add(knee);
 
-    const shin = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.32, 0.22), titaniumMat);
-    shin.position.set(0, -0.6, 0.01);
-    legGroup.add(shin);
+    const shin = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.34, 0.22), titaniumMat);
+    shin.position.set(0, -0.2, 0.01);
+    shinGroup.add(shin);
 
     const boot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.38), cobaltArmorMat);
-    boot.position.set(0, -0.78, 0.08);
-    legGroup.add(boot);
+    boot.position.set(0, -0.38, 0.08);
+    shinGroup.add(boot);
   }
 
   return { scene, animations: createArticulatedFighterClips() };
 }
 
 function buildShadowNinja(): ProceduralFighterAsset {
-  const { scene, torso, head, leftArm, rightArm, leftLeg, rightLeg } = buildLimbRigBase();
+  const {
+    scene,
+    torso,
+    backAccent,
+    head,
+    eyeGlow,
+    leftArm,
+    leftForearm,
+    rightArm,
+    rightForearm,
+    leftLeg,
+    leftShin,
+    rightLeg,
+    rightShin,
+  } = buildLimbRigBase();
 
   const stealthSuitMat = new THREE.MeshStandardMaterial({
     color: '#1e1b4b',
@@ -847,14 +1333,14 @@ function buildShadowNinja(): ProceduralFighterAsset {
   });
   const obsidianPlateMat = new THREE.MeshPhysicalMaterial({
     color: '#0f172a',
-    roughness: 0.32,
-    metalness: 0.65,
-    clearcoat: 0.45,
+    roughness: 0.3,
+    metalness: 0.68,
+    clearcoat: 0.5,
   });
   const crimsonClothMat = new THREE.MeshStandardMaterial({
     color: '#dc2626',
-    roughness: 0.75,
-    metalness: 0.05,
+    roughness: 0.72,
+    metalness: 0.06,
   });
   const goldTrimMat = new THREE.MeshStandardMaterial({
     color: '#f59e0b',
@@ -862,10 +1348,17 @@ function buildShadowNinja(): ProceduralFighterAsset {
     roughness: 0.2,
   });
   const glowEyeMat = new THREE.MeshStandardMaterial({
-    color: '#fde047',
+    color: '#fef08a',
     emissive: '#f59e0b',
-    emissiveIntensity: 1.8,
-    roughness: 0.15,
+    emissiveIntensity: 2.35,
+    roughness: 0.1,
+  });
+  const laserEyeHaloMat = new THREE.MeshBasicMaterial({
+    color: '#facc15',
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
   });
 
   // Torso: shinobi tunic, crimson belt sash, armored vest, diagonal katana on back
@@ -888,17 +1381,15 @@ function buildShadowNinja(): ProceduralFighterAsset {
   buckle.position.set(0, 0.12, 0.24);
   torso.add(buckle);
 
-  // Flowing crimson neck scarf
+  // Flowing crimson neck scarf + articulated fluttering scarf tail
   const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.07, 10, 20), crimsonClothMat);
   scarf.rotation.x = Math.PI / 2;
   scarf.position.y = 0.65;
   torso.add(scarf);
 
-  const scarfTail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 0.04), crimsonClothMat);
-  scarfTail.position.set(0.12, 0.48, -0.24);
-  scarfTail.rotation.x = 0.32;
-  scarfTail.rotation.z = 0.18;
-  torso.add(scarfTail);
+  const scarfTail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.5, 0.04), crimsonClothMat);
+  scarfTail.position.set(0.1, -0.22, -0.02);
+  backAccent.add(scarfTail);
 
   // Katana sheath + golden tsuba hilt strapped across back
   const katanaGroup = new THREE.Group();
@@ -914,7 +1405,7 @@ function buildShadowNinja(): ProceduralFighterAsset {
   katanaGroup.add(hilt);
   torso.add(katanaGroup);
 
-  // Head: hooded ninja cowl, crimson headband with twin tails, fierce glowing eyes
+  // Head: hooded ninja cowl, crimson headband with twin tails, blazing twin laser eyes!
   const hood = new THREE.Mesh(new THREE.SphereGeometry(0.245, 20, 18), stealthSuitMat);
   hood.scale.set(0.98, 1.04, 1.02);
   hood.position.y = 0.26;
@@ -924,11 +1415,14 @@ function buildShadowNinja(): ProceduralFighterAsset {
   eyeSlit.position.set(0, 0.28, 0.19);
   head.add(eyeSlit);
 
-  for (const sx of [-0.075, 0.075]) {
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.038, 0.04), glowEyeMat);
-    eye.position.set(sx, 0.28, 0.245);
+  for (const sx of [-0.08, 0.08]) {
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.042, 0.045), glowEyeMat);
+    eye.position.set(sx, 0, 0.015);
     eye.rotation.z = sx > 0 ? 0.18 : -0.18;
-    head.add(eye);
+    eyeGlow.add(eye);
+    const flare = new THREE.Mesh(new THREE.SphereGeometry(0.078, 10, 8), laserEyeHaloMat);
+    flare.position.set(sx, 0, 0.03);
+    eyeGlow.add(flare);
   }
 
   const headband = new THREE.Mesh(new THREE.TorusGeometry(0.242, 0.042, 10, 24), crimsonClothMat);
@@ -951,10 +1445,10 @@ function buildShadowNinja(): ProceduralFighterAsset {
     head.add(tail);
   }
 
-  // Arms: gold-edged shoulder guards, dark sleeves, golden shinobi bracers, fists
-  for (const [armGroup, sign] of [
-    [leftArm, 1],
-    [rightArm, -1],
+  // Articulated Arms (shoulder guard, upper sleeve, elbow, golden shinobi bracer & fist)
+  for (const [armGroup, forearmGroup, sign] of [
+    [leftArm, leftForearm, 1],
+    [rightArm, rightForearm, -1],
   ] as const) {
     const guard = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.24), obsidianPlateMat);
     guard.position.set(sign * 0.04, 0.05, 0);
@@ -962,71 +1456,101 @@ function buildShadowNinja(): ProceduralFighterAsset {
     armGroup.add(guard);
 
     const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.082, 0.28, 12), stealthSuitMat);
-    upper.position.y = -0.16;
+    upper.position.y = -0.15;
     armGroup.add(upper);
 
-    const bracer = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.088, 0.24, 12), goldTrimMat);
-    bracer.position.y = -0.4;
-    armGroup.add(bracer);
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.084, 12, 10), obsidianPlateMat);
+    forearmGroup.add(elbow);
+
+    const bracer = new THREE.Mesh(new THREE.CylinderGeometry(0.096, 0.086, 0.24, 12), goldTrimMat);
+    bracer.position.y = -0.14;
+    forearmGroup.add(bracer);
 
     const fist = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 12), obsidianPlateMat);
-    fist.position.y = -0.57;
-    armGroup.add(fist);
+    fist.position.y = -0.31;
+    forearmGroup.add(fist);
   }
 
-  // Legs: stealth trousers, crimson shin wraps, agile tabi boots grounded at y = -0.86
-  for (const legGroup of [leftLeg, rightLeg]) {
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.38, 12), stealthSuitMat);
-    thigh.position.y = -0.2;
+  // Articulated Legs (thigh, knee wrap, crimson shin wrap, agile tabi boots)
+  for (const [legGroup, shinGroup] of [
+    [leftLeg, leftShin],
+    [rightLeg, rightShin],
+  ] as const) {
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.4, 12), stealthSuitMat);
+    thigh.position.y = -0.21;
     legGroup.add(thigh);
 
-    const shinWrap = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.088, 0.32, 12), crimsonClothMat);
-    shinWrap.position.y = -0.56;
-    legGroup.add(shinWrap);
+    const kneePad = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), obsidianPlateMat);
+    shinGroup.add(kneePad);
+
+    const shinWrap = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.088, 0.34, 12), crimsonClothMat);
+    shinWrap.position.y = -0.19;
+    shinGroup.add(shinWrap);
 
     const boot = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.16, 0.34), obsidianPlateMat);
-    boot.position.set(0, -0.78, 0.06);
-    legGroup.add(boot);
+    boot.position.set(0, -0.38, 0.06);
+    shinGroup.add(boot);
   }
 
   return { scene, animations: createArticulatedFighterClips() };
 }
 
 function buildDragonKnight(): ProceduralFighterAsset {
-  const { scene, torso, head, leftArm, rightArm, leftLeg, rightLeg } = buildLimbRigBase();
+  const {
+    scene,
+    torso,
+    backAccent,
+    head,
+    eyeGlow,
+    leftArm,
+    leftForearm,
+    rightArm,
+    rightForearm,
+    leftLeg,
+    leftShin,
+    rightLeg,
+    rightShin,
+  } = buildLimbRigBase();
 
   const crimsonPlateMat = new THREE.MeshPhysicalMaterial({
     color: '#b91c1c',
-    metalness: 0.76,
-    roughness: 0.22,
-    clearcoat: 0.85,
+    metalness: 0.78,
+    roughness: 0.2,
+    clearcoat: 0.88,
     clearcoatRoughness: 0.12,
   });
   const royalGoldMat = new THREE.MeshPhysicalMaterial({
     color: '#f59e0b',
     metalness: 0.92,
     roughness: 0.18,
-    clearcoat: 0.5,
+    clearcoat: 0.55,
   });
   const chainmailMat = new THREE.MeshStandardMaterial({
     color: '#334155',
     metalness: 0.55,
-    roughness: 0.68,
+    roughness: 0.65,
   });
   const capeMat = new THREE.MeshStandardMaterial({
     color: '#7f1d1d',
-    roughness: 0.82,
-    metalness: 0.05,
+    roughness: 0.8,
+    metalness: 0.06,
     side: THREE.DoubleSide,
   });
   const rubyGlowMat = new THREE.MeshStandardMaterial({
-    color: '#fde047',
+    color: '#fef08a',
     emissive: '#ef4444',
-    emissiveIntensity: 1.7,
-    roughness: 0.12,
+    emissiveIntensity: 2.35,
+    roughness: 0.1,
+  });
+  const laserEyeHaloMat = new THREE.MeshBasicMaterial({
+    color: '#ef4444',
+    transparent: true,
+    opacity: 0.76,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
   });
 
-  // Torso: sculpted breastplate, golden dragon emblem, royal cape
+  // Torso: sculpted breastplate, golden dragon emblem, articulated billowing royal cape
   const abdomen = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.23, 0.24, 16), chainmailMat);
   abdomen.position.y = 0.1;
   torso.add(abdomen);
@@ -1048,13 +1572,12 @@ function buildDragonKnight(): ProceduralFighterAsset {
   chestGem.position.set(0, 0.46, 0.26);
   torso.add(chestGem);
 
-  // Royal cape hanging behind back
-  const cape = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.92, 0.04), capeMat);
-  cape.position.set(0, 0.18, -0.28);
-  cape.rotation.x = 0.14;
-  torso.add(cape);
+  // Articulated flowing cape attached to backAccent
+  const cape = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.94, 0.04), capeMat);
+  cape.position.set(0, -0.44, -0.02);
+  backAccent.add(cape);
 
-  // Head: Dragon-horned great helm with golden crown brow & glowing ruby visor
+  // Head: Dragon-horned great helm with golden crown brow & blazing twin ruby laser eyes!
   const helmBase = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.42, 16), crimsonPlateMat);
   helmBase.position.y = 0.26;
   head.add(helmBase);
@@ -1067,9 +1590,17 @@ function buildDragonKnight(): ProceduralFighterAsset {
   visorBand.position.set(0, 0.29, 0.2);
   head.add(visorBand);
 
-  const visorSlit = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.048, 0.05), rubyGlowMat);
-  visorSlit.position.set(0, 0.29, 0.255);
-  head.add(visorSlit);
+  const visorSlit = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.044, 0.04), rubyGlowMat);
+  visorSlit.position.set(0, 0.01, 0.018);
+  eyeGlow.add(visorSlit);
+  for (const sx of [-0.085, 0.085]) {
+    const eyeOrb = new THREE.Mesh(new THREE.SphereGeometry(0.044, 12, 10), rubyGlowMat);
+    eyeOrb.position.set(sx, 0.01, 0.025);
+    eyeGlow.add(eyeOrb);
+    const flare = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), laserEyeHaloMat);
+    flare.position.set(sx, 0.01, 0.035);
+    eyeGlow.add(flare);
+  }
 
   const crownCrest = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, 0.34), royalGoldMat);
   crownCrest.position.set(0, 0.56, -0.02);
@@ -1084,10 +1615,10 @@ function buildDragonKnight(): ProceduralFighterAsset {
     head.add(horn);
   }
 
-  // Arms: winged golden pauldrons, crimson armored gauntlets
-  for (const [armGroup, sign] of [
-    [leftArm, 1],
-    [rightArm, -1],
+  // Articulated Arms: winged golden pauldrons, elbow joints, crimson armored gauntlets
+  for (const [armGroup, forearmGroup, sign] of [
+    [leftArm, leftForearm, 1],
+    [rightArm, rightForearm, -1],
   ] as const) {
     const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 14), royalGoldMat);
     pauldron.scale.set(1.2, 0.85, 1.05);
@@ -1099,36 +1630,42 @@ function buildDragonKnight(): ProceduralFighterAsset {
     wingSpike.rotation.z = -sign * 0.72;
     armGroup.add(wingSpike);
 
-    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.092, 0.26, 12), chainmailMat);
-    upper.position.y = -0.16;
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.092, 0.28, 12), chainmailMat);
+    upper.position.y = -0.15;
     armGroup.add(upper);
 
-    const gauntlet = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.3, 0.22), crimsonPlateMat);
-    gauntlet.position.y = -0.44;
-    armGroup.add(gauntlet);
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), royalGoldMat);
+    forearmGroup.add(elbow);
+
+    const gauntlet = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.27, 0.22), crimsonPlateMat);
+    gauntlet.position.y = -0.16;
+    forearmGroup.add(gauntlet);
 
     const fist = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.14, 0.2), royalGoldMat);
-    fist.position.set(0, -0.6, 0.02);
-    armGroup.add(fist);
+    fist.position.set(0, -0.32, 0.02);
+    forearmGroup.add(fist);
   }
 
-  // Legs: armored cuisses, golden knee guards, heavy knight sabatons grounded at y = -0.86
-  for (const legGroup of [leftLeg, rightLeg]) {
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.115, 0.36, 12), chainmailMat);
-    thigh.position.y = -0.2;
+  // Articulated Legs: armored cuisses, golden knee guards, greaves & heavy sabatons
+  for (const [legGroup, shinGroup] of [
+    [leftLeg, leftShin],
+    [rightLeg, rightShin],
+  ] as const) {
+    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.112, 0.4, 12), chainmailMat);
+    thigh.position.y = -0.21;
     legGroup.add(thigh);
 
     const knee = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), royalGoldMat);
-    knee.position.set(0, -0.4, 0.08);
-    legGroup.add(knee);
+    knee.position.set(0, 0.0, 0.08);
+    shinGroup.add(knee);
 
-    const greave = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.32, 0.22), crimsonPlateMat);
-    greave.position.y = -0.6;
-    legGroup.add(greave);
+    const greave = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.34, 0.22), crimsonPlateMat);
+    greave.position.y = -0.2;
+    shinGroup.add(greave);
 
     const sabaton = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.38), royalGoldMat);
-    sabaton.position.set(0, -0.78, 0.08);
-    legGroup.add(sabaton);
+    sabaton.position.set(0, -0.38, 0.08);
+    shinGroup.add(sabaton);
   }
 
   return { scene, animations: createArticulatedFighterClips() };

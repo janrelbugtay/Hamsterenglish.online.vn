@@ -31,6 +31,7 @@ import {
   CircularSumoArena,
   SumoStadiumEnvironment,
   SUMO_CHARACTER_OPTIONS,
+  AI_ONLY_CHARACTER_OPTIONS,
   SumoCharacterType,
   ArenaTeamMember
 } from './SumoStadiumEnvironment';
@@ -176,9 +177,9 @@ export interface SumoRoyaleRoomState {
   hostApiOrigin?: string;
 }
 
-const SOLO_HITS_TO_KO = 5; // Solo 1v1: 5 hits = 0 HP K.O. (20 HP per hit)
-const TEAM_HITS_TO_KO = 15; // Team Mode: 15 hits = 0 HP K.O. (~7 HP per hit)
-const SOLO_PUSH_STEP_PERCENT = 10; // Visual momentum step per net hit in Solo Mode
+const SOLO_HITS_TO_KO = 10; // Solo 1v1: 10 hits = 0 HP K.O. (-10 HP per hit)
+const TEAM_HITS_TO_KO = 10; // Team Mode: 10 hits = 0 HP K.O. (-10 HP per hit)
+const SOLO_PUSH_STEP_PERCENT = 3.5; // Visual momentum step per net hit in Solo Mode
 const TEAM_PUSH_STEP_PERCENT = 3.5; // Visual momentum step per net hit in Team Mode
 const MATCH_DURATION_MS = 60000; // 1-minute (60s) live-action Sumo match
 const RESULT_AUTO_CONTINUE_MS = 7000; // 7s Winner Showcase + Next Match Pair preview before auto-starting next round
@@ -408,27 +409,27 @@ const DOJO_TEAM_PRESETS: Array<{
   },
   {
     id: 'team-golden-5',
-    name: 'Cyber Mechs',
-    character: 'cyber_bot',
-    colorHex: '#0284C7',
-    bgClass: 'from-sky-600 to-cyan-700',
-    borderClass: 'border-sky-300'
+    name: 'Samurai Warriors',
+    character: 'warrior_mouse',
+    colorHex: '#DC2626',
+    bgClass: 'from-red-600 to-rose-700',
+    borderClass: 'border-red-300'
   },
   {
     id: 'team-silver-6',
-    name: 'Shadow Ninjas',
-    character: 'shadow_ninja',
-    colorHex: '#4F46E5',
-    bgClass: 'from-indigo-700 to-slate-800',
-    borderClass: 'border-indigo-300'
+    name: 'Golden Fighters',
+    character: 'fighter',
+    colorHex: '#D97706',
+    bgClass: 'from-amber-600 to-yellow-700',
+    borderClass: 'border-amber-300'
   },
   {
     id: 'team-golden-6',
-    name: 'Dragon Knights',
-    character: 'dragon_knight',
-    colorHex: '#B91C1C',
-    bgClass: 'from-amber-600 to-red-700',
-    borderClass: 'border-amber-300'
+    name: 'Champion Strikers',
+    character: 'ronaldo',
+    colorHex: '#059669',
+    bgClass: 'from-emerald-600 to-teal-700',
+    borderClass: 'border-emerald-300'
   }
 ];
 
@@ -445,21 +446,6 @@ function buildTeamPresetAtIndex(index: number) {
     name: `Squad ${index + 1}`
   };
 }
-
-const BOT_NAMES = [
-  'Yokozuna Ken',
-  'Rikishi Ryu',
-  'Master Mochi',
-  'Sensei Taro',
-  'Shogun Kuma',
-  'Dojo Hachi',
-  'Panda Bao',
-  'Tiger Tora',
-  'Kabuki Kai',
-  'Samurai Sora',
-  'Kitsune Ren',
-  'Tanuki Jin'
-];
 
 let sharedRoyaleAudioCtx: AudioContext | null = null;
 
@@ -875,7 +861,7 @@ function SinglePlayerTekkenHud({
               </span>
             </div>
             <div className="flex items-center gap-1 text-[10px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] shrink-0">
-              <span className="text-sky-300">{leftPushes} Hits</span>
+              <span className="text-sky-300">{leftPushes}/10 Hits</span>
               {leftStreak >= 2 && <span className="text-amber-300">· {leftStreak}x</span>}
             </div>
           </div>
@@ -958,7 +944,7 @@ function SinglePlayerTekkenHud({
           <div className="flex items-center justify-between gap-1.5 px-0.5">
             <div className="flex items-center gap-1 text-[10px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] shrink-0">
               {rightStreak >= 2 && <span className="text-amber-300">{rightStreak}x ·</span>}
-              <span className="text-rose-300">{rightPushes} Hits</span>
+              <span className="text-rose-300">{rightPushes}/10 Hits</span>
             </div>
             <div className="flex items-center gap-1.5 flex-1 min-w-0 justify-end">
               <span
@@ -1632,7 +1618,7 @@ export function SumoRoyaleMultiplayer({
           };
         }
 
-        // Direct per-hit HP deduction: Solo = 5 hits K.O., Team Mode = 15 hits K.O.
+        // Direct per-hit HP deduction: 10 hits = 0 HP K.O. (-10 HP per hit)
         const leftHp = computeRemainingHp(rightStats.pushes, matchType);
         const rightHp = computeRemainingHp(leftStats.pushes, matchType);
 
@@ -3187,21 +3173,32 @@ export function SumoRoyaleMultiplayer({
     playRoyaleSFX('lock', soundMuted);
   };
 
+  const pickNextAiBotOption = (currentPlayers: SumoRoyalePlayer[]) => {
+    const existingBots = currentPlayers.filter((p) => p.isBot);
+    const usedAiIds = new Set(existingBots.map((p) => p.character));
+    return (
+      AI_ONLY_CHARACTER_OPTIONS.find((opt) => !usedAiIds.has(opt.id)) ||
+      AI_ONLY_CHARACTER_OPTIONS[existingBots.length % AI_ONLY_CHARACTER_OPTIONS.length]
+    );
+  };
+
   const handleAddBot = (targetTeamId?: string) => {
     const existingNames = new Set(playersRef.current.map((p) => p.name));
-    const availableNames = BOT_NAMES.filter((n) => !existingNames.has(n));
-    const botName =
-      availableNames[Math.floor(Math.random() * availableNames.length)] ||
-      `Dojo Bot ${playersRef.current.length + 1}`;
-    const randomChar =
-      SUMO_CHARACTER_OPTIONS[
-        Math.floor(Math.random() * SUMO_CHARACTER_OPTIONS.length)
-      ].id;
+    const aiOpt = pickNextAiBotOption(playersRef.current);
+    const baseAiName = `${aiOpt.name} AI`;
+    let botName = baseAiName;
+    if (existingNames.has(botName)) {
+      let suffix = 2;
+      while (existingNames.has(`${aiOpt.name} AI ${suffix}`)) {
+        suffix++;
+      }
+      botName = `${aiOpt.name} AI ${suffix}`;
+    }
 
     const newBot: SumoRoyalePlayer = {
       id: `bot_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: botName,
-      character: randomChar,
+      character: aiOpt.id,
       teamId: targetTeamId,
       energy: startingEnergy,
       maxEnergy: startingEnergy,
@@ -3311,13 +3308,17 @@ export function SumoRoyaleMultiplayer({
 
     if (matchType === 'solo') {
       while (workingPlayers.length < 2) {
-        const usedChars = new Set(workingPlayers.map((p) => p.character));
-        const availableOpt =
-          SUMO_CHARACTER_OPTIONS.find((opt) => !usedChars.has(opt.id)) ||
-          SUMO_CHARACTER_OPTIONS[workingPlayers.length % SUMO_CHARACTER_OPTIONS.length];
+        const existingNames = new Set(workingPlayers.map((p) => p.name));
+        const availableOpt = pickNextAiBotOption(workingPlayers);
+        let autoBotName = `${availableOpt.name} AI`;
+        if (existingNames.has(autoBotName)) {
+          let suffix = 2;
+          while (existingNames.has(`${availableOpt.name} AI ${suffix}`)) suffix++;
+          autoBotName = `${availableOpt.name} AI ${suffix}`;
+        }
         workingPlayers.push({
           id: `bot_auto_${Date.now()}_${workingPlayers.length}`,
-          name: BOT_NAMES[workingPlayers.length % BOT_NAMES.length],
+          name: autoBotName,
           character: availableOpt.id,
           energy: startingEnergy,
           maxEnergy: startingEnergy,
@@ -3355,12 +3356,14 @@ export function SumoRoyaleMultiplayer({
       workingTeams.forEach((team) => {
         const hasMember = workingPlayers.some((p) => p.teamId === team.id && !p.kicked);
         if (!hasMember) {
-          const name =
-            BOT_NAMES.find((n) => !existingNames.has(n)) ||
-            `Squad Bot ${workingPlayers.length + 1}`;
+          const charOpt = pickNextAiBotOption(workingPlayers);
+          let name = `${charOpt.name} AI`;
+          if (existingNames.has(name)) {
+            let suffix = 2;
+            while (existingNames.has(`${charOpt.name} AI ${suffix}`)) suffix++;
+            name = `${charOpt.name} AI ${suffix}`;
+          }
           existingNames.add(name);
-          const charOpt =
-            SUMO_CHARACTER_OPTIONS[(workingPlayers.length + botAutoIdx) % SUMO_CHARACTER_OPTIONS.length];
           botAutoIdx++;
           workingPlayers.push({
             id: `bot_team_${Date.now()}_${botAutoIdx}`,
@@ -3678,17 +3681,8 @@ export function SumoRoyaleMultiplayer({
       const nextStreak = studentStreak + 1;
       const unlocksShield = nextStreak === 3;
       const nextShield = studentShield || unlocksShield;
-      // Combo push power: Solo = 1x/2x/3x pushes; Team Mode = 1 hit (2 hits on 4x+ streak) so teams last ~15 hits!
-      const pushGain =
-        matchType === 'teams'
-          ? nextStreak >= 4
-            ? 2
-            : 1
-          : nextStreak >= 4
-          ? 3
-          : nextStreak >= 2
-          ? 2
-          : 1;
+      // Every correct answer lands 1 clean hit (-10 HP) — 10 hits knocks out the opponent!
+      const pushGain = 1;
       const nextPushes = studentLocalPushes + pushGain;
 
       setStudentStreak(nextStreak);
@@ -3701,27 +3695,15 @@ export function SumoRoyaleMultiplayer({
       if (nextStreak >= 4) {
         playRoyaleSFX('heavy', soundMuted);
         playFighterBattleCry(studentCharacter, 'heavy');
-        setStudentPowerCallout(
-          matchType === 'teams'
-            ? `⚡ ${nextStreak}x YOKOZUNA FURY! (+2 TEAM HITS!)`
-            : `⚡ ${nextStreak}x YOKOZUNA SHOCKWAVE FURY! (+3 PUSHES!)`
-        );
+        setStudentPowerCallout(`⚡ ${nextStreak}x YOKOZUNA FURY! (-10 HP HIT!)`);
       } else if (nextStreak === 3) {
         playRoyaleSFX('heavy', soundMuted);
         playFighterBattleCry(studentCharacter, 'jump_kick');
-        setStudentPowerCallout(
-          matchType === 'teams'
-            ? '🛡️ 3x STREAK! IRON MAWASHI SHIELD UNLOCKED!'
-            : '🛡️ 3x STREAK! 2X HEAVY PUSH + IRON MAWASHI SHIELD!'
-        );
+        setStudentPowerCallout('🛡️ 3x STREAK! IRON MAWASHI SHIELD UNLOCKED!');
       } else if (nextStreak === 2) {
         playRoyaleSFX('combo', soundMuted);
         playFighterBattleCry(studentCharacter, 'kick');
-        setStudentPowerCallout(
-          matchType === 'teams'
-            ? '🔥 2x TEAM COMBO! KEEP PUSHING!'
-            : '🔥 2x COMBO! TSUPPARI HEAVY PUSH (+2 PUSHES!)'
-        );
+        setStudentPowerCallout('🔥 2x COMBO HIT! KEEP STRIKING!');
       } else {
         playRoyaleSFX('taiko', soundMuted);
         playFighterBattleCry(studentCharacter, 'punch');
@@ -4828,17 +4810,11 @@ export function SumoRoyaleMultiplayer({
                         }`}
                       >
                         {studentStreak >= 4
-                          ? matchType === 'teams'
-                            ? `⚡ ${studentStreak}x YOKOZUNA FURY (+2 HITS)`
-                            : `⚡ ${studentStreak}x YOKOZUNA FURY (+3 PUSHES)`
+                          ? `⚡ ${studentStreak}x YOKOZUNA FURY`
                           : studentStreak === 3
-                          ? matchType === 'teams'
-                            ? '🔥 3x STREAK + SHIELD'
-                            : '🔥 3x HEAVY PUSH (+2 PUSHES)'
+                          ? '🔥 3x STREAK + SHIELD'
                           : studentStreak === 2
-                          ? matchType === 'teams'
-                            ? '🔥 2x TEAM COMBO'
-                            : '🔥 2x TSUPPARI COMBO (+2 PUSHES)'
+                          ? '🔥 2x COMBO STREAK'
                           : `${studentStreak}x`}
                       </span>
                     </div>
@@ -4851,9 +4827,7 @@ export function SumoRoyaleMultiplayer({
                         <span className="text-[11px] font-bold text-white/80">
                           {studentStreak < 3
                             ? `${3 - studentStreak} more in a row for 🛡️ Shield`
-                            : matchType === 'teams'
-                            ? 'Keep streak alive for +2 Team Hits!'
-                            : 'Keep streak alive for +3 Pushes!'}
+                            : '10 hits to K.O. — keep striking!'}
                         </span>
                       )}
                     </div>

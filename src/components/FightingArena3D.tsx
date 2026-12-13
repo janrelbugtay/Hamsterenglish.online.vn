@@ -19,6 +19,7 @@ import {
   createClassroomPropRig,
   createKamehamehaRig,
   createShrimpkenFlightRig,
+  createLaserEyesRig,
 } from './FightingArenaProps3D';
 
 export type FightingStrikeStyle = 'punch' | 'kick' | 'jump_kick' | 'super_combo';
@@ -29,7 +30,8 @@ export type FightingProjectileType =
   | 'katana_wave'
   | 'classroom_prop'
   | 'kamehameha'
-  | 'sky_dash';
+  | 'sky_dash'
+  | 'laser_eyes';
 
 export interface FightingAttackEvent {
   id: number;
@@ -898,11 +900,17 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     rightRageMesh.visible = false;
     vfxGroup.add(leftRageMesh, rightRageMesh);
 
-    // Modular 3D Special Attack Rigs: Classroom Props (Mia/Annie/Mike), Kamehameha (Finn), Sky-Dash (Shrimpken)
+    // Modular 3D Special Attack Rigs: Classroom Props (Mia/Annie/Mike), Kamehameha (Finn), Sky-Dash (Shrimpken), Laser Eyes (AI Fighters)
     const classroomPropRig = createClassroomPropRig();
     const kamehamehaRig = createKamehamehaRig();
     const shrimpkenFlightRig = createShrimpkenFlightRig();
-    vfxGroup.add(classroomPropRig.group, kamehamehaRig.group, shrimpkenFlightRig.group);
+    const laserEyesRig = createLaserEyesRig();
+    vfxGroup.add(
+      classroomPropRig.group,
+      kamehamehaRig.group,
+      shrimpkenFlightRig.group,
+      laserEyesRig.group
+    );
 
     disposables.geometries.push(
       slashGeo,
@@ -1460,6 +1468,10 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         const isClassroomThrower =
           attackerKey === 'mia' || attackerKey === 'annie' || attackerKey === 'mike';
         const isPureBrawler = attackerKey === 'warrior_mouse' || attackerKey === 'fighter';
+        const isAiLaserFighter =
+          attackerKey === 'cyber_bot' ||
+          attackerKey === 'shadow_ninja' ||
+          attackerKey === 'dragon_knight';
         const rawStyle: FightingStrikeStyle =
           nextEv.isRageArt || nextEv.strikeStyle === 'super_combo' || rawCombo >= 3
             ? 'super_combo'
@@ -1483,6 +1495,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         // - Mia, Annie & Mike: Alternate throwing Books, Bags, Pens, Pencils, Chairs & Tables + close-combat kicking & punching!
         // - Finn: Dragon Ball Kamehameha energy beam (on alternating hits & 3x/Rage supers) + karate chops & kicks!
         // - Shrimpken: Flies high into the sky & rocket-dashes into opponent (on alternating hits & 3x/Rage supers) + boxing & kicks!
+        // - AI Fighters (Cyber Mech, Shadow Ninja, Dragon Knight): Glowing Twin Laser Eyes beams + articulated kicks & punches!
         let projectileType: FightingProjectileType = 'none';
         let classroomPropKind: ClassroomPropKind | undefined;
 
@@ -1492,6 +1505,10 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           else rightLastAttackWasProjectile = true;
         } else if (attackerKey === 'shrimpken' && (comboTier >= 3 || nextEv.isRageArt)) {
           projectileType = 'sky_dash';
+          if (isLeftAttacker) leftLastAttackWasProjectile = true;
+          else rightLastAttackWasProjectile = true;
+        } else if (isAiLaserFighter && (comboTier >= 3 || nextEv.isRageArt)) {
+          projectileType = 'laser_eyes';
           if (isLeftAttacker) leftLastAttackWasProjectile = true;
           else rightLastAttackWasProjectile = true;
         } else if (isPureBrawler || comboTier >= 2 || nextEv.isRageArt) {
@@ -1518,8 +1535,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               projectileType = 'kamehameha';
             } else if (attackerKey === 'shrimpken') {
               projectileType = 'sky_dash';
-            } else if (attackerKey === 'shadow_ninja') {
-              projectileType = 'shuriken';
+            } else if (isAiLaserFighter) {
+              projectileType = 'laser_eyes';
             } else {
               projectileType = 'katana_wave';
             }
@@ -1563,6 +1580,12 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           ballFlightDur = 0.78;
           stage1TimeScale = 1.1;
           stage1Dur = ballLaunchAt + ballFlightDur + 0.12;
+        } else if (projectileType === 'laser_eyes') {
+          // AI Glowing Laser Eyes: 0.34s optic lock-on charge -> 0.72s twin searing eye-laser beam blast!
+          ballLaunchAt = 0.34;
+          ballFlightDur = 0.72;
+          stage1TimeScale = 1.0;
+          stage1Dur = ballLaunchAt + ballFlightDur + 0.1;
         } else if (projectileType === 'sky_dash') {
           // Shrimpken Sky-Dash: 0.44s fly high up -> 0.14s apex lock-on -> 0.34s meteor dive straight into opponent!
           ballLaunchAt = 0.58;
@@ -1659,6 +1682,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           classroomPropRig.setActiveProp(null);
           kamehamehaRig.hide();
           shrimpkenFlightRig.hide();
+          laserEyesRig.hide();
           playFightingSFX('dash');
         }
       }
@@ -1909,11 +1933,13 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                 ? 'Kick'
                 : projType === 'kamehameha'
                   ? 'CastSpell'
-                  : projType === 'sky_dash'
-                    ? 'Flip'
-                    : projType === 'classroom_prop'
-                      ? 'Attack'
-                      : 'Attack';
+                  : projType === 'laser_eyes'
+                    ? 'LaserEyes'
+                    : projType === 'sky_dash'
+                      ? 'Flip'
+                      : projType === 'classroom_prop'
+                        ? 'Attack'
+                        : 'Attack';
 
             let moveClip: string = isProjectileAttack
               ? signatureRangedClip
@@ -1930,7 +1956,117 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               forceRestartClip = true;
             }
 
-            if (projType === 'kamehameha') {
+            if (projType === 'laser_eyes') {
+              // ===============================================================
+              // AI FIGHTERS SIGNATURE: GLOWING LASER EYES DUAL-BEAM STRIKE!
+              // ===============================================================
+              const chargeDur = activeAttack.ballLaunchAt;
+              const beamDur = activeAttack.ballFlightDur;
+              const eyeY = attackerKey === 'dragon_knight' ? 2.34 : 2.28;
+              const eyeOriginX = activeAttack.homeX + dir * 0.18;
+              const isSuperLaser = activeAttack.comboTier >= 2 || isRageArt;
+              const laserColor =
+                attackerKey === 'cyber_bot'
+                  ? '#38bdf8'
+                  : attackerKey === 'shadow_ninja'
+                    ? '#facc15'
+                    : '#ef4444';
+              const laserTitle =
+                attackerKey === 'cyber_bot'
+                  ? 'CYBER LASER EYES!!'
+                  : attackerKey === 'shadow_ninja'
+                    ? 'SHADOW LASER EYES!!'
+                    : 'DRAGON LASER EYES!!';
+
+              moveClip = 'LaserEyes';
+              clipTimeScale = 1.0;
+
+              if (strikeTime < chargeDur) {
+                // Phase A: Eyes flare up with intense optic lock-on glow!
+                const cProg = Math.max(0, Math.min(1, strikeTime / chargeDur));
+                bodyTiltZ = dir * 0.1 * cProg;
+                lunge = -0.1 * cProg;
+
+                if (!activeAttack.kameChargeStarted) {
+                  activeAttack.kameChargeStarted = true;
+                  playFightingSFX('kamehameha_charge');
+                  playFighterBattleCry(attackerKey, 'attack');
+                  zoomPulse = 0.65;
+                  zoomFocusX = activeAttack.homeX * 0.55;
+                }
+
+                laserEyesRig.updateCharge(eyeOriginX, eyeY, dir, laserColor, cProg, elapsed);
+                shakeTime = Math.max(shakeTime, 0.06);
+                shakeIntensity = Math.max(shakeIntensity, 0.06 * cProg);
+              } else {
+                // Phase B: Fire twin searing laser beams directly from both glowing eyes!
+                const bProg = Math.max(0, Math.min(1, (strikeTime - chargeDur) / beamDur));
+                lunge = 0.22;
+                bodyTiltZ = -dir * 0.08;
+
+                if (!activeAttack.ballLaunched) {
+                  activeAttack.ballLaunched = true;
+                  playFightingSFX('laser_eyes');
+                  playFighterBattleCry(attackerKey, 'heavy');
+                  zoomPulse = 1.05;
+                  zoomFocusX = (activeAttack.homeX + defenderHomeX) * 0.5;
+                }
+
+                laserEyesRig.updateBeams(
+                  eyeOriginX + dir * 0.18,
+                  eyeY,
+                  defenderHomeX,
+                  1.52,
+                  dir,
+                  laserColor,
+                  bProg,
+                  elapsed,
+                  isSuperLaser
+                );
+                shakeTime = Math.max(shakeTime, 0.1);
+                shakeIntensity = Math.max(shakeIntensity, isSuperLaser ? 0.22 : 0.14);
+
+                if (!activeAttack.hit1Fired && bProg >= 0.14) {
+                  activeAttack.hit1Fired = true;
+                  const isKO = Boolean(activeAttack.event.targetDefeated);
+                  playFightingSFX(isKO ? 'ko' : defenderGuarded ? 'parry' : 'combo3_super');
+                  window.setTimeout(
+                    () => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'),
+                    55
+                  );
+
+                  triggerImpactVFX(
+                    impactX,
+                    dir,
+                    'super_combo',
+                    isSuperLaser ? 3 : 2,
+                    true,
+                    isKO,
+                    attackerKey
+                  );
+                  pushHitPopup(
+                    'laser-eyes-hit',
+                    defenderSide,
+                    isKO
+                      ? 'K.O.!'
+                      : defenderGuarded
+                        ? `PARRY! -${activeAttack.event.damage}`
+                        : `-${activeAttack.event.damage}`,
+                    isKO
+                      ? `${laserTitle.replace('!!', '')} K.O.!!`
+                      : defenderGuarded
+                        ? 'LASER EYES GUARDED!'
+                        : laserTitle,
+                    isSuperLaser ? 3 : 2,
+                    isKO
+                  );
+                  if (isKO) triggerComboBannerOverlay(4, 'K.O.!');
+                  else if (isSuperLaser) triggerComboBannerOverlay(3, laserTitle);
+
+                  applyDefenderImpactReaction(isKO, 0.62, 0.88, 1.15, true);
+                }
+              }
+            } else if (projType === 'kamehameha') {
               // ===============================================================
               // FINN SIGNATURE: DRAGON BALL KAMEHAMEHA CHARGE + PLASMA BEAM!
               // ===============================================================
@@ -2672,6 +2808,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
             // PHASE 3: Turn & sprint back to home stance (close-combat, sky-dash & combos)
             kamehamehaRig.hide();
             shrimpkenFlightRig.hide();
+            laserEyesRig.hide();
             if (soccerShotTimer <= 0) {
               soccerBallGroup.visible = false;
               shurikenGroup.visible = false;
@@ -2716,6 +2853,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           } else {
             kamehamehaRig.hide();
             shrimpkenFlightRig.hide();
+            laserEyesRig.hide();
             if (soccerShotTimer <= 0) {
               soccerBallGroup.visible = false;
               shurikenGroup.visible = false;
@@ -2727,6 +2865,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         } else {
           kamehamehaRig.hide();
           shrimpkenFlightRig.hide();
+          laserEyesRig.hide();
           if (soccerShotTimer <= 0) {
             soccerBallGroup.visible = false;
             shurikenGroup.visible = false;
@@ -3403,6 +3542,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       classroomPropRig.dispose();
       kamehamehaRig.dispose();
       shrimpkenFlightRig.dispose();
+      laserEyesRig.dispose();
       disposables.geometries.forEach((g) => g.dispose());
       disposables.materials.forEach((m) => m.dispose());
       disposables.textures.forEach((t) => t.dispose());

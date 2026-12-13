@@ -673,3 +673,291 @@ export function createShrimpkenFlightRig(): ShrimpkenFlightRig {
 
   return { group, updateAscend, updateDive, hide, dispose };
 }
+
+// ============================================================================
+// AI FIGHTERS GLOWING LASER EYES 3D DUAL-BEAM VFX RIG
+// (Cyber Mech = Electric Cyan, Shadow Ninja = Blazing Gold, Dragon Knight = Ruby Red)
+// ============================================================================
+export interface LaserEyesRig {
+  group: THREE.Group;
+  updateCharge: (
+    originX: number,
+    originY: number,
+    dir: 1 | -1,
+    colorHex: string,
+    progress: number,
+    elapsed: number
+  ) => void;
+  updateBeams: (
+    originX: number,
+    originY: number,
+    targetX: number,
+    targetY: number,
+    dir: 1 | -1,
+    colorHex: string,
+    progress: number,
+    elapsed: number,
+    isSuper: boolean
+  ) => void;
+  hide: () => void;
+  dispose: () => void;
+}
+
+export function createLaserEyesRig(): LaserEyesRig {
+  const geometries: THREE.BufferGeometry[] = [];
+  const materials: THREE.Material[] = [];
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    geometries.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    materials.push(m);
+    return m;
+  };
+
+  const group = new THREE.Group();
+  group.visible = false;
+
+  // --- Eye Charge & Muzzle Flares (Left Eye + Right Eye) ---
+  const eyeFlareGeo = trackGeo(new THREE.SphereGeometry(0.14, 14, 12));
+  const eyeCoreMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  const eyeHaloGeo = trackGeo(new THREE.SphereGeometry(0.28, 14, 12));
+  const eyeHaloMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.8,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+
+  const eyeFlareL = new THREE.Group();
+  eyeFlareL.add(new THREE.Mesh(eyeFlareGeo, eyeCoreMat), new THREE.Mesh(eyeHaloGeo, eyeHaloMat));
+  const eyeFlareR = new THREE.Group();
+  eyeFlareR.add(new THREE.Mesh(eyeFlareGeo, eyeCoreMat), new THREE.Mesh(eyeHaloGeo, eyeHaloMat));
+
+  // Cross optical glint rings during eye lock-on charge
+  const lockRingGeo = trackGeo(new THREE.TorusGeometry(0.36, 0.028, 8, 24));
+  const lockRingMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  const lockRing1 = new THREE.Mesh(lockRingGeo, lockRingMat);
+  const lockRing2 = new THREE.Mesh(lockRingGeo, eyeHaloMat);
+  group.add(eyeFlareL, eyeFlareR, lockRing1, lockRing2);
+
+  // --- Twin Parallel Laser Eye Beams ---
+  const beamGroup = new THREE.Group();
+  beamGroup.visible = false;
+
+  const coreBeamGeo = trackGeo(new THREE.CylinderGeometry(0.068, 0.068, 1, 12, 1, true));
+  coreBeamGeo.rotateZ(Math.PI / 2);
+  const coreBeamMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+
+  const sheathBeamGeo = trackGeo(new THREE.CylinderGeometry(0.19, 0.16, 1, 14, 1, true));
+  sheathBeamGeo.rotateZ(Math.PI / 2);
+  const sheathBeamMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+
+  const beamCoreL = new THREE.Mesh(coreBeamGeo, coreBeamMat);
+  const beamCoreR = new THREE.Mesh(coreBeamGeo, coreBeamMat);
+  const beamSheathL = new THREE.Mesh(sheathBeamGeo, sheathBeamMat);
+  const beamSheathR = new THREE.Mesh(sheathBeamGeo, sheathBeamMat);
+
+  // Traveling plasma energy rings racing down the twin beams
+  const pulseRingGeo = trackGeo(new THREE.TorusGeometry(0.32, 0.036, 8, 20));
+  pulseRingGeo.rotateY(Math.PI / 2);
+  const pulseRingMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  const pulseRings: THREE.Mesh[] = [];
+  for (let i = 0; i < 5; i++) {
+    const r = new THREE.Mesh(pulseRingGeo, pulseRingMat);
+    beamGroup.add(r);
+    pulseRings.push(r);
+  }
+
+  // Blazing laser scorch impact flare on target
+  const impactCoreGeo = trackGeo(new THREE.SphereGeometry(0.36, 14, 12));
+  const impactGlowGeo = trackGeo(new THREE.SphereGeometry(0.68, 16, 12));
+  const impactCore = new THREE.Mesh(impactCoreGeo, eyeCoreMat);
+  const impactGlow = new THREE.Mesh(impactGlowGeo, sheathBeamMat);
+
+  beamGroup.add(beamCoreL, beamCoreR, beamSheathL, beamSheathR, impactCore, impactGlow);
+  group.add(beamGroup);
+
+  const updateCharge = (
+    originX: number,
+    originY: number,
+    dir: 1 | -1,
+    colorHex: string,
+    progress: number,
+    elapsed: number
+  ) => {
+    group.visible = true;
+    beamGroup.visible = false;
+    lockRing1.visible = true;
+    lockRing2.visible = true;
+
+    eyeHaloMat.color.set(colorHex);
+    sheathBeamMat.color.set(colorHex);
+    pulseRingMat.color.set(colorHex);
+
+    const pulse = 1 + Math.sin(elapsed * 44) * 0.22;
+    const grow = 0.45 + progress * 1.15;
+    const eyeX = originX + dir * 0.22;
+    eyeFlareL.position.set(eyeX, originY, 0.14);
+    eyeFlareR.position.set(eyeX, originY, -0.14);
+    eyeFlareL.scale.setScalar(grow * pulse);
+    eyeFlareR.scale.setScalar(grow * pulse);
+    eyeCoreMat.opacity = 0.85 + progress * 0.15;
+    eyeHaloMat.opacity = 0.55 + progress * 0.4;
+
+    const ringScale = Math.max(0.3, 1.65 - progress * 1.15);
+    lockRing1.position.set(eyeX + dir * 0.08, originY, 0);
+    lockRing1.rotation.set(0, Math.PI / 2, elapsed * 14);
+    lockRing1.scale.setScalar(ringScale);
+    lockRing2.position.set(eyeX + dir * 0.14, originY, 0);
+    lockRing2.rotation.set(0, Math.PI / 2, -elapsed * 18);
+    lockRing2.scale.setScalar(ringScale * 1.25);
+    lockRingMat.opacity = 0.75 + progress * 0.25;
+  };
+
+  const updateBeams = (
+    originX: number,
+    originY: number,
+    targetX: number,
+    targetY: number,
+    dir: 1 | -1,
+    colorHex: string,
+    progress: number,
+    elapsed: number,
+    isSuper: boolean
+  ) => {
+    group.visible = true;
+    beamGroup.visible = true;
+    lockRing1.visible = false;
+    lockRing2.visible = false;
+
+    eyeHaloMat.color.set(colorHex);
+    sheathBeamMat.color.set(colorHex);
+    pulseRingMat.color.set(colorHex);
+
+    const extend = Math.min(1, progress / 0.14);
+    const fade = progress > 0.76 ? Math.max(0, 1 - (progress - 0.76) / 0.24) : 1;
+    const eyeX = originX + dir * 0.22;
+
+    // Slight dramatic vertical sweep across opponent torso as laser cuts through
+    const sweepY = targetY + Math.sin(progress * Math.PI * 1.5) * 0.28;
+    const dx = targetX - eyeX;
+    const dy = sweepY - originY;
+    const fullDist = Math.max(0.6, Math.hypot(dx, dy));
+    const curLen = fullDist * extend;
+    const pitchAngle = Math.atan2(dy, dx);
+
+    const flicker = 0.86 + Math.sin(elapsed * 58) * 0.18;
+    const thickness = (isSuper ? 1.48 : 1.08) * flicker * fade;
+
+    // Blazing eye muzzle flares
+    eyeFlareL.position.set(eyeX, originY, 0.14);
+    eyeFlareR.position.set(eyeX, originY, -0.14);
+    eyeFlareL.scale.setScalar((isSuper ? 1.85 : 1.4) * fade * flicker);
+    eyeFlareR.scale.setScalar((isSuper ? 1.85 : 1.4) * fade * flicker);
+    eyeCoreMat.opacity = 0.98 * fade;
+    eyeHaloMat.opacity = 0.88 * fade;
+
+    // Midpoint along angled beam vector
+    const dirX = dx / fullDist;
+    const dirY = dy / fullDist;
+    const midX = eyeX + dirX * (curLen * 0.5);
+    const midY = originY + dirY * (curLen * 0.5);
+
+    beamCoreL.position.set(midX, midY, 0.14);
+    beamCoreL.rotation.set(0, 0, pitchAngle);
+    beamCoreL.scale.set(curLen, thickness, thickness);
+
+    beamCoreR.position.set(midX, midY, -0.14);
+    beamCoreR.rotation.set(0, 0, pitchAngle);
+    beamCoreR.scale.set(curLen, thickness, thickness);
+    coreBeamMat.opacity = 0.98 * fade;
+
+    beamSheathL.position.set(midX, midY, 0.14);
+    beamSheathL.rotation.set(0, 0, pitchAngle);
+    beamSheathL.scale.set(curLen, thickness * 1.18, thickness * 1.18);
+
+    beamSheathR.position.set(midX, midY, -0.14);
+    beamSheathR.rotation.set(0, 0, pitchAngle);
+    beamSheathR.scale.set(curLen, thickness * 1.18, thickness * 1.18);
+    sheathBeamMat.opacity = 0.8 * fade;
+
+    // Traveling shock rings zipping down the twin laser beams
+    pulseRingMat.opacity = 0.85 * fade;
+    for (let i = 0; i < pulseRings.length; i++) {
+      const frac = ((elapsed * 5.6 + i / pulseRings.length) % 1) * extend;
+      const rx = eyeX + dirX * (frac * fullDist);
+      const ry = originY + dirY * (frac * fullDist);
+      const rScale = (0.75 + Math.sin(frac * Math.PI) * 0.55) * thickness;
+      pulseRings[i].position.set(rx, ry, 0);
+      pulseRings[i].rotation.set(0, 0, pitchAngle);
+      pulseRings[i].scale.set(1, rScale, rScale);
+    }
+
+    // Blinding impact burn at tip of beams
+    const tipX = eyeX + dirX * curLen;
+    const tipY = originY + dirY * curLen;
+    impactCore.position.set(tipX, tipY, 0.18);
+    impactCore.scale.setScalar((isSuper ? 1.55 : 1.15) * extend * fade * flicker);
+    impactGlow.position.set(tipX, tipY, 0.12);
+    impactGlow.scale.setScalar((isSuper ? 1.65 : 1.2) * extend * fade * (1 + Math.cos(elapsed * 42) * 0.18));
+  };
+
+  const hide = () => {
+    group.visible = false;
+    beamGroup.visible = false;
+  };
+
+  const dispose = () => {
+    geometries.forEach((g) => g.dispose());
+    materials.forEach((m) => m.dispose());
+  };
+
+  return { group, updateCharge, updateBeams, hide, dispose };
+}
+

@@ -81,23 +81,27 @@ export const SUMO_CHARACTER_OPTIONS: SumoCharacterOption[] = [
     title: 'Flies high into the sky & rocket-dashes into opponents + boxing combos • Sky Brawler',
     badge: 'SK',
   },
+];
+
+// Exclusive AI Fighters: hidden from player selection, spawned only when the host adds AI in multiplayer
+export const AI_ONLY_CHARACTER_OPTIONS: SumoCharacterOption[] = [
   {
     id: 'cyber_bot',
     name: 'Cyber Mech',
-    title: 'Titanium exo-armor, neon visor & plasma beam punches • Tech Core',
-    badge: 'CM',
+    title: 'AI Boss • Twin cyan glowing laser eyes, exo-thrusters & plasma strikes',
+    badge: 'AI',
   },
   {
     id: 'shadow_ninja',
     name: 'Shadow Ninja',
-    title: 'Stealth shinobi, crimson headband & spinning shuriken storm • Shadow Clan',
-    badge: 'SN',
+    title: 'AI Boss • Blazing golden glowing laser eyes, katana agility & shadow strikes',
+    badge: 'AI',
   },
   {
     id: 'dragon_knight',
     name: 'Dragon Knight',
-    title: 'Horned dragon helm, crimson-gold plate & blazing wave strikes • Royal Guard',
-    badge: 'DK',
+    title: 'AI Boss • Searing ruby glowing laser eyes, horned helm & dragon gauntlet slams',
+    badge: 'AI',
   },
 ];
 
@@ -244,9 +248,7 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
         leftStreak >= 3 ? 'super_combo' : cycleStyles[(id - 1) % 3];
       const dmg = rightTookDmg
         ? Math.max(1, Math.round(prev.rightHp - effectiveRightHp))
-        : leftTeamMembers && leftTeamMembers.length > 1
-          ? 7
-          : 20;
+        : 10;
       setDerivedEvent({
         id,
         attacker: 'left',
@@ -265,9 +267,7 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
         rightStreak >= 3 ? 'super_combo' : cycleStyles[(id - 1) % 3];
       const dmg = leftTookDmg
         ? Math.max(1, Math.round(prev.leftHp - effectiveLeftHp))
-        : rightTeamMembers && rightTeamMembers.length > 1
-          ? 7
-          : 20;
+        : 10;
       setDerivedEvent({
         id,
         attacker: 'right',
@@ -416,8 +416,9 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
   if (!isOpen) return null;
 
   const allOptions = SUMO_CHARACTER_OPTIONS;
-  const leftInfo = allOptions.find((c) => c.id === leftCharacter) || SUMO_CHARACTER_OPTIONS[0];
-  const rightInfo = allOptions.find((c) => c.id === rightCharacter) || SUMO_CHARACTER_OPTIONS[1];
+  const allLookupOptions = [...SUMO_CHARACTER_OPTIONS, ...AI_ONLY_CHARACTER_OPTIONS];
+  const leftInfo = allLookupOptions.find((c) => c.id === leftCharacter) || SUMO_CHARACTER_OPTIONS[0];
+  const rightInfo = allLookupOptions.find((c) => c.id === rightCharacter) || SUMO_CHARACTER_OPTIONS[1];
   const halfIdx = Math.ceil(allOptions.length / 2);
   const leftRoster = allOptions.slice(0, halfIdx);
   const rightRoster = allOptions.slice(halfIdx);

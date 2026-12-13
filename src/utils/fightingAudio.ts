@@ -13,6 +13,7 @@ export type FightingSfxType =
   | 'katana_wave'
   | 'kamehameha_charge'
   | 'kamehameha_beam'
+  | 'laser_eyes'
   | 'prop_throw'
   | 'prop_smash'
   | 'sky_launch'
@@ -776,6 +777,44 @@ export function playFightingSFX(type: FightingSfxType): void {
       bp.connect(rg);
       rg.connect(echoBus);
       roar.start(now);
+      return;
+    }
+
+    if (type === 'laser_eyes') {
+      // High-energy twin laser-eye beam whine + searing dual plasma zap!
+      [1240, 1860].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = idx === 0 ? 'sawtooth' : 'square';
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.65, now + 0.08);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.42, now + 0.48);
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.Q.value = 2.4;
+        bp.frequency.setValueAtTime(freq * 1.4, now);
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime((idx === 0 ? 0.26 : 0.16) * vol, now + 0.025);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+        osc.connect(bp);
+        bp.connect(g);
+        g.connect(echoBus);
+        osc.start(now);
+        osc.stop(now + 0.52);
+      });
+
+      const sizzle = ctx.createBufferSource();
+      sizzle.buffer = createNoiseBuffer(ctx, 0.42, 0.12);
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(2200, now);
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.28 * vol, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      sizzle.connect(hp);
+      hp.connect(sg);
+      sg.connect(echoBus);
+      sizzle.start(now);
       return;
     }
 

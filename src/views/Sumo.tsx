@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ViewState } from "../types";
 import { FullscreenButton } from "../components/FullscreenButton";
-import { ArrowLeft, Edit3, Trash2, Heart, Plus, Sparkles, BookOpen, Search, Save, X, Play, Folder, Image as ImageIcon, Info, ClipboardList, Copy, Trophy, Shuffle, Volume2, VolumeX, Users, Camera, Type, Check, Clock, AlertTriangle } from "lucide-react";
+import { ArrowLeft, Edit3, Trash2, Heart, Plus, Sparkles, BookOpen, Search, Save, X, Play, Folder, Image as ImageIcon, Info, ClipboardList, Copy, Trophy, Shuffle, Volume2, VolumeX, Users, Camera, Type, Check, Clock } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import { GameModeModal } from "../components/GameModeModal";
 import { SetupCurriculumHeader, SmartOptionInput, SmartQuestionInput, convertQuestionsContentMode } from "../components/SetupSmartControls";
@@ -812,14 +812,6 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       setTimeout(() => setIsRumbling(false), 180);
       flashTeamHpPenalty(side, amount);
       showTeamPenaltyNotice(side, noticeTitle, noticeSubtitle, amount, reason);
-
-      if (reason === 'spam') {
-        triggerPowerCallout(`🚫 ${offenderName} FAST KEY SPAM! -${amount} HP`);
-      } else if (reason === 'early') {
-        triggerPowerCallout(`⏳ ${offenderName} PRESSED TOO EARLY! -${amount} HP`);
-      } else {
-        triggerPowerCallout(`⚠️ ${offenderName} WRONG ANSWER! -${amount} HP`);
-      }
 
       if (nextHp <= 0) {
         matchOverRef.current = true;
@@ -1939,7 +1931,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             });
           }}
           teamAvatars={teamAvatars}
-          teamsSubtitle="Click a fighter portrait to pick from 12 3D fighters — including Warrior Mouse, Fighter, Ronaldo, Messi GOAT, Mia, Mike, Annie, Finn, Shrimpken, Cyber Mech, Shadow Ninja, and Dragon Knight!"
+          teamsSubtitle="Click a fighter portrait to pick from 9 3D fighters — including Warrior Mouse, Fighter, Ronaldo, Messi GOAT, Mia, Mike, Annie, Finn, and Shrimpken!"
           customCharacterOptions={SUMO_CHARACTER_OPTIONS.map((opt, i) => {
             const swatchMap: Record<string, string[]> = {
               warrior_mouse: ['#ef4444', '#1e293b', '#f8fafc', '#94a3b8'],
@@ -1951,9 +1943,6 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               annie: ['#a855f7', '#f472b6', '#38bdf8', '#1e293b'],
               finn: ['#38bdf8', '#f8fafc', '#22c55e', '#1e3a8a'],
               shrimpken: ['#fb923c', '#ef4444', '#fef3c7', '#7c2d12'],
-              cyber_bot: ['#0284c7', '#cbd5e1', '#38bdf8', '#0f172a'],
-              shadow_ninja: ['#1e1b4b', '#dc2626', '#f59e0b', '#0f172a'],
-              dragon_knight: ['#b91c1c', '#f59e0b', '#fde047', '#334155'],
             };
             return {
               id: i + 1,
@@ -2648,6 +2637,34 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               powerCallout={powerCallout}
             />
 
+            {/* Big Floating -10 HP / -8 HP Popup Directly Above Each Character */}
+            {teamPenaltyNotice.left && !winner && (
+              <div
+                key={`arena-hp-left-${teamPenaltyNotice.left.key}`}
+                className="absolute top-[6%] sm:top-[8%] left-[12%] sm:left-[22%] -translate-x-1/2 z-50 pointer-events-none animate-in fade-in zoom-in-75 slide-in-from-bottom-4 duration-150"
+              >
+                <div
+                  className="font-black italic uppercase tracking-tight leading-none text-4xl sm:text-6xl md:text-7xl tabular-nums text-rose-500 drop-shadow-[0_6px_0_rgba(15,23,42,0.95)]"
+                  style={{ WebkitTextStroke: '3px #ffffff' }}
+                >
+                  -{teamPenaltyNotice.left.hpLost} HP
+                </div>
+              </div>
+            )}
+            {teamPenaltyNotice.right && !winner && (
+              <div
+                key={`arena-hp-right-${teamPenaltyNotice.right.key}`}
+                className="absolute top-[6%] sm:top-[8%] right-[12%] sm:right-[22%] translate-x-1/2 z-50 pointer-events-none animate-in fade-in zoom-in-75 slide-in-from-bottom-4 duration-150"
+              >
+                <div
+                  className="font-black italic uppercase tracking-tight leading-none text-4xl sm:text-6xl md:text-7xl tabular-nums text-rose-500 drop-shadow-[0_6px_0_rgba(15,23,42,0.95)]"
+                  style={{ WebkitTextStroke: '3px #ffffff' }}
+                >
+                  -{teamPenaltyNotice.right.hpLost} HP
+                </div>
+              </div>
+            )}
+
             {/* Tekken-Style Round Start / FIGHT! Announcement Overlay */}
             {roundBanner && !winner && (
               <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-none animate-in fade-in zoom-in-75 duration-150">
@@ -2683,29 +2700,16 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             </div>
           ) : (
             <>
-              {/* ANTI-SPAM & LIFE DRAIN RULE NOTICE STRIP */}
-              <div className="w-full max-w-5xl mx-auto px-3 sm:px-4 z-30 shrink-0">
-                <div className="flex items-center justify-center gap-2 bg-slate-950/85 border border-amber-400/60 text-amber-200 rounded-xl px-3 py-1 text-[11px] sm:text-xs font-extrabold tracking-wide shadow-md text-center">
-                  <AlertTriangle size={14} className="text-amber-400 shrink-0" />
-                  <span>
-                    NOTICE: Wrong answer drains <span className="text-rose-300">-{WRONG_ANSWER_HP_DRAIN} HP</span> • Fast or repeated key pressing drains <span className="text-rose-300">-{SPAM_PRESS_HP_DRAIN} HP</span> • Wait for the 3s timer between questions
-                  </span>
-                </div>
-              </div>
-
               {/* DEDICATED NON-OVERLAPPING QUESTION ROW (ABOVE ANSWER CONTAINERS) */}
               {questionMode === 'single' && (
                 <div className="w-full max-w-5xl mx-auto my-1 sm:my-1.5 px-3 sm:px-4 text-center z-30 shrink-0 pointer-events-none">
                   {nextQuestionCountdown.single > 0 && !winner ? (
-                    <div className="bg-slate-950/92 rounded-2xl sm:rounded-3xl py-2.5 sm:py-3.5 px-5 sm:px-8 shadow-2xl border-2 border-amber-400 flex flex-col items-center justify-center gap-1.5 animate-in fade-in zoom-in-95 duration-150">
+                    <div className="bg-slate-950/92 rounded-2xl sm:rounded-3xl py-2.5 sm:py-3 px-5 sm:px-8 shadow-2xl border-2 border-amber-400 flex flex-col items-center justify-center gap-2 animate-in fade-in zoom-in-95 duration-150">
                       <div className="flex items-center justify-center gap-3">
-                        <Clock size={22} className="text-amber-400 animate-spin" style={{ animationDuration: '3s' }} />
-                        <span className="text-sm sm:text-lg md:text-xl font-black uppercase tracking-wider text-amber-200">
-                          Next Question In
-                        </span>
+                        <Clock size={26} className="text-amber-400 animate-spin" style={{ animationDuration: '3s' }} />
                         <span
                           key={nextQuestionCountdown.single}
-                          className="inline-flex items-center justify-center w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-amber-400 text-slate-950 font-black text-2xl sm:text-3xl tabular-nums shadow-[0_3px_0_#b45309] animate-in zoom-in-75 duration-150"
+                          className="inline-flex items-center justify-center w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-amber-400 text-slate-950 font-black text-3xl sm:text-4xl tabular-nums shadow-[0_3px_0_#b45309] animate-in zoom-in-75 duration-150"
                         >
                           {nextQuestionCountdown.single}
                         </span>
@@ -2716,9 +2720,6 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                           style={{ width: `${(nextQuestionCountdown.single / NEXT_QUESTION_DELAY_SEC) * 100}%` }}
                         />
                       </div>
-                      <span className="text-[11px] sm:text-xs font-bold text-rose-300">
-                        Hands off the keyboard — pressing keys early drains -{SPAM_PRESS_HP_DRAIN} HP!
-                      </span>
                     </div>
                   ) : (
                     <div className="bg-white/95 rounded-2xl sm:rounded-3xl py-2 sm:py-2.5 md:py-3 px-5 sm:px-8 shadow-xl border-2 border-amber-900/15 flex flex-col items-center justify-center gap-1.5">
@@ -2756,38 +2757,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                     teamPenaltyNotice.left ? 'ring-4 ring-rose-500' : ''
                   }`}
                 >
-                  {/* Blue Team Live Penalty Warning Notice (Floating Overlay - Zero Layout Shift) */}
-                  {teamPenaltyNotice.left && (
-                    <div
-                      key={teamPenaltyNotice.left.key}
-                      className="absolute -top-12 sm:-top-14 left-2 right-2 z-50 pointer-events-none rounded-xl bg-rose-600 border-2 border-amber-300 text-white px-3 py-1.5 shadow-2xl flex items-center justify-between gap-2 animate-in fade-in slide-in-from-bottom-2 duration-150"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <AlertTriangle size={16} className="text-amber-300 shrink-0" />
-                        <div className="min-w-0 leading-tight">
-                          <div className="text-xs sm:text-sm font-black uppercase tracking-wide truncate">
-                            {teamPenaltyNotice.left.title}
-                          </div>
-                          <div className="text-[10px] sm:text-xs font-bold text-rose-100 truncate">
-                            {teamPenaltyNotice.left.subtitle}
-                          </div>
-                        </div>
-                      </div>
-                      <span className="shrink-0 px-2 py-0.5 rounded-lg bg-slate-950/90 text-amber-300 font-black text-xs sm:text-sm tabular-nums border border-amber-300/60">
-                        -{teamPenaltyNotice.left.hpLost} HP
-                      </span>
-                    </div>
-                  )}
-
                   {/* Split Mode: Blue Question (or 3s Countdown) displayed directly on Blue side */}
                   {questionMode === 'split' && (
                     nextQuestionCountdown.left > 0 && !winner ? (
                       <div className="bg-slate-950/95 rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-amber-400 text-center flex items-center justify-center gap-2.5 min-h-[48px] sm:min-h-[72px]">
-                        <Clock size={18} className="text-amber-400 shrink-0" />
-                        <span className="text-xs sm:text-base font-black uppercase tracking-wide text-amber-200">
-                          Next Question In
-                        </span>
-                        <span className="inline-flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-amber-400 text-slate-950 font-black text-lg sm:text-2xl tabular-nums">
+                        <Clock size={22} className="text-amber-400 shrink-0 animate-spin" style={{ animationDuration: '3s' }} />
+                        <span className="inline-flex items-center justify-center w-9 h-9 sm:w-11 sm:h-11 rounded-lg bg-amber-400 text-slate-950 font-black text-xl sm:text-3xl tabular-nums">
                           {nextQuestionCountdown.left}
                         </span>
                       </div>
@@ -2854,8 +2829,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                                 )}
                                 <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
                                   {leftCountdownActive ? (
-                                    <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-400">
-                                      Wait {questionMode === 'single' ? nextQuestionCountdown.single : nextQuestionCountdown.left}s
+                                    <span className="text-lg sm:text-2xl font-black tabular-nums text-slate-400">
+                                      {questionMode === 'single' ? nextQuestionCountdown.single : nextQuestionCountdown.left}
                                     </span>
                                   ) : (
                                     (() => {
@@ -2895,38 +2870,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                     teamPenaltyNotice.right ? 'ring-4 ring-amber-300' : ''
                   }`}
                 >
-                  {/* Red Team Live Penalty Warning Notice (Floating Overlay - Zero Layout Shift) */}
-                  {teamPenaltyNotice.right && (
-                    <div
-                      key={teamPenaltyNotice.right.key}
-                      className="absolute -top-12 sm:-top-14 left-2 right-2 z-50 pointer-events-none rounded-xl bg-slate-950 border-2 border-amber-300 text-white px-3 py-1.5 shadow-2xl flex items-center justify-between gap-2 animate-in fade-in slide-in-from-bottom-2 duration-150"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <AlertTriangle size={16} className="text-amber-300 shrink-0" />
-                        <div className="min-w-0 leading-tight">
-                          <div className="text-xs sm:text-sm font-black uppercase tracking-wide text-rose-300 truncate">
-                            {teamPenaltyNotice.right.title}
-                          </div>
-                          <div className="text-[10px] sm:text-xs font-bold text-slate-200 truncate">
-                            {teamPenaltyNotice.right.subtitle}
-                          </div>
-                        </div>
-                      </div>
-                      <span className="shrink-0 px-2 py-0.5 rounded-lg bg-rose-600 text-white font-black text-xs sm:text-sm tabular-nums border border-amber-300/60">
-                        -{teamPenaltyNotice.right.hpLost} HP
-                      </span>
-                    </div>
-                  )}
-
                   {/* Split Mode: Red Question (or 3s Countdown) displayed directly on Red side */}
                   {questionMode === 'split' && (
                     nextQuestionCountdown.right > 0 && !winner ? (
                       <div className="bg-slate-950/95 rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-amber-400 text-center flex items-center justify-center gap-2.5 min-h-[48px] sm:min-h-[72px]">
-                        <Clock size={18} className="text-amber-400 shrink-0" />
-                        <span className="text-xs sm:text-base font-black uppercase tracking-wide text-amber-200">
-                          Next Question In
-                        </span>
-                        <span className="inline-flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-amber-400 text-slate-950 font-black text-lg sm:text-2xl tabular-nums">
+                        <Clock size={22} className="text-amber-400 shrink-0 animate-spin" style={{ animationDuration: '3s' }} />
+                        <span className="inline-flex items-center justify-center w-9 h-9 sm:w-11 sm:h-11 rounded-lg bg-amber-400 text-slate-950 font-black text-xl sm:text-3xl tabular-nums">
                           {nextQuestionCountdown.right}
                         </span>
                       </div>
@@ -2993,8 +2942,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                                 )}
                                 <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
                                   {rightCountdownActive ? (
-                                    <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-400">
-                                      Wait {questionMode === 'single' ? nextQuestionCountdown.single : nextQuestionCountdown.right}s
+                                    <span className="text-lg sm:text-2xl font-black tabular-nums text-slate-400">
+                                      {questionMode === 'single' ? nextQuestionCountdown.single : nextQuestionCountdown.right}
                                     </span>
                                   ) : (
                                     (() => {
