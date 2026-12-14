@@ -47,6 +47,7 @@ import {
   extractSingleWordFlashcardItems,
 } from "../components/FlashcardWordCombatArena";
 import {
+  TournamentAdvancementEvent,
   TournamentBracketState,
   TournamentMatch,
   buildTournamentBracket,
@@ -59,6 +60,7 @@ import {
 } from "../utils/sumoTournament";
 import {
   SumoTournamentBracketStage,
+  SumoTournamentVictoryCutscene,
   TournamentClassPickerModal,
 } from "../components/SumoTournamentUI";
 
@@ -178,6 +180,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const [showTournamentPeek, setShowTournamentPeek] = useState(false);
   const [activeTournamentMatchId, setActiveTournamentMatchId] = useState<string | null>(null);
   const [recordedTournamentMatchId, setRecordedTournamentMatchId] = useState<string | null>(null);
+  const [pendingAdvancement, setPendingAdvancement] = useState<TournamentAdvancementEvent | null>(null);
   const [leftCharacter, setLeftCharacter] = useState<SumoCharacterType>('messi');
   const [rightCharacter, setRightCharacter] = useState<SumoCharacterType>('ronaldo');
   const [cameraMode, setCameraMode] = useState<SumoCameraMode>('dynamic');
@@ -738,6 +741,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     setTournamentBracket(built);
     setActiveTournamentMatchId(null);
     setRecordedTournamentMatchId(null);
+    setPendingAdvancement(null);
     setShowTournamentClassPicker(false);
     setShowTournamentPeek(false);
     setShowStartBattleModal(false);
@@ -766,6 +770,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     setPlayerNames([match.playerA.name, match.playerB.name]);
     setActiveTournamentMatchId(match.id);
     setRecordedTournamentMatchId(null);
+    setPendingAdvancement(null);
     setShowTournamentPeek(false);
     startGame(false, 'single', {
       bannerText: `${match.roundLabel.toUpperCase()} · MATCH ${match.matchNumber}`,
@@ -777,6 +782,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     setTournamentBracket(null);
     setActiveTournamentMatchId(null);
     setRecordedTournamentMatchId(null);
+    setPendingAdvancement(null);
     setShowTournamentPeek(false);
     setPlayerNames(['Team 1', 'Team 2']);
     setLeftTeam((prev: any) => ({ ...prev, wins: 0 }));
@@ -790,16 +796,22 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       if (!tournamentBracket || !activeTournamentMatchId) return;
       if (recordedTournamentMatchId === activeTournamentMatchId) return;
 
-      const { nextState, winnerParticipant, nextMatch, isTournamentComplete } =
-        recordTournamentMatchWinner(tournamentBracket, activeTournamentMatchId, side, {
-          pointsA: leftTeam.points || 0,
-          pointsB: rightTeam.points || 0,
-          hpA: committedHpRef.current.left,
-          hpB: committedHpRef.current.right,
-        });
+      const {
+        nextState,
+        winnerParticipant,
+        nextMatch,
+        isTournamentComplete,
+        advancementEvent,
+      } = recordTournamentMatchWinner(tournamentBracket, activeTournamentMatchId, side, {
+        pointsA: leftTeam.points || 0,
+        pointsB: rightTeam.points || 0,
+        hpA: committedHpRef.current.left,
+        hpB: committedHpRef.current.right,
+      });
 
       setTournamentBracket(nextState);
       setRecordedTournamentMatchId(activeTournamentMatchId);
+      setPendingAdvancement(advancementEvent);
 
       if (nextMatch?.fighterA && nextMatch?.fighterB) {
         preloadSumoModels([nextMatch.fighterA, nextMatch.fighterB]);
@@ -811,7 +823,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             `${winnerParticipant.name} is the tournament champion!`,
             'win'
           );
-        }, 650);
+        }, 450);
       }
     },
     [
@@ -2295,11 +2307,15 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       <>
         <SumoTournamentBracketStage
           bracket={tournamentBracket}
-          onSelectMatch={(matchId) =>
+          advancementEvent={pendingAdvancement}
+          soundMuted={soundMuted}
+          onClearAdvancement={() => setPendingAdvancement(null)}
+          onSelectMatch={(matchId) => {
+            setPendingAdvancement(null);
             setTournamentBracket((prev) =>
               prev ? selectTournamentMatch(prev, matchId) : prev
-            )
-          }
+            );
+          }}
           onRerollFighters={(matchId) =>
             setTournamentBracket((prev) => {
               if (!prev) return prev;
@@ -2323,6 +2339,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             });
             setActiveTournamentMatchId(null);
             setRecordedTournamentMatchId(null);
+            setPendingAdvancement(null);
           }}
           onStartMatch={handleStartTournamentMatch}
           onChangeClass={() => setShowTournamentClassPicker(true)}
@@ -2359,6 +2376,26 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     const leftWon = decidedLeft;
     const rightWon = decidedRight;
     const winnerLabel = isDraw ? 'Draw Match' : leftWon ? blueDisplayName : redDisplayName;
+
+    // Tournament Mode: Winner-Only Victory Cutscene -> Automatically transitions to Animated Bracket!
+    if (isTournamentEnd && !isDraw) {
+      const winnerSide: 'left' | 'right' = leftWon ? 'left' : 'right';
+      const winnerFighter =
+        winnerSide === 'left'
+          ? activeTournamentMatch?.fighterA || leftCharacter
+          : activeTournamentMatch?.fighterB || rightCharacter;
+
+      return (
+        <SumoTournamentVictoryCutscene
+          winnerName={winnerLabel}
+          winnerSide={winnerSide}
+          winnerFighter={winnerFighter}
+          roundLabel={activeTournamentMatch?.roundLabel || 'Tournament'}
+          isChampion={isTournamentDone}
+          onComplete={() => setScreen('tournament')}
+        />
+      );
+    }
 
     const fighterCards = [
       {

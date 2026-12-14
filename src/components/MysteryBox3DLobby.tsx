@@ -607,11 +607,21 @@ function TransparentBannerImage({ src, alt }: { src: string; alt: string }) {
 /* ============================================================================
  * 1. GameBackground — Harmonized Tropical Sky, Clouds, Sunbeams & Island Beach
  * ============================================================================ */
-export function GameBackground({ children }: { children: React.ReactNode }) {
+export function GameBackground({
+  children,
+  lockViewport = false,
+}: {
+  children: React.ReactNode;
+  lockViewport?: boolean;
+}) {
   return (
     <div
       id="mystery-box-container"
-      className="relative w-full min-h-screen overflow-x-hidden overflow-y-auto flex flex-col items-center justify-between select-none"
+      className={`relative w-full ${
+        lockViewport
+          ? 'h-[100dvh] max-h-[100dvh] overflow-hidden'
+          : 'min-h-screen overflow-x-hidden overflow-y-auto'
+      } flex flex-col items-center justify-between select-none`}
       style={{
         fontFamily: '"Fredoka", "Baloo 2", "Plus Jakarta Sans", "Nunito", sans-serif',
         background:
@@ -1409,8 +1419,8 @@ export function MysteryBox3DLobby({
     setLocalAvatars(teamAvatars);
   }, [teamAvatars]);
 
-  // Show '?' (Question Mark) first on each team's stage until that team chooses a character
-  const [teamHasChosen, setTeamHasChosen] = useState<[boolean, boolean]>([false, false]);
+  // Display both selected fighters immediately on stage so no giant '?' placeholder hides them
+  const [teamHasChosen, setTeamHasChosen] = useState<[boolean, boolean]>([true, true]);
   const [teamActionTriggers, setTeamActionTriggers] = useState<[number, number]>([1, 1]);
 
   const effectiveAvatars = onChangeTeamAvatar ? teamAvatars : localAvatars;
@@ -1480,19 +1490,21 @@ export function MysteryBox3DLobby({
   const isFullScreenPicker = lobbyStep === 'picker' || isTekkenCharacterSelect;
 
   return (
-    <GameBackground>
+    <GameBackground lockViewport={isTekkenCharacterSelect}>
       {/* Top Teacher Utility Controls */}
       <div
-        className={`relative z-30 mx-auto pt-3 flex items-center justify-between gap-2 ${
-          isFullScreenPicker
-            ? 'w-[98vw] max-w-[1720px]'
-            : 'w-[95%] sm:w-[92%] max-w-[1080px]'
+        className={`relative z-30 mx-auto shrink-0 flex items-center justify-between gap-2 ${
+          isTekkenCharacterSelect
+            ? 'w-[98vw] max-w-[1720px] pt-2 pb-1'
+            : isFullScreenPicker
+              ? 'w-[98vw] max-w-[1720px] pt-3'
+              : 'w-[95%] sm:w-[92%] max-w-[1080px] pt-3'
         }`}
       >
         <button
           type="button"
           onClick={onBack}
-          className="relative px-4 sm:px-5 py-2 rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:from-white hover:to-[#e0f2fe] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1,0_6px_12px_rgba(3,105,161,0.28)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5"
+          className="relative px-4 sm:px-5 py-1.5 sm:py-2 rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:from-white hover:to-[#e0f2fe] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1,0_6px_12px_rgba(3,105,161,0.28)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5"
         >
           <ArrowLeft className="w-4 h-4 stroke-[3]" />
           <span>Back</span>
@@ -1502,7 +1514,7 @@ export function MysteryBox3DLobby({
           <button
             type="button"
             onClick={onOpenGameSwitcher}
-            className="relative px-4 sm:px-5 py-2 rounded-full bg-gradient-to-b from-[#38bdf8] via-[#0284c7] to-[#0369a1] hover:brightness-105 text-white font-black text-xs sm:text-sm border-[2.5px] border-[#bae6fd] shadow-[0_4px_0_#075985,0_6px_12px_rgba(3,105,161,0.32)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5"
+            className="relative px-4 sm:px-5 py-1.5 sm:py-2 rounded-full bg-gradient-to-b from-[#38bdf8] via-[#0284c7] to-[#0369a1] hover:brightness-105 text-white font-black text-xs sm:text-sm border-[2.5px] border-[#bae6fd] shadow-[0_4px_0_#075985,0_6px_12px_rgba(3,105,161,0.32)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5"
           >
             <Gamepad2 className="w-4 h-4" />
             <span>Games</span>
@@ -1511,7 +1523,7 @@ export function MysteryBox3DLobby({
           <button
             type="button"
             onClick={onOpenQuizEditor}
-            className="relative px-4 sm:px-5 py-2 rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:from-white hover:to-[#e0f2fe] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1,0_6px_12px_rgba(3,105,161,0.28)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5"
+            className="relative px-4 sm:px-5 py-1.5 sm:py-2 rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:from-white hover:to-[#e0f2fe] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1,0_6px_12px_rgba(3,105,161,0.28)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5"
           >
             <Edit3 className="w-3.5 h-3.5 stroke-[2.8]" />
             <span>Edit Questions ({questionCount})</span>
@@ -1520,7 +1532,11 @@ export function MysteryBox3DLobby({
       </div>
 
       {/* Main Centered Tropical Adventure Stage */}
-      <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center pb-4 sm:pb-6 pt-1">
+      <div
+        className={`relative z-20 w-full flex-1 min-h-0 flex flex-col items-center justify-center ${
+          isTekkenCharacterSelect ? 'pb-2 pt-0.5 overflow-hidden' : 'pb-4 sm:pb-6 pt-1'
+        }`}
+      >
         {/* Hide the large top banner during Full-Screen Character Picker so the characters fill the screen */}
         {!isFullScreenPicker && (
           <GameLogo
@@ -1583,14 +1599,14 @@ export function MysteryBox3DLobby({
                       setEditingTeamIdx(targetTeam === 0 ? 1 : 0);
                     }
                   }}
-                  className={`group relative w-[112px] sm:w-[138px] md:w-[158px] h-[146px] sm:h-[172px] md:h-[192px] bg-gradient-to-b from-[#1a243b] via-[#0e1526] to-[#070b14] border-[2.5px] transition-all duration-150 cursor-pointer select-none overflow-hidden flex flex-col justify-between ${
+                  className={`group relative w-full h-[94px] sm:h-[112px] lg:h-[130px] xl:h-[146px] min-w-0 bg-gradient-to-b from-[#1a243b] via-[#0e1526] to-[#070b14] border-2 transition-all duration-150 cursor-pointer select-none overflow-hidden flex flex-col justify-between rounded-md ${
                     is1P && is2P
-                      ? 'border-amber-400 ring-2 ring-amber-400/80 shadow-[0_0_28px_rgba(251,191,36,0.75)] -translate-y-1.5'
+                      ? 'border-amber-400 ring-2 ring-amber-400/80 shadow-[0_0_24px_rgba(251,191,36,0.75)] -translate-y-1'
                       : is1P
-                        ? 'border-[#38bdf8] ring-2 ring-[#2563eb]/90 shadow-[0_0_28px_rgba(37,99,235,0.85)] -translate-y-1.5'
+                        ? 'border-[#38bdf8] ring-2 ring-[#2563eb]/90 shadow-[0_0_24px_rgba(37,99,235,0.85)] -translate-y-1'
                         : is2P
-                          ? 'border-[#ef4444] ring-2 ring-[#dc2626]/90 shadow-[0_0_28px_rgba(239,68,68,0.85)] -translate-y-1.5'
-                          : 'border-slate-500/50 hover:border-amber-300/90 hover:-translate-y-1 shadow-[0_10px_24px_rgba(0,0,0,0.75)]'
+                          ? 'border-[#ef4444] ring-2 ring-[#dc2626]/90 shadow-[0_0_24px_rgba(239,68,68,0.85)] -translate-y-1'
+                          : 'border-slate-500/50 hover:border-amber-300/90 hover:-translate-y-0.5 shadow-[0_8px_18px_rgba(0,0,0,0.7)]'
                   }`}
                 >
                   {/* Background Metallic Grid & Team Color Aura */}
@@ -1607,7 +1623,7 @@ export function MysteryBox3DLobby({
                   />
 
                   {/* Top Corner Quick 1P (Blue) / 2P (Red) Assign Badges */}
-                  <div className="relative z-20 flex items-center justify-between px-1.5 pt-1.5">
+                  <div className="relative z-20 flex items-center justify-between px-1 pt-1 shrink-0">
                     <button
                       type="button"
                       onClick={(e) => {
@@ -1616,9 +1632,9 @@ export function MysteryBox3DLobby({
                         handleAssignAvatar(0, charOpt.id);
                       }}
                       title={`Assign ${charOpt.name} to ${team1Name || 'Team 1'}`}
-                      className={`px-2 py-0.5 text-[10px] sm:text-[11px] font-black italic tracking-wider uppercase transition-all cursor-pointer ${
+                      className={`px-1.5 py-0.5 text-[9px] sm:text-[10px] font-black italic tracking-wider uppercase transition-all cursor-pointer leading-none ${
                         is1P
-                          ? 'bg-[#2563eb] text-white shadow-[0_0_12px_rgba(37,99,235,0.95)] border border-sky-200'
+                          ? 'bg-[#2563eb] text-white shadow-[0_0_10px_rgba(37,99,235,0.95)] border border-sky-200'
                           : 'bg-black/65 text-sky-300/85 hover:bg-[#2563eb] hover:text-white border border-sky-500/45'
                       }`}
                     >
@@ -1633,9 +1649,9 @@ export function MysteryBox3DLobby({
                         handleAssignAvatar(1, charOpt.id);
                       }}
                       title={`Assign ${charOpt.name} to ${team2Name || 'Team 2'}`}
-                      className={`px-2 py-0.5 text-[10px] sm:text-[11px] font-black italic tracking-wider uppercase transition-all cursor-pointer ${
+                      className={`px-1.5 py-0.5 text-[9px] sm:text-[10px] font-black italic tracking-wider uppercase transition-all cursor-pointer leading-none ${
                         is2P
-                          ? 'bg-[#ef4444] text-white shadow-[0_0_12px_rgba(239,68,68,0.95)] border border-rose-200'
+                          ? 'bg-[#ef4444] text-white shadow-[0_0_10px_rgba(239,68,68,0.95)] border border-rose-200'
                           : 'bg-black/65 text-rose-300/85 hover:bg-[#ef4444] hover:text-white border border-rose-500/45'
                       }`}
                     >
@@ -1644,13 +1660,13 @@ export function MysteryBox3DLobby({
                   </div>
 
                   {/* 3D Fighter Portrait Full-Body Render */}
-                  <div className="relative z-10 flex-1 w-full flex items-center justify-center overflow-visible px-1 group-hover:scale-105 transition-transform duration-150">
+                  <div className="relative z-10 flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden px-0.5 group-hover:scale-105 transition-transform duration-150">
                     {charOpt.renderAvatar(0)}
                   </div>
 
                   {/* Bottom Slanted Metallic Fighter Name Strip (Blue for 1P, Red for 2P) */}
                   <div
-                    className={`relative z-20 w-full py-1.5 px-2.5 border-t text-center ${
+                    className={`relative z-20 w-full py-1 px-1 border-t text-center shrink-0 ${
                       is1P
                         ? 'bg-gradient-to-r from-[#1e3a8a] via-[#2563eb] to-[#1e3a8a] border-sky-300/75'
                         : is2P
@@ -1658,7 +1674,7 @@ export function MysteryBox3DLobby({
                           : 'bg-gradient-to-r from-[#090d16] via-[#1e293b] to-[#090d16] border-white/15'
                     }`}
                   >
-                    <span className="inline-block px-1.5 text-[11px] sm:text-xs font-black italic uppercase tracking-wider text-white whitespace-nowrap drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                    <span className="block truncate text-[9px] sm:text-[10px] xl:text-[11px] font-black italic uppercase tracking-wide text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
                       {charOpt.name}
                     </span>
                   </div>
@@ -1668,7 +1684,7 @@ export function MysteryBox3DLobby({
 
             return (
               <div
-                className="relative z-20 w-[98vw] max-w-[1720px] min-h-[84vh] mx-auto rounded-[28px] overflow-hidden border-[3px] border-cyan-400/50 shadow-[0_28px_80px_rgba(0,0,0,0.9)] flex flex-col justify-between text-white select-none"
+                className="relative z-20 w-[98vw] max-w-[1720px] flex-1 min-h-0 h-full mx-auto rounded-[22px] sm:rounded-[26px] overflow-hidden border-[3px] border-cyan-400/50 shadow-[0_24px_70px_rgba(0,0,0,0.9)] flex flex-col justify-between text-white select-none"
                 style={{
                   background:
                     'linear-gradient(90deg, #030d26 0%, #072056 26%, #0c3587 46%, #050a18 50%, #7f0d22 54%, #560714 74%, #240308 100%)',
@@ -1772,56 +1788,31 @@ export function MysteryBox3DLobby({
                 </div>
 
                 {/* ============================================================
-                 * MAIN TEAM 1 (BLUE) & TEAM 2 (RED) 3D HERO STAGE + BIG TEAM NAMEPLATES
+                 * MAIN TEAM 1 (BLUE) & TEAM 2 (RED) 3D HERO STAGE + OVERLAID TEAM NAMEPLATES
                  * ============================================================ */}
-                <div className="relative z-20 w-full flex-1 grid grid-cols-1 md:grid-cols-2 items-end px-4 sm:px-10 pt-3 pb-1 gap-4">
+                <div className="relative z-20 w-full flex-1 min-h-0 grid grid-cols-2 items-stretch px-3 sm:px-8 pt-2 pb-1 gap-2 sm:gap-4 overflow-hidden">
                   {/* LEFT TEAM 1 (BLUE) STAGE & NAMEPLATE */}
                   <div
                     onClick={() => {
                       setEditingTeamIdx(0);
-                      if (leftPicked) {
-                        setTeamActionTriggers((prev) => [prev[0] + 1, prev[1]]);
-                      }
+                      setTeamActionTriggers((prev) => [prev[0] + 1, prev[1]]);
                     }}
-                    className="relative flex flex-col items-center justify-end cursor-pointer group pb-1"
+                    className="relative flex flex-col items-center justify-center min-h-0 h-full cursor-pointer group"
                   >
-                    {/* Large Full-Body Team 1 3D Fighter Showcase OR Giant '?' Question Mark until Team 1 chooses */}
-                    <div className="relative z-10 w-full flex items-center justify-center overflow-visible">
-                      {leftPicked && leftChar ? (
-                        leftChar.renderShowcase
+                    {/* Large Full-Body Team 1 3D Fighter Showcase */}
+                    <div className="relative z-10 w-full flex-1 min-h-0 flex items-center justify-center overflow-visible pb-6 sm:pb-4">
+                      {leftChar &&
+                        (leftChar.renderShowcase
                           ? leftChar.renderShowcase(0, teamActionTriggers[0])
-                          : leftChar.renderAvatar(0)
-                      ) : (
-                        <div className="w-[280px] h-[320px] sm:w-[350px] sm:h-[395px] md:w-[420px] md:h-[445px] flex flex-col items-center justify-center select-none">
-                          <div className="relative flex items-center justify-center w-44 h-44 sm:w-56 sm:h-56 rounded-full bg-gradient-to-b from-[#1e3a8a]/70 via-[#0f172a]/85 to-[#090d16]/90 border-[3px] border-[#38bdf8] shadow-[0_0_55px_rgba(37,99,235,0.9),inset_0_0_30px_rgba(56,189,248,0.55)] group-hover:scale-105 transition-transform duration-200">
-                            <span
-                              className="inline-block px-4 text-8xl sm:text-9xl font-black italic leading-none animate-pulse"
-                              style={{
-                                backgroundImage:
-                                  'linear-gradient(180deg, #ffffff 0%, #bae6fd 45%, #38bdf8 100%)',
-                                WebkitBackgroundClip: 'text',
-                                WebkitTextFillColor: 'transparent',
-                                filter:
-                                  'drop-shadow(0 6px 0 #090d16) drop-shadow(0 0 28px rgba(56,189,248,0.95))',
-                              }}
-                            >
-                              ?
-                            </span>
-                          </div>
-                          <span className="mt-3 text-xs sm:text-sm font-black uppercase tracking-[0.2em] text-sky-200/90 drop-shadow">
-                            CHOOSE A FIGHTER BELOW
-                          </span>
-                        </div>
-                      )}
+                          : leftChar.renderAvatar(0))}
                     </div>
 
-                    {/* Slanted Tekken Metallic Fighter Name + Big Click-to-Edit Team 1 Banner (No '1P BLUE' label) */}
-                    <div className="relative z-30 w-full flex flex-col items-start pl-1 sm:pl-4 mt-0.5 pointer-events-auto">
-                      {/* Big Click-to-Edit Team 1 Nameplate */}
+                    {/* Slanted Tekken Metallic Fighter Name + Click-to-Edit Team 1 Banner anchored bottom-left */}
+                    <div className="absolute bottom-1 sm:bottom-2 left-0 sm:left-2 z-30 flex flex-col items-start pointer-events-auto max-w-[92%]">
                       {inlineEditingNameIdx === 0 ? (
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className="mb-1.5 flex items-center gap-2 bg-[#0f172a] border-2 border-[#38bdf8] px-3.5 py-1.5 rounded-xl shadow-[0_0_20px_rgba(56,189,248,0.85)]"
+                          className="mb-1 flex items-center gap-1.5 bg-[#0f172a] border-2 border-[#38bdf8] px-2.5 py-1 rounded-xl shadow-[0_0_20px_rgba(56,189,248,0.85)]"
                         >
                           <input
                             type="text"
@@ -1845,7 +1836,7 @@ export function MysteryBox3DLobby({
                               }
                             }}
                             aria-label="Edit Team 1 name"
-                            className="w-44 sm:w-56 bg-black/85 text-white font-black text-lg sm:text-2xl px-3 py-1 rounded-lg border border-sky-400/60 focus:outline-none"
+                            className="w-32 sm:w-48 bg-black/85 text-white font-black text-sm sm:text-lg px-2.5 py-0.5 rounded-lg border border-sky-400/60 focus:outline-none"
                           />
                           <button
                             type="button"
@@ -1856,7 +1847,7 @@ export function MysteryBox3DLobby({
                               }
                               setInlineEditingNameIdx(null);
                             }}
-                            className="px-3 py-1 bg-[#2563eb] text-white font-black text-sm sm:text-base rounded-lg cursor-pointer"
+                            className="px-2.5 py-0.5 bg-[#2563eb] text-white font-black text-xs sm:text-sm rounded-lg cursor-pointer"
                           >
                             OK
                           </button>
@@ -1870,28 +1861,29 @@ export function MysteryBox3DLobby({
                             setInlineEditingNameIdx(0);
                           }}
                           title="Click to edit Team 1 name"
-                          className="mb-1.5 px-5 sm:px-7 py-1.5 sm:py-2 rounded-xl bg-gradient-to-r from-[#2563eb] via-[#1d4ed8] to-[#1e3a8a] border-2 border-sky-200/90 text-white font-black italic text-xl sm:text-2xl md:text-3xl uppercase tracking-wider flex items-center gap-3 cursor-pointer hover:brightness-115 transition-all shadow-[0_0_22px_rgba(37,99,235,0.8)]"
+                          className="mb-1 px-3.5 sm:px-5 py-1 sm:py-1.5 rounded-xl bg-gradient-to-r from-[#2563eb] via-[#1d4ed8] to-[#1e3a8a] border-2 border-sky-200/90 text-white font-black italic text-sm sm:text-xl md:text-2xl uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_0_20px_rgba(37,99,235,0.8)]"
                         >
-                          <span>{team1Name || 'Team 1'}</span>
-                          <Edit3 className="w-5 h-5 sm:w-6 sm:h-6 text-sky-200 shrink-0" />
+                          <span className="truncate max-w-[160px] sm:max-w-[260px]">
+                            {team1Name || 'Team 1'}
+                          </span>
+                          <Edit3 className="w-3.5 h-3.5 sm:w-5 sm:h-5 text-sky-200 shrink-0" />
                         </button>
                       )}
 
-                      {/* Giant Tekken Metallic Chrome Character Title (Blue Glow) */}
                       <div
-                        className="inline-block pl-2 pr-6 py-1 text-2xl sm:text-4xl md:text-5xl font-black italic uppercase tracking-tight leading-tight select-none overflow-visible whitespace-nowrap"
+                        className="inline-block pl-1 pr-4 text-xl sm:text-3xl lg:text-4xl font-black italic uppercase tracking-tight leading-none select-none overflow-visible whitespace-nowrap"
                         style={{
                           backgroundImage:
                             'linear-gradient(180deg, #ffffff 0%, #e0f2fe 45%, #7dd3fc 55%, #f0f9ff 100%)',
                           WebkitBackgroundClip: 'text',
                           WebkitTextFillColor: 'transparent',
                           filter:
-                            'drop-shadow(0 4px 0 #090d16) drop-shadow(0 0 20px rgba(37,99,235,0.9))',
+                            'drop-shadow(0 3px 0 #090d16) drop-shadow(0 0 18px rgba(37,99,235,0.9))',
                         }}
                       >
-                        {leftPicked ? leftChar?.name || 'MESSI GOAT' : '?'}
+                        {leftChar?.name || 'MESSI GOAT'}
                       </div>
-                      <div className="w-48 sm:w-72 h-1 bg-gradient-to-r from-[#2563eb] via-[#38bdf8] to-transparent mt-0.5 shadow-[0_0_14px_#38bdf8]" />
+                      <div className="w-36 sm:w-60 h-1 bg-gradient-to-r from-[#2563eb] via-[#38bdf8] to-transparent mt-1 shadow-[0_0_12px_#38bdf8]" />
                     </div>
                   </div>
 
@@ -1899,49 +1891,24 @@ export function MysteryBox3DLobby({
                   <div
                     onClick={() => {
                       setEditingTeamIdx(1);
-                      if (rightPicked) {
-                        setTeamActionTriggers((prev) => [prev[0], prev[1] + 1]);
-                      }
+                      setTeamActionTriggers((prev) => [prev[0], prev[1] + 1]);
                     }}
-                    className="relative flex flex-col items-center justify-end cursor-pointer group pb-1"
+                    className="relative flex flex-col items-center justify-center min-h-0 h-full cursor-pointer group"
                   >
-                    {/* Large Full-Body Team 2 3D Fighter Showcase OR Giant '?' Question Mark until Team 2 chooses */}
-                    <div className="relative z-10 w-full flex items-center justify-center overflow-visible">
-                      {rightPicked && rightChar ? (
-                        rightChar.renderShowcase
+                    {/* Large Full-Body Team 2 3D Fighter Showcase */}
+                    <div className="relative z-10 w-full flex-1 min-h-0 flex items-center justify-center overflow-visible pb-6 sm:pb-4">
+                      {rightChar &&
+                        (rightChar.renderShowcase
                           ? rightChar.renderShowcase(1, teamActionTriggers[1])
-                          : rightChar.renderAvatar(1)
-                      ) : (
-                        <div className="w-[280px] h-[320px] sm:w-[350px] sm:h-[395px] md:w-[420px] md:h-[445px] flex flex-col items-center justify-center select-none">
-                          <div className="relative flex items-center justify-center w-44 h-44 sm:w-56 sm:h-56 rounded-full bg-gradient-to-b from-[#7f1d1d]/70 via-[#1f090d]/85 to-[#090d16]/90 border-[3px] border-[#ef4444] shadow-[0_0_55px_rgba(239,68,68,0.9),inset_0_0_30px_rgba(251,113,133,0.55)] group-hover:scale-105 transition-transform duration-200">
-                            <span
-                              className="inline-block px-4 text-8xl sm:text-9xl font-black italic leading-none animate-pulse"
-                              style={{
-                                backgroundImage:
-                                  'linear-gradient(180deg, #ffffff 0%, #fecdd3 45%, #fb7185 100%)',
-                                WebkitBackgroundClip: 'text',
-                                WebkitTextFillColor: 'transparent',
-                                filter:
-                                  'drop-shadow(0 6px 0 #090d16) drop-shadow(0 0 28px rgba(239,68,68,0.95))',
-                              }}
-                            >
-                              ?
-                            </span>
-                          </div>
-                          <span className="mt-3 text-xs sm:text-sm font-black uppercase tracking-[0.2em] text-rose-200/90 drop-shadow">
-                            CHOOSE A FIGHTER BELOW
-                          </span>
-                        </div>
-                      )}
+                          : rightChar.renderAvatar(1))}
                     </div>
 
-                    {/* Slanted Tekken Metallic Fighter Name + Big Click-to-Edit Team 2 Banner (No '2P RED' label) */}
-                    <div className="relative z-30 w-full flex flex-col items-end pr-1 sm:pr-4 mt-0.5 pointer-events-auto">
-                      {/* Big Click-to-Edit Team 2 Nameplate */}
+                    {/* Slanted Tekken Metallic Fighter Name + Click-to-Edit Team 2 Banner anchored bottom-right */}
+                    <div className="absolute bottom-1 sm:bottom-2 right-0 sm:right-2 z-30 flex flex-col items-end pointer-events-auto max-w-[92%]">
                       {inlineEditingNameIdx === 1 ? (
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className="mb-1.5 flex items-center gap-2 bg-[#1e293b] border-2 border-[#ef4444] px-3.5 py-1.5 rounded-xl shadow-[0_0_20px_rgba(239,68,68,0.85)]"
+                          className="mb-1 flex items-center gap-1.5 bg-[#1e293b] border-2 border-[#ef4444] px-2.5 py-1 rounded-xl shadow-[0_0_20px_rgba(239,68,68,0.85)]"
                         >
                           <input
                             type="text"
@@ -1965,7 +1932,7 @@ export function MysteryBox3DLobby({
                               }
                             }}
                             aria-label="Edit Team 2 name"
-                            className="w-44 sm:w-56 bg-black/85 text-white font-black text-lg sm:text-2xl px-3 py-1 rounded-lg border border-rose-400/60 focus:outline-none text-right"
+                            className="w-32 sm:w-48 bg-black/85 text-white font-black text-sm sm:text-lg px-2.5 py-0.5 rounded-lg border border-rose-400/60 focus:outline-none text-right"
                           />
                           <button
                             type="button"
@@ -1976,7 +1943,7 @@ export function MysteryBox3DLobby({
                               }
                               setInlineEditingNameIdx(null);
                             }}
-                            className="px-3 py-1 bg-[#ef4444] text-white font-black text-sm sm:text-base rounded-lg cursor-pointer"
+                            className="px-2.5 py-0.5 bg-[#ef4444] text-white font-black text-xs sm:text-sm rounded-lg cursor-pointer"
                           >
                             OK
                           </button>
@@ -1990,87 +1957,68 @@ export function MysteryBox3DLobby({
                             setInlineEditingNameIdx(1);
                           }}
                           title="Click to edit Team 2 name"
-                          className="mb-1.5 px-5 sm:px-7 py-1.5 sm:py-2 rounded-xl bg-gradient-to-l from-[#dc2626] via-[#b91c1c] to-[#7f1d1d] border-2 border-rose-200/90 text-white font-black italic text-xl sm:text-2xl md:text-3xl uppercase tracking-wider flex items-center gap-3 cursor-pointer hover:brightness-115 transition-all shadow-[0_0_22px_rgba(239,68,68,0.8)]"
+                          className="mb-1 px-3.5 sm:px-5 py-1 sm:py-1.5 rounded-xl bg-gradient-to-l from-[#dc2626] via-[#b91c1c] to-[#7f1d1d] border-2 border-rose-200/90 text-white font-black italic text-sm sm:text-xl md:text-2xl uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_0_20px_rgba(239,68,68,0.8)]"
                         >
-                          <Edit3 className="w-5 h-5 sm:w-6 sm:h-6 text-rose-200 shrink-0" />
-                          <span>{team2Name || 'Team 2'}</span>
+                          <Edit3 className="w-3.5 h-3.5 sm:w-5 sm:h-5 text-rose-200 shrink-0" />
+                          <span className="truncate max-w-[160px] sm:max-w-[260px]">
+                            {team2Name || 'Team 2'}
+                          </span>
                         </button>
                       )}
 
-                      {/* Giant Tekken Metallic Chrome Character Title (Red Glow) */}
                       <div
-                        className="inline-block pl-3 pr-6 py-1 text-2xl sm:text-4xl md:text-5xl font-black italic uppercase tracking-tight leading-tight text-right select-none overflow-visible whitespace-nowrap"
+                        className="inline-block pl-3 pr-2 text-xl sm:text-3xl lg:text-4xl font-black italic uppercase tracking-tight leading-none text-right select-none overflow-visible whitespace-nowrap"
                         style={{
                           backgroundImage:
                             'linear-gradient(180deg, #ffffff 0%, #ffe4e6 45%, #fda4af 55%, #fff1f2 100%)',
                           WebkitBackgroundClip: 'text',
                           WebkitTextFillColor: 'transparent',
                           filter:
-                            'drop-shadow(0 4px 0 #090d16) drop-shadow(0 0 20px rgba(239,68,68,0.9))',
+                            'drop-shadow(0 3px 0 #090d16) drop-shadow(0 0 18px rgba(239,68,68,0.9))',
                         }}
                       >
-                        {rightPicked ? rightChar?.name || 'RONALDO' : '?'}
+                        {rightChar?.name || 'RONALDO'}
                       </div>
-                      <div className="w-48 sm:w-72 h-1 bg-gradient-to-l from-[#ef4444] via-[#fb7185] to-transparent mt-0.5 shadow-[0_0_14px_#ef4444]" />
+                      <div className="w-36 sm:w-60 h-1 bg-gradient-to-l from-[#ef4444] via-[#fb7185] to-transparent mt-1 shadow-[0_0_12px_#ef4444]" />
                     </div>
                   </div>
                 </div>
 
                 {/* ============================================================
-                 * LOWER STAGE: TEKKEN METALLIC ROSTER GRID WITH '?' FIRST
+                 * LOWER STAGE: ALL CHARACTERS IN ONE SINGLE FIT-TO-SCREEN ROW
                  * ============================================================ */}
-                <div className="relative z-20 w-full px-3 sm:px-6 pb-2 flex flex-col items-center">
-                  <div className="flex flex-wrap items-end justify-center gap-2.5 sm:gap-3.5">
-                    {/* First Tekken '?' Mystery / Random Select Metallic Slot (Active initially before teams choose!) */}
+                <div className="relative z-20 w-full px-2.5 sm:px-4 py-1.5 sm:py-2 shrink-0">
+                  <div className="w-full grid grid-cols-4 sm:grid-cols-6 lg:grid-flow-col lg:auto-cols-fr gap-1.5 sm:gap-2 items-stretch">
+                    {/* Random Select Metallic Slot */}
                     <button
                       type="button"
                       onClick={handleRandomizeAllAvatars}
                       title="Randomize Fighters"
-                      className={`group relative w-[86px] sm:w-[104px] md:w-[116px] h-[152px] sm:h-[178px] md:h-[196px] bg-gradient-to-b from-[#273249] via-[#111827] to-[#060911] border-[2.5px] transition-all duration-150 flex flex-col items-center justify-between py-2 px-1.5 cursor-pointer select-none ${
-                        !leftPicked && !rightPicked
-                          ? 'border-amber-300 ring-2 ring-amber-400/90 shadow-[0_0_32px_rgba(251,191,36,0.85)] -translate-y-1.5'
-                          : !leftPicked
-                            ? 'border-[#38bdf8] ring-2 ring-[#2563eb]/90 shadow-[0_0_28px_rgba(37,99,235,0.85)] -translate-y-1'
-                            : !rightPicked
-                              ? 'border-[#ef4444] ring-2 ring-[#dc2626]/90 shadow-[0_0_28px_rgba(239,68,68,0.85)] -translate-y-1'
-                              : 'border-amber-400/70 hover:border-amber-300 shadow-[0_10px_28px_rgba(0,0,0,0.85),0_0_20px_rgba(251,191,36,0.25)] hover:shadow-[0_0_28px_rgba(251,191,36,0.65)] hover:-translate-y-1.5'
-                      }`}
+                      className="group relative w-full h-[94px] sm:h-[112px] lg:h-[130px] xl:h-[146px] min-w-0 rounded-md bg-gradient-to-b from-[#273249] via-[#111827] to-[#060911] border-2 border-amber-400/75 hover:border-amber-300 shadow-[0_8px_20px_rgba(0,0,0,0.8),0_0_16px_rgba(251,191,36,0.22)] hover:shadow-[0_0_24px_rgba(251,191,36,0.6)] hover:-translate-y-0.5 transition-all duration-150 flex flex-col items-center justify-between py-1.5 px-1 cursor-pointer select-none"
                     >
-                      <div className="w-full flex items-center justify-between">
-                        <span
-                          className={`px-1.5 py-0.5 text-[10px] font-black italic uppercase ${
-                            !leftPicked
-                              ? 'bg-[#2563eb] text-white border border-sky-200 shadow-[0_0_10px_rgba(37,99,235,0.9)]'
-                              : 'bg-black/50 text-slate-400 border border-white/10'
-                          }`}
-                        >
+                      <div className="w-full flex items-center justify-between px-0.5">
+                        <span className="px-1 py-0.5 text-[9px] font-black italic uppercase leading-none bg-black/50 text-sky-300 border border-sky-400/40">
                           1P
                         </span>
-                        <span
-                          className={`px-1.5 py-0.5 text-[10px] font-black italic uppercase ${
-                            !rightPicked
-                              ? 'bg-[#ef4444] text-white border border-rose-200 shadow-[0_0_10px_rgba(239,68,68,0.9)]'
-                              : 'bg-black/50 text-slate-400 border border-white/10'
-                          }`}
-                        >
+                        <span className="px-1 py-0.5 text-[9px] font-black italic uppercase leading-none bg-black/50 text-rose-300 border border-rose-400/40">
                           2P
                         </span>
                       </div>
 
                       <span
-                        className="inline-block px-3 py-1 text-5xl sm:text-6xl font-black italic leading-none group-hover:scale-110 transition-transform"
+                        className="inline-block px-2 text-3xl sm:text-4xl lg:text-5xl font-black italic leading-none group-hover:scale-110 transition-transform"
                         style={{
                           backgroundImage:
                             'linear-gradient(180deg, #fef08a 0%, #f59e0b 55%, #b45309 100%)',
                           WebkitBackgroundClip: 'text',
                           WebkitTextFillColor: 'transparent',
-                          filter: 'drop-shadow(0 4px 10px rgba(245,158,11,0.55))',
+                          filter: 'drop-shadow(0 3px 8px rgba(245,158,11,0.55))',
                         }}
                       >
                         ?
                       </span>
 
-                      <span className="text-[10px] font-black italic uppercase tracking-wider text-amber-300/90">
+                      <span className="text-[9px] sm:text-[10px] font-black italic uppercase tracking-wider text-amber-300/90">
                         RANDOM
                       </span>
                     </button>
@@ -2083,13 +2031,13 @@ export function MysteryBox3DLobby({
                 {/* ============================================================
                  * BOTTOM BAR: BACK ON LEFT, START IN MIDDLE, RANDOM/OPTIONS ON RIGHT
                  * ============================================================ */}
-                <div className="relative z-20 w-full bg-black/80 border-t border-white/15 px-4 sm:px-8 py-3 grid grid-cols-3 items-center gap-3 backdrop-blur-md">
+                <div className="relative z-20 w-full shrink-0 bg-black/80 border-t border-white/15 px-3 sm:px-6 py-2 sm:py-2.5 grid grid-cols-3 items-center gap-2 backdrop-blur-md">
                   {/* Left: Back */}
                   <div className="flex items-center justify-start">
                     <button
                       type="button"
                       onClick={() => setLobbyStep('sliders')}
-                      className="px-5 py-2.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider cursor-pointer transition-all active:translate-y-0.5"
+                      className="px-4 sm:px-5 py-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider cursor-pointer transition-all active:translate-y-0.5"
                     >
                       Back
                     </button>
@@ -2100,18 +2048,18 @@ export function MysteryBox3DLobby({
                     <button
                       type="button"
                       onClick={onStartGame}
-                      className="px-10 sm:px-14 py-2.5 sm:py-3 rounded-xl bg-gradient-to-r from-[#ef4444] via-[#f59e0b] to-[#eab308] hover:brightness-110 text-slate-950 font-black italic text-lg sm:text-2xl uppercase tracking-wider border-2 border-white shadow-[0_0_28px_rgba(245,158,11,0.75)] flex items-center justify-center cursor-pointer transition-all hover:scale-[1.03] active:translate-y-0.5"
+                      className="px-9 sm:px-14 py-2 sm:py-2.5 rounded-xl bg-gradient-to-r from-[#ef4444] via-[#f59e0b] to-[#eab308] hover:brightness-110 text-slate-950 font-black italic text-base sm:text-xl uppercase tracking-wider border-2 border-white shadow-[0_0_24px_rgba(245,158,11,0.75)] flex items-center justify-center cursor-pointer transition-all hover:scale-[1.03] active:translate-y-0.5"
                     >
                       <span className="px-2">START</span>
                     </button>
                   </div>
 
                   {/* Right: Random & Options */}
-                  <div className="flex items-center justify-end gap-2.5 sm:gap-3">
+                  <div className="flex items-center justify-end gap-2 sm:gap-2.5">
                     <button
                       type="button"
                       onClick={handleRandomizeAllAvatars}
-                      className="px-4 py-2.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider cursor-pointer transition-all active:translate-y-0.5"
+                      className="px-3.5 sm:px-4 py-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider cursor-pointer transition-all active:translate-y-0.5"
                     >
                       Random
                     </button>
@@ -2119,7 +2067,7 @@ export function MysteryBox3DLobby({
                     <button
                       type="button"
                       onClick={() => setShowOptionsModal(true)}
-                      className="px-4 py-2.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider cursor-pointer transition-all active:translate-y-0.5"
+                      className="px-3.5 sm:px-4 py-2 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/20 text-white font-black text-xs sm:text-sm uppercase tracking-wider cursor-pointer transition-all active:translate-y-0.5"
                     >
                       Options
                     </button>

@@ -1870,7 +1870,7 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
       : resolvedSize === 'library'
         ? 'w-full h-full'
         : resolvedSize === 'hero' || resolvedViewMode === 'tekken_hero'
-          ? 'w-[280px] h-[320px] sm:w-[350px] sm:h-[395px] md:w-[420px] md:h-[445px]'
+          ? 'w-full h-full min-h-[150px] max-w-[400px] max-h-[min(46vh,390px)]'
           : resolvedSize === 'card'
             ? 'w-[130px] h-[130px] sm:w-[150px] sm:h-[150px] md:w-[168px] md:h-[168px]'
             : resolvedSize === 'compact'

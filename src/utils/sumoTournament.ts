@@ -32,6 +32,21 @@ export interface TournamentMatch {
   nextSlot: 'A' | 'B' | null;
 }
 
+export interface TournamentAdvancementEvent {
+  id: string;
+  fromMatchId: string;
+  viaByeMatchId: string | null;
+  toMatchId: string | null;
+  toSlot: 'A' | 'B' | null;
+  winner: TournamentParticipant;
+  winnerFighter: SumoCharacterType | null;
+  fromRoundLabel: string;
+  toRoundLabel: string | null;
+  nextMatchId: string | null;
+  isChampion: boolean;
+  timestamp: number;
+}
+
 export interface TournamentBracketState {
   id: string;
   className: string;
@@ -62,7 +77,6 @@ export function pickDistinctRandomFighters(
     return ['warrior_mouse', 'fighter'];
   }
 
-  // Try to avoid repeating the exact same pair when rerolling
   const shuffled = [...pool];
   for (let i = shuffled.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -93,32 +107,16 @@ function shuffleArray<T>(items: T[]): T[] {
   return copy;
 }
 
-export function getRoundLabel(roundIndex: number, totalRounds: number): string {
+export function getRoundLabel(
+  roundIndex: number,
+  totalRounds: number,
+  contendersInRound: number
+): string {
   const roundsFromFinal = totalRounds - 1 - roundIndex;
   if (roundsFromFinal === 0) return 'Grand Final';
-  if (roundsFromFinal === 1) return 'Semifinals';
-  if (roundsFromFinal === 2) return 'Quarterfinals';
-  const playersInRound = Math.pow(2, roundsFromFinal + 1);
-  return `Round of ${playersInRound}`;
-}
-
-function getBalancedByeIndices(matchCount: number, byeCount: number): Set<number> {
-  const byeIndices = new Set<number>();
-  if (byeCount <= 0 || matchCount <= 0) return byeIndices;
-
-  // Alternate between left conference and right conference, spreading outward-to-inward
-  const half = Math.ceil(matchCount / 2);
-  const order: number[] = [];
-  for (let offset = 0; offset < half; offset++) {
-    if (offset < half) order.push(offset);
-    const rightIdx = half + offset;
-    if (rightIdx < matchCount) order.push(rightIdx);
-  }
-
-  for (let i = 0; i < Math.min(byeCount, order.length); i++) {
-    byeIndices.add(order[i]);
-  }
-  return byeIndices;
+  if (roundsFromFinal === 1 && contendersInRound <= 4) return 'Semifinals';
+  if (roundsFromFinal === 2 && contendersInRound <= 8) return 'Quarterfinals';
+  return `Round ${roundIndex + 1}`;
 }
 
 function findNextPlayableMatchId(rounds: TournamentMatch[][]): string | null {
@@ -146,6 +144,14 @@ export function findMatchById(
   return null;
 }
 
+/**
+ * Equal-First Single-Elimination Bracket Builder
+ *
+ * Every round pairs ALL active contenders into floor(K / 2) equal matches.
+ * Only when a round has an odd number of contenders does a SINGLE player receive
+ * a "Lucky Bye". Across multiple odd rounds, Lucky Bye placement alternates
+ * between opposite ends of the bracket so no student ever gets two byes in a row.
+ */
 export function buildTournamentBracket(
   rawNames: string[],
   className: string
@@ -163,30 +169,47 @@ export function buildTournamentBracket(
   }));
 
   const count = Math.max(2, participants.length);
-  let bracketSize = 2;
-  while (bracketSize < count) {
-    bracketSize *= 2;
+
+  // Compute exact contenders per round: K_0 = count, K_{r+1} = ceil(K_r / 2), ending at K = 2
+  const roundContenders: number[] = [];
+  let k = count;
+  while (k >= 2) {
+    roundContenders.push(k);
+    if (k === 2) break;
+    k = Math.ceil(k / 2);
   }
 
-  const totalRounds = Math.log2(bracketSize);
+  const totalRounds = roundContenders.length;
   const rounds: TournamentMatch[][] = [];
+  let oddRoundsSeen = 0;
 
-  // 1. Construct empty match tree
+  // Track which match index in each round holds the single Lucky Bye (-1 if none)
+  const byeSlotPerRound: number[] = [];
+
   for (let r = 0; r < totalRounds; r++) {
-    const matchesInRound = bracketSize / Math.pow(2, r + 1);
-    const roundLabel = getRoundLabel(r, totalRounds);
+    const contenders = roundContenders[r];
+    const slotCount = Math.ceil(contenders / 2);
+    const isOdd = contenders % 2 === 1;
+    const isFinal = r === totalRounds - 1;
+    const roundLabel = getRoundLabel(r, totalRounds, contenders);
+
+    let byeIdx = -1;
+    if (isOdd) {
+      // Alternate opposite ends across odd rounds so no player gets back-to-back byes
+      byeIdx = oddRoundsSeen % 2 === 0 ? 0 : slotCount - 1;
+      oddRoundsSeen += 1;
+    }
+    byeSlotPerRound.push(byeIdx);
+
+    const leftCount = isFinal ? 0 : Math.ceil(slotCount / 2);
     const roundMatches: TournamentMatch[] = [];
 
-    for (let m = 0; m < matchesInRound; m++) {
-      const isFinal = r === totalRounds - 1;
+    for (let m = 0; m < slotCount; m++) {
       const side: 'left' | 'right' | 'final' = isFinal
         ? 'final'
-        : m < matchesInRound / 2
+        : m < leftCount
         ? 'left'
         : 'right';
-
-      const nextMatchId = isFinal ? null : `r${r + 1}-m${Math.floor(m / 2)}`;
-      const nextSlot: 'A' | 'B' | null = isFinal ? null : m % 2 === 0 ? 'A' : 'B';
 
       roundMatches.push({
         id: `r${r}-m${m}`,
@@ -201,55 +224,74 @@ export function buildTournamentBracket(
         fighterB: null,
         winnerId: null,
         winnerSide: null,
-        isBye: false,
+        isBye: m === byeIdx,
         status: 'pending',
-        nextMatchId,
-        nextSlot,
+        nextMatchId: null,
+        nextSlot: null,
       });
     }
     rounds.push(roundMatches);
   }
 
-  // 2. Populate Round 0 with balanced BYEs
-  const firstRoundCount = rounds[0].length;
-  const byeCount = bracketSize - participants.length;
-  const byeIndices = getBalancedByeIndices(firstRoundCount, byeCount);
+  // Wire exact parent links from round r -> round r + 1
+  for (let r = 0; r < totalRounds - 1; r++) {
+    const curRound = rounds[r];
+    const nextRound = rounds[r + 1];
+    const nextByeIdx = byeSlotPerRound[r + 1];
 
-  let pCursor = 0;
-  for (let m = 0; m < firstRoundCount; m++) {
-    const match = rounds[0][m];
-    const pA = participants[pCursor++] || null;
-    const pB = byeIndices.has(m) ? null : participants[pCursor++] || null;
-
-    match.playerA = pA;
-    match.playerB = pB;
-
-    if (pA && !pB) {
-      // Automatic BYE advancement
-      match.isBye = true;
-      match.status = 'completed';
-      match.winnerId = pA.id;
-      match.winnerSide = 'left';
-
-      if (match.nextMatchId && match.nextSlot && rounds[1]) {
-        const nextMatch = rounds[1].find((nm) => nm.id === match.nextMatchId);
-        if (nextMatch) {
-          if (match.nextSlot === 'A') nextMatch.playerA = pA;
-          else nextMatch.playerB = pA;
+    let childCursor = 0;
+    for (let nmIdx = 0; nmIdx < nextRound.length; nmIdx++) {
+      const parent = nextRound[nmIdx];
+      if (nmIdx === nextByeIdx) {
+        // Single-feeder pass-through Lucky Bye slot
+        const child = curRound[childCursor++];
+        if (child) {
+          child.nextMatchId = parent.id;
+          child.nextSlot = 'A';
+        }
+      } else {
+        const childA = curRound[childCursor++];
+        const childB = curRound[childCursor++];
+        if (childA) {
+          childA.nextMatchId = parent.id;
+          childA.nextSlot = 'A';
+        }
+        if (childB) {
+          childB.nextMatchId = parent.id;
+          childB.nextSlot = 'B';
         }
       }
-    } else if (pA && pB) {
-      const [fA, fB] = pickDistinctRandomFighters();
-      match.fighterA = fA;
-      match.fighterB = fB;
-      match.status = 'ready';
     }
   }
 
-  // 3. Check if any Round 1 matches already have both players from Round 0 BYEs
-  for (let r = 1; r < rounds.length; r++) {
-    for (const match of rounds[r]) {
-      if (match.playerA && match.playerB && match.status === 'pending') {
+  // Populate Round 0 with shuffled students (everyone paired equally; at most 1 Lucky Bye)
+  let pCursor = 0;
+  for (let m = 0; m < rounds[0].length; m++) {
+    const match = rounds[0][m];
+    if (match.isBye) {
+      const luckyPlayer = participants[pCursor++] || null;
+      match.playerA = luckyPlayer;
+      match.playerB = null;
+      if (luckyPlayer) {
+        match.status = 'completed';
+        match.winnerId = luckyPlayer.id;
+        match.winnerSide = 'left';
+
+        // Advance Lucky Bye player straight into Round 1 slot
+        if (match.nextMatchId && match.nextSlot && rounds[1]) {
+          const parent = rounds[1].find((nm) => nm.id === match.nextMatchId);
+          if (parent) {
+            if (match.nextSlot === 'A') parent.playerA = luckyPlayer;
+            else parent.playerB = luckyPlayer;
+          }
+        }
+      }
+    } else {
+      const pA = participants[pCursor++] || null;
+      const pB = participants[pCursor++] || null;
+      match.playerA = pA;
+      match.playerB = pB;
+      if (pA && pB) {
         const [fA, fB] = pickDistinctRandomFighters();
         match.fighterA = fA;
         match.fighterB = fB;
@@ -258,7 +300,7 @@ export function buildTournamentBracket(
     }
   }
 
-  // 4. Number all playable (non-BYE) matches cleanly
+  // Number all playable (non-BYE) matches cleanly in round order
   let playableNumber = 0;
   for (let r = 0; r < rounds.length; r++) {
     for (const match of rounds[r]) {
@@ -275,7 +317,7 @@ export function buildTournamentBracket(
     id: `tourney-${Date.now()}`,
     className: className.trim() || 'Class Tournament',
     participants,
-    bracketSize,
+    bracketSize: count,
     totalRounds,
     rounds,
     activeMatchId,
@@ -298,20 +340,22 @@ export function recordTournamentMatchWinner(
   winnerFighter: SumoCharacterType | null;
   nextMatch: TournamentMatch | null;
   isTournamentComplete: boolean;
+  advancementEvent: TournamentAdvancementEvent | null;
 } {
   const clonedRounds: TournamentMatch[][] = state.rounds.map((round) =>
     round.map((m) => ({ ...m }))
   );
 
-  let target: TournamentMatch | null = null;
-  for (const round of clonedRounds) {
-    const found = round.find((m) => m.id === matchId);
-    if (found) {
-      target = found;
-      break;
+  const findInCloned = (id: string | null): TournamentMatch | null => {
+    if (!id) return null;
+    for (const round of clonedRounds) {
+      const found = round.find((m) => m.id === id);
+      if (found) return found;
     }
-  }
+    return null;
+  };
 
+  const target = findInCloned(matchId);
   if (!target) {
     return {
       nextState: state,
@@ -319,6 +363,7 @@ export function recordTournamentMatchWinner(
       winnerFighter: null,
       nextMatch: findMatchById(state, state.activeMatchId),
       isTournamentComplete: Boolean(state.champion),
+      advancementEvent: null,
     };
   }
 
@@ -332,10 +377,9 @@ export function recordTournamentMatchWinner(
       winnerFighter: null,
       nextMatch: findMatchById(state, state.activeMatchId),
       isTournamentComplete: Boolean(state.champion),
+      advancementEvent: null,
     };
   }
-
-  const wasAlreadyCompleted = target.status === 'completed';
 
   target.status = 'completed';
   target.winnerSide = winnerSide;
@@ -349,28 +393,51 @@ export function recordTournamentMatchWinner(
 
   let champion = state.champion;
   let championFighter = state.championFighter;
+  let viaByeMatchId: string | null = null;
+  let finalDestinationMatchId: string | null = null;
+  let finalDestinationSlot: 'A' | 'B' | null = null;
+  let finalDestinationRoundLabel: string | null = null;
 
   if (target.nextMatchId && target.nextSlot) {
-    for (const round of clonedRounds) {
-      const parent = round.find((m) => m.id === target!.nextMatchId);
-      if (parent) {
-        if (target.nextSlot === 'A') {
-          parent.playerA = winningParticipant;
-        } else {
-          parent.playerB = winningParticipant;
-        }
+    let dest = findInCloned(target.nextMatchId);
+    let destSlot: 'A' | 'B' = target.nextSlot;
 
-        if (parent.playerA && parent.playerB && parent.status === 'pending') {
-          const [fA, fB] = pickDistinctRandomFighters();
-          parent.fighterA = fA;
-          parent.fighterB = fB;
-          parent.status = 'ready';
-        }
-        break;
+    // If the next slot is a later-round Lucky Bye pass-through, auto-advance smoothly through it
+    while (dest && dest.isBye) {
+      viaByeMatchId = dest.id;
+      dest.playerA = winningParticipant;
+      dest.status = 'completed';
+      dest.winnerId = winningParticipant.id;
+      dest.winnerSide = 'left';
+
+      if (dest.nextMatchId && dest.nextSlot) {
+        destSlot = dest.nextSlot;
+        dest = findInCloned(dest.nextMatchId);
+      } else {
+        dest = null;
+      }
+    }
+
+    if (dest) {
+      if (destSlot === 'A') {
+        dest.playerA = winningParticipant;
+      } else {
+        dest.playerB = winningParticipant;
+      }
+
+      finalDestinationMatchId = dest.id;
+      finalDestinationSlot = destSlot;
+      finalDestinationRoundLabel = dest.roundLabel;
+
+      if (dest.playerA && dest.playerB && dest.status === 'pending') {
+        const [fA, fB] = pickDistinctRandomFighters();
+        dest.fighterA = fA;
+        dest.fighterB = fB;
+        dest.status = 'ready';
       }
     }
   } else {
-    // Grand Final finished!
+    // Grand Final completed!
     champion = winningParticipant;
     championFighter = winningFighter;
   }
@@ -386,9 +453,22 @@ export function recordTournamentMatchWinner(
     activeMatchId: nextActiveId,
     champion,
     championFighter,
-    completedPlayableCount: wasAlreadyCompleted
-      ? state.completedPlayableCount
-      : completedPlayableCount,
+    completedPlayableCount,
+  };
+
+  const advancementEvent: TournamentAdvancementEvent = {
+    id: `adv-${matchId}-${Date.now()}`,
+    fromMatchId: target.id,
+    viaByeMatchId,
+    toMatchId: finalDestinationMatchId,
+    toSlot: finalDestinationSlot,
+    winner: winningParticipant,
+    winnerFighter: winningFighter,
+    fromRoundLabel: target.roundLabel,
+    toRoundLabel: finalDestinationRoundLabel,
+    nextMatchId: nextActiveId,
+    isChampion: Boolean(champion),
+    timestamp: Date.now(),
   };
 
   return {
@@ -397,6 +477,7 @@ export function recordTournamentMatchWinner(
     winnerFighter: winningFighter,
     nextMatch: findMatchById(nextState, nextActiveId),
     isTournamentComplete: Boolean(champion),
+    advancementEvent,
   };
 }
 
