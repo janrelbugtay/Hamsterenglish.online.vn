@@ -51,7 +51,7 @@ import {
   isFirestoreQuotaError,
   markFirestoreQuotaExhausted
 } from '../lib/firebase';
-import { doc, setDoc, getDoc, collection, getDocs } from 'firebase/firestore';
+import { doc, setDoc, getDoc, collection, getDocs, onSnapshot } from 'firebase/firestore';
 import {
   GameBackground,
   GameLogo,
@@ -173,6 +173,7 @@ export interface SumoRoyaleRoomState {
   resultEndsAt?: number;
   teams: SumoRoyaleTeam[];
   serverNow?: number;
+  hostUpdatedAt?: number;
   hostClosed?: boolean;
   hostApiOrigin?: string;
 }
@@ -409,8 +410,8 @@ const DOJO_TEAM_PRESETS: Array<{
   },
   {
     id: 'team-golden-5',
-    name: 'Samurai Warriors',
-    character: 'warrior_mouse',
+    name: 'English Champions',
+    character: 'hamster_english',
     colorHex: '#DC2626',
     bgClass: 'from-red-600 to-rose-700',
     borderClass: 'border-red-300'
@@ -1016,7 +1017,7 @@ export function SumoRoyaleMultiplayer({
   questions: SumoRoyaleQuestion[];
   onExit: () => void;
 }) {
-  const [role] = useState<'host' | 'student'>(initialRole);
+  const role = initialRole;
   const [soundMuted, setSoundMuted] = useState(false);
 
   // ============================================================================
@@ -1102,6 +1103,13 @@ export function SumoRoyaleMultiplayer({
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isJoining, setIsJoining] = useState<boolean>(false);
 
+  useEffect(() => {
+    if (initialRoomCode && !hasJoinedRoom) {
+      setStudentRoomInput(initialRoomCode.toUpperCase());
+      setRoomCode(initialRoomCode.toUpperCase());
+    }
+  }, [initialRoomCode, hasJoinedRoom]);
+
   // Continuous per-student question progression during the 1-minute arena match
   const [studentQuestionIdx, setStudentQuestionIdx] = useState<number>(0);
   const [studentLocalPushes, setStudentLocalPushes] = useState<number>(0);
@@ -1147,6 +1155,7 @@ export function SumoRoyaleMultiplayer({
   const lastFirestoreHostPhaseRef = useRef<string>('');
   const lastFirestoreActionsPollAtRef = useRef<number>(0);
   const lastFirestoreStudentPollAtRef = useRef<number>(0);
+  const latestAppliedRoomTsRef = useRef<number>(0);
 
   const sanitizeForFirestore = useCallback(<T,>(val: T): T => {
     try {
@@ -1154,6 +1163,57 @@ export function SumoRoyaleMultiplayer({
     } catch {
       return val;
     }
+  }, []);
+
+  const sanitizeIncomingQuestion = useCallback((rawQ: any, fallbackIdx = 0): SumoRoyaleQuestion | null => {
+    if (!rawQ || typeof rawQ !== 'object') return null;
+    const rawOpts = Array.isArray(rawQ.options)
+      ? rawQ.options
+      : rawQ.options && typeof rawQ.options === 'object'
+      ? Object.values(rawQ.options)
+      : [];
+    const cleanOpts = rawOpts
+      .map((opt: any) =>
+        typeof opt === 'string'
+          ? opt
+          : opt && typeof opt === 'object' && typeof opt.text === 'string'
+          ? opt.text
+          : ''
+      )
+      .filter((s: string) => s.trim() !== '');
+    if (cleanOpts.length < 2) return null;
+    const rawAnsIdx = typeof rawQ.answerIndex === 'number' ? rawQ.answerIndex : 0;
+    const safeAnsIdx = rawAnsIdx >= 0 && rawAnsIdx < cleanOpts.length ? rawAnsIdx : 0;
+    const text = typeof rawQ.text === 'string' ? rawQ.text : '';
+    const image = typeof rawQ.image === 'string' && rawQ.image.trim() ? rawQ.image : undefined;
+    if (!text.trim() && !image) return null;
+    return {
+      id: rawQ.id ?? `sync-q-${fallbackIdx}`,
+      text: text || 'Choose the correct answer:',
+      ...(image ? { image } : {}),
+      options: cleanOpts,
+      answerIndex: safeAnsIdx
+    };
+  }, []);
+
+  const stripOversizedInlineImages = useCallback((q: SumoRoyaleQuestion): SumoRoyaleQuestion => {
+    const cleanImg =
+      typeof q.image === 'string' && q.image.startsWith('data:') && q.image.length > 16000
+        ? undefined
+        : q.image;
+    const cleanOpts = (q.options || []).map((opt) => {
+      if (typeof opt !== 'string') return '';
+      if (opt.includes('data:image/') && opt.length > 16000) {
+        const parsed = parseOptionContent(opt);
+        return parsed.text || 'Option';
+      }
+      return opt;
+    });
+    return {
+      ...q,
+      ...(cleanImg ? { image: cleanImg } : { image: undefined }),
+      options: cleanOpts
+    };
   }, []);
 
   const getCandidateSumoApiBases = useCallback((): string[] => {
@@ -1256,6 +1316,21 @@ export function SumoRoyaleMultiplayer({
   const applyIncomingRoomSnapshot = useCallback(
     (r?: Partial<SumoRoyaleRoomState> | null, incomingPlayers?: any[]) => {
       if (r) {
+        const incomingTs = Number(r.hostUpdatedAt || (r as any).updatedAt || 0);
+        const incomingRound = typeof r.roundNumber === 'number' ? r.roundNumber : roundNumberRef.current;
+        const isStrictlyStale =
+          incomingTs > 0 &&
+          latestAppliedRoomTsRef.current > 0 &&
+          incomingTs < latestAppliedRoomTsRef.current &&
+          !r.hostClosed &&
+          incomingRound <= roundNumberRef.current;
+        if (isStrictlyStale) {
+          return;
+        }
+        if (incomingTs > latestAppliedRoomTsRef.current) {
+          latestAppliedRoomTsRef.current = incomingTs;
+        }
+
         if (typeof r.hostApiOrigin === 'string' && /^https?:\/\//i.test(r.hostApiOrigin)) {
           hostApiOriginRef.current = r.hostApiOrigin;
         }
@@ -1263,9 +1338,21 @@ export function SumoRoyaleMultiplayer({
         if (r.matchType) setMatchType(r.matchType);
         if (typeof r.startingEnergy === 'number') setStartingEnergy(r.startingEnergy);
         if (typeof r.roundNumber === 'number') setRoundNumber(r.roundNumber);
-        if (r.currentQuestion !== undefined) setCurrentQuestion(r.currentQuestion || null);
+        if (r.currentQuestion !== undefined) {
+          const cleanCurr = sanitizeIncomingQuestion(r.currentQuestion, 0);
+          if (cleanCurr) {
+            setCurrentQuestion(cleanCurr);
+          } else if (r.currentQuestion === null) {
+            setCurrentQuestion(null);
+          }
+        }
         if (Array.isArray(r.questionPool) && r.questionPool.length > 0) {
-          setRoundQuestionPool(r.questionPool);
+          const cleanPool = r.questionPool
+            .map((item, idx) => sanitizeIncomingQuestion(item, idx))
+            .filter((item): item is SumoRoyaleQuestion => item !== null);
+          if (cleanPool.length > 0) {
+            setRoundQuestionPool(cleanPool);
+          }
         }
         if (Array.isArray(r.matchups)) setMatchups(r.matchups);
         if (Array.isArray(r.nextMatchups)) setNextMatchups(r.nextMatchups);
@@ -1285,7 +1372,7 @@ export function SumoRoyaleMultiplayer({
         setPlayers(incomingPlayers.filter((p: any) => p && !p.kicked));
       }
     },
-    [studentId]
+    [studentId, sanitizeIncomingQuestion]
   );
 
   const mirrorStudentActionToFirestore = useCallback(
@@ -1695,6 +1782,7 @@ export function SumoRoyaleMultiplayer({
     ) => {
       if (role !== 'host') return;
       const localOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+      const pushNowMs = Date.now();
       const roomPayload: SumoRoyaleRoomState = {
         roomCode,
         title: gameTitle || 'Hamster Combat Royale',
@@ -1723,6 +1811,7 @@ export function SumoRoyaleMultiplayer({
             ? overrideRoom.resultEndsAt
             : resultEndsAtRef.current,
         teams: overrideRoom?.teams ?? teamsRef.current,
+        hostUpdatedAt: pushNowMs,
         hostClosed: overrideRoom?.hostClosed ?? false,
         hostApiOrigin: localOrigin
       };
@@ -1847,21 +1936,59 @@ export function SumoRoyaleMultiplayer({
       if (shouldWriteFirestore && !isFirestoreQuotaExhausted()) {
         lastFirestoreHostWriteAtRef.current = nowMs;
         lastFirestoreHostPhaseRef.current = roomPayload.phase;
+        const rawDocPayload = sanitizeForFirestore({
+          ...roomPayload,
+          isUninitialized: Boolean(roomPayload.hostClosed),
+          hostClosed: Boolean(roomPayload.hostClosed),
+          players: playersPayload,
+          updatedAt: nowMs
+        });
+        let docPayloadToWrite = rawDocPayload;
+        try {
+          if (JSON.stringify(rawDocPayload).length > 720000) {
+            docPayloadToWrite = sanitizeForFirestore({
+              ...rawDocPayload,
+              currentQuestion: rawDocPayload.currentQuestion
+                ? stripOversizedInlineImages(rawDocPayload.currentQuestion)
+                : null,
+              questionPool: Array.isArray(rawDocPayload.questionPool)
+                ? rawDocPayload.questionPool.map(stripOversizedInlineImages)
+                : []
+            });
+          }
+        } catch {}
+
         try {
           await setDoc(
             doc(db, 'ttt_rooms', `sumo_room_${roomCode}`),
-            sanitizeForFirestore({
-              ...roomPayload,
-              isUninitialized: Boolean(roomPayload.hostClosed),
-              hostClosed: Boolean(roomPayload.hostClosed),
-              players: playersPayload,
-              updatedAt: nowMs
-            }),
+            docPayloadToWrite,
             { merge: true }
           );
         } catch (err) {
           if (isFirestoreQuotaError(err)) {
             markFirestoreQuotaExhausted(err);
+          } else {
+            // Retry with compact text-safe question pool in case oversized inline images triggered a 1MiB document error
+            try {
+              const compactRetry = sanitizeForFirestore({
+                ...rawDocPayload,
+                currentQuestion: rawDocPayload.currentQuestion
+                  ? stripOversizedInlineImages(rawDocPayload.currentQuestion)
+                  : null,
+                questionPool: Array.isArray(rawDocPayload.questionPool)
+                  ? rawDocPayload.questionPool.slice(0, 40).map(stripOversizedInlineImages)
+                  : []
+              });
+              await setDoc(
+                doc(db, 'ttt_rooms', `sumo_room_${roomCode}`),
+                compactRetry,
+                { merge: true }
+              );
+            } catch (retryErr) {
+              if (isFirestoreQuotaError(retryErr)) {
+                markFirestoreQuotaExhausted(retryErr);
+              }
+            }
           }
         }
       }
@@ -1876,7 +2003,8 @@ export function SumoRoyaleMultiplayer({
       roundDurationMs,
       roundStartedAt,
       currentQuestion,
-      sanitizeForFirestore
+      sanitizeForFirestore,
+      stripOversizedInlineImages
     ]
   );
 
@@ -1910,6 +2038,7 @@ export function SumoRoyaleMultiplayer({
             nextMatchups: nextMatchupsRef.current,
             resultEndsAt: resultEndsAtRef.current,
             teams: teamsRef.current,
+            hostUpdatedAt: Date.now(),
             hostApiOrigin: typeof window !== 'undefined' ? window.location.origin : ''
           },
           players: playersRef.current
@@ -2281,9 +2410,32 @@ export function SumoRoyaleMultiplayer({
     pushHostStateToServer
   ]);
 
-  // Student polling loop once joined (Express hostApiOrigin/local + automatic Firestore fallback)
+  // Student live sync once joined: instant Firestore onSnapshot + Express fast-lane polling
   useEffect(() => {
     if (role !== 'student' || !hasJoinedRoom || !roomCode) return;
+
+    let unsubFirestore: (() => void) | null = null;
+    if (!isFirestoreQuotaExhausted()) {
+      try {
+        unsubFirestore = onSnapshot(
+          doc(db, 'ttt_rooms', `sumo_room_${roomCode}`),
+          (fsSnap) => {
+            if (!fsSnap.exists()) return;
+            const fsData = fsSnap.data() as any;
+            if (fsData && !fsData.hostClosed && fsData.isUninitialized !== true) {
+              verifiedFirestoreHostRef.current = true;
+              verifiedFirestoreRoomRef.current = fsData;
+              applyIncomingRoomSnapshot(fsData, fsData.players);
+            }
+          },
+          (err) => {
+            if (isFirestoreQuotaError(err)) {
+              markFirestoreQuotaExhausted(err);
+            }
+          }
+        );
+      } catch {}
+    }
 
     const pollRoom = async () => {
       let gotLiveExpressState = false;
@@ -2300,12 +2452,13 @@ export function SumoRoyaleMultiplayer({
         }
       } catch {}
 
-      // Fallback to Firestore room snapshot when Express is unreachable or on another Cloud Run instance
+      // Secondary Firestore read fallback only if live onSnapshot listener could not attach
       const nowMs = Date.now();
       if (
+        !unsubFirestore &&
         !gotLiveExpressState &&
         !isFirestoreQuotaExhausted() &&
-        nowMs - lastFirestoreStudentPollAtRef.current >= 1000
+        nowMs - lastFirestoreStudentPollAtRef.current >= 1200
       ) {
         lastFirestoreStudentPollAtRef.current = nowMs;
         try {
@@ -2327,8 +2480,15 @@ export function SumoRoyaleMultiplayer({
     };
 
     pollRoom();
-    const interval = window.setInterval(pollRoom, 350);
-    return () => window.clearInterval(interval);
+    const interval = window.setInterval(pollRoom, 450);
+    return () => {
+      window.clearInterval(interval);
+      if (unsubFirestore) {
+        try {
+          unsubFirestore();
+        } catch {}
+      }
+    };
   }, [role, hasJoinedRoom, roomCode, fetchSumoApi, applyIncomingRoomSnapshot]);
 
   // Reset student's per-round tug-of-war counters when a new QUESTION round starts
@@ -2567,10 +2727,17 @@ export function SumoRoyaleMultiplayer({
         playFightingSFX('round_start');
         announceTekkenVoice(`Round ${roundNumberRef.current}... Fight!`, 'round');
       }
-      pushHostStateToServer({
-        phase: 'QUESTION',
-        roundStartedAt: now
-      });
+      pushHostStateToServer(
+        {
+          phase: 'QUESTION',
+          roundStartedAt: now,
+          currentQuestion: currentQuestionRef.current,
+          questionPool: roundQuestionPoolRef.current
+        },
+        undefined,
+        false,
+        true
+      );
     }, 3400);
     return () => window.clearTimeout(timer);
   }, [role, phase, roundDurationMs, soundMuted, pushHostStateToServer]);
@@ -3501,6 +3668,7 @@ export function SumoRoyaleMultiplayer({
 
     setIsJoining(true);
     setJoinError(null);
+    latestAppliedRoomTsRef.current = 0;
     verifiedFirestoreHostRef.current = false;
     verifiedFirestoreRoomRef.current = null;
     hostApiOriginRef.current = '';
@@ -3985,15 +4153,20 @@ export function SumoRoyaleMultiplayer({
     const me = players.find((p) => p.id === studentId);
     const myContenderId = matchType === 'solo' ? studentId : me?.teamId || null;
     const myMatchups = matchups.filter(
-      (m) => m.leftId === myContenderId || m.rightId === myContenderId
+      (m) => Boolean(myContenderId) && (m.leftId === myContenderId || m.rightId === myContenderId)
     );
     const isDoubleArena = myMatchups.length > 1;
     const myMatchup = myMatchups[0];
     const amILeft = myMatchup ? myMatchup.leftId === myContenderId : true;
     const myContender = getContenderDisplay(myContenderId);
-    const canStudentPlay = Boolean(
-      myContender && !myContender.eliminated && myContender.energy > 0
+    const isConfirmedEliminated = Boolean(
+      myContender && (myContender.eliminated || myContender.energy <= 0)
     );
+    const canStudentPlay = Boolean(
+      (!isConfirmedEliminated && myContender && myContender.energy > 0) ||
+        (!myContender && myMatchups.length > 0)
+    );
+    const isSyncingFighter = Boolean(hasJoinedRoom && !myContender && !isConfirmedEliminated && myMatchups.length === 0);
     const opponentId = myMatchup
       ? amILeft
         ? myMatchup.rightId
@@ -4482,12 +4655,27 @@ export function SumoRoyaleMultiplayer({
 
     // 1D. Student LIVE-ACTION SUMO DOHYO ARENA Screen (1-Minute Match)
     if (phase === 'QUESTION') {
+      const validRoundPool = roundQuestionPool.filter(
+        (q) => q && Array.isArray(q.options) && q.options.length > 0
+      );
+      const validCurrQ =
+        currentQuestion && Array.isArray(currentQuestion.options) && currentQuestion.options.length > 0
+          ? currentQuestion
+          : null;
       const activePool =
-        roundQuestionPool.length > 0 ? roundQuestionPool : normalizedQuestions;
+        validRoundPool.length > 0
+          ? validRoundPool
+          : validCurrQ
+          ? [validCurrQ]
+          : normalizedQuestions;
       const activeQ =
         activePool[studentQuestionIdx % activePool.length] ||
-        currentQuestion ||
+        validCurrQ ||
         normalizedQuestions[0];
+      const safeOptions =
+        Array.isArray(activeQ?.options) && activeQ.options.length > 0
+          ? activeQ.options
+          : normalizedQuestions[0].options;
 
       const parsedQ = parseOptionContent(activeQ?.text || '');
       const qImg = activeQ?.image || parsedQ.imageUrl;
@@ -4760,12 +4948,12 @@ export function SumoRoyaleMultiplayer({
 
             {/* GUARANTEED VISIBLE QUESTION CARD (Pinned right above Player's 4 Answer Buttons on Player Device Only) */}
             <div className="w-full max-w-4xl mx-auto pt-0.5 pb-1 sm:pt-1 sm:pb-1.5 px-0.5 sm:px-3 text-center z-30 shrink-0">
-              <div className="bg-white/95 backdrop-blur-md rounded-xl sm:rounded-3xl py-2 sm:py-3 px-3 sm:px-8 shadow-xl border-2 border-amber-400/80 flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-2.5">
+              <div className="bg-white/95 backdrop-blur-md rounded-xl sm:rounded-3xl py-1.5 sm:py-2.5 px-2.5 sm:px-8 shadow-xl border-2 border-amber-400/80 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2.5">
                 {qImg && (
                   <img
                     src={qImg}
                     alt="Question"
-                    className="max-h-11 sm:max-h-16 object-contain rounded-lg sm:rounded-xl border border-slate-200 bg-slate-50 p-0.5 sm:p-1 shadow-xs"
+                    className="max-h-10 sm:max-h-14 object-contain rounded-lg sm:rounded-xl border border-slate-200 bg-slate-50 p-0.5 sm:p-1 shadow-xs"
                   />
                 )}
                 <div className="text-[15px] sm:text-xl md:text-2xl font-black text-[#0f172a] leading-snug">
@@ -4776,7 +4964,16 @@ export function SumoRoyaleMultiplayer({
 
             {/* BOTTOM: PLAYER'S 4 SUMO ANSWER BUTTONS (Without Letter/Number Badges) + COMBO STREAK HUD */}
             <div className="w-full max-w-5xl mx-auto px-0.5 sm:px-2 pb-[max(0.25rem,env(safe-area-inset-bottom))] z-20 shrink-0">
-              {!canStudentPlay ? (
+              {isSyncingFighter ? (
+                <div className="bg-slate-900/95 text-white rounded-2xl sm:rounded-3xl p-3 sm:p-4 text-center border-2 border-sky-400 shadow-xl">
+                  <div className="font-black text-sm sm:text-lg uppercase text-sky-300">
+                    🔄 Syncing Your Fighter Into the Arena...
+                  </div>
+                  <p className="text-xs text-slate-200 mt-0.5">
+                    Connected to Room {roomCode} — waiting for the host to lock your matchup!
+                  </p>
+                </div>
+              ) : !canStudentPlay ? (
                 <div className="bg-slate-900/95 text-white rounded-2xl sm:rounded-3xl p-3 sm:p-4 text-center border-2 border-rose-500 shadow-xl">
                   <div className="font-black text-sm sm:text-lg uppercase text-rose-400">
                     ⚡ 0 Energy — Eliminated from Tournament
@@ -4855,8 +5052,8 @@ export function SumoRoyaleMultiplayer({
                     </div>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-3">
-                    {activeQ.options.map((opt, idx) => {
-                      const parsedOpt = parseOptionContent(opt);
+                    {safeOptions.map((opt, idx) => {
+                      const parsedOpt = parseOptionContent(typeof opt === 'string' ? opt : '');
                       const cleanOptText = (parsedOpt.text || '').replace(
                         /^[A-Da-d][.)]\s+/,
                         ''
@@ -4875,7 +5072,7 @@ export function SumoRoyaleMultiplayer({
                               canStudentPlay
                             )
                           }
-                          className={`bg-white ${mySideTheme.btnHover} active:translate-y-1 rounded-xl sm:rounded-2xl p-2 sm:p-3 flex flex-col items-center justify-center min-h-[60px] sm:min-h-[84px] md:min-h-[96px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_6px_0_#94a3b8] transition-all cursor-pointer touch-manipulation ${
+                          className={`bg-white ${mySideTheme.btnHover} active:translate-y-1 rounded-xl sm:rounded-2xl p-2 sm:p-2.5 flex flex-col items-center justify-center min-h-[54px] sm:min-h-[76px] md:min-h-[90px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_6px_0_#94a3b8] transition-all cursor-pointer touch-manipulation ${
                             studentStunned ? 'opacity-45 cursor-not-allowed' : ''
                           }`}
                         >

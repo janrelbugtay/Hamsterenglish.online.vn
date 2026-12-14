@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Volume2, Sparkles, Flame, MonitorSmartphone, RotateCcw } from 'lucide-react';
 import { playFightingSFX } from '../utils/fightingAudio';
+import { parseOptionContent, getInstantCartoonPng } from '../utils/mediaAndPresets';
 
 export interface FlashcardWordItem {
   id: string;
@@ -9,52 +10,116 @@ export interface FlashcardWordItem {
   hintText?: string;
 }
 
-/**
- * Cleans raw text to check if it represents a valid single word (e.g. "APPLE", "TIGER").
- * Strips media tags, URLs, and punctuation around the word.
- */
-function normalizeSingleWordCandidate(raw?: string): string | null {
-  if (!raw || typeof raw !== 'string') return null;
-  const withoutMediaTag = raw
-    .replace(/\[media:[^\]]+\]/gi, '')
-    .replace(/https?:\/\/\S+/gi, '')
-    .replace(/^data:image\/[^;]+;base64,\S+/gi, '')
-    .trim();
-  if (!withoutMediaTag) return null;
+const SYNTHETIC_FALLBACK_WORDS = new Set([
+  'answer',
+  'question',
+  'option',
+  'flashcard',
+  'other',
+  'card',
+  'prompt',
+  'front',
+  'back',
+]);
 
-  // Keep only letters (and digits if any) after trimming outer punctuation
-  const cleaned = withoutMediaTag
-    .replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '')
-    .trim();
-
-  // Must be strictly one word (no internal whitespace) and at least 2 letters
-  if (!cleaned || /\s/.test(cleaned)) return null;
-  const lettersOnly = cleaned.replace(/[^a-zA-Z]/g, '');
-  if (lettersOnly.length < 2 || lettersOnly.length > 16) return null;
-  if (lettersOnly.length !== cleaned.length) return null;
-  return lettersOnly.toUpperCase();
-}
+const TWEMOJI_PREFIX = 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/';
 
 function isMediaUrlOrEmoji(val?: string): boolean {
   if (!val || typeof val !== 'string') return false;
   const trimmed = val.trim();
   if (!trimmed) return false;
-  if (
+  return (
     trimmed.startsWith('http://') ||
     trimmed.startsWith('https://') ||
     trimmed.startsWith('data:image/') ||
     trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('/images/') ||
     trimmed.startsWith('blob:')
-  ) {
-    return true;
+  );
+}
+
+/**
+ * Extracts clean text and any embedded media URL from a raw field
+ * (supports "word|||url", "[media:url]", "[IMG:url]", or direct image URLs).
+ */
+function parseFlashcardField(raw?: unknown): { text: string; media: string } {
+  if (!raw || typeof raw !== 'string') return { text: '', media: '' };
+  let working = raw.trim();
+  if (!working) return { text: '', media: '' };
+
+  let extractedMedia = '';
+
+  const tagMatch = working.match(/\[(?:media|img):([^\]]+)\]/i);
+  if (tagMatch && tagMatch[1]) {
+    const candidate = tagMatch[1].trim();
+    if (isMediaUrlOrEmoji(candidate)) {
+      extractedMedia = candidate;
+    }
+    working = working.replace(/\[(?:media|img):[^\]]+\]/gi, '').trim();
   }
-  return false;
+
+  const parsed = parseOptionContent(working);
+  if (parsed.imageUrl && isMediaUrlOrEmoji(parsed.imageUrl)) {
+    extractedMedia = parsed.imageUrl.trim();
+  }
+
+  const cleanText = (parsed.text || '')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/^data:image\/[^;]+;base64,\S+/gi, '')
+    .trim();
+
+  if (!extractedMedia && isMediaUrlOrEmoji(working)) {
+    extractedMedia = working;
+  }
+
+  return { text: cleanText, media: extractedMedia };
+}
+
+/**
+ * Cleans raw text to check if it represents a valid single word (e.g. "APPLE", "TIGER").
+ * Strips media tags, URLs, and punctuation around the word, and ignores synthetic placeholders.
+ */
+function normalizeSingleWordCandidate(raw?: string): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const { text: withoutMediaTag } = parseFlashcardField(raw);
+  if (!withoutMediaTag) return null;
+
+  // Keep only letters after trimming outer punctuation
+  const cleaned = withoutMediaTag
+    .replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '')
+    .trim();
+
+  // Must be strictly one word (no internal whitespace) and 2-16 letters
+  if (!cleaned || /\s/.test(cleaned)) return null;
+  const lettersOnly = cleaned.replace(/[^a-zA-Z]/g, '');
+  if (lettersOnly.length < 2 || lettersOnly.length > 16) return null;
+  if (lettersOnly.length !== cleaned.length) return null;
+  if (SYNTHETIC_FALLBACK_WORDS.has(lettersOnly.toLowerCase())) return null;
+  return lettersOnly.toUpperCase();
+}
+
+function resolveVerifiedWordImage(word: string, rawImage?: string): string | undefined {
+  const img = rawImage && isMediaUrlOrEmoji(rawImage) ? rawImage.trim() : undefined;
+  if (!img) return undefined;
+
+  // Guard against stale auto-assigned Twemoji from previous edits:
+  // If the word itself maps to a known Twemoji cartoon PNG and the card holds a DIFFERENT Twemoji PNG,
+  // use the exact matching Twemoji PNG for this word.
+  if (img.startsWith(TWEMOJI_PREFIX)) {
+    const exactCartoon = getInstantCartoonPng(word.toLowerCase());
+    if (exactCartoon && exactCartoon !== img) {
+      return exactCartoon;
+    }
+  }
+
+  return img;
 }
 
 /**
  * Extracts all playable single-word flashcard items from any game payload
  * (Flashcard decks with `cards`, `universalItems`, `customQuestions`, or `questions`).
- * Each item supports one word + optional picture (or no picture).
+ * Strictly preserves card-side word/picture pairing so Front text never steals Back's picture
+ * when Back has its own distinct word.
  */
 export function extractSingleWordFlashcardItems(gameData: any): FlashcardWordItem[] {
   if (!gameData) return [];
@@ -62,64 +127,113 @@ export function extractSingleWordFlashcardItems(gameData: any): FlashcardWordIte
   const items: FlashcardWordItem[] = [];
   const seenWords = new Set<string>();
 
-  const pushCandidate = (
+  const pushResolved = (
     id: string,
-    wordCandidates: Array<string | undefined>,
-    imageCandidates: Array<string | undefined>,
-    hintCandidate?: string
+    word: string | null,
+    image?: string,
+    hintText?: string
   ) => {
-    let validWord: string | null = null;
-    for (const candidate of wordCandidates) {
-      const normalized = normalizeSingleWordCandidate(candidate);
-      if (normalized) {
-        validWord = normalized;
-        break;
-      }
-    }
-    if (!validWord) return;
+    if (!word) return;
+    const validImage = resolveVerifiedWordImage(word, image);
+    const cleanHint =
+      hintText &&
+      hintText.trim() &&
+      hintText.trim().toLowerCase() !== word.toLowerCase() &&
+      !SYNTHETIC_FALLBACK_WORDS.has(hintText.trim().toLowerCase())
+        ? hintText.trim()
+        : undefined;
 
-    let validImage: string | undefined;
-    for (const img of imageCandidates) {
-      if (isMediaUrlOrEmoji(img)) {
-        validImage = img!.trim();
-        break;
-      }
-    }
-
-    const dedupeKey = `${validWord}_${validImage || 'noimg'}`;
+    const dedupeKey = `${word}_${validImage || 'noimg'}`;
     if (seenWords.has(dedupeKey) && items.length >= 4) return;
     seenWords.add(dedupeKey);
 
     items.push({
       id: id || `fc_word_${items.length + 1}`,
-      word: validWord,
+      word,
       image: validImage,
-      hintText: hintCandidate,
+      hintText: cleanHint,
     });
   };
 
-  // 1. Check standard Flashcard decks (`cards`)
+  // 1. Check standard Flashcard decks (`cards`) with strict per-side pairing
   if (Array.isArray(gameData.cards) && gameData.cards.length > 0) {
     gameData.cards.forEach((c: any, idx: number) => {
-      pushCandidate(
-        String(c?.id || `card_${idx}`),
-        [c?.frontText, c?.backText, c?.word, c?.term, c?.title, c?.answer],
-        [c?.frontMedia, c?.backMedia, c?.image, c?.imageUrl, c?.mediaUrl],
-        c?.backText && normalizeSingleWordCandidate(c?.frontText) && !normalizeSingleWordCandidate(c?.backText)
-          ? String(c.backText).trim()
-          : undefined
-      );
+      const cardId = String(c?.id || `card_${idx}`);
+      const frontRaw = c?.frontText ?? c?.front ?? c?.word ?? c?.term ?? c?.title ?? '';
+      const backRaw = c?.backText ?? c?.back ?? c?.answer ?? '';
+
+      const parsedFront = parseFlashcardField(frontRaw);
+      const parsedBack = parseFlashcardField(backRaw);
+
+      const frontMedia =
+        [c?.frontMedia, parsedFront.media, c?.image, c?.imageUrl, c?.mediaUrl].find((m) =>
+          isMediaUrlOrEmoji(m)
+        )?.trim() || '';
+      const backMedia =
+        [c?.backMedia, parsedBack.media].find((m) => isMediaUrlOrEmoji(m))?.trim() || '';
+
+      const frontWord = normalizeSingleWordCandidate(parsedFront.text);
+      const backWord = normalizeSingleWordCandidate(parsedBack.text);
+
+      // Case A: Both Front and Back have single-word text
+      if (frontWord && backWord) {
+        const frontExactPng = getInstantCartoonPng(frontWord.toLowerCase());
+        const backExactPng = getInstantCartoonPng(backWord.toLowerCase());
+
+        // Prefer the side whose media explicitly matches its own word
+        if (frontMedia && frontExactPng && frontMedia === frontExactPng) {
+          pushResolved(cardId, frontWord, frontMedia, parsedBack.text);
+          return;
+        }
+        if (backMedia && backExactPng && backMedia === backExactPng) {
+          pushResolved(cardId, backWord, backMedia, parsedFront.text);
+          return;
+        }
+        // Otherwise pair word with the media on THAT SAME side (never steal opposite side's media!)
+        if (frontMedia && !backMedia) {
+          pushResolved(cardId, frontWord, frontMedia, parsedBack.text);
+          return;
+        }
+        if (backMedia && !frontMedia) {
+          pushResolved(cardId, backWord, backMedia, parsedFront.text);
+          return;
+        }
+        // Both have media or neither has media -> default to Front word + Front media
+        pushResolved(cardId, frontWord, frontMedia || undefined, parsedBack.text);
+        return;
+      }
+
+      // Case B: Only Front is a valid single word (Back is empty, picture-only, or multi-word clue)
+      if (frontWord) {
+        pushResolved(cardId, frontWord, frontMedia || backMedia || undefined, parsedBack.text);
+        return;
+      }
+
+      // Case C: Only Back is a valid single word (Front is empty, picture-only, or multi-word clue)
+      if (backWord) {
+        pushResolved(cardId, backWord, backMedia || frontMedia || undefined, parsedFront.text);
+        return;
+      }
     });
   }
 
   // 2. Check Universal Creator items (`universalItems`)
   if (items.length === 0 && Array.isArray(gameData.universalItems) && gameData.universalItems.length > 0) {
     gameData.universalItems.forEach((u: any, idx: number) => {
-      pushCandidate(
-        String(u?.id || `u_${idx}`),
-        [u?.correctAnswer, u?.prompt, u?.term, u?.word, u?.frontText, u?.backText],
-        [u?.image, u?.imageUrl, u?.frontMedia, u?.backMedia]
-      );
+      const cardId = String(u?.id || `u_${idx}`);
+      const parsedAns = parseFlashcardField(u?.correctAnswer ?? u?.term ?? u?.word ?? u?.backText ?? '');
+      const parsedPrompt = parseFlashcardField(u?.prompt ?? u?.frontText ?? '');
+      const ansWord = normalizeSingleWordCandidate(parsedAns.text);
+      const promptWord = normalizeSingleWordCandidate(parsedPrompt.text);
+      const img = [u?.image, u?.imageUrl, u?.frontMedia, u?.backMedia, parsedAns.media, parsedPrompt.media]
+        .find((m) => isMediaUrlOrEmoji(m))
+        ?.trim();
+
+      if (ansWord) {
+        pushResolved(cardId, ansWord, img, parsedPrompt.text);
+      } else if (promptWord) {
+        pushResolved(cardId, promptWord, img, parsedAns.text);
+      }
     });
   }
 
@@ -133,25 +247,34 @@ export function extractSingleWordFlashcardItems(gameData: any): FlashcardWordIte
 
   if (items.length === 0 && qList.length > 0) {
     qList.forEach((q: any, idx: number) => {
+      const cardId = String(q?.id || `q_${idx}`);
+      const ansIdx =
+        typeof q?.answerIndex === 'number'
+          ? q.answerIndex
+          : typeof q?.correct === 'number'
+          ? q.correct
+          : typeof q?.correctAnswer === 'number'
+          ? q.correctAnswer
+          : 0;
       const correctOpt =
-        Array.isArray(q?.options) && typeof q?.correct === 'number'
-          ? q.options[q.correct]
-          : Array.isArray(q?.options) && typeof q?.correctAnswer === 'number'
-          ? q.options[q.correctAnswer]
+        Array.isArray(q?.options) && q.options[ansIdx] !== undefined
+          ? q.options[ansIdx]
           : q?.correctAnswer || q?.answer;
 
-      pushCandidate(
-        String(q?.id || `q_${idx}`),
-        [
-          typeof correctOpt === 'string' ? correctOpt : undefined,
-          q?.word,
-          q?.frontText,
-          q?.backText,
-          q?.text,
-          q?.q,
-        ],
-        [q?.image, q?.imageUrl, q?.frontMedia, q?.backMedia]
-      );
+      const parsedOpt = parseFlashcardField(typeof correctOpt === 'string' ? correctOpt : '');
+      const parsedPrompt = parseFlashcardField(q?.word ?? q?.frontText ?? q?.text ?? q?.q ?? '');
+      const optWord = normalizeSingleWordCandidate(parsedOpt.text);
+      const promptWord = normalizeSingleWordCandidate(parsedPrompt.text);
+      const optImg = Array.isArray(q?.optionImages) ? q.optionImages[ansIdx] || q.optionImages[0] : undefined;
+      const img = [q?.image, q?.imageUrl, q?.frontMedia, q?.backMedia, optImg, parsedOpt.media, parsedPrompt.media]
+        .find((m) => isMediaUrlOrEmoji(m))
+        ?.trim();
+
+      if (optWord) {
+        pushResolved(cardId, optWord, img, parsedPrompt.text);
+      } else if (promptWord) {
+        pushResolved(cardId, promptWord, img, parsedOpt.text);
+      }
     });
   }
 
@@ -220,6 +343,7 @@ interface ActiveDragState {
 interface FlashcardWordCombatArenaProps {
   currentItem: FlashcardWordItem;
   wordIndex: number;
+  wordSequenceKey?: number;
   totalWords: number;
   leftTeamName: string;
   rightTeamName: string;
@@ -237,6 +361,7 @@ interface FlashcardWordCombatArenaProps {
 export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> = ({
   currentItem,
   wordIndex,
+  wordSequenceKey,
   totalWords,
   leftTeamName,
   rightTeamName,
@@ -246,6 +371,7 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
   onWrongLetter,
 }) => {
   const targetWord = (currentItem?.word || 'APPLE').toUpperCase().trim();
+  const effectiveSeqKey = wordSequenceKey ?? wordIndex;
 
   const [leftTiles, setLeftTiles] = useState<ScrambledTile[]>(() =>
     buildScrambledTiles(targetWord, 1)
@@ -270,6 +396,7 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
   }>({ active: false, tileId: null, wrongChar: null });
 
   const [wordWinnerSide, setWordWinnerSide] = useState<'left' | 'right' | null>(null);
+  const [imgError, setImgError] = useState(false);
 
   // Multi-touch simultaneous pointer dragging (Player 1 and Player 2 can drag at the exact same time on a Smart Board / Tablet)
   const [activeDrags, setActiveDrags] = useState<Record<number, ActiveDragState>>({});
@@ -296,15 +423,16 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
 
   // Reset scrambled tiles & open drop boxes whenever the current word changes
   useEffect(() => {
-    setLeftTiles(buildScrambledTiles(targetWord, wordIndex * 10 + 1));
-    setRightTiles(buildScrambledTiles(targetWord, wordIndex * 10 + 2));
+    setLeftTiles(buildScrambledTiles(targetWord, effectiveSeqKey * 10 + 1));
+    setRightTiles(buildScrambledTiles(targetWord, effectiveSeqKey * 10 + 2));
     setLeftPlacedChars([]);
     setRightPlacedChars([]);
     setWordWinnerSide(null);
+    setImgError(false);
     setActiveDrags({});
     setLeftRejectState({ active: false, tileId: null, wrongChar: null });
     setRightRejectState({ active: false, tileId: null, wrongChar: null });
-  }, [targetWord, wordIndex, currentItem?.id]);
+  }, [targetWord, wordIndex, effectiveSeqKey, currentItem?.id, currentItem?.image]);
 
   // Speak word aloud using Web Speech API (especially useful when flashcard has no picture)
   const speakCurrentWord = useCallback(() => {
@@ -494,34 +622,6 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
     }
   };
 
-  // HTML5 Drag and Drop fallback for desktop/interactive board mouse mode
-  const handleHtmlDragStart = (
-    e: React.DragEvent<HTMLButtonElement>,
-    side: 'left' | 'right',
-    tile: ScrambledTile
-  ) => {
-    if (disabled || tile.placed || wordWinnerSide !== null) {
-      e.preventDefault();
-      return;
-    }
-    e.dataTransfer.setData('text/plain', JSON.stringify({ side, tileId: tile.id }));
-    e.dataTransfer.effectAllowed = 'move';
-  };
-
-  const handleHtmlDrop = (e: React.DragEvent<HTMLDivElement>, targetSide: 'left' | 'right') => {
-    e.preventDefault();
-    try {
-      const raw = e.dataTransfer.getData('text/plain');
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.side === targetSide && parsed.tileId) {
-        handleAttemptDropTile(targetSide, parsed.tileId);
-      }
-    } catch {
-      // Ignore invalid drag payload
-    }
-  };
-
   // Helper to check if a specific tile is currently being dragged
   const getTileDragOffset = (tileId: string) => {
     const dragList = Object.values(activeDrags) as ActiveDragState[];
@@ -603,8 +703,6 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
               <button
                 key={tile.id}
                 type="button"
-                draggable={!disabled && !tile.placed}
-                onDragStart={(e) => handleHtmlDragStart(e, side, tile)}
                 onPointerDown={(e) => handleTilePointerDown(e, side, tile)}
                 onPointerMove={handleTilePointerMove}
                 onPointerUp={handleTilePointerUpOrCancel}
@@ -639,8 +737,6 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
         {/* Single Open Drop Box Below Scrambled Letters (Matches User Sketch!) */}
         <div
           ref={isLeft ? leftDropBoxRef : rightDropBoxRef}
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => handleHtmlDrop(e, side)}
           className={`relative min-h-[68px] sm:min-h-[78px] rounded-2xl border-4 px-3 py-2 flex items-center justify-center gap-2 sm:gap-2.5 transition-all ${
             rejectState.active
               ? 'bg-rose-950/90 border-rose-500 shadow-[0_0_28px_rgba(244,63,94,0.8)] animate-[shake_0.35s_ease-in-out]'
@@ -754,12 +850,14 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
             </span>
           </div>
 
-          {currentItem?.image ? (
-            /* Picture Clue Mode (Just like the Apple in the sketch!) */
+          {currentItem?.image && !imgError ? (
+            /* Picture Clue Mode */
             <div className="relative w-20 h-20 sm:w-28 sm:h-28 rounded-2xl bg-white/95 border-2 border-amber-300 shadow-inner flex items-center justify-center overflow-hidden p-1.5">
               <img
                 src={currentItem.image}
                 alt="Word Clue"
+                referrerPolicy="no-referrer"
+                onError={() => setImgError(true)}
                 className="w-full h-full object-contain select-none pointer-events-none"
                 draggable={false}
               />
@@ -803,9 +901,19 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
             <button
               type="button"
               onClick={() => {
-                // Re-scramble only unplaced letters
-                setLeftTiles((prev) => [...prev].sort(() => Math.random() - 0.5));
-                setRightTiles((prev) => [...prev].sort(() => Math.random() - 0.5));
+                const shuffleUnplaced = (prev: ScrambledTile[]) => {
+                  const unplaced = prev.filter((t) => !t.placed);
+                  for (let i = unplaced.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    const tmp = unplaced[i];
+                    unplaced[i] = unplaced[j];
+                    unplaced[j] = tmp;
+                  }
+                  let uIdx = 0;
+                  return prev.map((t) => (t.placed ? t : unplaced[uIdx++]));
+                };
+                setLeftTiles(shuffleUnplaced);
+                setRightTiles(shuffleUnplaced);
               }}
               className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
               title="Reshuffle Letters"

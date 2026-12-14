@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { ViewState } from '../types';
 import { FullscreenButton } from '../components/FullscreenButton';
@@ -51,6 +51,8 @@ import {
   Clock,
   SkipForward,
   SlidersHorizontal,
+  ChevronDown,
+  Gamepad2,
 } from 'lucide-react';
 import { collection, query, where, getDocs, doc, addDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -62,15 +64,32 @@ import {
   BoxDifficultyMode,
   ArenaThemeId,
 } from '../components/MysteryBox3DLobby';
-import classicFlipModeImg from '../assets/images/classic_flip_mode_1796449039950.jpg';
-import memoryGridModeImg from '../assets/images/memory_grid_mode_1796449041525.jpg';
 import memoryGridBannerImg from '../assets/images/memory_grid_banner_1796450348511.jpg';
-import { extractSingleWordFlashcardItems } from '../components/FlashcardWordCombatArena';
+import {
+  FLASHCARD_GAME_MODES,
+  FlashcardPlayMode,
+  parseFlashcardPlayMode,
+  normalizeFlashcardsForGames,
+  ClassroomTeam,
+  FlashcardGameSharedProps,
+  shuffleArray,
+} from '../components/flashcardGames/flashcardGameUtils';
+import {
+  RevealGuessGame,
+  ListeningTapGame,
+} from '../components/flashcardGames/FlashcardVisualGames';
+import {
+  SpeedMatchGame,
+  SpinWheelGame,
+  SpellingScrambleGame,
+} from '../components/flashcardGames/FlashcardArcadeGames';
+import { WhatsMissingStage } from '../components/whatsMissing/WhatsMissingStage';
+import { WhatsMissingTeam } from '../components/whatsMissing/types';
 
 /*************************************************************
  * 1. VIBRANT CARD COLOR PALETTES & THEMES DEFINITION
  *************************************************************/
-export type FlashcardPlayMode = 'flip' | 'memory';
+export type { FlashcardPlayMode };
 
 const MEMORY_TEAM_THEMES = [
   {
@@ -488,6 +507,7 @@ function SmartFlashcardSideInput({
   const menuRef = useRef<HTMLDivElement>(null);
   const onChangeMediaRef = useRef(onChangeMedia);
   onChangeMediaRef.current = onChangeMedia;
+  const lastAutoMediaUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -504,20 +524,45 @@ function SmartFlashcardSideInput({
   useEffect(() => {
     if (!isAutoPhotos) return;
     const clean = normalizeKeyword(safeText);
-    if (!clean || clean.length < 2) return;
-    if (mediaValue && mediaValue.trim() && mediaValue !== '✨') return;
+    const currentMedia = (mediaValue || '').trim();
+    const isUsingAutoMedia =
+      Boolean(currentMedia) &&
+      lastAutoMediaUrlRef.current !== null &&
+      currentMedia === lastAutoMediaUrlRef.current;
+
+    if (!clean || clean.length < 2) {
+      if (isUsingAutoMedia) {
+        lastAutoMediaUrlRef.current = null;
+        onChangeMediaRef.current('');
+      }
+      return;
+    }
+
+    // Preserve manually picked images; only auto-fill when empty or updating an auto-assigned image
+    if (currentMedia && currentMedia !== '✨' && !isUsingAutoMedia) return;
 
     const instant = getInstantCartoonPng(clean);
     if (instant && instant !== dismissedAutoUrl) {
-      onChangeMediaRef.current(instant);
+      if (currentMedia !== instant) {
+        lastAutoMediaUrlRef.current = instant;
+        onChangeMediaRef.current(instant);
+      }
       return;
     }
 
     let cancelled = false;
     const timer = setTimeout(async () => {
       const url = await fetchRecommendedCartoonPng(clean);
-      if (!cancelled && url && url !== dismissedAutoUrl) {
-        onChangeMediaRef.current(url);
+      if (cancelled) return;
+      if (url && url !== dismissedAutoUrl) {
+        if (currentMedia !== url) {
+          lastAutoMediaUrlRef.current = url;
+          onChangeMediaRef.current(url);
+        }
+      } else if (isUsingAutoMedia) {
+        // Clear stale auto-assigned picture when the edited word no longer matches it
+        lastAutoMediaUrlRef.current = null;
+        onChangeMediaRef.current('');
       }
     }, 300);
 
@@ -670,7 +715,11 @@ export function FlashcardsMatch({
   const confettiTimeoutRef = useRef<number | null>(null);
   const [mismatchFlash, setMismatchFlash] = useState<boolean>(false);
   const [justMatchedPairId, setJustMatchedPairId] = useState<string | null>(null);
-  const [teamScorePopup, setTeamScorePopup] = useState<{ key: number; teamIdx: number } | null>(null);
+  const [teamScorePopup, setTeamScorePopup] = useState<{
+    key: number;
+    teamIdx: number;
+    points?: number;
+  } | null>(null);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -732,7 +781,24 @@ export function FlashcardsMatch({
   const [flipBestStreak, setFlipBestStreak] = useState<number>(0);
   const [flipComplete, setFlipComplete] = useState<boolean>(false);
 
-  // Memory Grid Lobby & Team Battle State
+  // Shared Smart Board Classroom Session State (unified with Memory Grid Lobby teams, timer & question count)
+  const [showClassroomPodium, setShowClassroomPodium] = useState<boolean>(false);
+  const [gameSessionSeed, setGameSessionSeed] = useState<number>(0);
+  const [showGamesMenu, setShowGamesMenu] = useState<boolean>(false);
+  const gamesMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showGamesMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (gamesMenuRef.current && !gamesMenuRef.current.contains(e.target as Node)) {
+        setShowGamesMenu(false);
+      }
+    };
+    window.addEventListener('mousedown', handleOutside);
+    return () => window.removeEventListener('mousedown', handleOutside);
+  }, [showGamesMenu]);
+
+  // Memory Grid Lobby & Team Battle State (shared by Memory Grid + all 6 Smart Board Flashcard games)
   const [memoryNumTeams, setMemoryNumTeams] = useState<number>(2);
   const [memoryQuestionLimit, setMemoryQuestionLimit] = useState<number>(6);
   const [memoryGameTimeMinutes, setMemoryGameTimeMinutes] = useState<number>(0);
@@ -756,6 +822,95 @@ export function FlashcardsMatch({
   const [memoryWrongPenalty, setMemoryWrongPenalty] = useState<boolean>(false);
   const [memoryLobbyDifficulty, setMemoryLobbyDifficulty] = useState<BoxDifficultyMode>('normal');
   const [memoryLobbyTheme, setMemoryLobbyTheme] = useState<ArenaThemeId>('theme-royal');
+
+  const normalizedGameCards = useMemo(
+    () => normalizeFlashcardsForGames(cards, cardSides),
+    [cards, cardSides]
+  );
+
+  // Slice deck to the Lobby's chosen Number of Questions for all team games
+  const sessionGameCards = useMemo(() => {
+    if (normalizedGameCards.length === 0) return [];
+    const limit = Math.min(
+      normalizedGameCards.length,
+      Math.max(1, memoryQuestionLimit || normalizedGameCards.length)
+    );
+    if (limit >= normalizedGameCards.length) return normalizedGameCards;
+    return shuffleArray(normalizedGameCards).slice(0, limit);
+    // Re-sample whenever deck, limit, or gameSessionSeed changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [normalizedGameCards, memoryQuestionLimit, gameSessionSeed]);
+
+  // Unified team list derived directly from Memory Grid Lobby's 1–8 teams
+  const classroomTeams: ClassroomTeam[] = useMemo(
+    () =>
+      Array.from({ length: memoryNumTeams }, (_, idx) => ({
+        id: `team_${idx + 1}`,
+        name:
+          memoryTeamNames[idx] ||
+          (memoryNumTeams === 1 ? 'Player 1' : `Team ${idx + 1}`),
+        score: memoryTeamScores[idx] || 0,
+        streak: 0,
+        colorIdx: idx % MEMORY_TEAM_THEMES.length,
+      })),
+    [memoryNumTeams, memoryTeamNames, memoryTeamScores]
+  );
+
+  const handleResetClassroomScores = () => {
+    setMemoryTeamScores([0, 0, 0, 0, 0, 0, 0, 0]);
+    setMemoryTeamPairs([0, 0, 0, 0, 0, 0, 0, 0]);
+    setMemoryActiveTeamIdx(0);
+    setMemoryTimeUp(false);
+    setMemoryRemainingSec(memoryGameTimeMinutes > 0 ? memoryGameTimeMinutes * 60 : null);
+    setShowClassroomPodium(false);
+    setGameSessionSeed((s) => s + 1);
+  };
+
+  const handleContinueClassroomSession = () => {
+    setMemoryTimeUp(false);
+    setMemoryRemainingSec(memoryGameTimeMinutes > 0 ? memoryGameTimeMinutes * 60 : null);
+    setShowClassroomPodium(false);
+    setGameSessionSeed((s) => s + 1);
+  };
+
+  const handleNextClassroomTurn = () => {
+    if (memoryNumTeams >= 2) {
+      setMemoryActiveTeamIdx((prev) => (prev + 1) % memoryNumTeams);
+    }
+  };
+
+  const handleAwardClassroomTeam = (
+    teamIdx: number,
+    points: number,
+    label?: string,
+    advanceTurn: boolean = true
+  ) => {
+    const safeIdx = Math.max(0, Math.min(memoryNumTeams - 1, teamIdx));
+    setMemoryTeamScores((prev) =>
+      prev.map((sc, idx) => (idx === safeIdx ? Math.max(0, sc + points) : sc))
+    );
+    setTeamScorePopup({ key: Date.now(), teamIdx: safeIdx, points });
+    const teamName =
+      memoryTeamNames[safeIdx] ||
+      (memoryNumTeams === 1 ? 'Player 1' : `Team ${safeIdx + 1}`);
+    triggerMatchBurst(label ? `${teamName} +${points} · ${label}` : `${teamName} +${points}!`);
+    if (advanceTurn && memoryNumTeams >= 2) {
+      setMemoryActiveTeamIdx((safeIdx + 1) % memoryNumTeams);
+    }
+  };
+
+  const speakClassroomText = (text: string, rate: number = 0.95) => {
+    const clean = (text || '').trim().replace(/\n/g, ' ');
+    if (!clean || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(clean);
+      const isVi = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(clean);
+      u.lang = isVi ? 'vi-VN' : 'en-US';
+      u.rate = rate;
+      window.speechSynthesis.speak(u);
+    } catch {}
+  };
 
   // Memory Grid Board State
   const [boardTiles, setBoardTiles] = useState<
@@ -1032,11 +1187,14 @@ export function FlashcardsMatch({
         setFlipBestStreak(0);
         setFlipComplete(false);
 
-        const incomingPlayMode: FlashcardPlayMode =
-          initialGame.initialPlayMode === 'memory' ? 'memory' : 'flip';
+        const incomingPlayMode: FlashcardPlayMode = parseFlashcardPlayMode(
+          initialGame.initialPlayMode
+        );
         setPlayMode(incomingPlayMode);
         setMemoryQuestionLimit(Math.max(1, validDeck.length));
-        if (incomingPlayMode === 'memory') {
+        setShowClassroomPodium(false);
+        setMemoryTimeUp(false);
+        if (incomingPlayMode !== 'flip') {
           setScreen('memory-lobby');
         } else {
           setScreen('play');
@@ -1210,8 +1368,8 @@ export function FlashcardsMatch({
     return () => window.clearInterval(interval);
   }, [screen, playMode, isMemoryBoardDone, soundEnabled, soundVolume]);
 
-  // Realistic Multi-Layered Card Flipping, Dealing, Shuffling & Match Sound Engine (Volume-Scaled)
-  const playSoundFx = (type: 'deal' | 'flip' | 'undo' | 'shuffle' | 'match' | 'wrong' | 'victory') => {
+  // Realistic Multi-Layered Card Flipping, Dealing, Shuffling, Wheel Tick & Match Sound Engine (Volume-Scaled)
+  const playSoundFx = (type: 'deal' | 'flip' | 'undo' | 'shuffle' | 'match' | 'wrong' | 'victory' | 'tick') => {
     const volScale = soundEnabledRef.current ? Math.max(0, Math.min(1, soundVolumeRef.current / 100)) : 0;
     if (volScale <= 0) return;
 
@@ -1366,6 +1524,18 @@ export function FlashcardsMatch({
           osc.start(t);
           osc.stop(t + 0.042);
         }
+      } else if (type === 'tick') {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(1180, now);
+        osc.frequency.exponentialRampToValueAtTime(420, now + 0.025);
+        gain.gain.setValueAtTime(0.18 * volScale, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.032);
       }
     } catch {}
   };
@@ -1520,13 +1690,15 @@ export function FlashcardsMatch({
     }, 2000);
   };
 
-  const openMemoryLobby = () => {
+  const openGameLobby = (targetMode: FlashcardPlayMode = 'memory') => {
     const valid = getValidDeckCards();
     if (valid.length === 0) {
       showToast('Please add at least 1 card with text or media before playing!');
       return;
     }
-    setPlayMode('memory');
+    setPlayMode(targetMode);
+    setShowClassroomPodium(false);
+    setMemoryTimeUp(false);
     setMemoryQuestionLimit((prev) =>
       prev <= 0 || prev > valid.length ? valid.length : prev
     );
@@ -1535,8 +1707,12 @@ export function FlashcardsMatch({
   };
 
   const switchPlayMode = (nextMode: FlashcardPlayMode) => {
-    if (nextMode === 'memory') {
-      openMemoryLobby();
+    setShowGamesMenu(false);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    if (nextMode !== 'flip') {
+      openGameLobby(nextMode);
       return;
     }
     setPlayMode('flip');
@@ -1544,11 +1720,13 @@ export function FlashcardsMatch({
     playSoundFx('deal');
   };
 
-  // Live Stopwatch / Countdown Timer for Memory Grid
+  // Live Stopwatch / Countdown Timer for ALL 7 Team Games (Memory Grid + 6 Classroom Modes)
   useEffect(() => {
-    if (screen !== 'play' || playMode !== 'memory' || memoryTimeUp) return;
-    const allMatched = boardTiles.length > 0 && boardTiles.every((t) => t.matched);
-    if (allMatched) return;
+    if (screen !== 'play' || playMode === 'flip' || memoryTimeUp || showClassroomPodium) return;
+    if (playMode === 'memory') {
+      const allMatched = boardTiles.length > 0 && boardTiles.every((t) => t.matched);
+      if (allMatched) return;
+    }
 
     const timer = window.setInterval(() => {
       setBoardElapsedSec((s) => s + 1);
@@ -1558,6 +1736,7 @@ export function FlashcardsMatch({
           if (prev <= 1) {
             setMemoryTimeUp(true);
             playSoundFx('victory');
+            triggerConfetti('win');
             return 0;
           }
           return prev - 1;
@@ -1565,7 +1744,7 @@ export function FlashcardsMatch({
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [screen, playMode, boardTiles, memoryGameTimeMinutes, memoryTimeUp]);
+  }, [screen, playMode, boardTiles, memoryGameTimeMinutes, memoryTimeUp, showClassroomPodium]);
 
   const handleBoardTileClick = (tileUid: string) => {
     if (mismatchTileIds.length > 0 || isMemoryPeeking || memoryTimeUp) return;
@@ -1712,8 +1891,10 @@ export function FlashcardsMatch({
     setPlayMode(targetMode);
     setShowPlayThemeModal(false);
 
-    if (targetMode === 'memory') {
+    if (targetMode !== 'flip') {
       setMemoryQuestionLimit(valid.length);
+      setShowClassroomPodium(false);
+      setMemoryTimeUp(false);
       setScreen('memory-lobby');
       playSoundFx('deal');
       return;
@@ -3053,74 +3234,97 @@ export function FlashcardsMatch({
       )}
 
       {/* ========================================================= */}
-      {/* VIEW 1.5: MEMORY GRID LOBBY (TEAMS, QUESTIONS, GAME TIME) */}
+      {/* VIEW 1.5: UNIFIED 3D GAME LOBBY (TEAMS, QUESTIONS, TIME)  */}
+      {/* Used by ALL 7 Team Modes (everything except Classic Flip) */}
       {/* ========================================================= */}
-      {screen === 'memory-lobby' && (
-        <div className="fixed inset-0 z-50 w-screen h-screen overflow-y-auto">
-          <MysteryBox3DLobby
-            headerBannerSrc={memoryGridBannerImg}
-            headerBannerAlt="Memory Grid"
-            headerBannerFramed={true}
-            showModeAndTheme={false}
-            questionCount={Math.max(1, getValidDeckCards().length)}
-            selectedQuestionLimit={Math.min(
-              Math.max(1, getValidDeckCards().length),
-              Math.max(1, memoryQuestionLimit)
-            )}
-            onSelectQuestionLimit={(limit) => setMemoryQuestionLimit(limit)}
-            gameTimeMinutes={memoryGameTimeMinutes}
-            onSelectGameTime={(mins) => setMemoryGameTimeMinutes(mins)}
-            numPlayers={memoryNumTeams}
-            onSelectNumPlayers={(count) => setMemoryNumTeams(count)}
-            playerNames={memoryTeamNames}
-            onChangePlayerName={(idx, val) =>
-              setMemoryTeamNames((prev) => prev.map((name, i) => (i === idx ? val : name)))
-            }
-            teamAvatars={memoryTeamAvatars}
-            onChangeTeamAvatar={(teamIdx, avatarId) =>
-              setMemoryTeamAvatars((prev) => prev.map((a, i) => (i === teamIdx ? avatarId : a)))
-            }
-            onRandomizeTeamAvatars={() => {
-              const pool = Array.from({ length: 20 }, (_, i) => i + 1);
-              for (let i = pool.length - 1; i > 0; i--) {
-                const j = Math.floor(Math.random() * (i + 1));
-                [pool[i], pool[j]] = [pool[j], pool[i]];
+      {screen === 'memory-lobby' && (() => {
+        const lobbyModeCfg = FLASHCARD_GAME_MODES.find((m) => m.id === playMode);
+        const lobbyBanner =
+          playMode === 'memory'
+            ? memoryGridBannerImg
+            : lobbyModeCfg?.image || memoryGridBannerImg;
+        const lobbyTitle = lobbyModeCfg?.title || 'Memory Grid';
+        const lobbyTotalCards = Math.max(1, getValidDeckCards().length);
+
+        return (
+          <div className="fixed inset-0 z-50 w-screen h-screen overflow-y-auto">
+            <MysteryBox3DLobby
+              headerBannerSrc={lobbyBanner}
+              headerBannerAlt={lobbyTitle}
+              headerBannerFramed={true}
+              showModeAndTheme={false}
+              questionCount={lobbyTotalCards}
+              selectedQuestionLimit={Math.min(
+                lobbyTotalCards,
+                Math.max(1, memoryQuestionLimit)
+              )}
+              onSelectQuestionLimit={(limit) => setMemoryQuestionLimit(limit)}
+              gameTimeMinutes={memoryGameTimeMinutes}
+              onSelectGameTime={(mins) => setMemoryGameTimeMinutes(mins)}
+              numPlayers={memoryNumTeams}
+              onSelectNumPlayers={(count) => setMemoryNumTeams(count)}
+              playerNames={memoryTeamNames}
+              onChangePlayerName={(idx, val) =>
+                setMemoryTeamNames((prev) => prev.map((name, i) => (i === idx ? val : name)))
               }
-              setMemoryTeamAvatars(pool.slice(0, 8));
-            }}
-            difficulty={memoryLobbyDifficulty}
-            onSelectDifficulty={setMemoryLobbyDifficulty}
-            answerBonusPoints={memoryBonusPoints}
-            onToggleBonus={() => setMemoryBonusPoints((b) => !b)}
-            wrongAnswerPenalty={memoryWrongPenalty}
-            onTogglePenalty={() => setMemoryWrongPenalty((p) => !p)}
-            isMuted={!soundEnabled || soundVolume === 0}
-            onToggleMute={handleToggleSoundMute}
-            soundVolume={soundVolume}
-            onChangeSoundVolume={handleChangeSoundVolume}
-            selectedTheme={memoryLobbyTheme}
-            onSelectTheme={setMemoryLobbyTheme}
-            optionsSubtitle="Customize sound effects and audio volume"
-            onStartGame={() => {
-              setPlayMode('memory');
-              initBoardForMode(0, undefined, memoryQuestionLimit, true);
-              setScreen('play');
-            }}
-            onOpenStudy={() => handleStartPlay(false, 'flip')}
-            onBack={() => setScreen('setup')}
-            onOpenGameSwitcher={() => onViewChange('games')}
-            onOpenQuizEditor={() => setScreen('setup')}
-          />
-        </div>
-      )}
+              teamAvatars={memoryTeamAvatars}
+              onChangeTeamAvatar={(teamIdx, avatarId) =>
+                setMemoryTeamAvatars((prev) => prev.map((a, i) => (i === teamIdx ? avatarId : a)))
+              }
+              onRandomizeTeamAvatars={() => {
+                const pool = Array.from({ length: 20 }, (_, i) => i + 1);
+                for (let i = pool.length - 1; i > 0; i--) {
+                  const j = Math.floor(Math.random() * (i + 1));
+                  [pool[i], pool[j]] = [pool[j], pool[i]];
+                }
+                setMemoryTeamAvatars(pool.slice(0, 8));
+              }}
+              difficulty={memoryLobbyDifficulty}
+              onSelectDifficulty={setMemoryLobbyDifficulty}
+              answerBonusPoints={memoryBonusPoints}
+              onToggleBonus={() => setMemoryBonusPoints((b) => !b)}
+              wrongAnswerPenalty={memoryWrongPenalty}
+              onTogglePenalty={() => setMemoryWrongPenalty((p) => !p)}
+              isMuted={!soundEnabled || soundVolume === 0}
+              onToggleMute={handleToggleSoundMute}
+              soundVolume={soundVolume}
+              onChangeSoundVolume={handleChangeSoundVolume}
+              selectedTheme={memoryLobbyTheme}
+              onSelectTheme={setMemoryLobbyTheme}
+              optionsSubtitle="Customize sound effects and audio volume"
+              onStartGame={() => {
+                if (playMode === 'memory') {
+                  initBoardForMode(0, undefined, memoryQuestionLimit, true);
+                } else {
+                  setMemoryTeamScores([0, 0, 0, 0, 0, 0, 0, 0]);
+                  setMemoryTeamPairs([0, 0, 0, 0, 0, 0, 0, 0]);
+                  setMemoryActiveTeamIdx(0);
+                  setMemoryTimeUp(false);
+                  setShowClassroomPodium(false);
+                  setMemoryRemainingSec(
+                    memoryGameTimeMinutes > 0 ? memoryGameTimeMinutes * 60 : null
+                  );
+                  setGameSessionSeed((s) => s + 1);
+                  playMysterySound('select');
+                }
+                setScreen('play');
+              }}
+              onOpenStudy={() => handleStartPlay(false, 'flip')}
+              onBack={() => setScreen('setup')}
+              onOpenGameSwitcher={() => onViewChange('games')}
+              onOpenQuizEditor={() => setScreen('setup')}
+            />
+          </div>
+        );
+      })()}
 
       {/* ========================================================= */}
       {/* VIEW 2: FULL-SCREEN PLAY / MULTI-MODE STAGE VIEW          */}
       {/* ========================================================= */}
       {screen === 'play' && (
         <div className="absolute inset-0 z-40 flex flex-col justify-between overflow-hidden select-none">
-          {/* Dynamic Illustrated Background Stage */}
-          {themeObj.stageSvg}
+          {/* Dynamic Illustrated Background Stage (What's Missing manages its own London Sunset stage) */}
+          {playMode !== 'whats-missing' && themeObj.stageSvg}
 
           {/* Celebratory Confetti Explosion Overlay */}
           {confettiBurst && (
@@ -3183,21 +3387,25 @@ export function FlashcardsMatch({
             </div>
           )}
 
-          {/* TOP HUD BAR */}
-          <header className="relative z-30 px-3 sm:px-6 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2.5">
+          {/* TOP HUD BAR (Hidden in What's Missing? which renders its own dedicated GameHeader) */}
+          {playMode !== 'whats-missing' && (
+            <header className="relative z-30 px-3 sm:px-6 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2.5">
             {/* Left: Back Button (and Title only in Classic Flip) */}
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={() => {
                   playMysterySound('select');
-                  setScreen(playMode === 'memory' ? 'memory-lobby' : 'setup');
+                  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                    window.speechSynthesis.cancel();
+                  }
+                  setScreen(playMode !== 'flip' ? 'memory-lobby' : 'setup');
                 }}
-                title={playMode === 'memory' ? 'Memory Grid Lobby' : 'Return to Setup (Esc)'}
+                title={playMode !== 'flip' ? 'Game Lobby (Teams, Time & Questions)' : 'Return to Setup (Esc)'}
                 className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900/80 hover:bg-slate-800 text-white backdrop-blur-md border border-white/25 shadow-lg transition-colors cursor-pointer text-xs sm:text-sm font-bold whitespace-nowrap shrink-0"
               >
                 <ArrowLeft size={15} />
-                <span>{playMode === 'memory' ? 'Lobby' : 'Setup'}</span>
+                <span>{playMode !== 'flip' ? 'Lobby' : 'Setup'}</span>
               </button>
 
               {playMode === 'flip' && (
@@ -3209,40 +3417,102 @@ export function FlashcardsMatch({
               )}
             </div>
 
-            {/* Center: Interactive 2-Mode Switcher (Classic Flip · Memory Grid) */}
-            <div className="flex items-center bg-slate-950/85 backdrop-blur-md p-1 rounded-2xl border-2 border-white/25 shadow-xl gap-1 overflow-x-auto max-w-full">
+            {/* Center: Compact 8-Mode Switcher (Classic Flip · Memory Grid · Classroom Games Menu) */}
+            <div className="flex items-center bg-slate-950/85 backdrop-blur-md p-1 rounded-2xl border-2 border-white/25 shadow-xl gap-1 relative z-40">
               <button
                 type="button"
                 onClick={() => switchPlayMode('flip')}
-                className={`px-3.5 sm:px-4 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                className={`px-3 sm:px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                   playMode === 'flip'
                     ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-[0_3px_0_#065f46] scale-[1.02]'
                     : 'text-white/80 hover:text-white hover:bg-white/10'
                 }`}
               >
-                <RotateCw size={15} />
+                <RotateCw size={14} />
                 <span>Classic Flip</span>
               </button>
               <button
                 type="button"
                 onClick={() => switchPlayMode('memory')}
-                className={`px-3.5 sm:px-4 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                className={`px-3 sm:px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                   playMode === 'memory'
                     ? 'bg-gradient-to-r from-violet-500 to-fuchsia-500 text-white shadow-[0_3px_0_#581c87] scale-[1.02]'
                     : 'text-white/80 hover:text-white hover:bg-white/10'
                 }`}
               >
-                <Grid size={15} />
+                <Grid size={14} />
                 <span>Memory Grid</span>
               </button>
+
+              {/* 6 New Classroom Smart Board Games Dropdown */}
+              <div ref={gamesMenuRef} className="relative">
+                {(() => {
+                  const activeExtraMode = FLASHCARD_GAME_MODES.find(
+                    (m) => m.id === playMode && m.id !== 'flip' && m.id !== 'memory'
+                  );
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowGamesMenu((prev) => !prev)}
+                        className={`px-3 sm:px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                          activeExtraMode
+                            ? `${activeExtraMode.activeTabBg} text-white scale-[1.02]`
+                            : 'text-amber-200 hover:text-white hover:bg-white/10'
+                        }`}
+                      >
+                        <Gamepad2 size={14} />
+                        <span>{activeExtraMode ? activeExtraMode.shortTitle : 'More Games'}</span>
+                        <ChevronDown
+                          size={14}
+                          className={`transition-transform ${showGamesMenu ? 'rotate-180' : ''}`}
+                        />
+                      </button>
+
+                      {showGamesMenu && (
+                        <div className="absolute right-0 sm:left-1/2 sm:-translate-x-1/2 top-full mt-2 w-72 bg-slate-950/95 backdrop-blur-xl border-2 border-white/20 rounded-2xl p-2 shadow-2xl z-50 space-y-1">
+                          <div className="px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-slate-400">
+                            Smart Board Classroom Games
+                          </div>
+                          {FLASHCARD_GAME_MODES.filter(
+                            (m) => m.id !== 'flip' && m.id !== 'memory'
+                          ).map((mode) => {
+                            const isCurrent = playMode === mode.id;
+                            return (
+                              <button
+                                key={mode.id}
+                                type="button"
+                                onClick={() => switchPlayMode(mode.id)}
+                                className={`w-full px-3 py-2.5 rounded-xl text-left flex items-center justify-between gap-2.5 transition cursor-pointer ${
+                                  isCurrent
+                                    ? `${mode.footerBg} text-white shadow`
+                                    : 'hover:bg-white/10 text-white'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-sm font-black truncate">{mode.title}</div>
+                                  <div className="text-[11px] font-bold text-white/75 truncate">
+                                    {mode.subtitle}
+                                  </div>
+                                </div>
+                                {isCurrent && <Check size={16} strokeWidth={3} className="shrink-0" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
             </div>
 
             {/* Right: Optional Countdown Timer (Memory Grid when set), Flip Controls, Theme, Volume Slider & Fullscreen */}
             <div className="flex items-center gap-2 flex-wrap justify-end">
-              {playMode === 'memory' && memoryGameTimeMinutes > 0 && memoryRemainingSec !== null && (
+              {playMode !== 'flip' && memoryGameTimeMinutes > 0 && memoryRemainingSec !== null && (
                 <span
                   className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black tabular-nums whitespace-nowrap inline-flex items-center gap-1.5 border shadow-md backdrop-blur-md ${
-                    memoryRemainingSec <= 15 && !isMemoryBoardDone
+                    memoryRemainingSec <= 15 && !memoryTimeUp && !showClassroomPodium && !(playMode === 'memory' && isMemoryBoardDone)
                       ? 'bg-rose-600 border-rose-300 text-white animate-pulse shadow-[0_0_20px_rgba(244,63,94,0.75)]'
                       : 'bg-slate-900/85 border-amber-300/60 text-amber-300'
                   }`}
@@ -3405,7 +3675,8 @@ export function FlashcardsMatch({
                 className="!px-3.5 !py-2 !rounded-xl bg-slate-900/80 hover:bg-slate-800 border-white/25 shadow-md"
               />
             </div>
-          </header>
+            </header>
+          )}
 
           {/* ========================================================= */}
           {/* MODE 1: CLASSIC FLIP ARCADE STAGE                         */}
@@ -4266,6 +4537,306 @@ export function FlashcardsMatch({
               </div>
             );
           })()}
+
+          {/* ========================================================= */}
+          {/* MODE 3 (REDESIGNED): WHAT'S MISSING? FULL-SCREEN STAGE    */}
+          {/* ========================================================= */}
+          {playMode === 'whats-missing' && (
+            <WhatsMissingStage
+              key={`wm_${gameSessionSeed}`}
+              cards={sessionGameCards.length >= 2 ? sessionGameCards : normalizedGameCards}
+              topic={topic}
+              teams={classroomTeams.map((t, idx): WhatsMissingTeam => ({
+                idx,
+                id: t.id,
+                name: t.name,
+                score: t.score,
+                avatarId: memoryTeamAvatars[idx] || idx + 1,
+              }))}
+              activeTeamIndex={memoryActiveTeamIdx}
+              theme={theme}
+              themeStageNode={themeObj.stageSvg}
+              soundEnabled={soundEnabled}
+              soundVolume={soundVolume}
+              onChangeTheme={(nextTheme) => setTheme(nextTheme)}
+              onSelectTeam={(idx) => {
+                if (memoryNumTeams >= 2) {
+                  playMysterySound('select');
+                  setMemoryActiveTeamIdx(idx);
+                }
+              }}
+              onAwardTeam={(teamIdx, points, label) => {
+                handleAwardClassroomTeam(teamIdx, points, label, true);
+              }}
+              onNextTurn={handleNextClassroomTurn}
+              onResetScores={handleResetClassroomScores}
+              onBackToLobby={() => {
+                playMysterySound('select');
+                if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                  window.speechSynthesis.cancel();
+                }
+                setScreen('memory-lobby');
+              }}
+              onSwitchMode={switchPlayMode}
+              onSpeakText={speakClassroomText}
+              onChangeSoundVolume={handleChangeSoundVolume}
+              onToggleSoundMute={handleToggleSoundMute}
+              onTriggerConfetti={triggerConfetti}
+              forceShowResults={memoryTimeUp}
+              onClearForceResults={() => {
+                setMemoryTimeUp(false);
+                setShowClassroomPodium(false);
+              }}
+            />
+          )}
+
+          {/* ========================================================= */}
+          {/* MODES 4–8: MEMORY-GRID-STYLED SMART BOARD CLASSROOM GAMES */}
+          {/* ========================================================= */}
+          {playMode !== 'flip' && playMode !== 'memory' && playMode !== 'whats-missing' && (() => {
+            const isSessionOverlayOpen = memoryTimeUp || showClassroomPodium;
+
+            const rankedTeams = Array.from({ length: memoryNumTeams }, (_, idx) => ({
+              idx,
+              name:
+                memoryTeamNames[idx] ||
+                (memoryNumTeams === 1 ? 'Player 1' : `Team ${idx + 1}`),
+              avatarId: memoryTeamAvatars[idx] || idx + 1,
+              score: memoryTeamScores[idx] || 0,
+              style: MEMORY_TEAM_THEMES[idx % MEMORY_TEAM_THEMES.length],
+            })).sort((a, b) => b.score - a.score);
+
+            const topScore = rankedTeams[0]?.score ?? 0;
+            const winningTeams = rankedTeams.filter((t) => t.score === topScore);
+            const isTie = memoryNumTeams >= 2 && winningTeams.length > 1;
+
+            const teamGridColsClass =
+              memoryNumTeams === 1
+                ? 'grid-cols-1 max-w-sm mx-auto w-full'
+                : memoryNumTeams === 2
+                ? 'grid-cols-2 max-w-3xl mx-auto w-full'
+                : memoryNumTeams === 3
+                ? 'grid-cols-3 max-w-5xl mx-auto w-full'
+                : memoryNumTeams === 4
+                ? 'grid-cols-2 sm:grid-cols-4 w-full'
+                : 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 w-full';
+
+            const sharedProps: FlashcardGameSharedProps = {
+              cards: sessionGameCards,
+              cardSides,
+              teams: classroomTeams,
+              activeTeamIndex: memoryActiveTeamIdx,
+              onSelectTeam: (idx) => {
+                if (memoryNumTeams >= 2) {
+                  playMysterySound('select');
+                  setMemoryActiveTeamIdx(idx);
+                }
+              },
+              onAwardTeam: handleAwardClassroomTeam,
+              onNextTurn: handleNextClassroomTurn,
+              onResetTeamScores: handleResetClassroomScores,
+              onSpeakText: speakClassroomText,
+              onPlaySfx: (type) => {
+                if (type === 'mismatch') playSoundFx('wrong');
+                else playSoundFx(type);
+              },
+              onTriggerConfetti: triggerConfetti,
+              onShowPodium: () => {
+                playSoundFx('victory');
+                triggerConfetti('win');
+                setShowClassroomPodium(true);
+              },
+              onSwitchMode: switchPlayMode,
+            };
+
+            return (
+              <div className="relative z-10 flex-1 flex flex-col min-h-0 overflow-hidden gap-3 pt-1">
+                {/* IDENTICAL MEMORY-GRID BIG HAMSTER-AVATAR TEAM SCOREBOARD */}
+                {!isSessionOverlayOpen && (
+                  <div className="w-full max-w-[1720px] mx-auto px-3 sm:px-6 lg:px-10 shrink-0">
+                    <div className={`grid gap-3 sm:gap-4 ${teamGridColsClass}`}>
+                      {Array.from({ length: memoryNumTeams }).map((_, idx) => {
+                        const tStyle = MEMORY_TEAM_THEMES[idx % MEMORY_TEAM_THEMES.length];
+                        const isTurn = memoryNumTeams === 1 || idx === memoryActiveTeamIdx;
+                        const tName =
+                          memoryTeamNames[idx] ||
+                          (memoryNumTeams === 1 ? 'Player 1' : `Team ${idx + 1}`);
+                        const tScore = memoryTeamScores[idx] || 0;
+                        const showPopup = teamScorePopup && teamScorePopup.teamIdx === idx;
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => {
+                              if (memoryNumTeams >= 2) {
+                                playMysterySound('select');
+                                setMemoryActiveTeamIdx(idx);
+                              }
+                            }}
+                            className={`relative rounded-[1.5rem] px-4 sm:px-5 py-3 sm:py-3.5 flex items-center justify-between gap-3 text-left transition-all duration-300 cursor-pointer border-[3px] ${
+                              isTurn
+                                ? `bg-gradient-to-r ${tStyle.activeBg} border-amber-300 ring-4 ring-amber-300/50 shadow-[0_14px_34px_rgba(251,191,36,0.45)] -translate-y-0.5 scale-[1.02]`
+                                : 'bg-slate-950/75 border-white/20 hover:border-white/40 opacity-85 hover:opacity-100 shadow-lg'
+                            }`}
+                          >
+                            {showPopup && (
+                              <span
+                                key={teamScorePopup.key}
+                                className="animate-score-pop pointer-events-none absolute -top-3 left-1/2 z-30 px-3 py-0.5 rounded-full bg-amber-300 text-slate-950 font-black text-base sm:text-lg shadow-[0_6px_18px_rgba(251,191,36,0.8)] border-2 border-white"
+                              >
+                                +{teamScorePopup.points ?? 1}
+                              </span>
+                            )}
+
+                            <div className="flex items-center gap-3 sm:gap-3.5 min-w-0">
+                              <CuteHamsterAvatar
+                                avatarId={memoryTeamAvatars[idx] || idx + 1}
+                                className="w-13 h-13 sm:w-16 sm:h-16 shrink-0"
+                              />
+                              <span className="font-black text-base sm:text-xl lg:text-2xl text-white truncate drop-shadow-sm">
+                                {tName}
+                              </span>
+                            </div>
+
+                            <div
+                              className={`px-3.5 sm:px-4 py-1.5 rounded-2xl shrink-0 min-w-[3.2rem] sm:min-w-[3.8rem] flex items-center justify-center border-2 ${
+                                isTurn
+                                  ? 'bg-black/25 border-amber-200/70 text-amber-200'
+                                  : 'bg-white/10 border-white/15 text-amber-300'
+                              }`}
+                            >
+                              <span className="text-3xl sm:text-4xl font-black tabular-nums leading-none drop-shadow-md">
+                                {tScore}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* ACTIVE GAME ARENA OR IDENTICAL MEMORY-GRID VICTORY / TIME'S UP MODAL */}
+                {isSessionOverlayOpen ? (
+                  <div className="flex-1 flex items-center justify-center min-h-0 px-4 py-2">
+                    <div className="relative max-w-xl w-full rounded-[2.25rem] bg-gradient-to-br from-[#130d2e]/95 via-[#1c1145]/95 to-[#2c1254]/95 border-4 border-b-[10px] border-amber-400 p-6 sm:p-7 text-center text-white shadow-[0_32px_90px_rgba(0,0,0,0.82)] backdrop-blur-md space-y-5 animate-deal-stage overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playMysterySound('select');
+                          setShowClassroomPodium(false);
+                          setMemoryTimeUp(false);
+                          setScreen('memory-lobby');
+                        }}
+                        title="Exit to Lobby"
+                        aria-label="Exit"
+                        className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 hover:bg-rose-500 text-white border border-white/25 flex items-center justify-center transition cursor-pointer shadow-md"
+                      >
+                        <X size={20} strokeWidth={2.8} />
+                      </button>
+
+                      <div className="flex flex-col items-center gap-2.5 pt-1">
+                        <div className="flex items-center justify-center gap-3">
+                          {winningTeams.slice(0, 3).map((wt) => (
+                            <div
+                              key={wt.idx}
+                              className="p-1 rounded-full bg-gradient-to-b from-amber-300 to-orange-500 shadow-[0_0_28px_rgba(251,191,36,0.6)]"
+                            >
+                              <CuteHamsterAvatar
+                                avatarId={wt.avatarId}
+                                className="w-16 h-16 sm:w-20 sm:h-20"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                        <h3 className="text-3xl sm:text-4xl font-black tracking-tight bg-gradient-to-r from-amber-200 via-white to-emerald-200 bg-clip-text text-transparent flex items-center justify-center gap-2">
+                          <Crown size={30} className="text-amber-300 shrink-0" />
+                          <span>
+                            {memoryTimeUp && topScore === 0
+                              ? "Time's Up!"
+                              : memoryNumTeams === 1
+                              ? memoryTimeUp
+                                ? "Time's Up!"
+                                : 'Round Complete!'
+                              : isTie
+                              ? `Tie! ${winningTeams.map((w) => w.name).join(' & ')}`
+                              : `${winningTeams[0]?.name} Wins!`}
+                          </span>
+                        </h3>
+                      </div>
+
+                      <div
+                        className={`grid gap-2.5 text-left ${
+                          rankedTeams.length === 1
+                            ? 'grid-cols-1 max-w-xs mx-auto'
+                            : 'grid-cols-1 sm:grid-cols-2'
+                        }`}
+                      >
+                        {rankedTeams.map((team, rankIdx) => (
+                          <div
+                            key={team.idx}
+                            className={`rounded-2xl px-4 py-2.5 border-2 flex items-center justify-between gap-3 ${
+                              rankIdx === 0
+                                ? 'bg-amber-400/20 border-amber-300/80 shadow-[0_6px_20px_rgba(251,191,36,0.2)]'
+                                : 'bg-white/10 border-white/15'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className="w-7 h-7 rounded-xl bg-black/40 font-black text-xs flex items-center justify-center tabular-nums shrink-0 text-amber-200">
+                                #{rankIdx + 1}
+                              </span>
+                              <CuteHamsterAvatar avatarId={team.avatarId} className="w-11 h-11 shrink-0" />
+                              <span className="font-black text-base text-white truncate">
+                                {team.name}
+                              </span>
+                            </div>
+                            <span className="text-2xl sm:text-3xl font-black text-amber-300 tabular-nums shrink-0">
+                              {team.score}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3.5 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playMysterySound('select');
+                            handleContinueClassroomSession();
+                          }}
+                          title="Next round keeping current team scores"
+                          className="py-3.5 px-5 rounded-2xl bg-gradient-to-b from-emerald-400 via-emerald-500 to-teal-600 hover:brightness-110 text-white font-black text-base sm:text-lg border-2 border-emerald-200 border-b-[5px] border-b-emerald-800 active:translate-y-0.5 shadow-[0_12px_28px_rgba(16,185,129,0.45)] transition flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                        >
+                          <Play size={20} className="fill-current" />
+                          <span>Continue</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playMysterySound('select');
+                            handleResetClassroomScores();
+                          }}
+                          title="Reset all scores to 0 and restart"
+                          className="py-3.5 px-5 rounded-2xl bg-gradient-to-b from-amber-400 via-orange-500 to-rose-500 hover:brightness-110 text-white font-black text-base sm:text-lg border-2 border-amber-200 border-b-[5px] border-b-rose-800 active:translate-y-0.5 shadow-[0_12px_28px_rgba(245,158,11,0.45)] transition flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                        >
+                          <RefreshCw size={19} strokeWidth={2.8} />
+                          <span>Restart</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <React.Fragment key={`${playMode}_${gameSessionSeed}`}>
+                    {playMode === 'reveal-guess' && <RevealGuessGame {...sharedProps} />}
+                    {playMode === 'listening-tap' && <ListeningTapGame {...sharedProps} />}
+                    {playMode === 'speed-match' && <SpeedMatchGame {...sharedProps} />}
+                    {playMode === 'spin-wheel' && <SpinWheelGame {...sharedProps} />}
+                    {playMode === 'spelling-scramble' && <SpellingScrambleGame {...sharedProps} />}
+                  </React.Fragment>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -4444,7 +5015,7 @@ export function FlashcardsMatch({
       {/* ========================================================= */}
       {showPlayThemeModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-slate-800 rounded-3xl max-w-3xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-6 my-8">
+          <div className="bg-white dark:bg-slate-800 rounded-3xl max-w-4xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 dark:border-slate-700 space-y-6 my-8">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-700">
               <h3 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white flex items-center gap-2">
                 <Palette size={24} className="text-purple-600" />
@@ -4458,116 +5029,46 @@ export function FlashcardsMatch({
               </button>
             </div>
 
-            {/* Interactive Play Modes Selector (Classic Flip · Memory Grid · 1-Word Hamster Combat) */}
-            {(() => {
-              const singleWordCombatItems = extractSingleWordFlashcardItems({
-                cards: getValidDeckCards(),
-              });
-              const canPlayInHamsterCombat = singleWordCombatItems.length > 0;
-
-              return (
-                <div
-                  className={`grid grid-cols-1 ${
-                    canPlayInHamsterCombat ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
-                  } gap-4`}
-                >
-                  {[
-                    {
-                      id: 'flip' as FlashcardPlayMode,
-                      label: 'Classic Flip',
-                      image: classicFlipModeImg,
-                      grad: 'from-emerald-500 to-teal-500',
-                      borderActive: 'border-emerald-500 ring-emerald-500/25',
-                    },
-                    {
-                      id: 'memory' as FlashcardPlayMode,
-                      label: 'Memory Grid',
-                      image: memoryGridModeImg,
-                      grad: 'from-violet-600 to-fuchsia-500',
-                      borderActive: 'border-violet-500 ring-violet-500/25',
-                    },
-                  ].map((m) => {
-                    const active = playMode === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setPlayMode(m.id)}
-                        className={`group rounded-2xl border-2 border-b-4 overflow-hidden text-left transition-all cursor-pointer flex flex-col bg-white dark:bg-slate-800 ${
-                          active
-                            ? `${m.borderActive} ring-4 shadow-lg -translate-y-0.5`
-                            : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                        }`}
-                      >
-                        <div className={`relative w-full aspect-[4/3] overflow-hidden bg-gradient-to-br ${m.grad}`}>
-                          <img
-                            src={m.image}
-                            alt={m.label}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
-                          {active && (
-                            <span className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-md border-2 border-white">
-                              <Check size={15} strokeWidth={3} />
-                            </span>
-                          )}
-                        </div>
-                        <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                          <span className="font-black text-sm sm:text-base text-slate-900 dark:text-white whitespace-nowrap truncate">
-                            {m.label}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-
-                  {canPlayInHamsterCombat && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowPlayThemeModal(false);
-                        onViewChange('sumo', {
-                          id: initialGame?.id || Date.now(),
-                          topic: topic || 'Flashcard Word Combat',
-                          name: topic || 'Flashcard Word Combat',
-                          title: topic || 'Flashcard Word Combat',
-                          className: classLevel || '',
-                          classLevel: classLevel || '',
-                          gameType: 'sumo',
-                          cards: getValidDeckCards(),
-                          isFlashcardWordCombat: true,
-                          flashcardWordItems: singleWordCombatItems,
-                        });
-                      }}
-                      className="group rounded-2xl border-2 border-b-4 border-rose-500 hover:ring-4 hover:ring-rose-500/25 overflow-hidden text-left transition-all cursor-pointer flex flex-col bg-white dark:bg-slate-800 shadow-lg hover:-translate-y-0.5"
-                    >
-                      <div className="relative w-full aspect-[4/3] overflow-hidden bg-gradient-to-br from-rose-500 via-red-600 to-amber-500">
-                        <img
-                          src="/images/hamster-combat-card.jpg?v=4"
-                          alt="Hamster Combat"
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                        <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-rose-600/95 text-white text-[10px] font-black uppercase tracking-wider shadow border border-rose-200">
-                          1-Word Battle
+            {/* Interactive Play Modes Selector (All 8 Flashcard Classroom Modes) */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+              {FLASHCARD_GAME_MODES.map((m) => {
+                const active = playMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setPlayMode(m.id)}
+                    className={`group rounded-2xl border-2 border-b-4 overflow-hidden text-left transition-all cursor-pointer flex flex-col bg-white dark:bg-slate-800 ${
+                      active
+                        ? `${m.borderActive} ring-4 shadow-lg -translate-y-0.5`
+                        : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className={`relative w-full aspect-[4/3] overflow-hidden bg-gradient-to-br ${m.fallbackGrad}`}>
+                      <img
+                        src={m.image}
+                        alt={m.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                      {active && (
+                        <span className="absolute top-2 right-2 w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-md border-2 border-white">
+                          <Check size={13} strokeWidth={3} />
                         </span>
-                      </div>
-                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-gradient-to-r from-rose-600 to-amber-600 text-white">
-                        <div className="min-w-0">
-                          <span className="block font-black text-sm sm:text-base whitespace-nowrap truncate">
-                            Hamster Combat
-                          </span>
-                          <span className="block text-[10px] font-bold text-rose-100 truncate">
-                            Drag &amp; Drop Letters ({singleWordCombatItems.length} Words)
-                          </span>
-                        </div>
-                        <Play size={16} className="fill-current shrink-0" />
-                      </div>
-                    </button>
-                  )}
-                </div>
-              );
-            })()}
+                      )}
+                    </div>
+                    <div className="px-3 py-2 flex flex-col">
+                      <span className="font-black text-xs sm:text-sm text-slate-900 dark:text-white truncate">
+                        {m.title}
+                      </span>
+                      <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 truncate">
+                        {m.subtitle}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
 
             {/* Themes Grid (5 Themes) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">

@@ -424,6 +424,7 @@ export function playFighterBattleCry(
     | 'annie'
     | 'finn'
     | 'shrimpken'
+    | 'hamster_english'
     | 'red_shooter'
     | 'green_shooter'
     | 'hamster_blue'
@@ -449,9 +450,10 @@ export function playFighterBattleCry(
     const isAnnie = fighter === 'annie';
     const isFinn = fighter === 'finn';
     const isShrimpken = fighter === 'shrimpken';
+    const isHamsterEnglish = fighter === 'hamster_english';
     const isRedShooter = fighter === 'red_shooter';
     const isGreenShooter = fighter === 'green_shooter';
-    const isHamster = fighter === 'hamster_blue' || fighter === 'hamster_red';
+    const isHamster = fighter === 'hamster_blue' || fighter === 'hamster_red' || isHamsterEnglish;
     const isCyber = fighter === 'cyber_bot';
     const isShadow = fighter === 'shadow_ninja';
     const isDragon = fighter === 'dragon_knight';

@@ -373,8 +373,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
     setModelsLoaded(false);
     const isSoftwareGl = detectSoftwareWebGL();
-    const w = Math.max(240, container.clientWidth || 960);
-    const h = Math.max(180, container.clientHeight || 480);
+    const w = Math.max(200, container.clientWidth || 640);
+    const h = Math.max(100, container.clientHeight || 240);
 
     const leftKeysForScene = leftSquadSig.split(',').filter(Boolean) as SumoFighterKey[];
     const rightKeysForScene = rightSquadSig.split(',').filter(Boolean) as SumoFighterKey[];
@@ -410,7 +410,12 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       return;
     }
 
-    renderer.setSize(w, h);
+    renderer.setSize(w, h, false);
+    renderer.domElement.style.position = 'absolute';
+    renderer.domElement.style.inset = '0';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = 'block';
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1119,7 +1124,9 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                   ? '#22c55e'
                   : attackerKey === 'shrimpken'
                     ? '#fb923c'
-                    : '#fbbf24'
+                    : attackerKey === 'hamster_english'
+                      ? '#38bdf8'
+                      : '#fbbf24'
         );
         katanaWaveGroup.position.set(startX, startY, 0.38);
         katanaWaveGroup.scale.set(dir * 1.18, 1.18, 1);
@@ -1220,7 +1227,9 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                           ? '#a855f7'
                           : attackerKey === 'dragon_knight' || attackerKey === 'red_shooter'
                             ? '#ef4444'
-                            : '#fbbf24';
+                            : attackerKey === 'hamster_english'
+                              ? '#f59e0b'
+                              : '#fbbf24';
       const secondaryColor = isKO
         ? '#fde047'
         : isMega
@@ -1367,13 +1376,13 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
     const resizeObserver = new ResizeObserver(() => {
       if (!container || disposed) return;
-      const nw = Math.max(180, container.clientWidth);
-      const nh = Math.max(140, container.clientHeight);
+      const nw = Math.max(160, container.clientWidth);
+      const nh = Math.max(100, container.clientHeight);
       const nextAspect = nw / nh;
       baseCamPos.z = computeBaseCamZ(nextAspect);
       camera.aspect = nextAspect;
       camera.updateProjectionMatrix();
-      renderer.setSize(nw, nh);
+      renderer.setSize(nw, nh, false);
     });
     resizeObserver.observe(container);
 
@@ -2513,7 +2522,9 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                                   ? 'RED SHOOTER POWER KICK!'
                                   : attackerKey === 'green_shooter'
                                     ? 'GREEN SHOOTER SNAP KICK!'
-                                    : 'HIGH POWER KICK!',
+                                    : attackerKey === 'hamster_english'
+                                      ? 'HAMSTER ENGLISH FRONT KICK!'
+                                      : 'HIGH POWER KICK!',
                     defenderGuarded ? 2 : 1,
                     isKO
                   );
@@ -2522,7 +2533,14 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                   applyDefenderImpactReaction(isKO, 0.48, 0.65, 0.88);
                 }
               } else {
-                moveClip = attackerKey === 'finn' ? 'Chop' : 'Attack';
+                moveClip =
+                  attackerKey === 'finn'
+                    ? 'Chop'
+                    : attackerKey === 'hamster_english'
+                      ? activeAttack.event.id % 2 === 0
+                        ? 'Slash'
+                        : 'Attack'
+                      : 'Attack';
                 lunge = Math.sin(stageU * Math.PI) * 0.36;
                 hopY = Math.sin(stageU * Math.PI) * 0.06;
 
@@ -2576,9 +2594,11 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                                             ? 'RED SHOOTER UPPERCUT!'
                                             : attackerKey === 'green_shooter'
                                               ? 'GREEN SHOOTER CHOP!'
-                                              : attackerKey === 'hamster_blue' || attackerKey === 'hamster_red'
-                                                ? 'SUMO HAMSTER SLAM!'
-                                                : 'POWER STRIKE!',
+                                              : attackerKey === 'hamster_english'
+                                                ? 'HAMSTER ENGLISH SUPER STRIKE!'
+                                                : attackerKey === 'hamster_blue' || attackerKey === 'hamster_red'
+                                                  ? 'SUMO HAMSTER SLAM!'
+                                                  : 'POWER STRIKE!',
                     defenderGuarded ? 2 : 1,
                     isKO
                   );
@@ -3555,14 +3575,14 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     <div
       className={`w-full max-w-[1440px] mx-auto relative flex items-center justify-center overflow-visible z-10 ${
         mini
-          ? 'h-[150px] sm:h-[185px] md:h-[210px]'
+          ? 'h-[135px] sm:h-[175px] md:h-[205px]'
           : compact
-            ? 'h-full min-h-[175px] max-h-full sm:h-[285px] md:h-[325px]'
-            : 'h-full min-h-[180px] max-h-full sm:h-[380px] md:h-[435px] lg:h-[490px] xl:h-[535px]'
+            ? 'h-full min-h-[100px] max-h-full sm:max-h-[325px]'
+            : 'h-full min-h-[120px] max-h-full sm:max-h-[460px] lg:max-h-[535px]'
       }`}
     >
       {/* Unified 3D Fighting Arena Canvas */}
-      <div ref={mountRef} className="w-full h-full relative z-10" />
+      <div ref={mountRef} className="w-full h-full relative z-10 overflow-hidden" />
 
       {/* Dramatic K.O. Slow-Motion Vignette Banner */}
       {koSlowMoActive && (

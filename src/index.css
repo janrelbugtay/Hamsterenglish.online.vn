@@ -276,6 +276,50 @@ h1, h2, h3 {
   animation: boxGlow 3s ease-in-out infinite;
 }
 
+@keyframes wmTimerStripes {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 22.6px 0;
+  }
+}
+
+.wm-timer-stripes {
+  animation: wmTimerStripes 0.75s linear infinite;
+}
+
+@keyframes wmTimerLineSweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.wm-timer-line-sweep {
+  animation: wmTimerLineSweep 1.65s linear infinite;
+}
+
+@keyframes wmCardSheen {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateX(220%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.wm-card-sheen {
+  animation: wmCardSheen 0.78s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -284,4 +328,5 @@ h1, h2, h3 {
     scroll-behavior: auto !important;
   }
 }
+
 

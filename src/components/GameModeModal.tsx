@@ -36,8 +36,10 @@ import {
 } from './FlashcardWordCombatArena';
 
 import hamscanCardImg from '../assets/images/hamscan_classroom_banner_1796363160201.jpg';
-import classicFlipModeImg from '../assets/images/classic_flip_mode_1796449039950.jpg';
-import memoryGridModeImg from '../assets/images/memory_grid_mode_1796449041525.jpg';
+import {
+  FLASHCARD_GAME_MODES,
+  FlashcardPlayMode,
+} from './flashcardGames/flashcardGameUtils';
 
 const mosquitoSlapCardImg = '/images/mosquito-slap-card.jpg?v=3';
 const hamsterPaintballCardImg = '/images/hamster-paintball-card.jpg?v=3';
@@ -1156,7 +1158,7 @@ export function GameModeModal({
 
   const handlePlayInterchangeable = (
     targetType: PlayableGameMode,
-    flashcardSubMode?: 'flip' | 'memory'
+    flashcardSubMode?: FlashcardPlayMode
   ) => {
     const canLaunchOneWordSumo =
       targetType === 'sumo' && isOneWordFlashcardForSumo;
@@ -1171,7 +1173,7 @@ export function GameModeModal({
       ? 'mystery-box'
       : targetType;
 
-    // Clicking Flashcards opens the mode chooser (Classic Flip, Memory Grid, and 1-Word Hamster Combat)
+    // Clicking Flashcards opens the 8-mode Smart Board classroom games chooser
     if (effectiveTarget === 'flashcards-match' && !flashcardSubMode) {
       setShowFlashcardsModePicker(true);
       return;
@@ -1225,21 +1227,29 @@ export function GameModeModal({
           let frontMedia = hasExplicitCardSchema
             ? c?.frontMedia || c?.image || parsedFront.media || ''
             : c?.frontMedia || c?.image || parsedFront.media || q?.image || '';
-          const backMedia =
-            c?.backMedia ||
-            parsedBack.media ||
-            parsedQBack.media ||
-            (q && Array.isArray(q.optionImages)
-              ? q.optionImages[q.answerIndex] || q.optionImages[0] || ''
-              : '');
+          const backMedia = hasExplicitCardSchema
+            ? c?.backMedia || parsedBack.media || ''
+            : c?.backMedia ||
+              parsedBack.media ||
+              parsedQBack.media ||
+              (q && Array.isArray(q.optionImages)
+                ? q.optionImages[q.answerIndex] || q.optionImages[0] || ''
+                : '');
 
           const frontText = parsedFront.text;
           let backText = hasExplicitCardSchema
             ? parsedBack.text
             : parsedBack.text || (!backMedia ? parsedQBack.text : '');
 
-          // Repair any previously polluted card where backMedia was copied into frontMedia
-          if (frontMedia && backMedia && frontMedia === backMedia && frontText && !backText) {
+          // Repair any previously polluted 2-sided card where backMedia was copied into frontMedia
+          if (
+            gameData?.cardSides !== 1 &&
+            frontMedia &&
+            backMedia &&
+            frontMedia === backMedia &&
+            frontText &&
+            !backText
+          ) {
             frontMedia = '';
           }
 
@@ -1256,7 +1266,7 @@ export function GameModeModal({
             ...c,
             id: c?.id || q?.id || idx + 1,
             front: frontText || frontMedia,
-            back: backText || backMedia || 'Answer',
+            back: backText || backMedia || '',
             frontText,
             backText,
             frontMedia,
@@ -1345,47 +1355,67 @@ export function GameModeModal({
     filteredQuestions.length >= 8 ? 4 : filteredQuestions.length >= 3 ? 3 : Math.max(1, filteredQuestions.length)
   );
 
-  const renderGameCard = (option: GameOptionConfig, isPrimaryBuiltFor: boolean = false) => (
-    <div
-      key={option.id}
-      onClick={() => handlePlayInterchangeable(option.id)}
-      className={`w-full aspect-[3/2] relative rounded-[28px] overflow-hidden group hover:-translate-y-1.5 hover:scale-[1.01] active:translate-y-0.5 transition-all duration-200 cursor-pointer select-none ${
-        isPrimaryBuiltFor
-          ? 'ring-4 ring-emerald-500 shadow-[0_18px_40px_-10px_rgba(16,185,129,0.45)]'
-          : 'ring-1 ring-slate-200/80 dark:ring-slate-800 shadow-[0_14px_32px_-10px_rgba(15,23,42,0.28)] hover:shadow-[0_24px_48px_-12px_rgba(15,23,42,0.42)]'
-      }`}
-    >
-      <img
-        src={option.image}
-        alt={option.title}
-        referrerPolicy="no-referrer"
-        onError={(e) => {
-          const target = e.target as HTMLImageElement;
-          if (option.fallbackImage && target.src !== option.fallbackImage) {
-            target.src = option.fallbackImage;
-          } else if (option.id === 'hamster-paintball') {
-            target.src = '/images/hamster-paintball-card.png';
-          }
-        }}
-        className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
-      />
+  const renderGameCard = (option: GameOptionConfig, isPrimaryBuiltFor: boolean = false) => {
+    const isFlashcardTouchSumo = isFlashcardsOnly && option.id === 'sumo';
+    const cardTitle = isFlashcardTouchSumo ? 'Hamster Combat · Touch Mode' : option.title;
+    const cardSubtitle = isFlashcardTouchSumo
+      ? 'Drag & Drop Letters · Tablet / Smart Board'
+      : option.players;
 
-      {/* Bottom Subtle Info Bar on Hover */}
-      <div className="absolute inset-x-0 bottom-0 p-3.5 bg-gradient-to-t from-slate-950/85 via-slate-950/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-end justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-white font-black text-sm sm:text-base leading-tight truncate" data-no-translate="true">
-            {option.title}
-          </p>
-          <p className="text-white/80 text-xs font-semibold truncate">{option.players}</p>
+    return (
+      <div
+        key={option.id}
+        onClick={() => handlePlayInterchangeable(option.id)}
+        className={`w-full aspect-[3/2] relative rounded-[28px] overflow-hidden group hover:-translate-y-1.5 hover:scale-[1.01] active:translate-y-0.5 transition-all duration-200 cursor-pointer select-none ${
+          isPrimaryBuiltFor
+            ? 'ring-4 ring-emerald-500 shadow-[0_18px_40px_-10px_rgba(16,185,129,0.45)]'
+            : isFlashcardTouchSumo
+            ? 'ring-4 ring-rose-500/90 shadow-[0_18px_40px_-10px_rgba(244,63,94,0.4)]'
+            : 'ring-1 ring-slate-200/80 dark:ring-slate-800 shadow-[0_14px_32px_-10px_rgba(15,23,42,0.28)] hover:shadow-[0_24px_48px_-12px_rgba(15,23,42,0.42)]'
+        }`}
+      >
+        <img
+          src={option.image}
+          alt={cardTitle}
+          referrerPolicy="no-referrer"
+          onError={(e) => {
+            const target = e.target as HTMLImageElement;
+            if (option.fallbackImage && target.src !== option.fallbackImage) {
+              target.src = option.fallbackImage;
+            } else if (option.id === 'hamster-paintball') {
+              target.src = '/images/hamster-paintball-card.png';
+            }
+          }}
+          className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
+        />
+
+        {isFlashcardTouchSumo && (
+          <div className="absolute top-3 left-3 px-3 py-1 rounded-xl bg-gradient-to-r from-rose-600 to-amber-500 text-white text-xs font-black uppercase tracking-wider shadow-lg border border-white/60">
+            Touch Mode · Drag &amp; Drop
+          </div>
+        )}
+
+        {/* Bottom Subtle Info Bar on Hover */}
+        <div
+          className={`absolute inset-x-0 bottom-0 p-3.5 bg-gradient-to-t from-slate-950/90 via-slate-950/50 to-transparent ${
+            isFlashcardTouchSumo ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+          } transition-opacity duration-200 flex items-end justify-between gap-2`}
+        >
+          <div className="min-w-0">
+            <p className="text-white font-black text-sm sm:text-base leading-tight truncate" data-no-translate="true">
+              {cardTitle}
+            </p>
+            <p className="text-white/85 text-xs font-semibold truncate">{cardSubtitle}</p>
+          </div>
+          <div className="w-10 h-10 bg-emerald-500 text-white rounded-full shadow-lg flex items-center justify-center shrink-0">
+            <Play className="w-5 h-5 fill-current ml-0.5" />
+          </div>
         </div>
-        <div className="w-10 h-10 bg-emerald-500 text-white rounded-full shadow-lg flex items-center justify-center shrink-0">
-          <Play className="w-5 h-5 fill-current ml-0.5" />
-        </div>
+
+        <div className="pointer-events-none absolute inset-0 rounded-[28px] shadow-[inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-8px_16px_rgba(15,23,42,0.22)]" />
       </div>
-
-      <div className="pointer-events-none absolute inset-0 rounded-[28px] shadow-[inset_0_2px_4px_rgba(255,255,255,0.4),inset_0_-8px_16px_rgba(15,23,42,0.22)]" />
-    </div>
-  );
+    );
+  };
 
   const renderQuestionPreviewCard = (q: any, index: number) => {
     const cardKey = String(q.id || index);
@@ -2258,73 +2288,37 @@ export function GameModeModal({
       {/* Main Full-Screen Stage: Occupies 100% of Remaining Viewport Width & Height with Zero Blank Holes */}
       {activeHubView === 'modes' ? (
         showFlashcardsModePicker ? (
-          /* CLEAN IMAGE-LED 2-MODE FLASHCARDS CHOOSER (CLASSIC FLIP · MEMORY GRID) */
-          <div className="flex-1 w-full h-full px-5 sm:px-8 lg:px-12 py-6 sm:py-8 overflow-y-auto custom-scrollbar bg-gradient-to-br from-indigo-950 via-purple-950 to-slate-950 text-white flex flex-col justify-center">
-            <div className="max-w-4xl w-full mx-auto flex flex-col gap-6 sm:gap-8">
-              <div className="flex items-center gap-4">
-                <button
-                  type="button"
-                  onClick={() => setShowFlashcardsModePicker(false)}
-                  className="px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-extrabold text-sm flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <ArrowLeft size={18} />
-                  <span>Back</span>
-                </button>
-                <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white truncate">
-                  <span data-no-translate="true">{gameTitle}</span>
-                </h2>
+          /* CLEAN IMAGE-LED 8-MODE FLASHCARDS CLASSROOM GAMES CHOOSER */
+          <div className="flex-1 w-full h-full px-5 sm:px-8 lg:px-10 py-6 sm:py-8 overflow-y-auto custom-scrollbar bg-gradient-to-br from-indigo-950 via-purple-950 to-slate-950 text-white flex flex-col">
+            <div className="max-w-7xl w-full mx-auto flex flex-col gap-5 sm:gap-6 my-auto">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-4 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowFlashcardsModePicker(false)}
+                    className="px-4 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-extrabold text-sm flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <ArrowLeft size={18} />
+                    <span>Back</span>
+                  </button>
+                  <div className="min-w-0">
+                    <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white truncate">
+                      <span data-no-translate="true">{gameTitle}</span>
+                    </h2>
+                    <p className="text-xs sm:text-sm font-bold text-indigo-200/85">
+                      Choose a Smart Board Flashcards Game · 8 Classroom Modes
+                    </p>
+                  </div>
+                </div>
               </div>
 
-              <div
-                className={`grid grid-cols-1 ${
-                  isOneWordFlashcardForSumo ? 'md:grid-cols-3' : 'md:grid-cols-2'
-                } gap-7 sm:gap-8`}
-              >
-                {[
-                  {
-                    id: 'flip' as const,
-                    title: 'Classic Flip',
-                    subtitle: '3D Card Flipping',
-                    image: classicFlipModeImg,
-                    fallbackGrad: 'from-emerald-500 via-teal-500 to-cyan-600',
-                    ringClass: 'border-emerald-300/80 shadow-[0_24px_60px_-14px_rgba(16,185,129,0.5)]',
-                    footerBg: 'bg-gradient-to-r from-emerald-600 to-teal-600',
-                    playBtn: 'bg-white text-emerald-700 group-hover:bg-emerald-50',
-                    onClick: () => handlePlayInterchangeable('flashcards-match', 'flip'),
-                  },
-                  {
-                    id: 'memory' as const,
-                    title: 'Memory Grid',
-                    subtitle: 'Timed Pair Match',
-                    image: memoryGridModeImg,
-                    fallbackGrad: 'from-violet-600 via-purple-600 to-fuchsia-600',
-                    ringClass: 'border-violet-300/80 shadow-[0_24px_60px_-14px_rgba(139,92,246,0.5)]',
-                    footerBg: 'bg-gradient-to-r from-violet-600 to-fuchsia-600',
-                    playBtn: 'bg-white text-purple-700 group-hover:bg-purple-50',
-                    onClick: () => handlePlayInterchangeable('flashcards-match', 'memory'),
-                  },
-                  ...(isOneWordFlashcardForSumo
-                    ? [
-                        {
-                          id: 'sumo-word' as const,
-                          title: 'Hamster Combat',
-                          subtitle: '1-Word Drag & Drop Battle (Tablet / Smart Board)',
-                          image: '/images/hamster-combat-card.jpg?v=4',
-                          fallbackGrad: 'from-rose-500 via-red-600 to-amber-500',
-                          ringClass:
-                            'border-rose-300/80 shadow-[0_24px_60px_-14px_rgba(244,63,94,0.55)]',
-                          footerBg: 'bg-gradient-to-r from-rose-600 to-amber-600',
-                          playBtn: 'bg-white text-rose-700 group-hover:bg-rose-50',
-                          onClick: () => handlePlayInterchangeable('sumo'),
-                        },
-                      ]
-                    : []),
-                ].map((modeCard) => (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                {FLASHCARD_GAME_MODES.map((modeCard) => (
                   <button
                     key={modeCard.id}
                     type="button"
-                    onClick={modeCard.onClick}
-                    className={`group relative rounded-[2rem] border-4 border-b-[10px] ${modeCard.ringClass} overflow-hidden text-left text-white flex flex-col hover:-translate-y-2 active:translate-y-0.5 transition-all duration-200 cursor-pointer bg-slate-900`}
+                    onClick={() => handlePlayInterchangeable('flashcards-match', modeCard.id)}
+                    className={`group relative rounded-[1.75rem] border-[3px] border-b-[8px] ${modeCard.ringClass} overflow-hidden text-left text-white flex flex-col hover:-translate-y-1.5 active:translate-y-0.5 transition-all duration-200 cursor-pointer bg-slate-900`}
                   >
                     <div className={`relative w-full aspect-[4/3] overflow-hidden bg-gradient-to-br ${modeCard.fallbackGrad}`}>
                       <img
@@ -2335,21 +2329,19 @@ export function GameModeModal({
                       />
                     </div>
 
-                    <div className={`w-full px-6 py-4 ${modeCard.footerBg} flex items-center justify-between gap-3`}>
+                    <div className={`w-full px-4 py-3.5 ${modeCard.footerBg} flex items-center justify-between gap-2.5`}>
                       <div className="min-w-0">
-                        <h3 className="text-xl sm:text-2xl font-black tracking-tight text-white truncate">
+                        <h3 className="text-base sm:text-lg font-black tracking-tight text-white truncate">
                           {modeCard.title}
                         </h3>
-                        {modeCard.subtitle && (
-                          <p className="text-xs font-bold text-white/85 truncate">
-                            {modeCard.subtitle}
-                          </p>
-                        )}
+                        <p className="text-[11px] sm:text-xs font-bold text-white/85 truncate">
+                          {modeCard.subtitle}
+                        </p>
                       </div>
                       <span
-                        className={`px-4 py-2 rounded-xl ${modeCard.playBtn} font-black text-sm flex items-center gap-1.5 shadow-md transition-colors whitespace-nowrap shrink-0`}
+                        className={`px-3 py-1.5 rounded-xl ${modeCard.playBtn} font-black text-xs flex items-center gap-1 shadow-md transition-colors whitespace-nowrap shrink-0`}
                       >
-                        <Play size={16} className="fill-current" />
+                        <Play size={13} className="fill-current" />
                         <span>Play</span>
                       </span>
                     </div>
@@ -2369,12 +2361,20 @@ export function GameModeModal({
                       <Gamepad2 size={22} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
                       <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
                         {t('modal.builtForGame')} ·{' '}
-                        <span data-no-translate="true">{originalGameOption.title}</span>
+                        <span data-no-translate="true">
+                          {isFlashcardsOnly && isOneWordFlashcardForSumo
+                            ? `${originalGameOption.title} & Hamster Combat Touch Mode`
+                            : originalGameOption.title}
+                        </span>
                       </h2>
                     </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
                     {renderGameCard(originalGameOption, true)}
+                    {isFlashcardsOnly &&
+                      publishedOptions
+                        .filter((opt) => opt.id !== originalGameOption.id)
+                        .map((opt) => renderGameCard(opt, false))}
                   </div>
                 </div>
               )}

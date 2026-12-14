@@ -81,6 +81,12 @@ export const SUMO_CHARACTER_OPTIONS: SumoCharacterOption[] = [
     title: 'Flies high into the sky & rocket-dashes into opponents + boxing combos • Sky Brawler',
     badge: 'SK',
   },
+  {
+    id: 'hamster_english',
+    name: 'Hamster English',
+    title: '49 animated moves: magic spells, slashes, boxing combos, sports & victory dances • English Hero',
+    badge: 'HE',
+  },
 ];
 
 // Exclusive AI Fighters: hidden from player selection, spawned only when the host adds AI in multiplayer
@@ -308,7 +314,7 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
     roundWinnerSide === 'right' || Boolean(winner && (winner === 'Red Team' || winner === rightName));
 
   return (
-    <div className="w-full max-w-[1440px] mx-auto relative flex items-center justify-center overflow-visible z-10">
+    <div className="w-full h-full min-h-0 max-w-[1440px] mx-auto relative flex items-center justify-center overflow-visible z-10">
       {/* Unified 3D Beach Fighting Stage */}
       <FightingArena3D
         leftCharacter={leftCharacter}
@@ -426,41 +432,73 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
   const animButtons: { id: SumoAnimPreset; label: string }[] = [
     { id: 'auto', label: 'Combo' },
     { id: 'idle', label: 'Idle' },
+    { id: 'standing_relax', label: 'Relax' },
+    { id: 'wait', label: 'Wait' },
+    { id: 'agree', label: 'Agree' },
     { id: 'walk', label: 'Walk' },
     { id: 'run', label: 'Run' },
+    { id: 'run_upstairs', label: 'Run Stairs' },
+    { id: 'jump', label: 'Jump' },
+    { id: 'jump_down', label: 'Jump Down' },
+    { id: 'turn', label: 'Turn' },
+    { id: 'climb', label: 'Climb' },
     { id: 'attack', label: 'Punch' },
+    { id: 'box_01', label: 'Box 1' },
+    { id: 'box_02', label: 'Box 2' },
+    { id: 'box_03', label: 'Box 3' },
     { id: 'kick', label: 'Kick' },
+    { id: 'front_kick_01', label: 'Kick 1' },
+    { id: 'front_kick_02', label: 'Kick 2' },
+    { id: 'slash', label: 'Slash' },
+    { id: 'chop', label: 'Chop' },
+    { id: 'shovel', label: 'Shovel' },
     { id: 'shoot', label: 'Shoot' },
     { id: 'fire', label: 'Fire' },
     { id: 'cast_a_spell', label: 'Cast Spell' },
-    { id: 'chop', label: 'Chop' },
     { id: 'flip', label: 'Flip' },
-    { id: 'jump', label: 'Jump' },
     { id: 'guard', label: 'Guard' },
     { id: 'hurt', label: 'Hurt' },
+    { id: 'hit_to_body_01', label: 'Body Hit 1' },
+    { id: 'hit_to_body_02', label: 'Body Hit 2' },
+    { id: 'hit_to_head', label: 'Head Hit' },
     { id: 'fall', label: 'Fall' },
+    { id: 'defeat', label: 'Defeat' },
     { id: 'victory', label: 'Victory' },
     { id: 'dance', label: 'Dance' },
+    { id: 'dance_04', label: 'Dance 4' },
+    { id: 'dance_05', label: 'Dance 5' },
+    { id: 'sing', label: 'Sing' },
     { id: 'cheer', label: 'Cheer' },
     { id: 'bow', label: 'Bow' },
     { id: 'angry', label: 'Angry' },
+    { id: 'angry_01', label: 'Angry 1' },
+    { id: 'angry_02', label: 'Angry 2' },
+    { id: 'angry_03', label: 'Angry 3' },
+    { id: 'complain', label: 'Complain' },
+    { id: 'sob', label: 'Sob' },
     { id: 'swagger', label: 'Swagger' },
     { id: 'greet', label: 'Greet' },
     { id: 'heart_pose', label: 'Heart Pose' },
     { id: 'hug', label: 'Hug' },
     { id: 'clap', label: 'Clap' },
     { id: 'wave_goodbye', label: 'Wave' },
+    { id: 'wave_goodbye_01', label: 'Wave 1' },
+    { id: 'wave_goodbye_02', label: 'Wave 2' },
     { id: 'laugh', label: 'Laugh' },
     { id: 'warm_up', label: 'Warm Up' },
     { id: 'press_up', label: 'Press-Up' },
+    { id: 'scratch', label: 'Scratch' },
     { id: 'football_save', label: 'Goal Save' },
     { id: 'football_pass', label: 'Pass' },
     { id: 'basketball_shot', label: 'Basketball' },
     { id: 'pitch_baseball', label: 'Pitch' },
+    { id: 'volleyball', label: 'Volleyball' },
     { id: 'dribble', label: 'Dribble' },
-    { id: 'frightened', label: 'Frightened' },
-    { id: 'flee', label: 'Flee' },
+    { id: 'surf', label: 'Surf' },
     { id: 'swim', label: 'Swim' },
+    { id: 'frightened', label: 'Frightened' },
+    { id: 'afraid', label: 'Afraid' },
+    { id: 'flee', label: 'Flee' },
     { id: 'sit', label: 'Sit' },
   ];
 
@@ -695,7 +733,7 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
 
       {/* TOP ANIMATION PREVIEW TABS */}
       <div className="relative z-20 w-full max-w-[1640px] mx-auto px-4 sm:px-8 pt-3 flex items-center justify-center">
-        <div className="flex flex-wrap items-center gap-1 bg-slate-900/90 border border-white/15 rounded-xl p-1">
+        <div className="flex items-center gap-1 bg-slate-900/90 border border-white/15 rounded-xl p-1 max-w-full overflow-x-auto no-scrollbar">
           {animButtons.map((ab) => (
             <button
               key={ab.id}

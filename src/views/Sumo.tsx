@@ -1718,6 +1718,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   if (screen === 'royale') {
     return (
       <SumoRoyaleMultiplayer
+        key={`${royaleRole}_${royaleInitialCode || 'host'}`}
         role={royaleRole}
         initialRoomCode={royaleInitialCode}
         gameTitle={activeGame?.title || activeGame?.topic || 'Hamster Combat Royale'}
@@ -1917,8 +1918,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
           fixedTeamCount={2}
           numPlayers={2}
           onSelectNumPlayers={() => {}}
-          questionCount={allQuestionsDB.length}
-          selectedQuestionLimit={effectiveQuestionLimit}
+          questionCount={isFlashcardWordCombat ? flashcardWordItems.length : allQuestionsDB.length}
+          selectedQuestionLimit={
+            isFlashcardWordCombat
+              ? Math.min(effectiveQuestionLimit, Math.max(1, flashcardWordItems.length))
+              : effectiveQuestionLimit
+          }
           onSelectQuestionLimit={(limit) => setSelectedQuestionLimit(limit)}
           gameTimeMinutes={timerMinutes}
           onSelectGameTime={(mins) => setTimerMinutes(mins)}
@@ -1931,7 +1936,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             });
           }}
           teamAvatars={teamAvatars}
-          teamsSubtitle="Click a fighter portrait to pick from 9 3D fighters — including Warrior Mouse, Fighter, Ronaldo, Messi GOAT, Mia, Mike, Annie, Finn, and Shrimpken!"
+          teamsSubtitle="Click a fighter portrait to pick from 10 3D fighters — including Warrior Mouse, Fighter, Ronaldo, Messi GOAT, Mia, Mike, Annie, Finn, Shrimpken, and Hamster English!"
           customCharacterOptions={SUMO_CHARACTER_OPTIONS.map((opt, i) => {
             const swatchMap: Record<string, string[]> = {
               warrior_mouse: ['#ef4444', '#1e293b', '#f8fafc', '#94a3b8'],
@@ -1943,6 +1948,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               annie: ['#a855f7', '#f472b6', '#38bdf8', '#1e293b'],
               finn: ['#38bdf8', '#f8fafc', '#22c55e', '#1e3a8a'],
               shrimpken: ['#fb923c', '#ef4444', '#fef3c7', '#7c2d12'],
+              hamster_english: ['#f59e0b', '#2563eb', '#ef4444', '#fef3c7'],
             };
             return {
               id: i + 1,
@@ -2691,6 +2697,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               <FlashcardWordCombatArena
                 currentItem={flashcardWordItems[flashcardWordIdx % flashcardWordItems.length]}
                 wordIndex={flashcardWordIdx % flashcardWordItems.length}
+                wordSequenceKey={flashcardWordIdx}
                 totalWords={flashcardWordItems.length}
                 leftTeamName={blueDisplayName}
                 rightTeamName={redDisplayName}

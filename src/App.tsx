@@ -1032,7 +1032,7 @@ export default function App() {
   const isAdminView = (currentView === "admin-dashboard" || currentView === "ai-3d-character-studio") && isAdmin;
 
   return (
-    <div className="flex h-screen w-full bg-slate-50 dark:bg-slate-900 font-sans text-slate-800 dark:text-slate-200 overflow-hidden">
+    <div className="flex h-[100dvh] w-full bg-slate-50 dark:bg-slate-900 font-sans text-slate-800 dark:text-slate-200 overflow-hidden">
       <AuthSliderModal 
         isOpen={isAuthModalOpen} 
         onClose={() => setIsAuthModalOpen(false)} 

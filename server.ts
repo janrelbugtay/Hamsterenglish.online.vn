@@ -124,11 +124,30 @@ const upload = multer({ storage: multer.memoryStorage() });
 
 async function startServer() {
   const app = express();
-  const portArgIdx = process.argv.findIndex((arg) => arg === "--port" || arg === "-p");
-  const cliPort = portArgIdx >= 0 ? Number(process.argv[portArgIdx + 1]) : NaN;
-  const hostArgIdx = process.argv.findIndex((arg) => arg === "--host");
-  const HOST = hostArgIdx >= 0 && process.argv[hostArgIdx + 1] ? process.argv[hostArgIdx + 1] : "0.0.0.0";
-  const PORT = (Number.isFinite(cliPort) && cliPort > 0 ? cliPort : 0) || Number(process.env.PORT) || 3000;
+  const getCliArgValue = (names: string[]): string | undefined => {
+    for (let i = 0; i < process.argv.length; i++) {
+      const arg = process.argv[i];
+      if (names.includes(arg) && process.argv[i + 1]) {
+        return process.argv[i + 1];
+      }
+      for (const name of names) {
+        if (arg.startsWith(`${name}=`)) {
+          return arg.slice(name.length + 1);
+        }
+      }
+    }
+    return undefined;
+  };
+  const cliPort = Number(getCliArgValue(["--port", "-p"]));
+  const HOST = getCliArgValue(["--host"]) || "0.0.0.0";
+  const defaultAppPort = Number(process.env.DEFAULT_APP_PORT);
+  const envPort = Number(process.env.PORT);
+  const nginxPort = Number(process.env.NGINX_PORT);
+  const PORT =
+    (Number.isFinite(cliPort) && cliPort > 0 ? cliPort : 0) ||
+    (Number.isFinite(defaultAppPort) && defaultAppPort > 0 ? defaultAppPort : 0) ||
+    (Number.isFinite(envPort) && envPort > 0 && envPort !== nginxPort ? envPort : 0) ||
+    3000;
 
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true, status: "running" });
@@ -479,6 +498,149 @@ async function startServer() {
       res.json({ success: true, pageVisits: nextVisits });
     } catch (err: any) {
       res.json({ success: false, pageVisits: 558 });
+    }
+  });
+
+  const WHATS_NEW_ADMIN_EMAIL = "janrelbugtay03@gmail.com";
+  const WHATS_NEW_VALID_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+  const WHATS_NEW_ALLOWED_CATEGORIES = new Set(["new-game", "improvement", "announcement"]);
+
+  async function verifyAdminFromBearer(req: express.Request): Promise<{ ok: boolean; uid?: string }> {
+    const authHeader = String(req.headers.authorization || "");
+    if (!authHeader.startsWith("Bearer ")) return { ok: false };
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken || idToken.length > 4096) return { ok: false };
+    try {
+      const fs = await import("fs/promises");
+      const cfgRaw = await fs.readFile(path.resolve("./firebase-applet-config.json"), "utf-8");
+      const cfg = JSON.parse(cfgRaw || "{}");
+      const apiKey = String(cfg?.apiKey || "").trim();
+      if (!apiKey) return { ok: false };
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
+      const resp = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ idToken }),
+          signal: controller.signal,
+        }
+      ).finally(() => clearTimeout(timeoutId));
+
+      if (!resp.ok) return { ok: false };
+      const data: any = await resp.json();
+      const acct = Array.isArray(data?.users) ? data.users[0] : null;
+      const email = String(acct?.email || "").toLowerCase().trim();
+      const verified = Boolean(acct?.emailVerified);
+      const uid = String(acct?.localId || "").trim();
+      if (email === WHATS_NEW_ADMIN_EMAIL && verified && uid) {
+        return { ok: true, uid };
+      }
+      return { ok: false };
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  function sanitizeWhatsNewPayload(raw: any, verifiedUid: string) {
+    if (!raw || typeof raw !== "object") return null;
+    const id = String(raw.id || "").trim();
+    const title = String(raw.title || "").trim().slice(0, 120);
+    const summary = String(raw.summary || "").trim().slice(0, 320);
+    const category = String(raw.category || "").trim();
+    if (!WHATS_NEW_VALID_ID_RE.test(id) || !title || !summary || !WHATS_NEW_ALLOWED_CATEGORIES.has(category)) {
+      return null;
+    }
+
+    const highlights = Array.isArray(raw.highlights)
+      ? raw.highlights
+          .map((item: unknown) => String(item || "").trim().slice(0, 160))
+          .filter(Boolean)
+          .slice(0, 6)
+      : [];
+
+    const imagePresetId = String(raw.imagePresetId || "").trim().slice(0, 64);
+    const rawImageUrl = String(raw.imageUrl || "").trim().slice(0, 500);
+    const imageUrl =
+      rawImageUrl && (/^https:\/\//i.test(rawImageUrl) || rawImageUrl.startsWith("/assets/"))
+        ? rawImageUrl
+        : "";
+    const targetView = String(raw.targetView || "").trim().slice(0, 64);
+    const ctaLabel = String(raw.ctaLabel || "").trim().slice(0, 32);
+    const isPinned = Boolean(raw.isPinned);
+    const now = Date.now();
+    const publishedAt = Number.isFinite(Number(raw.publishedAt)) && Number(raw.publishedAt) > 0
+      ? Number(raw.publishedAt)
+      : now;
+
+    return {
+      id,
+      title,
+      summary,
+      category,
+      highlights,
+      ...(imagePresetId ? { imagePresetId } : {}),
+      ...(imageUrl ? { imageUrl } : {}),
+      ...(targetView ? { targetView } : {}),
+      ...(ctaLabel ? { ctaLabel } : {}),
+      isPinned,
+      publishedAt,
+      updatedAt: now,
+      authorUid: verifiedUid,
+    };
+  }
+
+  app.get("/api/whats-new", async (_req, res) => {
+    try {
+      const cache = await readPlatformCache();
+      const updates = Array.isArray(cache.appUpdates) ? cache.appUpdates : [];
+      res.json({ ok: true, updates });
+    } catch {
+      res.json({ ok: true, updates: [] });
+    }
+  });
+
+  app.post("/api/whats-new", async (req, res) => {
+    try {
+      const authCheck = await verifyAdminFromBearer(req);
+      if (!authCheck.ok || !authCheck.uid) {
+        return res.status(403).json({ ok: false, error: "Admin authorization required" });
+      }
+      const clean = sanitizeWhatsNewPayload(req.body, authCheck.uid);
+      if (!clean) {
+        return res.status(400).json({ ok: false, error: "Invalid update payload" });
+      }
+      const cache = await readPlatformCache();
+      const existing: any[] = Array.isArray(cache.appUpdates) ? cache.appUpdates : [];
+      const next = [clean, ...existing.filter((u) => u && String(u.id) !== clean.id)]
+        .sort((a, b) => (Number(b.isPinned) - Number(a.isPinned)) || (Number(b.publishedAt) - Number(a.publishedAt)))
+        .slice(0, 50);
+      await writePlatformCache({ ...cache, appUpdates: next, updatedAt: Date.now() });
+      return res.json({ ok: true, update: clean, updates: next });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to save update" });
+    }
+  });
+
+  app.delete("/api/whats-new/:id", async (req, res) => {
+    try {
+      const authCheck = await verifyAdminFromBearer(req);
+      if (!authCheck.ok) {
+        return res.status(403).json({ ok: false, error: "Admin authorization required" });
+      }
+      const targetId = String(req.params.id || "").trim();
+      if (!WHATS_NEW_VALID_ID_RE.test(targetId)) {
+        return res.status(400).json({ ok: false, error: "Invalid update ID" });
+      }
+      const cache = await readPlatformCache();
+      const existing: any[] = Array.isArray(cache.appUpdates) ? cache.appUpdates : [];
+      const next = existing.filter((u) => u && String(u.id) !== targetId);
+      await writePlatformCache({ ...cache, appUpdates: next, updatedAt: Date.now() });
+      return res.json({ ok: true, deletedId: targetId, updates: next });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err?.message || "Failed to delete update" });
     }
   });
 

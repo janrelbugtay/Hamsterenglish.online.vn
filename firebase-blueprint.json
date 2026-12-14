@@ -91,6 +91,66 @@
         }
       },
       "required": ["id", "title", "slides", "updatedAt"]
+    },
+    "AppUpdate": {
+      "title": "What's New App Update",
+      "description": "Publicly readable product release note or classroom announcement managed by Admin",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320
+        },
+        "category": {
+          "type": "string",
+          "enum": ["new-game", "improvement", "announcement"]
+        },
+        "highlights": {
+          "type": "array",
+          "description": "Up to 6 bullet highlights (each max 160 chars)"
+        },
+        "imagePresetId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "targetView": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "ctaLabel": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "isPinned": {
+          "type": "boolean"
+        },
+        "publishedAt": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "number"
+        },
+        "authorUid": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": ["id", "title", "summary", "category", "highlights", "publishedAt", "updatedAt", "authorUid"]
     }
   },
   "firestore": {
@@ -117,6 +177,12 @@
         "$ref": "#/entities/SlideDeck"
       },
       "description": "Public slide decks editable and erasable only by Admin"
+    },
+    "appUpdates/{updateId}": {
+      "schema": {
+        "$ref": "#/entities/AppUpdate"
+      },
+      "description": "What's New product announcements readable by all users and managed only by verified Admin"
     }
   }
 }

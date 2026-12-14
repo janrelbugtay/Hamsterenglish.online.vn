@@ -18,6 +18,7 @@ import {
   Presentation,
   CornerDownLeft,
   Box,
+  Bell,
 } from "lucide-react";
 
 import { useAuth } from "../contexts/AuthContext";
@@ -25,6 +26,17 @@ import { useLanguage } from "../contexts/LanguageContext";
 import { LanguageSelector } from "./LanguageSelector";
 import { STUDIO_GAMES } from "../data/studioGames";
 import { HamsterBrandLogo } from "./HamsterBrandLogo";
+import { WhatsNewDrawer } from "./WhatsNewDrawer";
+import {
+  WhatsNewDraftInput,
+  WhatsNewItem,
+  deleteAdminWhatsNewUpdate,
+  fetchWhatsNewUpdates,
+  loadReadUpdateIds,
+  mergeAndSortUpdates,
+  saveAdminWhatsNewUpdate,
+  saveReadUpdateIds,
+} from "../lib/whatsNewStore";
 
 interface NavigationProps {
   currentView: ViewState;
@@ -217,6 +229,15 @@ export function Header({
   const [showDropdown, setShowDropdown] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [activeResultIdx, setActiveResultIdx] = useState(0);
+  const [isWhatsNewOpen, setIsWhatsNewOpen] = useState(false);
+  const [whatsNewUpdates, setWhatsNewUpdates] = useState<WhatsNewItem[]>(() =>
+    mergeAndSortUpdates([])
+  );
+  const [isWhatsNewLoading, setIsWhatsNewLoading] = useState(true);
+  const [readUpdateIds, setReadUpdateIds] = useState<Set<string>>(() =>
+    loadReadUpdateIds(user?.uid)
+  );
+  const [sessionNewIds, setSessionNewIds] = useState<Set<string>>(() => new Set());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -320,6 +341,98 @@ export function Header({
     if (onViewChange) {
       onViewChange(gameId as ViewState);
     }
+  };
+
+  // Load per-user read IDs when auth identity changes
+  useEffect(() => {
+    setReadUpdateIds(loadReadUpdateIds(user?.uid));
+  }, [user?.uid]);
+
+  // Fetch built-in + live Admin announcements once on mount
+  useEffect(() => {
+    let cancelled = false;
+    fetchWhatsNewUpdates()
+      .then((items) => {
+        if (!cancelled) {
+          setWhatsNewUpdates(items);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsWhatsNewLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const unreadIds = useMemo(
+    () => whatsNewUpdates.filter((u) => !readUpdateIds.has(u.id)).map((u) => u.id),
+    [whatsNewUpdates, readUpdateIds]
+  );
+  const unreadCount = unreadIds.length;
+
+  // If live updates finish arriving while the drawer is already open, mark them read cleanly
+  useEffect(() => {
+    if (!isWhatsNewOpen || unreadIds.length === 0) return;
+    setSessionNewIds((prev) => {
+      const next = new Set(prev);
+      unreadIds.forEach((id) => next.add(id));
+      return next;
+    });
+    setReadUpdateIds((prev) => {
+      const next = new Set(prev);
+      unreadIds.forEach((id) => next.add(id));
+      saveReadUpdateIds(user?.uid, next);
+      return next;
+    });
+  }, [isWhatsNewOpen, unreadIds, user?.uid]);
+
+  const handleToggleWhatsNew = () => {
+    if (!isWhatsNewOpen) {
+      setShowDropdown(false);
+      setIsSearchOpen(false);
+      setSessionNewIds(new Set(unreadIds));
+      if (unreadIds.length > 0) {
+        const nextRead = new Set(readUpdateIds);
+        whatsNewUpdates.forEach((u) => nextRead.add(u.id));
+        setReadUpdateIds(nextRead);
+        saveReadUpdateIds(user?.uid, nextRead);
+      }
+      setIsWhatsNewOpen(true);
+    } else {
+      setIsWhatsNewOpen(false);
+    }
+  };
+
+  const handleSaveWhatsNew = async (draft: WhatsNewDraftInput) => {
+    const res = await saveAdminWhatsNewUpdate(draft);
+    if (res.ok && res.item) {
+      const savedItem = res.item;
+      setWhatsNewUpdates((prev) => {
+        const liveOnly = prev.filter((u) => !u.isBuiltIn && u.id !== savedItem.id);
+        return mergeAndSortUpdates([...liveOnly, savedItem]);
+      });
+      setReadUpdateIds((prev) => {
+        const next = new Set(prev);
+        next.add(savedItem.id);
+        saveReadUpdateIds(user?.uid, next);
+        return next;
+      });
+    }
+    return { ok: res.ok, error: res.error };
+  };
+
+  const handleDeleteWhatsNew = async (id: string) => {
+    const res = await deleteAdminWhatsNewUpdate(id);
+    if (res.ok) {
+      setWhatsNewUpdates((prev) => {
+        const liveOnly = prev.filter((u) => !u.isBuiltIn && u.id !== id);
+        return mergeAndSortUpdates(liveOnly);
+      });
+    }
+    return res;
   };
 
   const handleDropdownItemClick = (view: ViewState) => {
@@ -479,6 +592,32 @@ export function Header({
           >
             {isDarkMode ? <Sun size={20} /> : <Moon size={20} />}
           </button>
+          <button
+            type="button"
+            onClick={handleToggleWhatsNew}
+            aria-label={
+              unreadCount > 0 ? `What's New (${unreadCount} unread)` : "What's New"
+            }
+            aria-expanded={isWhatsNewOpen}
+            aria-haspopup="dialog"
+            title="What's New"
+            className={cn(
+              "relative transition-colors p-2 rounded-full cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-purple",
+              isWhatsNewOpen
+                ? "bg-purple-100 text-brand-purple ring-2 ring-brand-purple/25 dark:bg-purple-900/50 dark:text-purple-300 dark:ring-purple-400/30"
+                : "text-slate-500 hover:text-brand-purple bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+            )}
+          >
+            <Bell size={20} />
+            {unreadCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold leading-none flex items-center justify-center ring-2 ring-white dark:ring-slate-900 tabular-nums pointer-events-none"
+              >
+                {unreadCount > 9 ? "9+" : unreadCount}
+              </span>
+            )}
+          </button>
         </div>
 
         {!loading &&
@@ -488,7 +627,10 @@ export function Header({
                 type="button"
                 aria-label="Account menu"
                 className="flex items-center gap-2 p-1 rounded-full hover:ring-2 hover:ring-brand-purple/20 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-purple cursor-pointer"
-                onClick={() => setShowDropdown(!showDropdown)}
+                onClick={() => {
+                  setIsWhatsNewOpen(false);
+                  setShowDropdown(!showDropdown);
+                }}
               >
                 {user.photoURL ? (
                   <img
@@ -571,6 +713,18 @@ export function Header({
             </button>
           ))}
       </div>
+
+      <WhatsNewDrawer
+        isOpen={isWhatsNewOpen}
+        onClose={() => setIsWhatsNewOpen(false)}
+        updates={whatsNewUpdates}
+        isLoading={isWhatsNewLoading}
+        sessionNewIds={sessionNewIds}
+        isAdmin={resolvedIsAdmin}
+        onNavigate={(view) => onViewChange?.(view)}
+        onSaveUpdate={handleSaveWhatsNew}
+        onDeleteUpdate={handleDeleteWhatsNew}
+      />
     </header>
   );
 }

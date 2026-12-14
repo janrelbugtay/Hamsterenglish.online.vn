@@ -19,6 +19,7 @@ export type SumoCharacterType =
   | 'annie'
   | 'finn'
   | 'shrimpken'
+  | 'hamster_english'
   | 'red_shooter'
   | 'green_shooter'
   | 'hamster_blue'
@@ -31,39 +32,71 @@ export type SumoCharacterType =
 export type SumoAnimPreset =
   | 'auto'
   | 'idle'
+  | 'standing_relax'
+  | 'wait'
+  | 'agree'
   | 'walk'
   | 'run'
+  | 'run_upstairs'
   | 'jump'
+  | 'jump_down'
+  | 'turn'
+  | 'climb'
   | 'attack'
+  | 'box_01'
+  | 'box_02'
+  | 'box_03'
   | 'kick'
+  | 'front_kick_01'
+  | 'front_kick_02'
+  | 'slash'
+  | 'chop'
+  | 'shovel'
   | 'guard'
   | 'hurt'
+  | 'hit_to_body_01'
+  | 'hit_to_body_02'
+  | 'hit_to_head'
   | 'fall'
+  | 'defeat'
   | 'frightened'
+  | 'afraid'
+  | 'sob'
+  | 'complain'
   | 'dance'
+  | 'dance_04'
+  | 'dance_05'
+  | 'sing'
   | 'swagger'
   | 'greet'
   | 'heart_pose'
   | 'warm_up'
   | 'press_up'
+  | 'scratch'
   | 'laugh'
   | 'football_save'
+  | 'volleyball'
+  | 'surf'
   | 'swim'
   | 'sit'
   | 'shoot'
   | 'fire'
   | 'cast_a_spell'
-  | 'chop'
   | 'flip'
   | 'bow'
   | 'cheer'
   | 'angry'
+  | 'angry_01'
+  | 'angry_02'
+  | 'angry_03'
   | 'basketball_shot'
   | 'pitch_baseball'
   | 'football_pass'
   | 'dribble'
   | 'hug'
   | 'wave_goodbye'
+  | 'wave_goodbye_01'
+  | 'wave_goodbye_02'
   | 'flee'
   | 'clap'
   | 'blink'
@@ -83,6 +116,7 @@ export type SumoFighterKey =
   | 'annie'
   | 'finn'
   | 'shrimpken'
+  | 'hamster_english'
   | 'red_shooter'
   | 'green_shooter'
   | 'hamster_blue'
@@ -107,6 +141,7 @@ export const SUMO_MODEL_URLS: Partial<Record<SumoFighterKey, string>> = {
   annie: '/models/annie.glb?v=12anims',
   finn: '/models/finn.glb?v=27anims',
   shrimpken: '/models/shrimpken.glb?v=17anims',
+  hamster_english: '/models/hamster-english.glb?v=49anims',
   red_shooter: '/models/red-shooter.glb?v=26anims',
   green_shooter: '/models/green-shooter.glb?v=26anims',
   hamster_blue: '/models/sumo-hamster-blue.glb',
@@ -123,6 +158,7 @@ export const FIGHTER_DISPLAY_NAMES: Record<SumoFighterKey, string> = {
   annie: 'Annie',
   finn: 'Finn',
   shrimpken: 'Shrimpken',
+  hamster_english: 'Hamster English',
   red_shooter: 'Red Shooter',
   green_shooter: 'Green Shooter',
   hamster_blue: 'Silver Hamster',
@@ -138,7 +174,7 @@ const NORMALIZED_MAX_HORIZONTAL = 2.45;
 
 /**
  * Resolves any character ID (including legacy IDs from older saves or multiplayer rooms)
- * onto one of the 12 animated 3D fighting characters.
+ * onto one of the animated 3D fighting characters.
  */
 export function resolveSumoFighterKey(
   character?: SumoCharacterType,
@@ -153,6 +189,13 @@ export function resolveSumoFighterKey(
   if (character === 'annie') return 'annie';
   if (character === 'finn') return 'finn';
   if (character === 'shrimpken') return 'shrimpken';
+  if (
+    character === 'hamster_english' ||
+    character === 'hamster-english' ||
+    character === 'hamsterenglish'
+  ) {
+    return 'hamster_english';
+  }
   if (character === 'red_shooter' || character === 'red-shooter') return 'red_shooter';
   if (character === 'green_shooter' || character === 'green-shooter') return 'green_shooter';
   if (character === 'hamster_blue' || character === 'sumo_hamster_blue' || character === 'hamster') {
@@ -257,6 +300,7 @@ export function preloadSumoModels(): void {
     'annie',
     'finn',
     'shrimpken',
+    'hamster_english',
     'cyber_bot',
     'shadow_ninja',
     'dragon_knight',
@@ -648,6 +692,10 @@ export function buildNormalizedFighterInstance(
     };
 
     registerAlias('Idle', [
+      'standing_relax.001',
+      'standing_relax',
+      'wait.001',
+      'wait',
       'fold_arms.001',
       'fold_arms',
       'agree.001',
@@ -663,8 +711,12 @@ export function buildNormalizedFighterInstance(
       'greet_04.001',
       'greet_04',
     ]);
+    registerAlias('StandingRelax', ['standing_relax.001', 'standing_relax', 'wait.001', 'Idle']);
+    registerAlias('Wait', ['wait.001', 'wait', 'standing_relax.001', 'Idle']);
+    registerAlias('Agree', ['agree.001', 'agree', 'greet_04.001', 'Idle']);
     registerAlias('Walk', ['walk.001', 'walk', 'swagger.001', 'run.001', 'run']);
     registerAlias('Run', ['run.001', 'run', 'flee_02.001', 'walk.001']);
+    registerAlias('RunUpstairs', ['run_upstairs.001', 'run_upstairs', 'run.001', 'Run']);
     registerAlias('Jump', [
       'jump.001',
       'jump',
@@ -677,11 +729,16 @@ export function buildNormalizedFighterInstance(
       'dance_03.001',
       'front_kick_01.001',
     ]);
+    registerAlias('JumpDown', ['jump_down.001', 'jump_down', 'jump.001', 'Jump']);
+    registerAlias('Turn', ['turn.001', 'turn', 'swagger.001', 'Idle']);
+    registerAlias('Climb', ['climb.001', 'climb', 'run_upstairs.001', 'Jump']);
     registerAlias('Attack', [
       'box_02.001',
       'box_02',
       'box_01.001',
       'box_01',
+      'slash.001',
+      'slash',
       'chop.001',
       'chop',
       'shoot.001',
@@ -692,6 +749,9 @@ export function buildNormalizedFighterInstance(
       'front_kick_02',
       'box_03.001',
     ]);
+    registerAlias('Box1', ['box_01.001', 'box_01', 'Attack']);
+    registerAlias('Box2', ['box_02.001', 'box_02', 'Attack']);
+    registerAlias('Box3', ['box_03.001', 'box_03', 'Attack']);
     registerAlias('Kick', [
       'front_kick_02.001',
       'front_kick_02',
@@ -700,6 +760,10 @@ export function buildNormalizedFighterInstance(
       'box_03.001',
       'box_03',
     ]);
+    registerAlias('FrontKick1', ['front_kick_01.001', 'front_kick_01', 'Kick']);
+    registerAlias('FrontKick2', ['front_kick_02.001', 'front_kick_02', 'Kick']);
+    registerAlias('Slash', ['slash.001', 'slash', 'chop.001', 'Attack']);
+    registerAlias('Shovel', ['shovel.001', 'shovel', 'chop.001', 'Attack']);
     registerAlias('Guard', [
       'football_save.001',
       'football_save',
@@ -726,6 +790,9 @@ export function buildNormalizedFighterInstance(
       'afraid.001',
       'afraid',
     ]);
+    registerAlias('HitBody1', ['hit_to_body_01.001', 'hit_to_body_01', 'Hurt']);
+    registerAlias('HitBody2', ['hit_to_body_02.001', 'hit_to_body_02', 'Hurt']);
+    registerAlias('HitHead', ['hit_to_head.001', 'hit_to_head', 'Hurt']);
     registerAlias('Victory', [
       'cheer.001',
       'cheer',
@@ -759,6 +826,9 @@ export function buildNormalizedFighterInstance(
       'warm_up.001',
       'warm_up',
     ]);
+    registerAlias('Dance4', ['dance_04.001', 'dance_04', 'Dance']);
+    registerAlias('Dance5', ['dance_05.001', 'dance_05', 'Dance']);
+    registerAlias('Sing', ['sing_04.001', 'sing_04', 'cheer.001', 'Dance']);
     registerAlias('Fall', [
       'fall.001',
       'fall',
@@ -771,14 +841,21 @@ export function buildNormalizedFighterInstance(
       'hit_to_body_01.001',
       'Hurt',
     ]);
+    registerAlias('Defeat', ['defeat_02.001', 'defeat_02', 'defeat_03.001', 'Fall']);
     registerAlias('Frightened', ['frightened.001', 'frightened', 'afraid.001', 'afraid', 'Hurt']);
+    registerAlias('Afraid', ['afraid.001', 'afraid', 'frightened.001', 'Frightened']);
+    registerAlias('Sob', ['sob.001', 'sob', 'defeat_02.001', 'Hurt']);
+    registerAlias('Complain', ['complain_01.001', 'complain_01', 'angry_01.001', 'Angry']);
     registerAlias('Swagger', ['swagger.001', 'swagger', 'fold_arms.001', 'dance_03.001', 'Walk', 'Dance']);
     registerAlias('Greet', ['greet_04.001', 'greet_04', 'bow.001', 'bow', 'agree.001', 'clap.001', 'Victory']);
     registerAlias('HeartPose', ['heart_pose.001', 'heart_pose', 'hug.001', 'laugh_02.001', 'Victory']);
     registerAlias('WarmUp', ['warm_up.001', 'warm_up', 'press-up.001', 'press-up', 'dance_03.001', 'Dance']);
     registerAlias('PressUp', ['press-up.001', 'press-up', 'warm_up.001', 'WarmUp']);
+    registerAlias('Scratch', ['scratch.001', 'scratch', 'wait.001', 'Idle']);
     registerAlias('Laugh', ['laugh_02.001', 'laugh_02', 'cheer.001', 'heart_pose.001', 'Victory']);
     registerAlias('FootballSave', ['football_save.001', 'football_save', 'football_catch.001', 'Guard']);
+    registerAlias('Volleyball', ['volleyball.001', 'volleyball', 'basketball_shot.001', 'Jump']);
+    registerAlias('Surf', ['surf.001', 'surf', 'swim.001', 'Run']);
     registerAlias('Swim', ['swim.001', 'swim', 'Run']);
     registerAlias('Sit', ['sit.001', 'sit', 'Idle']);
     registerAlias('Shoot', ['shoot.001', 'shoot', 'fire.001', 'fire', 'cast_a_spell.001', 'Attack']);
@@ -788,13 +865,18 @@ export function buildNormalizedFighterInstance(
     registerAlias('Flip', ['flip.001', 'flip', 'jump.001', 'Jump']);
     registerAlias('Bow', ['bow.001', 'bow', 'greet_04.001', 'Greet']);
     registerAlias('Cheer', ['cheer.001', 'cheer', 'clap.001', 'Victory']);
-    registerAlias('Angry', ['angry_01.001', 'angry_01', 'angry_03.001', 'angry_03', 'Attack']);
+    registerAlias('Angry', ['angry_01.001', 'angry_01', 'angry_02.001', 'angry_03.001', 'angry_03', 'Attack']);
+    registerAlias('Angry1', ['angry_01.001', 'angry_01', 'Angry']);
+    registerAlias('Angry2', ['angry_02.001', 'angry_02', 'Angry']);
+    registerAlias('Angry3', ['angry_03.001', 'angry_03', 'Angry']);
     registerAlias('Basketball', ['basketball_shot.001', 'basketball_shot', 'pitch_baseball.001', 'Jump']);
     registerAlias('Pitch', ['pitch_baseball.001', 'pitch_baseball', 'football_pass.001', 'Attack']);
     registerAlias('FootballPass', ['football_pass.001', 'football_pass', 'pitch_baseball.001', 'Attack']);
     registerAlias('Dribble', ['dribble.001', 'dribble', 'run.001', 'Run']);
     registerAlias('Hug', ['hug.001', 'hug', 'heart_pose.001', 'Victory']);
-    registerAlias('WaveGoodbye', ['wave_goodbye_02.001', 'wave_goodbye_02', 'greet_04.001', 'Greet']);
+    registerAlias('WaveGoodbye', ['wave_goodbye_02.001', 'wave_goodbye_02', 'wave_goodbye_01.001', 'greet_04.001', 'Greet']);
+    registerAlias('WaveGoodbye1', ['wave_goodbye_01.001', 'wave_goodbye_01', 'WaveGoodbye']);
+    registerAlias('WaveGoodbye2', ['wave_goodbye_02.001', 'wave_goodbye_02', 'WaveGoodbye']);
     registerAlias('Flee', ['flee_02.001', 'flee_02', 'run.001', 'Run']);
     registerAlias('Clap', ['clap.001', 'clap', 'cheer.001', 'Victory']);
 
@@ -925,7 +1007,7 @@ interface CombatAnimState {
 function mapPresetToClipName(
   state: CombatAnimState,
   nowMs: number,
-  viewMode: 'library' | 'side' | 'tekken_hero',
+  viewMode: 'library' | 'side' | 'tekken_hero' | 'mascot',
   elapsed: number
 ): string {
   const inLatchPunch = nowMs < state.pushLatchUntil;
@@ -941,14 +1023,41 @@ function mapPresetToClipName(
     !activeAttack && !inLatchKick && (state.isOpponentPushing || nowMs < state.recoilLatchUntil);
 
   if (state.hasLost || state.previewAnim === 'fall') return 'Fall';
+  if (state.previewAnim === 'defeat') return 'Defeat';
+  if (state.previewAnim === 'standing_relax') return 'StandingRelax';
+  if (state.previewAnim === 'wait') return 'Wait';
+  if (state.previewAnim === 'agree') return 'Agree';
+  if (state.previewAnim === 'run_upstairs') return 'RunUpstairs';
+  if (state.previewAnim === 'jump_down') return 'JumpDown';
+  if (state.previewAnim === 'turn') return 'Turn';
+  if (state.previewAnim === 'climb') return 'Climb';
+  if (state.previewAnim === 'box_01') return 'Box1';
+  if (state.previewAnim === 'box_02') return 'Box2';
+  if (state.previewAnim === 'box_03') return 'Box3';
+  if (state.previewAnim === 'front_kick_01') return 'FrontKick1';
+  if (state.previewAnim === 'front_kick_02') return 'FrontKick2';
+  if (state.previewAnim === 'slash') return 'Slash';
+  if (state.previewAnim === 'shovel') return 'Shovel';
+  if (state.previewAnim === 'hit_to_body_01') return 'HitBody1';
+  if (state.previewAnim === 'hit_to_body_02') return 'HitBody2';
+  if (state.previewAnim === 'hit_to_head') return 'HitHead';
   if (state.previewAnim === 'frightened') return 'Frightened';
+  if (state.previewAnim === 'afraid') return 'Afraid';
+  if (state.previewAnim === 'sob') return 'Sob';
+  if (state.previewAnim === 'complain') return 'Complain';
+  if (state.previewAnim === 'dance_04') return 'Dance4';
+  if (state.previewAnim === 'dance_05') return 'Dance5';
+  if (state.previewAnim === 'sing') return 'Sing';
   if (state.previewAnim === 'swagger') return 'Swagger';
   if (state.previewAnim === 'greet') return 'Greet';
   if (state.previewAnim === 'heart_pose') return 'HeartPose';
   if (state.previewAnim === 'warm_up') return 'WarmUp';
   if (state.previewAnim === 'press_up') return 'PressUp';
+  if (state.previewAnim === 'scratch') return 'Scratch';
   if (state.previewAnim === 'laugh') return 'Laugh';
   if (state.previewAnim === 'football_save') return 'FootballSave';
+  if (state.previewAnim === 'volleyball') return 'Volleyball';
+  if (state.previewAnim === 'surf') return 'Surf';
   if (state.previewAnim === 'swim') return 'Swim';
   if (state.previewAnim === 'sit') return 'Sit';
   if (state.previewAnim === 'shoot') return 'Shoot';
@@ -959,12 +1068,17 @@ function mapPresetToClipName(
   if (state.previewAnim === 'bow') return 'Bow';
   if (state.previewAnim === 'cheer') return 'Cheer';
   if (state.previewAnim === 'angry') return 'Angry';
+  if (state.previewAnim === 'angry_01') return 'Angry1';
+  if (state.previewAnim === 'angry_02') return 'Angry2';
+  if (state.previewAnim === 'angry_03') return 'Angry3';
   if (state.previewAnim === 'basketball_shot') return 'Basketball';
   if (state.previewAnim === 'pitch_baseball') return 'Pitch';
   if (state.previewAnim === 'football_pass') return 'FootballPass';
   if (state.previewAnim === 'dribble') return 'Dribble';
   if (state.previewAnim === 'hug') return 'Hug';
   if (state.previewAnim === 'wave_goodbye') return 'WaveGoodbye';
+  if (state.previewAnim === 'wave_goodbye_01') return 'WaveGoodbye1';
+  if (state.previewAnim === 'wave_goodbye_02') return 'WaveGoodbye2';
   if (state.previewAnim === 'flee') return 'Flee';
   if (state.previewAnim === 'clap') return 'Clap';
   if (state.isWinner || state.previewAnim === 'victory') return 'Victory';
@@ -992,7 +1106,7 @@ function mapPresetToClipName(
 function updateFighterPreviewPose(
   inst: NormalizedFighterInstance,
   team: 'left' | 'right',
-  viewMode: 'library' | 'side' | 'tekken_hero',
+  viewMode: 'library' | 'side' | 'tekken_hero' | 'mascot',
   state: CombatAnimState,
   elapsed: number,
   dt: number,
@@ -1014,9 +1128,11 @@ function updateFighterPreviewPose(
   const baseYaw =
     viewMode === 'tekken_hero'
       ? dir * 0.24
-      : viewMode === 'library'
-        ? dir * 0.18
-        : dir * (Math.PI * 0.44);
+      : viewMode === 'mascot'
+        ? dir * 0.2
+        : viewMode === 'library'
+          ? dir * 0.18
+          : dir * (Math.PI * 0.44);
 
   let targetRotY = baseYaw;
   let targetRotZ = 0;
@@ -1028,7 +1144,10 @@ function updateFighterPreviewPose(
     targetRotZ = inst.hasNativeFallClip ? 0 : dir * 1.42;
     targetPosY = inst.hasNativeFallClip ? 0 : 0.28;
   } else if (state.isWinner || state.previewAnim === 'victory') {
-    targetRotY = Math.sin(elapsed * 2.4) * 0.18;
+    targetRotY =
+      viewMode === 'mascot'
+        ? baseYaw + Math.sin(elapsed * 2.4) * 0.14
+        : Math.sin(elapsed * 2.4) * 0.18;
   } else if (desiredClip === 'Attack') {
     targetRotY = baseYaw + dir * 0.14;
   } else if (desiredClip === 'Kick') {
@@ -1089,7 +1208,7 @@ function getSharedSnapshotRenderer(): {
 export async function renderSumo3DSnapshotAsync(
   character: SumoCharacterType,
   team: 'left' | 'right',
-  viewMode: 'library' | 'side' | 'tekken_hero'
+  viewMode: 'library' | 'side' | 'tekken_hero' | 'mascot'
 ): Promise<string> {
   const fighterKey = resolveSumoFighterKey(character, team);
   const cacheKey = `${fighterKey}__${team}__${viewMode}__v7`;
@@ -1210,7 +1329,7 @@ export interface Sumo3DCharacterProps {
   isWinner?: boolean;
   compact?: boolean;
   size?: 'icon' | 'card' | 'library' | 'compact' | 'normal' | 'hero';
-  viewMode?: 'library' | 'side' | 'tekken_hero';
+  viewMode?: 'library' | 'side' | 'tekken_hero' | 'mascot';
   previewAnim?: SumoAnimPreset;
   actionTrigger?: number;
   className?: string;
@@ -1238,8 +1357,9 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     resolvedSize === 'normal' ||
     resolvedSize === 'compact' ||
     resolvedSize === 'hero' ||
-    viewMode === 'tekken_hero';
-  const resolvedViewMode: 'library' | 'side' | 'tekken_hero' =
+    viewMode === 'tekken_hero' ||
+    viewMode === 'mascot';
+  const resolvedViewMode: 'library' | 'side' | 'tekken_hero' | 'mascot' =
     viewMode || (wantsLiveWebGL ? 'side' : 'library');
 
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -1332,12 +1452,17 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
 
     const isSoftwareGl = detectSoftwareWebGL();
     const isTekkenHero = resolvedViewMode === 'tekken_hero';
-    const w = Math.max(240, container.clientWidth || (isTekkenHero ? 380 : 280));
-    const h = Math.max(240, container.clientHeight || (isTekkenHero ? 420 : 280));
+    const isMascot = resolvedViewMode === 'mascot';
+    const w = Math.max(240, container.clientWidth || (isTekkenHero || isMascot ? 360 : 280));
+    const h = Math.max(240, container.clientHeight || (isTekkenHero || isMascot ? 400 : 280));
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(36, w / h, 0.1, 40);
-    if (isTekkenHero) {
+    const camera = new THREE.PerspectiveCamera(isMascot ? 38 : 36, w / h, 0.1, 40);
+    if (isMascot) {
+      // Generous padded full-body framing so dance moves never clip at the canvas square edges
+      camera.position.set(0, 1.24, 5.18);
+      camera.lookAt(0, 1.18, 0);
+    } else if (isTekkenHero) {
       // Generous full-body 3D showcase framing with plenty of headroom above hair & below boots
       camera.position.set(0, 1.24, 4.65);
       camera.lookAt(0, 1.18, 0);
@@ -1381,8 +1506,8 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
 
     const resizeObserver = new ResizeObserver(() => {
       if (!container) return;
-      const nw = Math.max(180, container.clientWidth || (isTekkenHero ? 380 : 260));
-      const nh = Math.max(180, container.clientHeight || (isTekkenHero ? 380 : 260));
+      const nw = Math.max(180, container.clientWidth || (isTekkenHero || isMascot ? 360 : 260));
+      const nh = Math.max(180, container.clientHeight || (isTekkenHero || isMascot ? 380 : 260));
       camera.aspect = nw / nh;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
@@ -1450,9 +1575,11 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
         built.root.rotation.y =
           resolvedViewMode === 'tekken_hero'
             ? dir * 0.24
-            : resolvedViewMode === 'library'
-              ? dir * 0.18
-              : dir * (Math.PI * 0.44);
+            : resolvedViewMode === 'mascot'
+              ? dir * 0.2
+              : resolvedViewMode === 'library'
+                ? dir * 0.18
+                : dir * (Math.PI * 0.44);
         fighterInstance = built;
         scene.add(built.root);
         setModelReady(true);
