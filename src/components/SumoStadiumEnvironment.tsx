@@ -416,8 +416,8 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
   const [rightActionTrigger, setRightActionTrigger] = useState<number>(1);
 
   useEffect(() => {
-    if (isOpen) preloadSumoModels();
-  }, [isOpen]);
+    if (isOpen) preloadSumoModels([leftCharacter, rightCharacter]);
+  }, [isOpen, leftCharacter, rightCharacter]);
 
   if (!isOpen) return null;
 

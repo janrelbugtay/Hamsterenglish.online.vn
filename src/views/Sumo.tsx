@@ -46,6 +46,21 @@ import {
   FlashcardWordItem,
   extractSingleWordFlashcardItems,
 } from "../components/FlashcardWordCombatArena";
+import {
+  TournamentBracketState,
+  TournamentMatch,
+  buildTournamentBracket,
+  findMatchById,
+  getFighterDisplayName,
+  recordTournamentMatchWinner,
+  rerollTournamentMatchFighters,
+  reshuffleTournamentBracket,
+  selectTournamentMatch,
+} from "../utils/sumoTournament";
+import {
+  SumoTournamentBracketStage,
+  TournamentClassPickerModal,
+} from "../components/SumoTournamentUI";
 
 let soundMutedGlobal = false;
 
@@ -149,7 +164,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const [royaleInitialCode, setRoyaleInitialCode] = useState<string | undefined>(
     initialGame?.roomCode ? String(initialGame.roomCode).toUpperCase() : undefined
   );
-  const [screen, setScreen] = useState<'menu' | 'playing' | 'end' | 'setup' | 'study' | 'royale'>(
+  const [screen, setScreen] = useState<'menu' | 'playing' | 'end' | 'setup' | 'study' | 'royale' | 'tournament'>(
     isInitialStudentJoin
       ? 'royale'
       : initialGame && !initialGame.editMode && hasLoadedQuestions
@@ -158,13 +173,18 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   );
   const [showModeModal, setShowModeModal] = useState(false);
   const [showCharacterModal, setShowCharacterModal] = useState(false);
+  const [tournamentBracket, setTournamentBracket] = useState<TournamentBracketState | null>(null);
+  const [showTournamentClassPicker, setShowTournamentClassPicker] = useState(false);
+  const [showTournamentPeek, setShowTournamentPeek] = useState(false);
+  const [activeTournamentMatchId, setActiveTournamentMatchId] = useState<string | null>(null);
+  const [recordedTournamentMatchId, setRecordedTournamentMatchId] = useState<string | null>(null);
   const [leftCharacter, setLeftCharacter] = useState<SumoCharacterType>('messi');
   const [rightCharacter, setRightCharacter] = useState<SumoCharacterType>('ronaldo');
   const [cameraMode, setCameraMode] = useState<SumoCameraMode>('dynamic');
 
   useEffect(() => {
-    preloadSumoModels();
-  }, []);
+    preloadSumoModels([leftCharacter, rightCharacter]);
+  }, [leftCharacter, rightCharacter]);
   const [fontSizeScale, setFontSizeScale] = useState<'small' | 'medium' | 'large'>('medium');
   const [showFontSizePopup, setShowFontSizePopup] = useState(false);
 
@@ -313,10 +333,17 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const [soundVolume, setSoundVolume] = useState<number>(75);
   const [selectedTheme, setSelectedTheme] = useState<ArenaThemeId>('theme-sky');
 
+  const activeTournamentMatch =
+    tournamentBracket && activeTournamentMatchId
+      ? findMatchById(tournamentBracket, activeTournamentMatchId)
+      : null;
+
   const blueDisplayName =
-    playerNames[0] && playerNames[0].trim() ? playerNames[0].trim() : 'Team 1';
+    activeTournamentMatch?.playerA?.name ||
+    (playerNames[0] && playerNames[0].trim() ? playerNames[0].trim() : 'Team 1');
   const redDisplayName =
-    playerNames[1] && playerNames[1].trim() ? playerNames[1].trim() : 'Team 2';
+    activeTournamentMatch?.playerB?.name ||
+    (playerNames[1] && playerNames[1].trim() ? playerNames[1].trim() : 'Team 2');
 
   const [questionMode, setQuestionMode] = useState<'single' | 'split'>('single');
   const [showStartBattleModal, setShowStartBattleModal] = useState(true);
@@ -595,7 +622,11 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  const startGame = (continueMatch = false, chosenMode?: 'single' | 'split') => {
+  const startGame = (
+    continueMatch = false,
+    chosenMode?: 'single' | 'split',
+    customIntro?: { bannerText?: string; announcementText?: string }
+  ) => {
     const activeMode = chosenMode || questionMode;
     if (chosenMode) {
       setQuestionMode(chosenMode);
@@ -692,11 +723,124 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     setShowStartBattleModal(false);
     setScreen('playing');
     playFightingSFX('round_start');
-    setRoundBanner(`ROUND ${nextRoundNum}`);
-    announceTekkenVoice(`Round ${nextRoundNum}... Fight!`, 'round');
+    setRoundBanner(customIntro?.bannerText || `ROUND ${nextRoundNum}`);
+    announceTekkenVoice(
+      customIntro?.announcementText || `Round ${nextRoundNum}... Fight!`,
+      'round'
+    );
     setTimeout(() => setRoundBanner('FIGHT!'), 800);
     setTimeout(() => setRoundBanner(null), 1700);
   };
+
+  // Tournament Mode Handlers
+  const handleConfirmTournamentRoster = (studentNames: string[], className: string) => {
+    const built = buildTournamentBracket(studentNames, className);
+    setTournamentBracket(built);
+    setActiveTournamentMatchId(null);
+    setRecordedTournamentMatchId(null);
+    setShowTournamentClassPicker(false);
+    setShowTournamentPeek(false);
+    setShowStartBattleModal(false);
+    setScreen('tournament');
+
+    const firstMatch = findMatchById(built, built.activeMatchId);
+    if (firstMatch?.fighterA && firstMatch?.fighterB) {
+      preloadSumoModels([firstMatch.fighterA, firstMatch.fighterB]);
+    }
+    if (firstMatch?.playerA && firstMatch?.playerB && !soundMuted) {
+      playFightingSFX('round_start');
+      announceTekkenVoice(
+        `First match! ${firstMatch.playerA.name} versus ${firstMatch.playerB.name}`,
+        'round'
+      );
+    }
+  };
+
+  const handleStartTournamentMatch = (match: TournamentMatch) => {
+    if (!match.playerA || !match.playerB) return;
+    const fA: SumoCharacterType = match.fighterA || 'warrior_mouse';
+    const fB: SumoCharacterType = match.fighterB || 'fighter';
+    setLeftCharacter(fA);
+    setRightCharacter(fB);
+    preloadSumoModels([fA, fB]);
+    setPlayerNames([match.playerA.name, match.playerB.name]);
+    setActiveTournamentMatchId(match.id);
+    setRecordedTournamentMatchId(null);
+    setShowTournamentPeek(false);
+    startGame(false, 'single', {
+      bannerText: `${match.roundLabel.toUpperCase()} · MATCH ${match.matchNumber}`,
+      announcementText: `${match.playerA.name} versus ${match.playerB.name}... Fight!`,
+    });
+  };
+
+  const handleExitTournament = () => {
+    setTournamentBracket(null);
+    setActiveTournamentMatchId(null);
+    setRecordedTournamentMatchId(null);
+    setShowTournamentPeek(false);
+    setPlayerNames(['Team 1', 'Team 2']);
+    setLeftTeam((prev: any) => ({ ...prev, wins: 0 }));
+    setRightTeam((prev: any) => ({ ...prev, wins: 0 }));
+    setRoundNumber(1);
+    setScreen('menu');
+  };
+
+  const handleRecordTournamentDecision = useCallback(
+    (side: 'left' | 'right') => {
+      if (!tournamentBracket || !activeTournamentMatchId) return;
+      if (recordedTournamentMatchId === activeTournamentMatchId) return;
+
+      const { nextState, winnerParticipant, nextMatch, isTournamentComplete } =
+        recordTournamentMatchWinner(tournamentBracket, activeTournamentMatchId, side, {
+          pointsA: leftTeam.points || 0,
+          pointsB: rightTeam.points || 0,
+          hpA: committedHpRef.current.left,
+          hpB: committedHpRef.current.right,
+        });
+
+      setTournamentBracket(nextState);
+      setRecordedTournamentMatchId(activeTournamentMatchId);
+
+      if (nextMatch?.fighterA && nextMatch?.fighterB) {
+        preloadSumoModels([nextMatch.fighterA, nextMatch.fighterB]);
+      }
+
+      if (isTournamentComplete && winnerParticipant && !soundMuted) {
+        setTimeout(() => {
+          announceTekkenVoice(
+            `${winnerParticipant.name} is the tournament champion!`,
+            'win'
+          );
+        }, 650);
+      }
+    },
+    [
+      tournamentBracket,
+      activeTournamentMatchId,
+      recordedTournamentMatchId,
+      leftTeam.points,
+      rightTeam.points,
+      soundMuted,
+    ]
+  );
+
+  // Automatically record decisive tournament match results when entering the end screen
+  useEffect(() => {
+    if (screen !== 'end' || !tournamentBracket || !activeTournamentMatchId) return;
+    if (recordedTournamentMatchId === activeTournamentMatchId) return;
+    if (winner === 'Blue Team') {
+      handleRecordTournamentDecision('left');
+    } else if (winner === 'Red Team') {
+      handleRecordTournamentDecision('right');
+    }
+  }, [
+    screen,
+    winner,
+    tournamentBracket,
+    activeTournamentMatchId,
+    recordedTournamentMatchId,
+    handleRecordTournamentDecision,
+  ]);
 
   const handleEndMatchEarly = useCallback(() => {
     const st = stateRef.current;
@@ -1827,16 +1971,17 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                    const qImg = currentQ?.image || parsedQ.imageUrl;
                    const qText = currentQ?.image ? currentQ?.text || "" : (parsedQ.text || currentQ?.text || "");
                    return (
-                     <div className="flex flex-col items-center gap-4 mb-10 w-full">
+                     <div className={`flex ${qImg ? 'flex-row items-center justify-center gap-4 sm:gap-6' : 'flex-col items-center justify-center gap-4'} mb-10 w-full`}>
                        {qImg && (
                          <img
                            src={qImg}
                            alt="Question"
-                           className="max-h-40 sm:max-h-52 object-contain rounded-2xl border-2 border-slate-200 bg-slate-50 p-2 shadow-sm"
+                           referrerPolicy="no-referrer"
+                           className="shrink-0 max-h-36 sm:max-h-48 object-contain rounded-2xl border-2 border-slate-200 bg-slate-50 p-2 shadow-sm"
                          />
                        )}
                        {qText && (
-                         <h1 className={`${getQuestionFontSize(qText, false)} font-black text-black tracking-tight leading-snug text-center max-w-full break-words`}>
+                         <h1 className={`${getQuestionFontSize(qText, false)} font-black text-black tracking-tight leading-snug ${qImg ? 'text-left' : 'text-center'} max-w-full min-w-0 break-words`}>
                              {renderQuestionText(qText)}
                          </h1>
                        )}
@@ -2024,7 +2169,13 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
           }}
           selectedTheme={selectedTheme}
           onSelectTheme={(t) => setSelectedTheme(t)}
-          onStartGame={() => startGame(false, 'single')}
+          onStartGame={() => {
+            setTournamentBracket(null);
+            setActiveTournamentMatchId(null);
+            setRecordedTournamentMatchId(null);
+            startGame(false, 'single');
+          }}
+          onOpenTournament={() => setShowTournamentClassPicker(true)}
           onOpenStudy={() => {
             setStudyIndex(0);
             setStudySelectedOption(null);
@@ -2126,14 +2277,87 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             onViewChange(mode as ViewState, adaptedData);
           }}
         />
+
+        {/* Tournament Class Picker Modal */}
+        <TournamentClassPickerModal
+          isOpen={showTournamentClassPicker}
+          userId={user?.uid}
+          onClose={() => setShowTournamentClassPicker(false)}
+          onConfirmRoster={handleConfirmTournamentRoster}
+          onGoToClassRecord={() => onViewChange('class-record')}
+        />
       </div>
     );
   }
 
+  if (screen === 'tournament' && tournamentBracket) {
+    return (
+      <>
+        <SumoTournamentBracketStage
+          bracket={tournamentBracket}
+          onSelectMatch={(matchId) =>
+            setTournamentBracket((prev) =>
+              prev ? selectTournamentMatch(prev, matchId) : prev
+            )
+          }
+          onRerollFighters={(matchId) =>
+            setTournamentBracket((prev) => {
+              if (!prev) return prev;
+              const next = rerollTournamentMatchFighters(prev, matchId);
+              const updated = findMatchById(next, matchId);
+              if (updated?.fighterA && updated?.fighterB) {
+                preloadSumoModels([updated.fighterA, updated.fighterB]);
+              }
+              return next;
+            })
+          }
+          onShuffleBracket={() => {
+            setTournamentBracket((prev) => {
+              if (!prev) return prev;
+              const next = reshuffleTournamentBracket(prev);
+              const first = findMatchById(next, next.activeMatchId);
+              if (first?.fighterA && first?.fighterB) {
+                preloadSumoModels([first.fighterA, first.fighterB]);
+              }
+              return next;
+            });
+            setActiveTournamentMatchId(null);
+            setRecordedTournamentMatchId(null);
+          }}
+          onStartMatch={handleStartTournamentMatch}
+          onChangeClass={() => setShowTournamentClassPicker(true)}
+          onExitTournament={handleExitTournament}
+        />
+
+        <TournamentClassPickerModal
+          isOpen={showTournamentClassPicker}
+          userId={user?.uid}
+          onClose={() => setShowTournamentClassPicker(false)}
+          onConfirmRoster={handleConfirmTournamentRoster}
+          onGoToClassRecord={() => onViewChange('class-record')}
+        />
+      </>
+    );
+  }
+
   if (screen === 'end') {
-    const isDraw = winner === 'Draw';
-    const leftWon = winner === 'Blue Team';
-    const rightWon = winner === 'Red Team';
+    const isTournamentEnd = Boolean(tournamentBracket && activeTournamentMatch);
+    const nextTournamentMatch = tournamentBracket
+      ? findMatchById(tournamentBracket, tournamentBracket.activeMatchId)
+      : null;
+    const isTournamentDone = Boolean(tournamentBracket?.champion);
+
+    const isDraw =
+      winner === 'Draw' &&
+      (!isTournamentEnd || recordedTournamentMatchId !== activeTournamentMatchId);
+    const decidedLeft =
+      winner === 'Blue Team' ||
+      (isTournamentEnd && activeTournamentMatch?.winnerSide === 'left');
+    const decidedRight =
+      winner === 'Red Team' ||
+      (isTournamentEnd && activeTournamentMatch?.winnerSide === 'right');
+    const leftWon = decidedLeft;
+    const rightWon = decidedRight;
     const winnerLabel = isDraw ? 'Draw Match' : leftWon ? blueDisplayName : redDisplayName;
 
     const fighterCards = [
@@ -2171,37 +2395,58 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         {/* Top Navigation Controls */}
         <div className="w-full max-w-4xl flex items-center justify-between gap-3 mb-4 relative z-20">
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => onViewChange("home")}
-              className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              title="Exit to Home"
-            >
-              <ArrowLeft size={18} />
-              <span>Home</span>
-            </button>
+            {isTournamentEnd ? (
+              <button
+                onClick={() => setScreen('tournament')}
+                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title="View Tournament Bracket"
+              >
+                <ArrowLeft size={18} />
+                <span>Bracket</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => onViewChange("home")}
+                className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title="Exit to Home"
+              >
+                <ArrowLeft size={18} />
+                <span>Home</span>
+              </button>
+            )}
             <FullscreenButton targetId="game-container" />
-            <button
-              onClick={() => setShowModeModal(true)}
-              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              title="Switch Game Mode"
-            >
-              <Shuffle size={15} className="text-amber-400" />
-              <span>Switch Mode</span>
-            </button>
+            {!isTournamentEnd && (
+              <button
+                onClick={() => setShowModeModal(true)}
+                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title="Switch Game Mode"
+              >
+                <Shuffle size={15} className="text-amber-400" />
+                <span>Switch Mode</span>
+              </button>
+            )}
           </div>
 
           <div className="text-xs sm:text-sm font-black uppercase tracking-wider text-amber-300 tabular-nums whitespace-nowrap">
-            Round {roundNumber}
+            {isTournamentEnd && activeTournamentMatch && tournamentBracket
+              ? `${activeTournamentMatch.roundLabel} · Match ${activeTournamentMatch.matchNumber}/${tournamentBracket.totalPlayableCount}`
+              : `Round ${roundNumber}`}
           </div>
         </div>
 
-        {/* Simplified Round Winner Panel */}
+        {/* Simplified Round / Tournament Match Winner Panel */}
         <div className="w-full max-w-4xl rounded-3xl bg-slate-900/90 border border-amber-400/35 shadow-[0_28px_80px_rgba(0,0,0,0.65)] p-6 sm:p-8 md:p-10 relative z-20 animate-in fade-in zoom-in-95 duration-300">
-          {/* Round Winner Headline */}
+          {/* Headline */}
           <div className="text-center pb-6 border-b border-white/10">
             <div className="inline-flex items-center justify-center gap-2 text-amber-400 font-black text-xs sm:text-sm uppercase tracking-[0.2em] mb-2">
               <Trophy size={16} className="shrink-0" />
-              <span>ROUND {roundNumber} {isDraw ? 'RESULT' : 'WINNER'}</span>
+              <span>
+                {isTournamentEnd
+                  ? isTournamentDone
+                    ? 'GRAND CHAMPION CROWNED'
+                    : `${activeTournamentMatch?.roundLabel || 'TOURNAMENT'} ${isDraw ? 'TIE' : 'WINNER'}`
+                  : `ROUND ${roundNumber} ${isDraw ? 'RESULT' : 'WINNER'}`}
+              </span>
             </div>
 
             <h2
@@ -2211,9 +2456,17 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             >
               {isDraw ? 'Draw Match!' : `${winnerLabel} Wins!`}
             </h2>
+
+            {isTournamentEnd && !isDraw && (
+              <p className="text-sm sm:text-base font-bold text-slate-300 mt-2">
+                {isTournamentDone
+                  ? `${winnerLabel} won the entire ${tournamentBracket?.className} Tournament!`
+                  : `${winnerLabel} advances to the next round!`}
+              </p>
+            )}
           </div>
 
-          {/* Simplified Team Cards: Only Rounds Won & Total Points */}
+          {/* Fighter Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 my-7">
             {fighterCards.map((fc) => (
               <div
@@ -2226,7 +2479,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                   </h3>
                   {fc.isWinner && (
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400/15 border border-amber-400/40 text-xs font-black uppercase tracking-wider text-amber-300 shrink-0">
-                      <Trophy size={14} /> Winner
+                      <Trophy size={14} /> {isTournamentEnd ? 'Advances' : 'Winner'}
                     </span>
                   )}
                 </div>
@@ -2234,10 +2487,16 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 <div className="grid grid-cols-2 gap-4 pt-4 border-t border-white/10 tabular-nums">
                   <div>
                     <div className="text-3xl sm:text-4xl font-black text-white leading-none">
-                      {fc.wins}
+                      {isTournamentEnd
+                        ? `${fc.side === 'left' ? leftHp : rightHp} HP`
+                        : fc.wins}
                     </div>
                     <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mt-1.5">
-                      {fc.wins === 1 ? 'Round Won' : 'Rounds Won'}
+                      {isTournamentEnd
+                        ? 'Remaining HP'
+                        : fc.wins === 1
+                        ? 'Round Won'
+                        : 'Rounds Won'}
                     </div>
                   </div>
 
@@ -2254,36 +2513,149 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             ))}
           </div>
 
-          {/* Round Actions: Continue, New Match, Lobby */}
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <button
-              onClick={() => startGame(true)}
-              className="px-8 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:translate-y-0.5 text-slate-950 font-black text-base sm:text-lg shadow-[0_4px_0_#b45309] transition-all cursor-pointer whitespace-nowrap shrink-0"
-            >
-              Continue
-            </button>
-            <button
-              onClick={() => {
-                setLeftTeam((prev: any) => ({ ...prev, wins: 0 }));
-                setRightTeam((prev: any) => ({ ...prev, wins: 0 }));
-                startGame(false);
-              }}
-              className="px-6 py-3.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-bold text-base transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              New Match
-            </button>
-            <button
-              onClick={() => {
-                setLeftTeam((prev: any) => ({ ...prev, wins: 0 }));
-                setRightTeam((prev: any) => ({ ...prev, wins: 0 }));
-                setRoundNumber(1);
-                setScreen('menu');
-              }}
-              className="px-6 py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 font-bold text-base transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              Lobby
-            </button>
-          </div>
+          {/* TOURNAMENT PROGRESSION vs STANDARD ROUND ACTIONS */}
+          {isTournamentEnd ? (
+            <div className="flex flex-col gap-5">
+              {isDraw ? (
+                <div className="rounded-2xl bg-amber-400/10 border border-amber-400/35 p-4 text-center">
+                  <p className="text-sm font-bold text-amber-200 mb-3">
+                    This match ended in a tie. Play a quick tiebreaker or choose who advances:
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    <button
+                      onClick={() => activeTournamentMatch && handleStartTournamentMatch(activeTournamentMatch)}
+                      className="px-6 py-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm sm:text-base shadow-[0_4px_0_#b45309] transition-all cursor-pointer"
+                    >
+                      Play Tiebreaker
+                    </button>
+                    <button
+                      onClick={() => handleRecordTournamentDecision('left')}
+                      className="px-4 py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-black text-sm transition-colors cursor-pointer"
+                    >
+                      Advance {blueDisplayName}
+                    </button>
+                    <button
+                      onClick={() => handleRecordTournamentDecision('right')}
+                      className="px-4 py-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-sm transition-colors cursor-pointer"
+                    >
+                      Advance {redDisplayName}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Next Pair Spotlight Preview */}
+                  {!isTournamentDone && nextTournamentMatch?.playerA && nextTournamentMatch?.playerB && (
+                    <div className="rounded-2xl bg-slate-950/75 border border-white/15 p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+                      <div className="text-left">
+                        <div className="text-[11px] font-black uppercase tracking-[0.16em] text-amber-300">
+                          Up Next · {nextTournamentMatch.roundLabel} (Match {nextTournamentMatch.matchNumber})
+                        </div>
+                        <div className="text-lg sm:text-xl font-black text-white mt-0.5 flex flex-wrap items-center gap-2">
+                          <span className="text-sky-300">{nextTournamentMatch.playerA.name}</span>
+                          <span className="text-xs font-black text-slate-400 uppercase">vs</span>
+                          <span className="text-rose-400">{nextTournamentMatch.playerB.name}</span>
+                        </div>
+                        <div className="text-xs font-semibold text-slate-400 mt-0.5">
+                          Random Fighters: {getFighterDisplayName(nextTournamentMatch.fighterA)} vs{' '}
+                          {getFighterDisplayName(nextTournamentMatch.fighterB)}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {nextTournamentMatch.fighterA && (
+                          <div className="w-11 h-11 rounded-xl bg-sky-500/20 border border-sky-400/50 overflow-hidden flex items-center justify-center">
+                            <SumoCharacter
+                              team="left"
+                              character={nextTournamentMatch.fighterA}
+                              size="icon"
+                            />
+                          </div>
+                        )}
+                        <span className="text-xs font-black italic text-amber-300">VS</span>
+                        {nextTournamentMatch.fighterB && (
+                          <div className="w-11 h-11 rounded-xl bg-rose-500/20 border border-rose-400/50 overflow-hidden flex items-center justify-center">
+                            <SumoCharacter
+                              team="right"
+                              character={nextTournamentMatch.fighterB}
+                              size="icon"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Tournament Primary & Secondary Actions */}
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    {isTournamentDone ? (
+                      <button
+                        onClick={() => setScreen('tournament')}
+                        className="px-8 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:translate-y-0.5 text-slate-950 font-black text-base sm:text-lg shadow-[0_4px_0_#b45309] transition-all cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-2"
+                      >
+                        <Trophy size={20} />
+                        <span>View Champion Ceremony</span>
+                      </button>
+                    ) : nextTournamentMatch ? (
+                      <button
+                        onClick={() => handleStartTournamentMatch(nextTournamentMatch)}
+                        className="px-8 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:translate-y-0.5 text-slate-950 font-black text-base sm:text-lg shadow-[0_4px_0_#b45309] transition-all cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-2"
+                      >
+                        <Play size={18} className="fill-slate-950" />
+                        <span>Start Next Pair</span>
+                      </button>
+                    ) : null}
+
+                    {!isTournamentDone && (
+                      <button
+                        onClick={() => setScreen('tournament')}
+                        className="px-6 py-3.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-bold text-base transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        View Bracket
+                      </button>
+                    )}
+
+                    <button
+                      onClick={handleExitTournament}
+                      className="px-6 py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 font-bold text-base transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Lobby
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            /* Standard 2-Teams Round Actions: Continue, New Match, Lobby */
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                onClick={() => startGame(true)}
+                className="px-8 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:translate-y-0.5 text-slate-950 font-black text-base sm:text-lg shadow-[0_4px_0_#b45309] transition-all cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Continue
+              </button>
+              <button
+                onClick={() => {
+                  setLeftTeam((prev: any) => ({ ...prev, wins: 0 }));
+                  setRightTeam((prev: any) => ({ ...prev, wins: 0 }));
+                  startGame(false);
+                }}
+                className="px-6 py-3.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-bold text-base transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                New Match
+              </button>
+              <button
+                onClick={() => {
+                  setLeftTeam((prev: any) => ({ ...prev, wins: 0 }));
+                  setRightTeam((prev: any) => ({ ...prev, wins: 0 }));
+                  setRoundNumber(1);
+                  setScreen('menu');
+                }}
+                className="px-6 py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 font-bold text-base transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Lobby
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Game Mode Switcher Modal */}
@@ -2320,13 +2692,35 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
           <div className="w-full flex flex-col gap-0.5 sm:gap-1.5 shrink-0 z-50 relative px-0.5 sm:px-2">
             {/* Compact Corner Controls Strip */}
             <div className="w-full flex items-center justify-between gap-1 sm:gap-2">
-              <button 
-                onClick={() => onViewChange("home")}
-                className="p-1.5 sm:p-2 min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg bg-slate-950/80 hover:bg-slate-900 text-white shadow-md border border-white/20 transition-all cursor-pointer hover:scale-105 active:scale-95 touch-manipulation"
-                title="Exit to Games"
-              >
-                <ArrowLeft size={16} className="sm:w-[18px] sm:h-[18px] stroke-[2.5]" />
-              </button>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <button 
+                  onClick={() => {
+                    if (tournamentBracket) {
+                      setScreen('tournament');
+                    } else {
+                      onViewChange("home");
+                    }
+                  }}
+                  className="p-1.5 sm:p-2 min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg bg-slate-950/80 hover:bg-slate-900 text-white shadow-md border border-white/20 transition-all cursor-pointer hover:scale-105 active:scale-95 touch-manipulation shrink-0"
+                  title={tournamentBracket ? "Back to Tournament Bracket" : "Exit to Games"}
+                >
+                  <ArrowLeft size={16} className="sm:w-[18px] sm:h-[18px] stroke-[2.5]" />
+                </button>
+
+                {tournamentBracket && activeTournamentMatch && (
+                  <button
+                    onClick={() => setShowTournamentPeek(true)}
+                    className="px-2.5 py-1.5 rounded-lg bg-amber-400/95 hover:bg-amber-300 text-slate-950 font-black text-[11px] sm:text-xs shadow-md border border-white/70 flex items-center gap-1.5 transition-all cursor-pointer truncate"
+                    title="View Live Tournament Bracket"
+                  >
+                    <Trophy size={14} className="shrink-0" />
+                    <span className="truncate">
+                      {activeTournamentMatch.roundLabel} · Match {activeTournamentMatch.matchNumber}/
+                      {tournamentBracket.totalPlayableCount}
+                    </span>
+                  </button>
+                )}
+              </div>
 
               <div className="relative flex items-center gap-1 sm:gap-1.5 bg-slate-950/80 px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-lg shadow-md border border-white/20 text-white">
                 <button
@@ -2730,7 +3124,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                       </div>
                     </div>
                   ) : (
-                    <div className="bg-white/95 rounded-xl sm:rounded-3xl py-1.5 sm:py-2.5 md:py-3 px-3 sm:px-8 shadow-xl border-2 border-amber-900/15 flex flex-col items-center justify-center gap-1 sm:gap-1.5">
+                    <div className="bg-white/95 rounded-xl sm:rounded-3xl py-1.5 sm:py-2.5 md:py-3 px-3 sm:px-8 shadow-xl border-2 border-amber-900/15 flex flex-row items-center justify-center gap-2.5 sm:gap-4">
                       {(() => {
                         const parsedQ = parseOptionContent(currentQText);
                         const qImg = currentQImage || parsedQ.imageUrl;
@@ -2741,11 +3135,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                               <img
                                 src={qImg}
                                 alt="Question"
-                                className="max-h-11 sm:max-h-20 md:max-h-24 object-contain rounded-lg sm:rounded-xl border border-slate-200 bg-slate-50 p-0.5 sm:p-1 shadow-sm"
+                                referrerPolicy="no-referrer"
+                                className="shrink-0 max-h-12 sm:max-h-20 md:max-h-24 w-auto object-contain rounded-lg sm:rounded-xl border border-slate-200 bg-slate-50 p-0.5 sm:p-1 shadow-sm"
                               />
                             )}
                             {qText && (
-                              <div className={`${getQuestionFontSize(qText, false)} font-black text-[#0f172a] leading-snug tracking-tight drop-shadow-xs break-words`}>
+                              <div className={`${getQuestionFontSize(qText, false)} font-black text-[#0f172a] leading-snug tracking-tight drop-shadow-xs break-words min-w-0 ${qImg ? 'text-left' : 'text-center'}`}>
                                 {renderQuestionText(qText)}
                               </div>
                             )}
@@ -2775,7 +3170,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                         </span>
                       </div>
                     ) : (
-                      <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-blue-400/40 text-center flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] gap-1">
+                      <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-blue-400/40 flex flex-row items-center justify-center min-h-[48px] sm:min-h-[72px] gap-2 sm:gap-3">
                         {(() => {
                           const parsedQ = parseOptionContent(leftTeam.q?.text || "");
                           const qImg = leftTeam.q?.image || parsedQ.imageUrl;
@@ -2786,11 +3181,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                                 <img
                                   src={qImg}
                                   alt="Question"
-                                  className="max-h-12 sm:max-h-16 md:max-h-20 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
+                                  referrerPolicy="no-referrer"
+                                  className="shrink-0 max-h-11 sm:max-h-16 md:max-h-20 w-auto object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
                                 />
                               )}
                               {qText && (
-                                <div className={`${getQuestionFontSize(qText, true)} font-black text-[#0f172a] leading-snug px-1.5 break-words`}>
+                                <div className={`${getQuestionFontSize(qText, true)} font-black text-[#0f172a] leading-snug px-1.5 break-words min-w-0 ${qImg ? 'text-left' : 'text-center'}`}>
                                   {renderQuestionText(qText)}
                                 </div>
                               )}
@@ -2888,7 +3284,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                         </span>
                       </div>
                     ) : (
-                      <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-red-400/40 text-center flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] gap-1">
+                      <div className="bg-white rounded-xl sm:rounded-2xl md:rounded-3xl p-2 sm:p-3 mb-1.5 sm:mb-2.5 shadow-lg border-2 border-red-400/40 flex flex-row items-center justify-center min-h-[48px] sm:min-h-[72px] gap-2 sm:gap-3">
                         {(() => {
                           const parsedQ = parseOptionContent(rightTeam.q?.text || "");
                           const qImg = rightTeam.q?.image || parsedQ.imageUrl;
@@ -2899,11 +3295,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                                 <img
                                   src={qImg}
                                   alt="Question"
-                                  className="max-h-12 sm:max-h-16 md:max-h-20 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
+                                  referrerPolicy="no-referrer"
+                                  className="shrink-0 max-h-11 sm:max-h-16 md:max-h-20 w-auto object-contain rounded-lg border border-slate-200 bg-slate-50 p-1 shadow-sm"
                                 />
                               )}
                               {qText && (
-                                <div className={`${getQuestionFontSize(qText, true)} font-black text-[#0f172a] leading-snug px-1.5 break-words`}>
+                                <div className={`${getQuestionFontSize(qText, true)} font-black text-[#0f172a] leading-snug px-1.5 break-words min-w-0 ${qImg ? 'text-left' : 'text-center'}`}>
                                   {renderQuestionText(qText)}
                                 </div>
                               )}
@@ -3023,6 +3420,23 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             onViewChange(mode as ViewState, adaptedData);
           }}
         />
+
+        {/* Live Tournament Bracket Peek Overlay during Gameplay */}
+        {showTournamentPeek && tournamentBracket && (
+          <div className="fixed inset-0 z-[130] bg-slate-950/95 overflow-y-auto animate-in fade-in duration-150">
+            <SumoTournamentBracketStage
+              bracket={tournamentBracket}
+              isPeekMode
+              onSelectMatch={() => {}}
+              onRerollFighters={() => {}}
+              onShuffleBracket={() => {}}
+              onStartMatch={() => {}}
+              onChangeClass={() => {}}
+              onExitTournament={handleExitTournament}
+              onClosePeek={() => setShowTournamentPeek(false)}
+            />
+          </div>
+        )}
       </div>
     );
 }

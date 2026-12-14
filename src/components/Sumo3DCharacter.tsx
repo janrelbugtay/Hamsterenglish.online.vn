@@ -217,37 +217,107 @@ export function resolveSumoFighterKey(
 }
 
 // ============================================================================
-// SHARED GLTF MODEL CACHE (Downloads & parses each .glb at most once per session)
+// SHARED PRIORITY GLTF MODEL CACHE + BROWSER CACHE API (Fast, non-blocking)
 // ============================================================================
 export interface CachedGlbAsset {
   scene: THREE.Group;
   animations: THREE.AnimationClip[];
 }
 
+export type FighterLoadPriority = 'high' | 'low';
+
 const gltfLoader = new GLTFLoader();
 const modelCachePromises = new Map<SumoFighterKey, Promise<CachedGlbAsset>>();
+const GLB_CACHE_STORAGE_NAME = 'sumo-glb-assets-v1';
 
-export function loadFighterGlbAsset(fighterKey: SumoFighterKey): Promise<CachedGlbAsset> {
-  const existing = modelCachePromises.get(fighterKey);
-  if (existing) return existing;
+let activeHighPriorityLoads = 0;
+let activeLowPriorityLoads = 0;
+const MAX_CONCURRENT_LOW_PRIORITY_LOADS = 2;
+const lowPriorityQueue: Array<() => void> = [];
+const highPriorityWaiters: Array<() => void> = [];
 
-  // Articulated composite procedural 3D fighters (instant, zero network wait)
-  if (PROCEDURAL_FIGHTER_KEYS.has(fighterKey as ProceduralFighterKey)) {
-    const procPromise = Promise.resolve(
-      buildProceduralFighterAsset(fighterKey as ProceduralFighterKey)
-    );
-    modelCachePromises.set(fighterKey, procPromise);
-    return procPromise;
+function notifyHighPrioritySettled() {
+  if (activeHighPriorityLoads <= 0) {
+    while (highPriorityWaiters.length > 0) {
+      const wake = highPriorityWaiters.shift();
+      wake?.();
+    }
+    pumpLowPriorityQueue();
+  }
+}
+
+function pumpLowPriorityQueue() {
+  if (activeHighPriorityLoads > 0) return;
+  while (
+    activeLowPriorityLoads < MAX_CONCURRENT_LOW_PRIORITY_LOADS &&
+    lowPriorityQueue.length > 0
+  ) {
+    const startNext = lowPriorityQueue.shift();
+    if (startNext) startNext();
+  }
+}
+
+function runWithLowPrioritySlot<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const startTask = () => {
+      if (activeHighPriorityLoads > 0) {
+        lowPriorityQueue.unshift(startTask);
+        return;
+      }
+      activeLowPriorityLoads++;
+      task()
+        .then(resolve, reject)
+        .finally(() => {
+          activeLowPriorityLoads = Math.max(0, activeLowPriorityLoads - 1);
+          window.setTimeout(pumpLowPriorityQueue, 12);
+        });
+    };
+
+    if (activeHighPriorityLoads === 0 && activeLowPriorityLoads < MAX_CONCURRENT_LOW_PRIORITY_LOADS) {
+      startTask();
+    } else {
+      lowPriorityQueue.push(startTask);
+    }
+  });
+}
+
+async function fetchGlbArrayBuffer(url: string, priority: FighterLoadPriority): Promise<ArrayBuffer> {
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    try {
+      const cache = await window.caches.open(GLB_CACHE_STORAGE_NAME);
+      const cachedResp = await cache.match(url);
+      if (cachedResp && cachedResp.ok) {
+        return await cachedResp.arrayBuffer();
+      }
+      const fetchInit: RequestInit & { priority?: string } = { cache: 'force-cache' };
+      if (priority === 'high') fetchInit.priority = 'high';
+      const networkResp = await fetch(url, fetchInit);
+      if (networkResp.ok) {
+        try {
+          await cache.put(url, networkResp.clone());
+        } catch {}
+        return await networkResp.arrayBuffer();
+      }
+    } catch {
+      // Fallback to direct fetch below if CacheStorage is restricted (e.g. opaque iframe context)
+    }
   }
 
-  const url = SUMO_MODEL_URLS[fighterKey];
-  if (!url) {
-    return Promise.reject(new Error(`Missing model URL for fighter: ${fighterKey}`));
+  const fallbackInit: RequestInit & { priority?: string } = { cache: 'force-cache' };
+  if (priority === 'high') fallbackInit.priority = 'high';
+  const resp = await fetch(url, fallbackInit);
+  if (!resp.ok) {
+    throw new Error(`HTTP ${resp.status} loading GLB: ${url}`);
   }
+  return await resp.arrayBuffer();
+}
 
-  const promise = new Promise<CachedGlbAsset>((resolve, reject) => {
-    gltfLoader.load(
-      url,
+function parseGlbBuffer(buffer: ArrayBuffer, url: string, fighterKey: SumoFighterKey): Promise<CachedGlbAsset> {
+  return new Promise<CachedGlbAsset>((resolve, reject) => {
+    const baseUrl = url.slice(0, url.lastIndexOf('/') + 1);
+    gltfLoader.parse(
+      buffer,
+      baseUrl,
       (gltf) => {
         const root = gltf.scene || gltf.scenes[0];
         if (!root) {
@@ -273,28 +343,87 @@ export function loadFighterGlbAsset(fighterKey: SumoFighterKey): Promise<CachedG
           animations: rawAnims,
         });
       },
-      undefined,
-      (err) => {
-        modelCachePromises.delete(fighterKey);
-        reject(err);
-      }
+      (err) => reject(err)
     );
   });
+}
+
+export function loadFighterGlbAsset(
+  fighterKey: SumoFighterKey,
+  options?: { priority?: FighterLoadPriority }
+): Promise<CachedGlbAsset> {
+  const existing = modelCachePromises.get(fighterKey);
+  if (existing) return existing;
+
+  // Articulated composite procedural 3D fighters (instant, zero network wait)
+  if (PROCEDURAL_FIGHTER_KEYS.has(fighterKey as ProceduralFighterKey)) {
+    const procPromise = Promise.resolve(
+      buildProceduralFighterAsset(fighterKey as ProceduralFighterKey)
+    );
+    modelCachePromises.set(fighterKey, procPromise);
+    return procPromise;
+  }
+
+  const url = SUMO_MODEL_URLS[fighterKey];
+  if (!url) {
+    return Promise.reject(new Error(`Missing model URL for fighter: ${fighterKey}`));
+  }
+
+  const priority: FighterLoadPriority = options?.priority ?? 'high';
+
+  const executeFetchAndParse = async (): Promise<CachedGlbAsset> => {
+    const buffer = await fetchGlbArrayBuffer(url, priority);
+    return await parseGlbBuffer(buffer, url, fighterKey);
+  };
+
+  let promise: Promise<CachedGlbAsset>;
+  if (priority === 'high') {
+    activeHighPriorityLoads++;
+    promise = executeFetchAndParse()
+      .catch((err) => {
+        modelCachePromises.delete(fighterKey);
+        throw err;
+      })
+      .finally(() => {
+        activeHighPriorityLoads = Math.max(0, activeHighPriorityLoads - 1);
+        notifyHighPrioritySettled();
+      });
+  } else {
+    promise = runWithLowPrioritySlot(executeFetchAndParse).catch((err) => {
+      modelCachePromises.delete(fighterKey);
+      throw err;
+    });
+  }
 
   modelCachePromises.set(fighterKey, promise);
   return promise;
 }
 
 /**
- * Preload rigged animated 3D fighter models in the background so arena & cards render immediately.
+ * Preload priority rigged animated 3D fighter models first without saturating bandwidth for inactive roster cards.
  */
-export function preloadSumoModels(): void {
+export function preloadSumoModels(
+  priorityCharacters?: SumoCharacterType[],
+  team: 'left' | 'right' = 'left'
+): void {
   if (typeof window === 'undefined') return;
+  warmSnapshotCacheFromIDB().catch(() => {});
+
+  if (Array.isArray(priorityCharacters) && priorityCharacters.length > 0) {
+    const uniquePriorityKeys = Array.from(
+      new Set(priorityCharacters.map((c) => resolveSumoFighterKey(c, team)))
+    );
+    uniquePriorityKeys.forEach((k) => {
+      loadFighterGlbAsset(k, { priority: 'high' }).catch(() => {});
+    });
+    return;
+  }
+
   const allKeys: SumoFighterKey[] = [
+    'messi',
+    'ronaldo',
     'warrior_mouse',
     'fighter',
-    'ronaldo',
-    'messi',
     'mia',
     'mike',
     'annie',
@@ -305,8 +434,11 @@ export function preloadSumoModels(): void {
     'shadow_ninja',
     'dragon_knight',
   ];
-  allKeys.forEach((k) => {
-    loadFighterGlbAsset(k).catch(() => {});
+  allKeys.slice(0, 2).forEach((k) => {
+    loadFighterGlbAsset(k, { priority: 'high' }).catch(() => {});
+  });
+  allKeys.slice(2).forEach((k) => {
+    loadFighterGlbAsset(k, { priority: 'low' }).catch(() => {});
   });
 }
 
@@ -389,8 +521,10 @@ export function buildNormalizedFighterInstance(
   asset: CachedGlbAsset,
   maxAnisotropy: number,
   isSoftwareGl: boolean,
-  targetHeight = NORMALIZED_TARGET_HEIGHT
+  targetHeight = NORMALIZED_TARGET_HEIGHT,
+  options?: { skipVfx?: boolean }
 ): NormalizedFighterInstance {
+  const skipVfx = Boolean(options?.skipVfx);
   const clonedModel = SkeletonUtils.clone(asset.scene);
   clonedModel.updateMatrixWorld(true);
 
@@ -472,192 +606,196 @@ export function buildNormalizedFighterInstance(
   const root = new THREE.Group();
   root.add(pivot);
 
-  // ============================================================================
-  // UPGRADED 3D DIZZY / STUNNED HALO (Tilted 5-Star Orbit + Electric Ring)
-  // ============================================================================
   const stunGroup = new THREE.Group();
   stunGroup.position.y = scaledSize.y + 0.14;
   stunGroup.visible = false;
 
-  const stunOrbitContainer = new THREE.Group();
-  stunOrbitContainer.rotation.x = 0.22;
-  stunOrbitContainer.rotation.z = -0.14;
-  stunGroup.add(stunOrbitContainer);
-
-  const stunRingGeo = new THREE.TorusGeometry(0.56, 0.02, 8, 36);
-  const stunRingMat = new THREE.MeshBasicMaterial({
-    color: '#fef08a',
-    transparent: true,
-    opacity: 0.72,
-  });
-  disposables.geometries.push(stunRingGeo);
-  disposables.materials.push(stunRingMat);
-  const stunRingMesh = new THREE.Mesh(stunRingGeo, stunRingMat);
-  stunRingMesh.rotation.x = Math.PI / 2;
-  stunOrbitContainer.add(stunRingMesh);
-
-  const starGeo = new THREE.OctahedronGeometry(0.14, 0);
-  const starMat = new THREE.MeshStandardMaterial({
-    color: '#fde047',
-    emissive: '#f59e0b',
-    emissiveIntensity: 0.95,
-    roughness: 0.18,
-    metalness: 0.72,
-  });
-  const sparkStarGeo = new THREE.OctahedronGeometry(0.085, 0);
-  const sparkStarMat = new THREE.MeshBasicMaterial({
-    color: '#38bdf8',
-  });
-  disposables.geometries.push(starGeo, sparkStarGeo);
-  disposables.materials.push(starMat, sparkStarMat);
-
-  const stunStarMeshes: THREE.Mesh[] = [];
-  for (let i = 0; i < 5; i++) {
-    const angle = (i / 5) * Math.PI * 2;
-    const star = new THREE.Mesh(starGeo, starMat);
-    star.position.set(Math.cos(angle) * 0.56, Math.sin(angle * 2) * 0.07, Math.sin(angle) * 0.56);
-    star.scale.set(1.2, 0.78, 1.2);
-    stunOrbitContainer.add(star);
-    stunStarMeshes.push(star);
-
-    const spark = new THREE.Mesh(sparkStarGeo, sparkStarMat);
-    const sparkAngle = angle + Math.PI / 5;
-    spark.position.set(
-      Math.cos(sparkAngle) * 0.46,
-      -Math.sin(sparkAngle * 2) * 0.06,
-      Math.sin(sparkAngle) * 0.46
-    );
-    stunOrbitContainer.add(spark);
-    stunStarMeshes.push(spark);
-  }
-  root.add(stunGroup);
-
-  // ============================================================================
-  // UPGRADED 3D FROZEN EFFECT (NO OUTER BOX BOUNDARY! Ground Ice Spikes + Frost Aura)
-  // ============================================================================
   const iceMesh = new THREE.Group();
   iceMesh.visible = false;
 
-  const iceSpikeMat = new THREE.MeshPhysicalMaterial({
-    color: '#bae6fd',
-    emissive: '#0284c7',
-    emissiveIntensity: 0.42,
-    roughness: 0.12,
-    metalness: 0.1,
-    transparent: true,
-    opacity: 0.86,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
-  });
-  const frostRingGeo = new THREE.RingGeometry(0.38, 1.02, 32);
-  const frostRingMat = new THREE.MeshBasicMaterial({
-    color: '#67e8f9',
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.72,
-    depthWrite: false,
-  });
-  const frostHexGeo = new THREE.RingGeometry(0.55, 0.68, 6);
-  const frostHexMat = new THREE.MeshBasicMaterial({
-    color: '#e0f2fe',
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.88,
-    depthWrite: false,
-  });
-  disposables.geometries.push(frostRingGeo, frostHexGeo);
-  disposables.materials.push(iceSpikeMat, frostRingMat, frostHexMat);
+  let updateStatusVFX = (_isFrozen: boolean, _isStunned: boolean, _elapsed: number) => {};
 
-  const frostGroundRing = new THREE.Mesh(frostRingGeo, frostRingMat);
-  frostGroundRing.rotation.x = -Math.PI / 2;
-  frostGroundRing.position.y = 0.03;
-  iceMesh.add(frostGroundRing);
+  if (!skipVfx) {
+    // ============================================================================
+    // UPGRADED 3D DIZZY / STUNNED HALO (Tilted 5-Star Orbit + Electric Ring)
+    // ============================================================================
+    const stunOrbitContainer = new THREE.Group();
+    stunOrbitContainer.rotation.x = 0.22;
+    stunOrbitContainer.rotation.z = -0.14;
+    stunGroup.add(stunOrbitContainer);
 
-  const frostHexRing = new THREE.Mesh(frostHexGeo, frostHexMat);
-  frostHexRing.rotation.x = -Math.PI / 2;
-  frostHexRing.position.y = 0.04;
-  iceMesh.add(frostHexRing);
+    const stunRingGeo = new THREE.TorusGeometry(0.56, 0.02, 8, 36);
+    const stunRingMat = new THREE.MeshBasicMaterial({
+      color: '#fef08a',
+      transparent: true,
+      opacity: 0.72,
+    });
+    disposables.geometries.push(stunRingGeo);
+    disposables.materials.push(stunRingMat);
+    const stunRingMesh = new THREE.Mesh(stunRingGeo, stunRingMat);
+    stunRingMesh.rotation.x = Math.PI / 2;
+    stunOrbitContainer.add(stunRingMesh);
 
-  // 8 jagged crystalline ground ice spikes erupting around the fighter's feet
-  const spikeCount = 8;
-  for (let i = 0; i < spikeCount; i++) {
-    const angle = (i / spikeCount) * Math.PI * 2 + (i % 2 === 0 ? 0.12 : -0.08);
-    const spikeHeight = i % 2 === 0 ? 0.92 : 0.66;
-    const spikeRadius = i % 2 === 0 ? 0.19 : 0.14;
-    const spikeGeo = new THREE.ConeGeometry(spikeRadius, spikeHeight, 5);
-    disposables.geometries.push(spikeGeo);
-    const spike = new THREE.Mesh(spikeGeo, iceSpikeMat);
-    const dist = 0.56 + (i % 2) * 0.14;
-    spike.position.set(
-      Math.cos(angle) * dist,
-      spikeHeight * 0.44,
-      Math.sin(angle) * dist
-    );
-    // Tilt each ice crystal outward from the fighter's feet
-    spike.rotation.z = -Math.cos(angle) * 0.36;
-    spike.rotation.x = Math.sin(angle) * 0.36;
-    spike.rotation.y = angle;
-    iceMesh.add(spike);
-  }
+    const starGeo = new THREE.OctahedronGeometry(0.14, 0);
+    const starMat = new THREE.MeshStandardMaterial({
+      color: '#fde047',
+      emissive: '#f59e0b',
+      emissiveIntensity: 0.95,
+      roughness: 0.18,
+      metalness: 0.72,
+    });
+    const sparkStarGeo = new THREE.OctahedronGeometry(0.085, 0);
+    const sparkStarMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+    });
+    disposables.geometries.push(starGeo, sparkStarGeo);
+    disposables.materials.push(starMat, sparkStarMat);
 
-  // Orbiting floating ice crystal shards around torso
-  const floatingCrystalGroup = new THREE.Group();
-  floatingCrystalGroup.position.y = scaledSize.y * 0.48;
-  const crystalShardGeo = new THREE.OctahedronGeometry(0.11, 0);
-  disposables.geometries.push(crystalShardGeo);
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const shard = new THREE.Mesh(crystalShardGeo, iceSpikeMat);
-    shard.position.set(Math.cos(a) * 0.74, (i % 2 === 0 ? 0.18 : -0.16), Math.sin(a) * 0.74);
-    shard.scale.set(0.75, 1.65, 0.75);
-    floatingCrystalGroup.add(shard);
-  }
-  iceMesh.add(floatingCrystalGroup);
-  root.add(iceMesh);
+    const stunStarMeshes: THREE.Mesh[] = [];
+    for (let i = 0; i < 5; i++) {
+      const angle = (i / 5) * Math.PI * 2;
+      const star = new THREE.Mesh(starGeo, starMat);
+      star.position.set(Math.cos(angle) * 0.56, Math.sin(angle * 2) * 0.07, Math.sin(angle) * 0.56);
+      star.scale.set(1.2, 0.78, 1.2);
+      stunOrbitContainer.add(star);
+      stunStarMeshes.push(star);
 
-  let lastFrozenState = false;
-  const icyEmissiveColor = new THREE.Color('#06b6d4');
+      const spark = new THREE.Mesh(sparkStarGeo, sparkStarMat);
+      const sparkAngle = angle + Math.PI / 5;
+      spark.position.set(
+        Math.cos(sparkAngle) * 0.46,
+        -Math.sin(sparkAngle * 2) * 0.06,
+        Math.sin(sparkAngle) * 0.46
+      );
+      stunOrbitContainer.add(spark);
+      stunStarMeshes.push(spark);
+    }
+    root.add(stunGroup);
 
-  const updateStatusVFX = (isFrozen: boolean, isStunned: boolean, elapsed: number) => {
-    iceMesh.visible = isFrozen;
-    stunGroup.visible = isStunned && !isFrozen;
+    // ============================================================================
+    // UPGRADED 3D FROZEN EFFECT (NO OUTER BOX BOUNDARY! Ground Ice Spikes + Frost Aura)
+    // ============================================================================
+    const iceSpikeMat = new THREE.MeshPhysicalMaterial({
+      color: '#bae6fd',
+      emissive: '#0284c7',
+      emissiveIntensity: 0.42,
+      roughness: 0.12,
+      metalness: 0.1,
+      transparent: true,
+      opacity: 0.86,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+    });
+    const frostRingGeo = new THREE.RingGeometry(0.38, 1.02, 32);
+    const frostRingMat = new THREE.MeshBasicMaterial({
+      color: '#67e8f9',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    const frostHexGeo = new THREE.RingGeometry(0.55, 0.68, 6);
+    const frostHexMat = new THREE.MeshBasicMaterial({
+      color: '#e0f2fe',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    });
+    disposables.geometries.push(frostRingGeo, frostHexGeo);
+    disposables.materials.push(iceSpikeMat, frostRingMat, frostHexMat);
 
-    if (isFrozen !== lastFrozenState) {
-      lastFrozenState = isFrozen;
-      characterMaterials.forEach(({ mat, origEmissive, origEmissiveIntensity }) => {
-        if (isFrozen) {
-          mat.emissive.copy(icyEmissiveColor);
-          mat.emissiveIntensity = 0.45;
-        } else {
-          mat.emissive.copy(origEmissive);
-          mat.emissiveIntensity = origEmissiveIntensity;
-        }
-      });
+    const frostGroundRing = new THREE.Mesh(frostRingGeo, frostRingMat);
+    frostGroundRing.rotation.x = -Math.PI / 2;
+    frostGroundRing.position.y = 0.03;
+    iceMesh.add(frostGroundRing);
+
+    const frostHexRing = new THREE.Mesh(frostHexGeo, frostHexMat);
+    frostHexRing.rotation.x = -Math.PI / 2;
+    frostHexRing.position.y = 0.04;
+    iceMesh.add(frostHexRing);
+
+    // 8 jagged crystalline ground ice spikes erupting around the fighter's feet
+    const spikeCount = 8;
+    for (let i = 0; i < spikeCount; i++) {
+      const angle = (i / spikeCount) * Math.PI * 2 + (i % 2 === 0 ? 0.12 : -0.08);
+      const spikeHeight = i % 2 === 0 ? 0.92 : 0.66;
+      const spikeRadius = i % 2 === 0 ? 0.19 : 0.14;
+      const spikeGeo = new THREE.ConeGeometry(spikeRadius, spikeHeight, 5);
+      disposables.geometries.push(spikeGeo);
+      const spike = new THREE.Mesh(spikeGeo, iceSpikeMat);
+      const dist = 0.56 + (i % 2) * 0.14;
+      spike.position.set(
+        Math.cos(angle) * dist,
+        spikeHeight * 0.44,
+        Math.sin(angle) * dist
+      );
+      // Tilt each ice crystal outward from the fighter's feet
+      spike.rotation.z = -Math.cos(angle) * 0.36;
+      spike.rotation.x = Math.sin(angle) * 0.36;
+      spike.rotation.y = angle;
+      iceMesh.add(spike);
     }
 
-    if (isFrozen) {
-      frostHexRing.rotation.z = elapsed * 1.8;
-      const pulse = 1 + Math.sin(elapsed * 5.5) * 0.08;
-      frostGroundRing.scale.setScalar(pulse);
-      floatingCrystalGroup.rotation.y = -elapsed * 2.4;
-      floatingCrystalGroup.position.y = scaledSize.y * 0.48 + Math.sin(elapsed * 4.2) * 0.07;
+    // Orbiting floating ice crystal shards around torso
+    const floatingCrystalGroup = new THREE.Group();
+    floatingCrystalGroup.position.y = scaledSize.y * 0.48;
+    const crystalShardGeo = new THREE.OctahedronGeometry(0.11, 0);
+    disposables.geometries.push(crystalShardGeo);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const shard = new THREE.Mesh(crystalShardGeo, iceSpikeMat);
+      shard.position.set(Math.cos(a) * 0.74, (i % 2 === 0 ? 0.18 : -0.16), Math.sin(a) * 0.74);
+      shard.scale.set(0.75, 1.65, 0.75);
+      floatingCrystalGroup.add(shard);
     }
+    iceMesh.add(floatingCrystalGroup);
+    root.add(iceMesh);
 
-    if (stunGroup.visible) {
-      stunOrbitContainer.rotation.y = elapsed * 4.8;
-      stunGroup.position.y = scaledSize.y + 0.14 + Math.sin(elapsed * 6.5) * 0.05;
-      for (let i = 0; i < stunStarMeshes.length; i++) {
-        stunStarMeshes[i].rotation.y = -elapsed * 7.5;
-        stunStarMeshes[i].rotation.z = elapsed * 4.2;
+    let lastFrozenState = false;
+    const icyEmissiveColor = new THREE.Color('#06b6d4');
+
+    updateStatusVFX = (isFrozen: boolean, isStunned: boolean, elapsed: number) => {
+      iceMesh.visible = isFrozen;
+      stunGroup.visible = isStunned && !isFrozen;
+
+      if (isFrozen !== lastFrozenState) {
+        lastFrozenState = isFrozen;
+        characterMaterials.forEach(({ mat, origEmissive, origEmissiveIntensity }) => {
+          if (isFrozen) {
+            mat.emissive.copy(icyEmissiveColor);
+            mat.emissiveIntensity = 0.45;
+          } else {
+            mat.emissive.copy(origEmissive);
+            mat.emissiveIntensity = origEmissiveIntensity;
+          }
+        });
       }
-      // Expressive groggy dizzy sway on the character pivot
-      pivot.rotation.z = Math.sin(elapsed * 5.2) * 0.09;
-      pivot.rotation.x = Math.cos(elapsed * 5.2) * 0.06;
-    } else {
-      pivot.rotation.z = 0;
-      pivot.rotation.x = 0;
-    }
-  };
+
+      if (isFrozen) {
+        frostHexRing.rotation.z = elapsed * 1.8;
+        const pulse = 1 + Math.sin(elapsed * 5.5) * 0.08;
+        frostGroundRing.scale.setScalar(pulse);
+        floatingCrystalGroup.rotation.y = -elapsed * 2.4;
+        floatingCrystalGroup.position.y = scaledSize.y * 0.48 + Math.sin(elapsed * 4.2) * 0.07;
+      }
+
+      if (stunGroup.visible) {
+        stunOrbitContainer.rotation.y = elapsed * 4.8;
+        stunGroup.position.y = scaledSize.y + 0.14 + Math.sin(elapsed * 6.5) * 0.05;
+        for (let i = 0; i < stunStarMeshes.length; i++) {
+          stunStarMeshes[i].rotation.y = -elapsed * 7.5;
+          stunStarMeshes[i].rotation.z = elapsed * 4.2;
+        }
+        // Expressive groggy dizzy sway on the character pivot
+        pivot.rotation.z = Math.sin(elapsed * 5.2) * 0.09;
+        pivot.rotation.x = Math.cos(elapsed * 5.2) * 0.06;
+      } else {
+        pivot.rotation.z = 0;
+        pivot.rotation.x = 0;
+      }
+    };
+  }
 
   // Wire all embedded skeletal AnimationClips + canonical fighting & preview aliases
   let mixer: THREE.AnimationMixer | null = null;
@@ -1161,13 +1299,86 @@ function updateFighterPreviewPose(
 }
 
 // ============================================================================
-// OFFSCREEN 3D SNAPSHOT CACHE (Studio PBR renders for cards, portraits & icons)
+// OFFSCREEN 3D SNAPSHOT CACHE (Memory + Persistent IndexedDB for 0ms Reloads)
 // ============================================================================
+const SNAPSHOT_VERSION = 'v8';
+const SNAPSHOT_IDB_NAME = 'sumo-fighter-snapshots-db';
+const SNAPSHOT_IDB_STORE = 'portraits';
 const snapshotCache = new Map<string, string>();
 const snapshotInflight = new Map<string, Promise<string>>();
 
+let idbPromise: Promise<IDBDatabase | null> | null = null;
+let idbWarmPromise: Promise<void> | null = null;
+
+function openSnapshotIDB(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (idbPromise) return idbPromise;
+  idbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(SNAPSHOT_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(SNAPSHOT_IDB_STORE)) {
+          db.createObjectStore(SNAPSHOT_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return idbPromise;
+}
+
+export function warmSnapshotCacheFromIDB(): Promise<void> {
+  if (idbWarmPromise) return idbWarmPromise;
+  idbWarmPromise = (async () => {
+    const db = await openSnapshotIDB();
+    if (!db) return;
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(SNAPSHOT_IDB_STORE, 'readonly');
+        const store = tx.objectStore(SNAPSHOT_IDB_STORE);
+        const req = store.openCursor();
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) {
+            resolve();
+            return;
+          }
+          if (typeof cursor.key === 'string' && typeof cursor.value === 'string' && cursor.value.length > 100) {
+            if (!snapshotCache.has(cursor.key)) {
+              snapshotCache.set(cursor.key, cursor.value);
+            }
+          }
+          cursor.continue();
+        };
+        req.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  })();
+  return idbWarmPromise;
+}
+
+async function saveSnapshotToIDB(cacheKey: string, dataUrl: string): Promise<void> {
+  try {
+    const db = await openSnapshotIDB();
+    if (!db) return;
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(SNAPSHOT_IDB_STORE, 'readwrite');
+      tx.objectStore(SNAPSHOT_IDB_STORE).put(dataUrl, cacheKey);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {}
+}
+
 let sharedSnapRenderer: THREE.WebGLRenderer | null = null;
 let sharedSnapEnvRT: THREE.WebGLRenderTarget | null = null;
+let snapRenderQueue: Promise<void> = Promise.resolve();
 
 function getSharedSnapshotRenderer(): {
   renderer: THREE.WebGLRenderer;
@@ -1184,7 +1395,7 @@ function getSharedSnapshotRenderer(): {
       preserveDrawingBuffer: true,
       powerPreference: 'default',
     });
-    renderer.setSize(320, 320);
+    renderer.setSize(224, 224);
     renderer.setPixelRatio(1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1208,73 +1419,101 @@ function getSharedSnapshotRenderer(): {
 export async function renderSumo3DSnapshotAsync(
   character: SumoCharacterType,
   team: 'left' | 'right',
-  viewMode: 'library' | 'side' | 'tekken_hero' | 'mascot'
+  viewMode: 'library' | 'side' | 'tekken_hero' | 'mascot',
+  options?: { priority?: FighterLoadPriority }
 ): Promise<string> {
   const fighterKey = resolveSumoFighterKey(character, team);
-  const cacheKey = `${fighterKey}__${team}__${viewMode}__v7`;
+  const cacheKey = `${fighterKey}__${team}__${viewMode}__${SNAPSHOT_VERSION}`;
   const cached = snapshotCache.get(cacheKey);
   if (cached) return cached;
 
   const inflight = snapshotInflight.get(cacheKey);
   if (inflight) return inflight;
 
+  const priority = options?.priority ?? (viewMode === 'library' ? 'low' : 'high');
+
   const task = (async () => {
     try {
-      const asset = await loadFighterGlbAsset(fighterKey);
-      const ctx = getSharedSnapshotRenderer();
-      if (!ctx) return '';
+      await warmSnapshotCacheFromIDB();
+      const warmed = snapshotCache.get(cacheKey);
+      if (warmed) return warmed;
 
-      const scene = new THREE.Scene();
-      scene.environment = ctx.envTexture;
-      scene.environmentIntensity = 0.92;
+      const asset = await loadFighterGlbAsset(fighterKey, { priority });
 
-      const hemiLight = new THREE.HemisphereLight('#fffaf2', '#7d5f47', 1.02);
-      hemiLight.position.set(0, 8, 0);
-      scene.add(hemiLight);
+      return await new Promise<string>((resolve) => {
+        snapRenderQueue = snapRenderQueue.then(async () => {
+          const alreadyRendered = snapshotCache.get(cacheKey);
+          if (alreadyRendered) {
+            resolve(alreadyRendered);
+            return;
+          }
+          const ctx = getSharedSnapshotRenderer();
+          if (!ctx) {
+            resolve('');
+            return;
+          }
 
-      const keyLight = new THREE.DirectionalLight('#fff8ef', 1.9);
-      keyLight.position.set(3.0, 5.2, 4.8);
-      scene.add(keyLight);
+          const scene = new THREE.Scene();
+          scene.environment = ctx.envTexture;
+          scene.environmentIntensity = 0.92;
 
-      const rimLight = new THREE.DirectionalLight('#dbeeff', 0.72);
-      rimLight.position.set(-3.2, 2.8, -2.0);
-      scene.add(rimLight);
+          const hemiLight = new THREE.HemisphereLight('#fffaf2', '#7d5f47', 1.02);
+          hemiLight.position.set(0, 8, 0);
+          scene.add(hemiLight);
 
-      const inst = buildNormalizedFighterInstance(asset, 4, true);
-      if (inst.mixer) {
-        inst.mixer.update(0.25);
-        inst.model.updateMatrixWorld(true);
-      }
-      const dir = team === 'left' ? 1 : -1;
-      inst.root.rotation.y =
-        viewMode === 'side'
-          ? dir * (Math.PI * 0.42)
-          : viewMode === 'tekken_hero'
-            ? dir * 0.24
-            : dir * 0.16;
-      scene.add(inst.root);
+          const keyLight = new THREE.DirectionalLight('#fff8ef', 1.9);
+          keyLight.position.set(3.0, 5.2, 4.8);
+          scene.add(keyLight);
 
-      const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 40);
-      if (viewMode === 'tekken_hero') {
-        camera.position.set(0, 1.24, 4.65);
-        camera.lookAt(0, 1.18, 0);
-      } else {
-        camera.position.set(0, 1.24, 5.05);
-        camera.lookAt(0, 1.18, 0);
-      }
+          const rimLight = new THREE.DirectionalLight('#dbeeff', 0.72);
+          rimLight.position.set(-3.2, 2.8, -2.0);
+          scene.add(rimLight);
 
-      ctx.renderer.clear();
-      ctx.renderer.render(scene, camera);
-      const dataUrl = ctx.renderer.domElement.toDataURL('image/png');
+          const inst = buildNormalizedFighterInstance(asset, 4, true, NORMALIZED_TARGET_HEIGHT, {
+            skipVfx: true,
+          });
+          if (inst.mixer) {
+            inst.mixer.update(0.25);
+            inst.model.updateMatrixWorld(true);
+          }
+          const dir = team === 'left' ? 1 : -1;
+          inst.root.rotation.y =
+            viewMode === 'side'
+              ? dir * (Math.PI * 0.42)
+              : viewMode === 'tekken_hero'
+                ? dir * 0.24
+                : dir * 0.16;
+          scene.add(inst.root);
 
-      inst.mixer?.stopAllAction();
-      inst.disposables.geometries.forEach((g) => g.dispose());
-      inst.disposables.materials.forEach((m) => m.dispose());
+          const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 40);
+          if (viewMode === 'tekken_hero') {
+            camera.position.set(0, 1.24, 4.65);
+            camera.lookAt(0, 1.18, 0);
+          } else {
+            camera.position.set(0, 1.24, 5.05);
+            camera.lookAt(0, 1.18, 0);
+          }
 
-      if (dataUrl && dataUrl.length > 100) {
-        snapshotCache.set(cacheKey, dataUrl);
-      }
-      return dataUrl;
+          ctx.renderer.clear();
+          ctx.renderer.render(scene, camera);
+          let dataUrl = ctx.renderer.domElement.toDataURL('image/webp', 0.88);
+          if (!dataUrl || !dataUrl.startsWith('data:image/webp')) {
+            dataUrl = ctx.renderer.domElement.toDataURL('image/png');
+          }
+
+          inst.mixer?.stopAllAction();
+          inst.disposables.geometries.forEach((g) => g.dispose());
+          inst.disposables.materials.forEach((m) => m.dispose());
+
+          if (dataUrl && dataUrl.length > 100) {
+            snapshotCache.set(cacheKey, dataUrl);
+            saveSnapshotToIDB(cacheKey, dataUrl);
+          }
+          resolve(dataUrl);
+          // Yield briefly so the UI stays 60fps responsive while populating roster portraits
+          await new Promise((r) => window.setTimeout(r, 12));
+        });
+      });
     } catch (err) {
       console.warn('Fighter 3D snapshot render failed:', err);
       return '';
@@ -1365,8 +1604,8 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [useStaticSnapshot, setUseStaticSnapshot] = useState<boolean>(!wantsLiveWebGL);
   const [snapshotUrl, setSnapshotUrl] = useState<string>(() => {
-    const key = `${fighterKey}__${team}__${resolvedViewMode}__v7`;
-    return snapshotCache.get(key) || '';
+    const key = `${fighterKey}__${team}__${resolvedViewMode}__${SNAPSHOT_VERSION}`;
+    return snapshotCache.get(key) || snapshotCache.get(`${fighterKey}__left__library__${SNAPSHOT_VERSION}`) || '';
   });
   const [modelReady, setModelReady] = useState<boolean>(false);
 
@@ -1416,21 +1655,32 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
   }, [fighterKey, actionTrigger, resolvedViewMode]);
 
   useEffect(() => {
+    let cancelled = false;
+    const cacheKey = `${fighterKey}__${team}__${resolvedViewMode}__${SNAPSHOT_VERSION}`;
+    const fallbackLibKey = `${fighterKey}__left__library__${SNAPSHOT_VERSION}`;
+    const cached = snapshotCache.get(cacheKey) || snapshotCache.get(fallbackLibKey);
+    if (cached) {
+      setSnapshotUrl(cached);
+    } else {
+      setSnapshotUrl('');
+    }
+
     if (!wantsLiveWebGL || useStaticSnapshot) {
-      let cancelled = false;
-      const cacheKey = `${fighterKey}__${team}__${resolvedViewMode}__v7`;
-      const cached = snapshotCache.get(cacheKey);
-      if (cached) {
-        setSnapshotUrl(cached);
-        return;
-      }
-      renderSumo3DSnapshotAsync(fighterKey, team, resolvedViewMode).then((url) => {
+      renderSumo3DSnapshotAsync(fighterKey, team, resolvedViewMode, {
+        priority: resolvedViewMode === 'library' ? 'low' : 'high',
+      }).then((url) => {
         if (!cancelled && url) setSnapshotUrl(url);
       });
-      return () => {
-        cancelled = true;
-      };
+    } else {
+      warmSnapshotCacheFromIDB().then(() => {
+        if (cancelled) return;
+        const warmed = snapshotCache.get(cacheKey) || snapshotCache.get(fallbackLibKey);
+        if (warmed) setSnapshotUrl(warmed);
+      });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [fighterKey, team, resolvedViewMode, wantsLiveWebGL, useStaticSnapshot]);
 
   useEffect(() => {
@@ -1449,6 +1699,9 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     setUseStaticSnapshot(false);
     setModelReady(false);
     activeLiveWebGLCount++;
+
+    // Start GLB fetch immediately BEFORE synchronous WebGL/PMREM compilation so network & GPU work overlap
+    const glbAssetPromise = loadFighterGlbAsset(fighterKey, { priority: 'high' });
 
     const isSoftwareGl = detectSoftwareWebGL();
     const isTekkenHero = resolvedViewMode === 'tekken_hero';
@@ -1567,7 +1820,7 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     };
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    loadFighterGlbAsset(fighterKey)
+    glbAssetPromise
       .then((asset) => {
         if (disposed) return;
         const built = buildNormalizedFighterInstance(asset, maxAniso, isSoftwareGl);
@@ -1635,8 +1888,16 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
           <div ref={mountRef} className="w-full h-full relative overflow-visible" />
           {!modelReady && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              {snapshotUrl && (
+                <img
+                  src={snapshotUrl}
+                  alt={`${FIGHTER_DISPLAY_NAMES[fighterKey]} preview`}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain opacity-65 pointer-events-none select-none"
+                />
+              )}
               <div
-                className={`w-10 h-10 rounded-full border-4 ${
+                className={`absolute w-9 h-9 rounded-full border-4 ${
                   isLeft
                     ? 'border-blue-400/35 border-t-blue-400'
                     : 'border-amber-400/35 border-t-amber-400'

@@ -140,10 +140,10 @@ interface ActiveAttackSequence {
   ballFlightDur: number;
 }
 
-// Balanced home stance & fighter scale with generous vertical/horizontal headroom so jumps & attacks never clip
-const LEFT_HOME_X = -2.12;
-const RIGHT_HOME_X = 2.12;
-const FIGHTER_TARGET_HEIGHT = 2.92;
+// Heroic home stance & larger fighter scale with clean headroom so jumps & attacks never clip
+const LEFT_HOME_X = -2.18;
+const RIGHT_HOME_X = 2.18;
+const FIGHTER_TARGET_HEIGHT = 3.42;
 
 // Staggered team formation offsets for supporting teammates standing on their team's side (supports up to 6 per side, e.g. 4v4)
 const SQUAD_SUPPORT_OFFSETS: Array<{ x: number; z: number; scale: number }> = [
@@ -378,6 +378,14 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
     const leftKeysForScene = leftSquadSig.split(',').filter(Boolean) as SumoFighterKey[];
     const rightKeysForScene = rightSquadSig.split(',').filter(Boolean) as SumoFighterKey[];
+    const uniqueKeys = Array.from(new Set([...leftKeysForScene, ...rightKeysForScene]));
+    // Start downloading active arena fighters immediately BEFORE WebGL/PMREM initialization
+    const arenaAssetsPromise = Promise.all(
+      uniqueKeys.map((k) =>
+        loadFighterGlbAsset(k, { priority: 'high' }).then((asset) => [k, asset] as const)
+      )
+    );
+
     const maxSideCount = Math.max(leftKeysForScene.length, rightKeysForScene.length, 1);
     const isSquadBattle = maxSideCount > 1;
     const squadCamExtraZ = isSquadBattle ? Math.min(2.85, (maxSideCount - 1) * 0.78) : 0;
@@ -388,10 +396,10 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     const scene = new THREE.Scene();
     const initialAspect = w / h;
     const computeBaseCamZ = (aspect: number) =>
-      (8.15 + squadCamExtraZ) * Math.max(1, Math.min(1.56, 1.55 / Math.max(0.68, aspect)));
+      (7.58 + squadCamExtraZ) * Math.max(1, Math.min(1.56, 1.55 / Math.max(0.68, aspect)));
     const camera = new THREE.PerspectiveCamera(36, initialAspect, 0.1, 60);
-    const baseCamPos = new THREE.Vector3(0, isSquadBattle ? 2.02 : 1.86, computeBaseCamZ(initialAspect));
-    const baseLookAt = new THREE.Vector3(0, isSquadBattle ? 1.46 : 1.54, 0);
+    const baseCamPos = new THREE.Vector3(0, isSquadBattle ? 2.10 : 1.98, computeBaseCamZ(initialAspect));
+    const baseLookAt = new THREE.Vector3(0, isSquadBattle ? 1.56 : 1.68, 0);
     const curCamPos = baseCamPos.clone();
     const curLookAt = baseLookAt.clone();
     const targetCamPos = baseCamPos.clone();
@@ -1659,7 +1667,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           strikeX:
             isProjectileAttack && projectileType !== 'sky_dash'
               ? attackerHomeX
-              : defenderHomeX - dir * 1.38,
+              : defenderHomeX - dir * 1.54,
           homeX: attackerHomeX,
           hit1Fired: false,
           hit2Fired: false,
@@ -2197,7 +2205,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               const diveDur = activeAttack.ballFlightDur; // 0.34s
               const apexY = 2.68;
               const apexX = activeAttack.homeX - dir * 0.28;
-              const diveEndX = defenderHomeX - dir * 1.18;
+              const diveEndX = defenderHomeX - dir * 1.32;
 
               if (strikeTime < ascendDur) {
                 // Phase A: Launch high into the sky with Flip animation + jet boost rings!
@@ -3452,9 +3460,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     };
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const uniqueKeys = Array.from(new Set([...leftKeysForScene, ...rightKeysForScene]));
 
-    Promise.all(uniqueKeys.map((k) => loadFighterGlbAsset(k).then((asset) => [k, asset] as const)))
+    arenaAssetsPromise
       .then((entries) => {
         if (disposed) return;
         const assetMap = new Map(entries);

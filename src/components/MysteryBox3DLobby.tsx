@@ -17,6 +17,7 @@ import {
   Clock,
   X,
   Sparkles,
+  Trophy,
 } from 'lucide-react';
 import { CUTE_HAMSTER_BREEDS } from '../lib/studentCharacters';
 
@@ -68,6 +69,7 @@ export interface MysteryBox3DLobbyProps {
   showModeAndTheme?: boolean;
   fixedTeamCount?: number;
   teamsSubtitle?: string;
+  onOpenTournament?: () => void;
   customCharacterOptions?: Array<{
     id: number;
     name: string;
@@ -1379,6 +1381,7 @@ export function MysteryBox3DLobby({
   showModeAndTheme = true,
   fixedTeamCount,
   teamsSubtitle,
+  onOpenTournament,
   customCharacterOptions,
 }: MysteryBox3DLobbyProps) {
   const [lobbyStep, setLobbyStep] = useState<'sliders' | 'teams' | 'picker'>('sliders');
@@ -2145,7 +2148,7 @@ export function MysteryBox3DLobby({
 
                 <div className="flex-1 flex items-center gap-3">
                   {fixedTeamCount !== undefined ? (
-                    <div className="flex-1 px-5 sm:px-6 flex items-center">
+                    <div className="flex-1 px-2 sm:px-6 flex flex-wrap items-center gap-3">
                       <div className="inline-flex items-center gap-3 px-5 py-2.5 rounded-2xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-[3px] border-white shadow-[0_5px_0_rgba(12,45,87,0.32),0_8px_16px_rgba(12,45,87,0.2)]">
                         <span className="flex items-center gap-1.5">
                           <span className="w-3.5 h-3.5 rounded-full bg-[#38bdf8] border-2 border-white shadow-xs" />
@@ -2155,6 +2158,23 @@ export function MysteryBox3DLobby({
                           {effectiveNumPlayers} TEAMS
                         </span>
                       </div>
+
+                      {onOpenTournament && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playLobbySfx('select');
+                            onOpenTournament();
+                          }}
+                          className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-2xl bg-gradient-to-b from-[#fbbf24] via-[#f59e0b] to-[#d97706] hover:from-[#fde047] hover:to-[#f59e0b] active:translate-y-0.5 border-[3px] border-white shadow-[0_5px_0_#92400e,0_8px_18px_rgba(217,119,6,0.3)] transition-all cursor-pointer group"
+                          title="Start a Class Elimination Tournament"
+                        >
+                          <Trophy className="w-5 h-5 sm:w-6 sm:h-6 text-[#0c2d57] stroke-[2.6] group-hover:scale-110 transition-transform" />
+                          <span className="text-xl sm:text-2xl font-black text-[#0c2d57] tracking-wide uppercase">
+                            TOURNAMENT
+                          </span>
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <BaamboozleSlider
@@ -2165,7 +2185,7 @@ export function MysteryBox3DLobby({
                       onChange={(val) => onSelectNumPlayers(val)}
                     />
                   )}
-                  <div className="hidden sm:block w-[112px] shrink-0" />
+                  {!onOpenTournament && <div className="hidden sm:block w-[112px] shrink-0" />}
                 </div>
               </div>
 

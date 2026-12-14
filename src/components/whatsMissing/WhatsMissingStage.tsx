@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
-import { Check, X } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { Check, Plus, X } from 'lucide-react';
 import londonSunsetBackdropImg from '../../assets/images/london_sunset_backdrop_1797190622761.jpg';
 import { NormalizedFlashcard, shuffleArray } from '../flashcardGames/flashcardGameUtils';
+import { getInstantCartoonPng } from '../../utils/mediaAndPresets';
 import { GameHeader, GameModeSelector } from './GameHeader';
 import { TeamScoreboard } from './TeamScoreboard';
 import { RoundTimerBar } from './RoundTimerBar';
-import { InstructionPanel } from './InstructionPanel';
 import {
   computeAutoCardGrid,
   MissingSideCard,
@@ -39,8 +39,32 @@ type SfxKind =
   | 'wrong'
   | 'victory';
 
+const MAX_DECK_CARDS = 10;
+
+const BONUS_VOCAB_WORDS = [
+  'lion',
+  'rabbit',
+  'elephant',
+  'monkey',
+  'panda',
+  'frog',
+  'duck',
+  'penguin',
+  'bear',
+  'apple',
+  'banana',
+  'orange',
+  'cake',
+  'pizza',
+  'sun',
+  'star',
+  'book',
+  'car',
+] as const;
+
 export function WhatsMissingStage({
   cards,
+  fullDeckCards,
   teams,
   activeTeamIndex,
   theme,
@@ -61,6 +85,22 @@ export function WhatsMissingStage({
   forceShowResults = false,
   onClearForceResults,
 }: WhatsMissingStageProps) {
+  const [deckPool, setDeckPool] = useState<NormalizedFlashcard[]>(() => cards.slice(0, MAX_DECK_CARDS));
+  const [addedBurstMsg, setAddedBurstMsg] = useState<string | null>(null);
+  const addedBurstTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setDeckPool(cards.slice(0, MAX_DECK_CARDS));
+  }, [cards]);
+
+  useEffect(() => {
+    return () => {
+      if (addedBurstTimerRef.current !== null) {
+        window.clearTimeout(addedBurstTimerRef.current);
+      }
+    };
+  }, []);
+
   const defaultCardsPerRound = useMemo(
     () => Math.min(5, Math.max(2, cards.length)),
     [cards.length]
@@ -76,10 +116,11 @@ export function WhatsMissingStage({
 
   useEffect(() => {
     setSettings((prev) => {
-      const clamped = Math.min(Math.max(2, cards.length), Math.max(2, prev.cardsPerRound));
+      const maxAllowed = Math.min(MAX_DECK_CARDS, Math.max(2, deckPool.length));
+      const clamped = Math.min(maxAllowed, Math.max(2, prev.cardsPerRound));
       return clamped === prev.cardsPerRound ? prev : { ...prev, cardsPerRound: clamped };
     });
-  }, [cards.length]);
+  }, [deckPool.length]);
 
   const [roundNum, setRoundNum] = useState(1);
   const [phase, setPhase] = useState<WhatsMissingPhase>('MEMORIZE');
@@ -341,17 +382,24 @@ export function WhatsMissingStage({
   );
 
   const startRound = useCallback(
-    (targetRound: number, customCardsPerRound?: number, customMemorizeSec?: number) => {
+    (
+      targetRound: number,
+      customCardsPerRound?: number,
+      customMemorizeSec?: number,
+      poolOverride?: NormalizedFlashcard[]
+    ) => {
       clearScheduled();
-      if (cards.length < 2) return;
+      const sourcePool = poolOverride ?? deckPool;
+      if (sourcePool.length < 2) return;
 
       const effectiveCount = Math.min(
-        cards.length,
+        MAX_DECK_CARDS,
+        sourcePool.length,
         Math.max(2, customCardsPerRound ?? settings.cardsPerRound)
       );
       const studySec = customMemorizeSec ?? settings.memorizeSeconds;
 
-      const selected = shuffleArray(cards).slice(0, effectiveCount);
+      const selected = shuffleArray(sourcePool).slice(0, effectiveCount);
       const candidates = selected.filter((c) => c.id !== lastMissingIdRef.current);
       const poolForMissing = candidates.length > 0 ? candidates : selected;
       const chosenMissing = poolForMissing[Math.floor(Math.random() * poolForMissing.length)];
@@ -378,12 +426,12 @@ export function WhatsMissingStage({
         musicRef.current?.play();
       }, 60);
     },
-    [cards, clearScheduled, playSfx, scheduleTimeout, settings.cardsPerRound, settings.memorizeSeconds]
+    [deckPool, clearScheduled, playSfx, scheduleTimeout, settings.cardsPerRound, settings.memorizeSeconds]
   );
 
   useEffect(() => {
     if (cards.length >= 2) {
-      startRound(1, defaultCardsPerRound, settings.memorizeSeconds);
+      startRound(1, defaultCardsPerRound, settings.memorizeSeconds, cards.slice(0, MAX_DECK_CARDS));
     }
     return () => {
       clearScheduled();
@@ -617,7 +665,7 @@ export function WhatsMissingStage({
 
     scheduleTimeout(() => {
       handleAdvanceRound();
-    }, 2100);
+    }, 2400);
   };
 
   // Teacher marks Incorrect (no points, Hamster English reacts sadly, next round)
@@ -631,8 +679,71 @@ export function WhatsMissingStage({
 
     scheduleTimeout(() => {
       handleAdvanceRound();
-    }, 2100);
+    }, 2400);
   };
+
+  const handleAddCardToDeck = useCallback(() => {
+    if (
+      roundCards.length >= MAX_DECK_CARDS ||
+      phase === 'FLIP_BACK' ||
+      phase === 'SHUFFLING' ||
+      phase === 'FEEDBACK'
+    ) {
+      return;
+    }
+
+    const usedIds = new Set(roundCards.map((c) => c.id));
+    const usedWords = new Set(roundCards.map((c) => c.displayWord.trim().toLowerCase()));
+
+    // 1. Prefer an unused card from the current deck pool or the full deck
+    const candidatePool = [...deckPool, ...(fullDeckCards || [])];
+    let nextCard: NormalizedFlashcard | undefined = candidatePool.find(
+      (c) => !usedIds.has(c.id) && !usedWords.has(c.displayWord.trim().toLowerCase())
+    );
+
+    // 2. If the deck started smaller than 10 cards, add a clean illustrated ESL card
+    if (!nextCard) {
+      const nextWord = BONUS_VOCAB_WORDS.find((w) => !usedWords.has(w)) || `word ${roundCards.length + 1}`;
+      const media = getInstantCartoonPng(nextWord) || '';
+      nextCard = {
+        id: `added_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        frontText: nextWord,
+        frontMedia: media,
+        backText: nextWord,
+        backMedia: media,
+        displayWord: nextWord,
+        clueText: '',
+        displayMedia: media,
+        speakText: nextWord,
+      };
+    }
+
+    const chosen = nextCard;
+    const nextCount = Math.min(MAX_DECK_CARDS, roundCards.length + 1);
+
+    setDeckPool((prev) => {
+      if (prev.some((c) => c.id === chosen.id)) return prev.slice(0, MAX_DECK_CARDS);
+      return [...prev, chosen].slice(0, MAX_DECK_CARDS);
+    });
+    setRoundCards((prev) => [...prev, chosen].slice(0, MAX_DECK_CARDS));
+    setVisibleCards((prev) => [...prev, chosen].slice(0, MAX_DECK_CARDS));
+    setSettings((prev) => ({
+      ...prev,
+      cardsPerRound: Math.min(MAX_DECK_CARDS, Math.max(prev.cardsPerRound, nextCount)),
+    }));
+    setAddedBurstMsg(`+1 Card (${nextCount}/${MAX_DECK_CARDS})`);
+    if (addedBurstTimerRef.current !== null) {
+      window.clearTimeout(addedBurstTimerRef.current);
+    }
+    addedBurstTimerRef.current = window.setTimeout(() => {
+      setAddedBurstMsg(null);
+      addedBurstTimerRef.current = null;
+    }, 1000);
+    playSfx('deal');
+    if (chosen.speakText) {
+      onSpeakText(chosen.speakText);
+    }
+  }, [roundCards, phase, deckPool, fullDeckCards, playSfx, onSpeakText]);
 
   const handleCardTapInMemorize = (card: NormalizedFlashcard) => {
     if (phase !== 'MEMORIZE') return;
@@ -761,7 +872,7 @@ export function WhatsMissingStage({
       <GameHeader
         theme={theme}
         settings={settings}
-        maxDeckCards={cards.length}
+        maxDeckCards={Math.min(MAX_DECK_CARDS, Math.max(deckPool.length, fullDeckCards?.length || 0, cards.length))}
         soundEnabled={soundEnabled}
         soundVolume={soundVolume}
         onBackToLobby={onBackToLobby}
@@ -816,23 +927,13 @@ export function WhatsMissingStage({
             onChangeDisplayMode={handleChangeDisplayMode}
           />
 
-          {/* CONCISE INSTRUCTION PANEL */}
-          <InstructionPanel
-            phase={phase}
-            cardCount={roundCards.length}
-            remainingSecondsCeil={remainingSecondsCeil}
-            sideCardRevealed={sideCardRevealed}
-            feedbackSuccess={feedbackSuccess}
-            missingWord={missingCard?.displayWord}
-          />
-
           {/* AUTO-SIZING CARD STAGE: EXPANDS TO FILL THE SCREEN FOR ANY NUMBER OF CARDS */}
           <div
             ref={stageContainerRef}
             className={`relative z-20 flex-1 w-full flex items-center justify-center min-h-0 px-3 sm:py-1 transition-[padding] duration-200 ${
               showMascot
-                ? 'sm:pl-48 sm:pr-5 lg:pl-60 lg:pr-7 xl:pl-68 xl:pr-8'
-                : 'sm:px-6 lg:px-10'
+                ? 'sm:pl-60 sm:pr-5 lg:pl-72 lg:pr-7 xl:pl-80 xl:pr-8'
+                : 'sm:px-10 lg:px-14'
             }`}
           >
             {!isSidePhase ? (
@@ -976,9 +1077,57 @@ export function WhatsMissingStage({
         soundVolume={soundVolume}
       />
 
+      {/* BOTTOM-LEFT BIG '+' ADD CARD BUTTON (Maximum 10 Cards in Deck) */}
+      {phase !== 'RESULTS' && (
+        <div className="fixed sm:absolute bottom-4 left-4 z-40 flex flex-col items-start gap-1.5">
+          <AnimatePresence>
+            {addedBurstMsg && (
+              <motion.div
+                key={addedBurstMsg}
+                initial={{ opacity: 0, y: 8, scale: 0.8 }}
+                animate={{ opacity: 1, y: -6, scale: 1 }}
+                exit={{ opacity: 0, y: -16 }}
+                transition={{ duration: 0.25 }}
+                className="pointer-events-none px-2.5 py-0.5 rounded-full bg-[#10B981] text-white font-['Fredoka',sans-serif] text-xs font-bold shadow-lg whitespace-nowrap"
+              >
+                {addedBurstMsg}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <motion.button
+            type="button"
+            onClick={handleAddCardToDeck}
+            disabled={roundCards.length >= MAX_DECK_CARDS}
+            whileHover={roundCards.length < MAX_DECK_CARDS ? { scale: 1.08 } : undefined}
+            whileTap={roundCards.length < MAX_DECK_CARDS ? { scale: 0.93 } : undefined}
+            aria-label={
+              roundCards.length >= MAX_DECK_CARDS
+                ? 'Maximum 10 cards reached'
+                : `Add new card (${roundCards.length} of ${MAX_DECK_CARDS})`
+            }
+            title={
+              roundCards.length >= MAX_DECK_CARDS
+                ? 'Maximum 10 cards in deck'
+                : `Add card (${roundCards.length}/${MAX_DECK_CARDS})`
+            }
+            className={`relative w-14 h-14 sm:w-16 sm:h-16 rounded-full border-[3px] border-white flex items-center justify-center transition ${
+              roundCards.length >= MAX_DECK_CARDS
+                ? 'bg-slate-600/80 text-slate-300 opacity-65 cursor-not-allowed shadow-md'
+                : 'bg-gradient-to-b from-[#FFE359] via-[#FFC400] to-[#FF9500] text-[#101B58] shadow-[0_8px_24px_rgba(255,196,0,0.6)] hover:brightness-105 cursor-pointer'
+            }`}
+          >
+            <Plus className="w-8 h-8 sm:w-9 sm:h-9" strokeWidth={3.4} />
+            <span className="absolute -top-1.5 -right-2 px-1.5 py-0.5 rounded-full bg-[#101B58] border border-[#FFC400] text-white font-['Fredoka',sans-serif] text-[11px] font-bold leading-none tabular-nums shadow">
+              {roundCards.length}/{MAX_DECK_CARDS}
+            </span>
+          </motion.button>
+        </div>
+      )}
+
       {/* LEFT-SIDE INTERACTIVE 3D HAMSTER ENGLISH CHARACTER WITH X / + TOGGLE */}
       {phase !== 'RESULTS' && (
-        <div className="fixed sm:absolute bottom-0 left-0 z-30 hidden sm:block pointer-events-none">
+        <div className="fixed sm:absolute bottom-0 left-12 sm:left-14 z-30 hidden sm:block pointer-events-none">
           <HamsterEnglishMascot3D
             phase={phase}
             feedbackSuccess={feedbackSuccess}

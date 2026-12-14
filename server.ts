@@ -1,6 +1,8 @@
 import "dotenv/config";
 import express from "express";
+import fs from "fs";
 import path from "path";
+import zlib from "zlib";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type, ThinkingLevel, GenerateVideosOperation } from "@google/genai";
 import multer from "multer";
@@ -9526,10 +9528,58 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
   app.use("/uploads/form3d-glb", express.static(FORM3D_GLB_DIR));
 
   const PUBLIC_MODELS_DIR = path.resolve("./public/models");
+  const gzippedGlbCache = new Map<string, { buf: Buffer; size: number }>();
+
+  app.get("/models/:fileName", (req, res, next) => {
+    const rawName = String(req.params.fileName || "");
+    if (!rawName.endsWith(".glb") || req.headers.range) {
+      return next();
+    }
+    const safeName = path.basename(rawName);
+    const filePath = path.join(PUBLIC_MODELS_DIR, safeName);
+    if (!fs.existsSync(filePath)) {
+      return next();
+    }
+
+    const acceptsGzip = String(req.headers["accept-encoding"] || "").includes("gzip");
+    res.setHeader("Content-Type", "model/gltf-binary");
+    res.setHeader("Cache-Control", "public, max-age=604800, immutable");
+    res.setHeader("Vary", "Accept-Encoding");
+
+    if (!acceptsGzip) {
+      return res.sendFile(filePath);
+    }
+
+    const cached = gzippedGlbCache.get(safeName);
+    if (cached) {
+      res.setHeader("Content-Encoding", "gzip");
+      res.setHeader("Content-Length", String(cached.buf.length));
+      return res.send(cached.buf);
+    }
+
+    fs.readFile(filePath, (readErr, rawBuf) => {
+      if (readErr || !rawBuf) return next();
+      zlib.gzip(rawBuf, { level: 1 }, (zipErr, gzBuf) => {
+        if (zipErr || !gzBuf) {
+          return res.send(rawBuf);
+        }
+        if (gzippedGlbCache.size >= 14) {
+          const oldestKey = gzippedGlbCache.keys().next().value;
+          if (oldestKey) gzippedGlbCache.delete(oldestKey);
+        }
+        gzippedGlbCache.set(safeName, { buf: gzBuf, size: gzBuf.length });
+        res.setHeader("Content-Encoding", "gzip");
+        res.setHeader("Content-Length", String(gzBuf.length));
+        return res.send(gzBuf);
+      });
+    });
+  });
+
   app.use(
     "/models",
     express.static(PUBLIC_MODELS_DIR, {
       maxAge: "7d",
+      immutable: true,
       setHeaders: (res, filePath) => {
         if (filePath.endsWith(".glb")) {
           res.setHeader("Content-Type", "model/gltf-binary");

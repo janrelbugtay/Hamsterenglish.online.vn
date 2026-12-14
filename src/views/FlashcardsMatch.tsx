@@ -4545,6 +4545,7 @@ export function FlashcardsMatch({
             <WhatsMissingStage
               key={`wm_${gameSessionSeed}`}
               cards={sessionGameCards.length >= 2 ? sessionGameCards : normalizedGameCards}
+              fullDeckCards={normalizedGameCards}
               topic={topic}
               teams={classroomTeams.map((t, idx): WhatsMissingTeam => ({
                 idx,

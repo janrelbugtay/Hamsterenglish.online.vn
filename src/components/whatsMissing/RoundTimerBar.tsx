@@ -73,6 +73,7 @@ export function RoundTimerBar({
   const [timeBurstLabel, setTimeBurstLabel] = useState<string | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const displayPopupRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
   const burstTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -98,7 +99,18 @@ export function RoundTimerBar({
 
   const totalMs = Math.max(1000, memorizeSeconds * 1000);
   const clampedMs = phase === 'MEMORIZE' ? Math.max(0, Math.min(totalMs, remainingMs)) : 0;
-  const progressPct = (clampedMs / totalMs) * 100;
+  const clampedRatio = Math.max(0, Math.min(1, clampedMs / totalMs));
+  const progressPct = clampedRatio * 100;
+  const thumbPosExpr = `calc(14px + (100% - 28px) * ${clampedRatio})`;
+
+  const scrubFromClientX = (clientX: number) => {
+    const track = trackRef.current;
+    if (!track) return;
+    const rect = track.getBoundingClientRect();
+    const usableWidth = Math.max(1, rect.width - 28);
+    const ratio = Math.max(0, Math.min(1, (clientX - (rect.left + 14)) / usableWidth));
+    onScrubRemainingMs(Math.round(ratio * totalMs));
+  };
 
   const isMemorizePhase = phase === 'MEMORIZE';
   const isRunning = isMemorizePhase && !isTimerPaused && clampedMs > 0;
@@ -180,47 +192,74 @@ export function RoundTimerBar({
           )}
         </motion.button>
 
-        {/* Center: Bigger Continuous Glowing Line Timer Slider (NOT dots) */}
-        <div className="relative flex-1 min-w-[160px] h-10 sm:h-11 flex items-center">
+        {/* Center: Continuous Glowing Line Timer Slider (Line Fill Always Locked 1:1 to Dot Center) */}
+        <div
+          ref={trackRef}
+          role="slider"
+          tabIndex={0}
+          aria-label="Memorize timer slider"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(totalMs / 1000)}
+          aria-valuenow={remainingSecondsCeil}
+          title="Drag or click to adjust remember time"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            setIsDragging(true);
+            scrubFromClientX(e.clientX);
+          }}
+          onPointerMove={(e) => {
+            if (!isDragging) return;
+            scrubFromClientX(e.clientX);
+          }}
+          onPointerUp={(e) => {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+            setIsDragging(false);
+          }}
+          onPointerCancel={() => setIsDragging(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+              e.preventDefault();
+              onScrubRemainingMs(clampedMs - 1000);
+            } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              onScrubRemainingMs(clampedMs + 1000);
+            }
+          }}
+          className="relative flex-1 min-w-[160px] h-10 sm:h-11 flex items-center cursor-pointer touch-none select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FFC400] rounded-full"
+        >
           {/* Recessed Horizontal Line Track */}
           <div className="relative w-full h-4 sm:h-5 rounded-full bg-[#060926] border border-[#54BFFF]/30 shadow-[inset_0_2px_8px_rgba(0,0,0,0.75)] overflow-hidden">
             {/* Subtle Unfilled Horizontal Guide Line */}
-            <div className="pointer-events-none absolute inset-x-3 top-1/2 -translate-y-1/2 h-[2px] rounded-full bg-white/15" />
+            <div className="pointer-events-none absolute inset-x-3.5 top-1/2 -translate-y-1/2 h-[2px] rounded-full bg-white/15" />
 
-            {/* Continuous Glowing Progress Line Fill */}
-            <div
-              className={`relative h-full rounded-full bg-gradient-to-r ${lineFillGradient} overflow-hidden transition-[width] ${
-                isDragging ? 'duration-0' : 'duration-75'
-              }`}
-              style={{
-                width: `${Math.max(0, Math.min(100, progressPct))}%`,
-                boxShadow: progressPct > 0 ? `0 0 18px ${glowColor}` : 'none',
-              }}
-            >
-              {/* Top Specular Neon Highlight Line */}
-              <div className="pointer-events-none absolute inset-x-1 top-[2px] h-[3px] rounded-full bg-white/50" />
+            {/* Continuous Glowing Progress Line Fill — Zero CSS width transition lag so it tracks the dot at 60fps */}
+            {clampedRatio > 0 && (
+              <div
+                className={`relative h-full rounded-l-full bg-gradient-to-r ${lineFillGradient} overflow-hidden`}
+                style={{
+                  width: clampedRatio >= 0.999 ? '100%' : thumbPosExpr,
+                  boxShadow: `0 0 18px ${glowColor}`,
+                }}
+              >
+                {/* Top Specular Neon Highlight Line */}
+                <div className="pointer-events-none absolute inset-x-1 top-[2px] h-[3px] rounded-full bg-white/50" />
 
-              {/* Animated Luminous Sweep Flowing Along the Line */}
-              {isRunning && progressPct > 2 && (
-                <div className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-transparent via-white/65 to-transparent wm-timer-line-sweep" />
-              )}
-            </div>
+                {/* Animated Luminous Sweep Flowing Along the Line */}
+                {isRunning && progressPct > 2 && (
+                  <div className="pointer-events-none absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-transparent via-white/65 to-transparent wm-timer-line-sweep" />
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Glowing Interactive Slider Thumb on the Line */}
-          <motion.div
-            animate={
-              isUrgent
-                ? { scale: [1, 1.2, 1] }
-                : isDragging
-                ? { scale: 1.22 }
-                : { scale: 1 }
-            }
-            transition={{
-              duration: isUrgent ? 0.5 : 0.14,
-              repeat: isUrgent ? Infinity : 0,
-            }}
-            className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-6 h-6 sm:w-7 sm:h-7 rounded-full border-[3px] border-white flex items-center justify-center shadow-xl z-10 ${
+          {/* Glowing Interactive Slider Thumb Locked to Exact Tip of Line Fill */}
+          <div
+            className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-7 h-7 rounded-full border-[3px] border-white flex items-center justify-center shadow-xl z-10 transition-transform duration-100 ${
+              isDragging ? 'scale-115' : isUrgent ? 'scale-110' : 'scale-100'
+            } ${
               isUrgent
                 ? 'bg-[#FF2E63]'
                 : isRunning
@@ -230,28 +269,12 @@ export function RoundTimerBar({
                 : 'bg-[#54BFFF]'
             }`}
             style={{
-              left: `${Math.max(1.5, Math.min(98.5, progressPct))}%`,
+              left: thumbPosExpr,
               boxShadow: `0 0 18px ${glowColor}`,
             }}
           >
             <span className="w-2 h-2 rounded-full bg-white" />
-          </motion.div>
-
-          {/* Functional Range Input Overlay */}
-          <input
-            type="range"
-            aria-label="Memorize timer slider"
-            title="Drag to adjust remember time"
-            min={0}
-            max={totalMs}
-            step={250}
-            value={Math.round(clampedMs)}
-            onPointerDown={() => setIsDragging(true)}
-            onPointerUp={() => setIsDragging(false)}
-            onPointerCancel={() => setIsDragging(false)}
-            onChange={(e) => onScrubRemainingMs(Number(e.target.value))}
-            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-20"
-          />
+          </div>
         </div>
 
         {/* Right Controls: Bigger Countdown / Add Remember Time + Sound Icon + Display Mode (Words / Pictures / Both) */}

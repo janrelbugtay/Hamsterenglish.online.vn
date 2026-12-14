@@ -4948,15 +4948,16 @@ export function SumoRoyaleMultiplayer({
 
             {/* GUARANTEED VISIBLE QUESTION CARD (Pinned right above Player's 4 Answer Buttons on Player Device Only) */}
             <div className="w-full max-w-4xl mx-auto pt-0.5 pb-1 sm:pt-1 sm:pb-1.5 px-0.5 sm:px-3 text-center z-30 shrink-0">
-              <div className="bg-white/95 backdrop-blur-md rounded-xl sm:rounded-3xl py-1.5 sm:py-2.5 px-2.5 sm:px-8 shadow-xl border-2 border-amber-400/80 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2.5">
+              <div className="bg-white/95 backdrop-blur-md rounded-xl sm:rounded-3xl py-1.5 sm:py-2.5 px-2.5 sm:px-8 shadow-xl border-2 border-amber-400/80 flex flex-row items-center justify-center gap-2 sm:gap-3">
                 {qImg && (
                   <img
                     src={qImg}
                     alt="Question"
-                    className="max-h-10 sm:max-h-14 object-contain rounded-lg sm:rounded-xl border border-slate-200 bg-slate-50 p-0.5 sm:p-1 shadow-xs"
+                    referrerPolicy="no-referrer"
+                    className="shrink-0 max-h-11 sm:max-h-14 w-auto object-contain rounded-lg sm:rounded-xl border border-slate-200 bg-slate-50 p-0.5 sm:p-1 shadow-xs"
                   />
                 )}
-                <div className="text-[15px] sm:text-xl md:text-2xl font-black text-[#0f172a] leading-snug">
+                <div className={`text-[15px] sm:text-xl md:text-2xl font-black text-[#0f172a] leading-snug min-w-0 ${qImg ? 'text-left' : 'text-center'}`}>
                   {qText || 'Choose the correct answer:'}
                 </div>
               </div>

@@ -97,16 +97,16 @@ function getWordOnlyFontSize(word: string, cardWidth: number, cardHeight: number
   const len = Math.max(1, clean.length);
   const longestToken = clean.split(/\s+/).reduce((acc, part) => Math.max(acc, part.length), 1);
 
-  const byHeight = cardHeight * (len > 14 ? 0.16 : len > 9 ? 0.2 : 0.25);
-  const byWidth = (cardWidth * 0.82) / Math.max(3.6, longestToken * 0.62);
-  return Math.round(Math.max(18, Math.min(64, byHeight, byWidth)));
+  const byHeight = cardHeight * (len > 14 ? 0.21 : len > 9 ? 0.27 : 0.34);
+  const byWidth = (cardWidth * 0.88) / Math.max(2.9, longestToken * 0.54);
+  return Math.round(Math.max(24, Math.min(84, byHeight, byWidth)));
 }
 
 function getWordBarFontSize(word: string, cardWidth: number, cardHeight: number): number {
   const len = Math.max(1, (word || '').trim().length);
-  const byHeight = cardHeight * 0.115;
-  const byWidth = (cardWidth * 0.78) / Math.max(4.5, len * 0.56);
-  return Math.round(Math.max(14, Math.min(34, byHeight, byWidth)));
+  const byHeight = cardHeight * 0.14;
+  const byWidth = (cardWidth * 0.84) / Math.max(3.8, len * 0.5);
+  return Math.round(Math.max(17, Math.min(42, byHeight, byWidth)));
 }
 
 interface VocabularyCardProps {
@@ -289,14 +289,13 @@ export function VocabularyCard({
 
           {/* Card Content Based on Display Mode: Pictures Only, Words Only, or Both */}
           {showWordOnly ? (
-            <div className="relative z-10 flex-1 w-full min-h-0 flex flex-col items-center justify-center px-3 text-center">
+            <div className="relative z-10 flex-1 w-full min-h-0 flex items-center justify-center px-3 text-center">
               <span
-                className="font-['Fredoka',sans-serif] font-bold text-[#101B58] leading-tight tracking-wide break-words line-clamp-3 drop-shadow-[0_2px_4px_rgba(84,191,255,0.28)]"
+                className="font-['Fredoka',sans-serif] font-bold text-[#101B58] leading-[1.08] tracking-normal break-words line-clamp-3 drop-shadow-[0_2px_4px_rgba(84,191,255,0.25)]"
                 style={{ fontSize: `${wordOnlyFontPx}px` }}
               >
                 {card.displayWord}
               </span>
-              <span className="mt-3 w-16 h-1.5 rounded-full bg-gradient-to-r from-[#54BFFF] via-[#FFC400] to-[#FF9500]" />
             </div>
           ) : (
             <>
@@ -496,14 +495,13 @@ export function MissingSideCard({
           </span>
 
           {showWordOnly ? (
-            <div className="relative z-10 flex-1 w-full min-h-0 flex flex-col items-center justify-center px-3 text-center">
+            <div className="relative z-10 flex-1 w-full min-h-0 flex items-center justify-center px-3 text-center">
               <span
-                className="font-['Fredoka',sans-serif] font-bold text-[#101B58] leading-tight tracking-wide break-words line-clamp-3 drop-shadow-[0_2px_4px_rgba(255,196,0,0.3)]"
+                className="font-['Fredoka',sans-serif] font-bold text-[#101B58] leading-[1.08] tracking-normal break-words line-clamp-3 drop-shadow-[0_2px_4px_rgba(255,196,0,0.28)]"
                 style={{ fontSize: `${wordOnlyFontPx}px` }}
               >
                 {card.displayWord}
               </span>
-              <span className="mt-3 w-20 h-1.5 rounded-full bg-gradient-to-r from-[#FFC400] via-[#FF9500] to-[#E91E91]" />
             </div>
           ) : (
             <>
