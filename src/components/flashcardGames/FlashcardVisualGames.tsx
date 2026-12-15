@@ -17,7 +17,11 @@ import {
   Award,
   Layers,
   AlertCircle,
+  Play,
+  Pause,
+  Hand,
 } from 'lucide-react';
+import { Sumo3DCharacter } from '../Sumo3DCharacter';
 import {
   FlashcardGameSharedProps,
   NormalizedFlashcard,
@@ -730,10 +734,11 @@ export function WhatsMissingGame({
 }
 
 // ============================================================================
-// 2. REVEAL & GUESS (Tile Peel Grid & Draggable Spotlight Lens)
+// 2. REVEAL & GUESS (Hamster English Flashlight Spotlight & Tile Peel Grid)
 // ============================================================================
 type RevealMode = 'tiles' | 'spotlight';
 type RevealPhase = 'PEELING' | 'REVEALED' | 'SUMMARY';
+type SweepSpeed = 'slow' | 'normal' | 'fast';
 
 export function RevealGuessGame({
   cards,
@@ -747,17 +752,37 @@ export function RevealGuessGame({
 }: FlashcardGameSharedProps) {
   const [deckOrder, setDeckOrder] = useState<NormalizedFlashcard[]>(() => shuffleArray(cards));
   const [cardIndex, setCardIndex] = useState<number>(0);
-  const [revealMode, setRevealMode] = useState<RevealMode>('tiles');
+  const [revealMode, setRevealMode] = useState<RevealMode>('spotlight');
   const [gridDim, setGridDim] = useState<3 | 4>(3);
   const [beamSize, setBeamSize] = useState<'S' | 'M' | 'L'>('M');
+  const [autoSpotlight, setAutoSpotlight] = useState<boolean>(true);
+  const [sweepSpeed, setSweepSpeed] = useState<SweepSpeed>('normal');
+  const [hideWordUntilReveal, setHideWordUntilReveal] = useState<boolean>(true);
 
   const [peeledTiles, setPeeledTiles] = useState<number[]>([]);
   const [phase, setPhase] = useState<RevealPhase>('PEELING');
   const [awardedThisCard, setAwardedThisCard] = useState<boolean>(false);
-  const [spotlightPos, setSpotlightPos] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
+  const [spotlightPos, setSpotlightPos] = useState<{ x: number; y: number }>({ x: 50, y: 46 });
   const [isDraggingLens, setIsDraggingLens] = useState<boolean>(false);
 
+  const sceneRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const sweepPhaseRef = useRef<number>(Math.random() * Math.PI * 2);
+  const [sceneMetrics, setSceneMetrics] = useState<{
+    sceneW: number;
+    sceneH: number;
+    boardLeft: number;
+    boardTop: number;
+    boardW: number;
+    boardH: number;
+  }>({
+    sceneW: 960,
+    sceneH: 480,
+    boardLeft: 190,
+    boardTop: 0,
+    boardW: 770,
+    boardH: 480,
+  });
 
   useEffect(() => {
     setDeckOrder(shuffleArray(cards));
@@ -765,7 +790,77 @@ export function RevealGuessGame({
     setPeeledTiles([]);
     setPhase('PEELING');
     setAwardedThisCard(false);
+    sweepPhaseRef.current = Math.random() * Math.PI * 2;
   }, [cards]);
+
+  // Measure scene + board geometry so Hamster English's flashlight barrel & beam align pixel-perfectly
+  useEffect(() => {
+    const sceneEl = sceneRef.current;
+    const boardEl = stageRef.current;
+    if (!sceneEl || !boardEl) return;
+
+    const measure = () => {
+      const sRect = sceneEl.getBoundingClientRect();
+      const bRect = boardEl.getBoundingClientRect();
+      if (sRect.width <= 0 || bRect.width <= 0) return;
+      setSceneMetrics({
+        sceneW: sRect.width,
+        sceneH: sRect.height,
+        boardLeft: bRect.left - sRect.left,
+        boardTop: bRect.top - sRect.top,
+        boardW: bRect.width,
+        boardH: bRect.height,
+      });
+    };
+
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(sceneEl);
+    ro.observe(boardEl);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [revealMode, phase]);
+
+  // Smooth 60fps Automatic Spotlight Sweep across the hidden board
+  useEffect(() => {
+    if (
+      revealMode !== 'spotlight' ||
+      phase !== 'PEELING' ||
+      !autoSpotlight ||
+      isDraggingLens
+    ) {
+      return;
+    }
+
+    const speedMul = sweepSpeed === 'slow' ? 0.58 : sweepSpeed === 'fast' ? 1.55 : 1.0;
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.06, Math.max(0, (now - lastTime) / 1000));
+      lastTime = now;
+      sweepPhaseRef.current += dt * speedMul;
+
+      const t = sweepPhaseRef.current;
+      // Multi-harmonic organic detective sweep visiting center, edges, and corners smoothly
+      const rawX = 0.68 * Math.sin(t * 0.85) + 0.32 * Math.cos(t * 1.92 + 0.7);
+      const rawY = 0.68 * Math.sin(t * 1.13 + 1.25) + 0.32 * Math.sin(t * 2.28);
+      const x = 50 + rawX * 30;
+      const y = 48 + rawY * 30;
+
+      setSpotlightPos({
+        x: Math.max(14, Math.min(86, x)),
+        y: Math.max(14, Math.min(86, y)),
+      });
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [revealMode, phase, autoSpotlight, isDraggingLens, sweepSpeed]);
 
   const currentCard = deckOrder[cardIndex];
   const totalTiles = gridDim * gridDim;
@@ -827,7 +922,8 @@ export function RevealGuessGame({
     setPeeledTiles([]);
     setPhase('PEELING');
     setAwardedThisCard(false);
-    setSpotlightPos({ x: 50, y: 50 });
+    sweepPhaseRef.current = Math.random() * Math.PI * 2;
+    setSpotlightPos({ x: 50, y: 48 });
     onPlaySfx('deal');
   };
 
@@ -835,12 +931,71 @@ export function RevealGuessGame({
     const el = stageRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const x = Math.max(5, Math.min(95, ((clientX - rect.left) / rect.width) * 100));
-    const y = Math.max(5, Math.min(95, ((clientY - rect.top) / rect.height) * 100));
+    const x = Math.max(6, Math.min(94, ((clientX - rect.left) / rect.width) * 100));
+    const y = Math.max(6, Math.min(94, ((clientY - rect.top) / rect.height) * 100));
     setSpotlightPos({ x, y });
   };
 
-  const beamRadiusPx = beamSize === 'S' ? 74 : beamSize === 'M' ? 115 : 165;
+  const beamRadiusPx = beamSize === 'S' ? 76 : beamSize === 'M' ? 114 : 158;
+
+  // Exact pixel geometry for Hamster English's held flashlight + volumetric light cone
+  const flashlightGeom = useMemo(() => {
+    const { boardLeft, boardTop, boardW, boardH } = sceneMetrics;
+    // Anchor right at Hamster English's outstretched paw on the left side facing the board
+    const pawX = Math.max(58, boardLeft - 26);
+    const pawY = boardTop + boardH * 0.56;
+
+    const targetX = boardLeft + (spotlightPos.x / 100) * boardW;
+    const targetY = boardTop + (spotlightPos.y / 100) * boardH;
+
+    const dx = targetX - pawX;
+    const dy = targetY - pawY;
+    const dist = Math.max(1, Math.hypot(dx, dy));
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const angleDeg = Math.atan2(dy, dx) * (180 / Math.PI);
+
+    const barrelLen = 46;
+    const lensX = pawX + ux * barrelLen;
+    const lensY = pawY + uy * barrelLen;
+
+    // Perpendicular vector for volumetric light cone edges
+    const px = -uy;
+    const py = ux;
+
+    const rLens = 14;
+    const rSpot = beamRadiusPx * 0.92;
+    const rCoreLens = 6;
+    const rCoreSpot = beamRadiusPx * 0.45;
+
+    const outerConePath = [
+      `M ${(lensX + px * rLens).toFixed(1)} ${(lensY + py * rLens).toFixed(1)}`,
+      `L ${(targetX + px * rSpot).toFixed(1)} ${(targetY + py * rSpot).toFixed(1)}`,
+      `L ${(targetX - px * rSpot).toFixed(1)} ${(targetY - py * rSpot).toFixed(1)}`,
+      `L ${(lensX - px * rLens).toFixed(1)} ${(lensY - py * rLens).toFixed(1)}`,
+      'Z',
+    ].join(' ');
+
+    const innerConePath = [
+      `M ${(lensX + px * rCoreLens).toFixed(1)} ${(lensY + py * rCoreLens).toFixed(1)}`,
+      `L ${(targetX + px * rCoreSpot).toFixed(1)} ${(targetY + py * rCoreSpot).toFixed(1)}`,
+      `L ${(targetX - px * rCoreSpot).toFixed(1)} ${(targetY - py * rCoreSpot).toFixed(1)}`,
+      `L ${(lensX - px * rCoreLens).toFixed(1)} ${(lensY - py * rCoreLens).toFixed(1)}`,
+      'Z',
+    ].join(' ');
+
+    return {
+      pawX,
+      pawY,
+      lensX,
+      lensY,
+      targetX,
+      targetY,
+      angleDeg,
+      outerConePath,
+      innerConePath,
+    };
+  }, [sceneMetrics, spotlightPos, beamRadiusPx]);
 
   if (!currentCard) {
     return (
@@ -850,10 +1005,17 @@ export function RevealGuessGame({
     );
   }
 
+  const isSpotlightHidden = revealMode === 'spotlight' && phase === 'PEELING';
+  const showWordUnderSpotlight =
+    !isSpotlightHidden || !currentCard.displayMedia || !hideWordUntilReveal;
+
+  // True CSS alpha-mask: 100% mathematically invisible (alpha = 0) outside the flashlight beam!
+  const spotlightMaskCss = `radial-gradient(circle ${beamRadiusPx}px at ${spotlightPos.x}% ${spotlightPos.y}%, #000 0%, #000 60%, rgba(0,0,0,0.55) 82%, transparent 100%)`;
+
   return (
     <div className="flex-1 w-full max-w-[1720px] mx-auto px-3 sm:px-6 pb-4 flex flex-col gap-3 min-h-0 overflow-y-auto custom-scrollbar">
       {/* Control Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#130d2e]/85 backdrop-blur-md border-2 border-amber-300/40 rounded-2xl px-4 py-2.5 text-white shadow-[0_8px_24px_rgba(0,0,0,0.35)] shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#130d2e]/88 backdrop-blur-md border-2 border-amber-300/40 rounded-2xl px-4 py-2.5 text-white shadow-[0_8px_24px_rgba(0,0,0,0.35)] shrink-0">
         <div className="flex items-center gap-3 flex-wrap">
           <span className="font-black text-sm sm:text-base text-sky-300">Reveal &amp; Guess</span>
           <span className="text-xs font-bold text-slate-300">
@@ -915,20 +1077,90 @@ export function RevealGuessGame({
               ))}
             </div>
           ) : (
-            <div className="flex items-center bg-slate-950/75 border border-white/15 rounded-xl p-0.5 text-xs font-extrabold">
-              {(['S', 'M', 'L'] as const).map((sz) => (
+            <>
+              {/* Auto Spotlight vs Manual Toggle */}
+              <div className="flex items-center bg-slate-950/75 border border-white/15 rounded-xl p-0.5 text-xs font-extrabold">
                 <button
-                  key={sz}
                   type="button"
-                  onClick={() => setBeamSize(sz)}
-                  className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
-                    beamSize === sz ? 'bg-amber-400 text-slate-950 font-black' : 'text-slate-300 hover:text-white'
+                  onClick={() => setAutoSpotlight(true)}
+                  className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition cursor-pointer ${
+                    autoSpotlight ? 'bg-emerald-400 text-slate-950 font-black' : 'text-slate-300 hover:text-white'
                   }`}
                 >
-                  Beam {sz}
+                  <Play size={11} className="fill-current" />
+                  <span>Auto</span>
                 </button>
-              ))}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setAutoSpotlight(false)}
+                  className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition cursor-pointer ${
+                    !autoSpotlight ? 'bg-sky-400 text-slate-950 font-black' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Hand size={11} />
+                  <span>Manual</span>
+                </button>
+              </div>
+
+              {/* Auto Sweep Speed */}
+              {autoSpotlight && (
+                <div className="flex items-center bg-slate-950/75 border border-white/15 rounded-xl p-0.5 text-xs font-extrabold">
+                  {(['slow', 'normal', 'fast'] as const).map((sp) => (
+                    <button
+                      key={sp}
+                      type="button"
+                      onClick={() => setSweepSpeed(sp)}
+                      className={`px-2 py-1 rounded-lg capitalize transition cursor-pointer ${
+                        sweepSpeed === sp
+                          ? 'bg-amber-400 text-slate-950 font-black'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {sp}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Beam Size */}
+              <div className="flex items-center bg-slate-950/75 border border-white/15 rounded-xl p-0.5 text-xs font-extrabold">
+                {(['S', 'M', 'L'] as const).map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => setBeamSize(sz)}
+                    className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                      beamSize === sz ? 'bg-amber-400 text-slate-950 font-black' : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    Beam {sz}
+                  </button>
+                ))}
+              </div>
+
+              {/* Optional Word Hide Toggle (when card has an image) */}
+              {currentCard.displayMedia && (
+                <button
+                  type="button"
+                  onClick={() => setHideWordUntilReveal((prev) => !prev)}
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer ${
+                    hideWordUntilReveal
+                      ? 'bg-slate-950/75 border-white/15 text-slate-200 hover:text-white'
+                      : 'bg-indigo-500/85 border-indigo-300/60 text-white'
+                  }`}
+                  title={
+                    hideWordUntilReveal
+                      ? 'Word is hidden until revealed so students guess from the picture'
+                      : 'Word is visible inside the spotlight'
+                  }
+                >
+                  {hideWordUntilReveal ? <EyeOff size={13} /> : <Eye size={13} />}
+                  <span className="hidden sm:inline">
+                    {hideWordUntilReveal ? 'Word Hidden' : 'Show Word'}
+                  </span>
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -970,98 +1202,290 @@ export function RevealGuessGame({
           </div>
         </div>
       ) : (
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4 items-stretch min-h-[380px]">
-          {/* Mystery Reveal Canvas */}
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4 items-stretch min-h-[420px]">
+          {/* Unified Hamster English + Mystery Board Stage */}
           <div
-            ref={stageRef}
-            onPointerDown={(e) => {
-              if (revealMode === 'spotlight' && phase === 'PEELING') {
-                setIsDraggingLens(true);
-                updateSpotlightFromPointer(e.clientX, e.clientY);
-              }
-            }}
-            onPointerMove={(e) => {
-              if (revealMode === 'spotlight' && phase === 'PEELING' && (isDraggingLens || e.pointerType === 'mouse')) {
-                updateSpotlightFromPointer(e.clientX, e.clientY);
-              }
-            }}
-            onPointerUp={() => setIsDraggingLens(false)}
-            onPointerLeave={() => setIsDraggingLens(false)}
-            className="relative rounded-[1.85rem] bg-white border-4 border-b-[10px] border-indigo-300 border-b-indigo-500 shadow-[0_18px_40px_rgba(15,23,42,0.55)] overflow-hidden flex flex-col items-center justify-center p-6 sm:p-10 min-h-[340px] select-none touch-none"
+            ref={sceneRef}
+            className={`relative flex items-stretch min-h-[380px] ${
+              revealMode === 'spotlight'
+                ? 'rounded-[1.85rem] bg-[#04091b] border-2 border-indigo-400/40 p-2 sm:p-3 gap-2 sm:gap-3 shadow-[0_20px_50px_rgba(2,6,23,0.7)]'
+                : ''
+            }`}
           >
-            {/* Hidden Flashcard Content Underneath */}
-            <div className="flex flex-col items-center justify-center text-center gap-4 max-w-lg w-full">
-              {currentCard.displayMedia && (
-                <div className="w-44 h-44 sm:w-56 sm:h-56 flex items-center justify-center">
-                  <FlashcardMediaThumb
-                    media={currentCard.displayMedia}
-                    alt={currentCard.displayWord}
-                    className="w-full h-full object-contain rounded-2xl"
+            {/* Left Side Stage: Hamster English Holding the Flashlight */}
+            {revealMode === 'spotlight' && (
+              <div className="relative w-[124px] sm:w-[178px] xl:w-[210px] shrink-0 flex flex-col items-center justify-end pb-3 select-none">
+                {/* Ambient Floor Glow Under Hamster English */}
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 w-28 sm:w-40 h-9 rounded-full blur-lg transition-colors duration-300 ${
+                    phase === 'REVEALED' ? 'bg-amber-400/60' : 'bg-sky-400/30'
+                  }`}
+                />
+
+                {/* Playful Speech Bubble Above Hamster English */}
+                <div
+                  className={`relative z-20 mb-1 px-3 py-1.5 rounded-2xl border-2 text-xs sm:text-sm font-black shadow-lg text-center whitespace-nowrap transition-all ${
+                    phase === 'REVEALED'
+                      ? 'bg-emerald-500 border-emerald-200 text-white scale-105'
+                      : 'bg-[#121c4a] border-amber-300 text-white'
+                  }`}
+                >
+                  {phase === 'REVEALED' ? 'Ta-da! You got it!' : 'Look closely!'}
+                  <span
+                    className={`absolute left-1/2 -bottom-1.5 -translate-x-1/2 w-3 h-3 rotate-45 border-r-2 border-b-2 ${
+                      phase === 'REVEALED'
+                        ? 'bg-emerald-500 border-emerald-200'
+                        : 'bg-[#121c4a] border-amber-300'
+                    }`}
                   />
                 </div>
-              )}
-              <h2 className="text-4xl sm:text-5xl font-black text-slate-900 tracking-tight leading-tight">
-                {currentCard.displayWord}
-              </h2>
-              {currentCard.clueText && (
-                <p className="text-lg sm:text-xl font-bold text-indigo-700">
-                  {currentCard.clueText}
-                </p>
-              )}
-            </div>
 
-            {/* Overlay 1: Numbered Peel Tiles (Exact Memory Grid Glossy Purple & Gold Tiles) */}
-            {revealMode === 'tiles' && phase === 'PEELING' && (
-              <div
-                className={`absolute inset-0 grid ${
-                  gridDim === 3 ? 'grid-cols-3 grid-rows-3' : 'grid-cols-4 grid-rows-4'
-                } gap-2 p-2.5 bg-[#0f0a26]/40`}
-              >
-                {Array.from({ length: totalTiles }, (_, idx) => {
-                  const isPeeled = peeledTiles.includes(idx);
-                  return (
-                    <button
-                      key={idx}
-                      type="button"
-                      disabled={isPeeled}
-                      onClick={() => handlePeelTile(idx)}
-                      className={`rounded-[1.35rem] p-1.5 flex items-center justify-center transition-all duration-200 ${
-                        isPeeled
-                          ? 'opacity-0 scale-75 pointer-events-none'
-                          : 'bg-gradient-to-br from-indigo-500 via-violet-700 to-purple-900 hover:brightness-110 border-3 border-b-[7px] border-amber-300/95 border-b-amber-500/95 shadow-[0_10px_22px_rgba(30,27,75,0.55)] cursor-pointer active:scale-95'
-                      }`}
-                    >
-                      <div className="w-full h-full rounded-[0.9rem] border border-amber-200/65 bg-[radial-gradient(circle_at_28%_18%,rgba(255,255,255,0.28),transparent_58%)] flex items-center justify-center relative overflow-hidden">
-                        <span className="absolute top-1.5 left-1.5 w-2 h-2 rotate-45 bg-amber-300/80 rounded-[1px]" />
-                        <span className="absolute top-1.5 right-1.5 w-2 h-2 rotate-45 bg-amber-300/80 rounded-[1px]" />
-                        <span className="absolute bottom-1.5 left-1.5 w-2 h-2 rotate-45 bg-amber-300/80 rounded-[1px]" />
-                        <span className="absolute bottom-1.5 right-1.5 w-2 h-2 rotate-45 bg-amber-300/80 rounded-[1px]" />
-                        <span
-                          className={`${
-                            gridDim === 3 ? 'w-12 h-12 sm:w-16 sm:h-16 text-2xl sm:text-3xl' : 'w-10 h-10 sm:w-12 sm:h-12 text-lg sm:text-2xl'
-                          } rounded-full bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 border-[3px] border-white shadow-[0_4px_0_rgba(120,53,15,0.65),0_8px_16px_rgba(0,0,0,0.4)] flex items-center justify-center text-slate-950 font-mono font-black`}
-                        >
-                          {idx + 1}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
+                {/* 3D Hamster English Character facing the Board */}
+                <div className="relative w-[138px] h-[220px] sm:w-[190px] sm:h-[295px] xl:w-[220px] xl:h-[330px] flex items-end justify-center pointer-events-none">
+                  <Sumo3DCharacter
+                    character="hamster_english"
+                    team="left"
+                    size="library"
+                    viewMode={phase === 'REVEALED' ? 'mascot' : 'side'}
+                    previewAnim={phase === 'REVEALED' ? 'cheer' : 'standing_relax'}
+                    isWinner={phase === 'REVEALED'}
+                    className="w-full h-full"
+                  />
+                </div>
               </div>
             )}
 
-            {/* Overlay 2: Draggable Spotlight Lens */}
-            {revealMode === 'spotlight' && phase === 'PEELING' && (
+            {/* Mystery Reveal Board */}
+            <div
+              ref={stageRef}
+              onPointerDown={(e) => {
+                if (revealMode === 'spotlight' && phase === 'PEELING') {
+                  setIsDraggingLens(true);
+                  updateSpotlightFromPointer(e.clientX, e.clientY);
+                }
+              }}
+              onPointerMove={(e) => {
+                if (
+                  revealMode === 'spotlight' &&
+                  phase === 'PEELING' &&
+                  (isDraggingLens || (!autoSpotlight && e.pointerType === 'mouse'))
+                ) {
+                  updateSpotlightFromPointer(e.clientX, e.clientY);
+                }
+              }}
+              onPointerUp={() => setIsDraggingLens(false)}
+              onPointerLeave={() => setIsDraggingLens(false)}
+              className={`relative flex-1 min-w-0 rounded-[1.5rem] border-4 border-b-[10px] shadow-[0_18px_40px_rgba(2,6,23,0.65)] overflow-hidden flex flex-col items-center justify-center p-6 sm:p-10 min-h-[360px] select-none touch-none transition-colors duration-300 ${
+                isSpotlightHidden
+                  ? 'bg-[#020617] border-indigo-400/75 border-b-indigo-600 cursor-crosshair'
+                  : 'bg-white border-indigo-300 border-b-indigo-500'
+              }`}
+            >
+              {/* Hidden Flashcard Content Layer (100% Masked by Spotlight Alpha Mask during PEELING!) */}
               <div
-                className="absolute inset-0 pointer-events-none transition-[background] duration-75"
-                style={{
-                  background: `radial-gradient(circle ${beamRadiusPx}px at ${spotlightPos.x}% ${spotlightPos.y}%, transparent 0%, transparent 62%, rgba(2, 6, 23, 0.97) 92%)`,
-                }}
+                className={`absolute inset-0 flex flex-col items-center justify-center p-6 sm:p-10 ${
+                  isSpotlightHidden ? 'bg-white' : ''
+                }`}
+                style={
+                  isSpotlightHidden
+                    ? {
+                        maskImage: spotlightMaskCss,
+                        WebkitMaskImage: spotlightMaskCss,
+                      }
+                    : undefined
+                }
               >
-                <div className="absolute bottom-3 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-xl bg-slate-950/85 border border-white/20 text-xs font-bold text-sky-200 whitespace-nowrap">
-                  Drag finger or mouse across the board to shine the spotlight
+                <div className="flex flex-col items-center justify-center text-center gap-4 max-w-xl w-full">
+                  {currentCard.displayMedia && (
+                    <div
+                      className={`flex items-center justify-center transition-all duration-300 ${
+                        isSpotlightHidden
+                          ? 'w-60 h-60 sm:w-76 sm:h-76 lg:w-88 lg:h-88'
+                          : 'w-48 h-48 sm:w-60 sm:h-60'
+                      }`}
+                    >
+                      <FlashcardMediaThumb
+                        media={currentCard.displayMedia}
+                        alt={currentCard.displayWord}
+                        className="w-full h-full object-contain rounded-2xl"
+                      />
+                    </div>
+                  )}
+                  {showWordUnderSpotlight && (
+                    <h2 className="text-4xl sm:text-5xl font-black text-slate-900 tracking-tight leading-tight">
+                      {currentCard.displayWord}
+                    </h2>
+                  )}
+                  {!isSpotlightHidden && currentCard.clueText && (
+                    <p className="text-lg sm:text-xl font-bold text-indigo-700">
+                      {currentCard.clueText}
+                    </p>
+                  )}
                 </div>
               </div>
+
+              {/* Overlay 1: Numbered Peel Tiles */}
+              {revealMode === 'tiles' && phase === 'PEELING' && (
+                <div
+                  className={`absolute inset-0 grid ${
+                    gridDim === 3 ? 'grid-cols-3 grid-rows-3' : 'grid-cols-4 grid-rows-4'
+                  } gap-2 p-2.5 bg-[#0f0a26]/40`}
+                >
+                  {Array.from({ length: totalTiles }, (_, idx) => {
+                    const isPeeled = peeledTiles.includes(idx);
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        disabled={isPeeled}
+                        onClick={() => handlePeelTile(idx)}
+                        className={`rounded-[1.35rem] p-1.5 flex items-center justify-center transition-all duration-200 ${
+                          isPeeled
+                            ? 'opacity-0 scale-75 pointer-events-none'
+                            : 'bg-gradient-to-br from-indigo-500 via-violet-700 to-purple-900 hover:brightness-110 border-3 border-b-[7px] border-amber-300/95 border-b-amber-500/95 shadow-[0_10px_22px_rgba(30,27,75,0.55)] cursor-pointer active:scale-95'
+                        }`}
+                      >
+                        <div className="w-full h-full rounded-[0.9rem] border border-amber-200/65 bg-[radial-gradient(circle_at_28%_18%,rgba(255,255,255,0.28),transparent_58%)] flex items-center justify-center relative overflow-hidden">
+                          <span className="absolute top-1.5 left-1.5 w-2 h-2 rotate-45 bg-amber-300/80 rounded-[1px]" />
+                          <span className="absolute top-1.5 right-1.5 w-2 h-2 rotate-45 bg-amber-300/80 rounded-[1px]" />
+                          <span className="absolute bottom-1.5 left-1.5 w-2 h-2 rotate-45 bg-amber-300/80 rounded-[1px]" />
+                          <span className="absolute bottom-1.5 right-1.5 w-2 h-2 rotate-45 bg-amber-300/80 rounded-[1px]" />
+                          <span
+                            className={`${
+                              gridDim === 3 ? 'w-12 h-12 sm:w-16 sm:h-16 text-2xl sm:text-3xl' : 'w-10 h-10 sm:w-12 sm:h-12 text-lg sm:text-2xl'
+                            } rounded-full bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 border-[3px] border-white shadow-[0_4px_0_rgba(120,53,15,0.65),0_8px_16px_rgba(0,0,0,0.4)] flex items-center justify-center text-slate-950 font-mono font-black`}
+                          >
+                            {idx + 1}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Subtle Interactive Guide at Bottom of Dark Board */}
+              {isSpotlightHidden && (
+                <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1 rounded-xl bg-slate-950/90 border border-amber-300/35 text-[11px] sm:text-xs font-bold text-amber-200/95 whitespace-nowrap">
+                  {autoSpotlight
+                    ? 'Auto Spotlight Active · Drag anywhere to steer manually'
+                    : 'Move or drag across the board to shine Hamster English’s flashlight'}
+                </div>
+              )}
+            </div>
+
+            {/* Continuous Volumetric Light Cone + Pivoting Flashlight Held by Hamster English */}
+            {isSpotlightHidden && (
+              <svg
+                width={sceneMetrics.sceneW}
+                height={sceneMetrics.sceneH}
+                className="pointer-events-none absolute inset-0 z-30 overflow-visible"
+              >
+                <defs>
+                  <linearGradient
+                    id="hamsterBeamOuter"
+                    gradientUnits="userSpaceOnUse"
+                    x1={flashlightGeom.lensX}
+                    y1={flashlightGeom.lensY}
+                    x2={flashlightGeom.targetX}
+                    y2={flashlightGeom.targetY}
+                  >
+                    <stop offset="0%" stopColor="#fef9c3" stopOpacity="0.62" />
+                    <stop offset="35%" stopColor="#fde047" stopOpacity="0.28" />
+                    <stop offset="100%" stopColor="#fef08a" stopOpacity="0.06" />
+                  </linearGradient>
+
+                  <linearGradient
+                    id="hamsterBeamCore"
+                    gradientUnits="userSpaceOnUse"
+                    x1={flashlightGeom.lensX}
+                    y1={flashlightGeom.lensY}
+                    x2={flashlightGeom.targetX}
+                    y2={flashlightGeom.targetY}
+                  >
+                    <stop offset="0%" stopColor="#ffffff" stopOpacity="0.72" />
+                    <stop offset="45%" stopColor="#fef9c3" stopOpacity="0.22" />
+                    <stop offset="100%" stopColor="#fef08a" stopOpacity="0.02" />
+                  </linearGradient>
+
+                  <radialGradient id="hamsterLensFlare" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stopColor="#ffffff" stopOpacity="0.98" />
+                    <stop offset="45%" stopColor="#fde047" stopOpacity="0.6" />
+                    <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
+                  </radialGradient>
+
+                  <radialGradient id="spotRingGlow" cx="50%" cy="50%" r="50%">
+                    <stop offset="62%" stopColor="#fef08a" stopOpacity="0" />
+                    <stop offset="86%" stopColor="#fde047" stopOpacity="0.22" />
+                    <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
+                  </radialGradient>
+                </defs>
+
+                {/* Volumetric Outer & Inner Flashlight Cones shining directly onto the board */}
+                <path d={flashlightGeom.outerConePath} fill="url(#hamsterBeamOuter)" />
+                <path d={flashlightGeom.innerConePath} fill="url(#hamsterBeamCore)" />
+
+                {/* Warm Illuminated Halo Ring on the Board at the Spotlight Target */}
+                <circle
+                  cx={flashlightGeom.targetX}
+                  cy={flashlightGeom.targetY}
+                  r={beamRadiusPx * 1.04}
+                  fill="url(#spotRingGlow)"
+                />
+
+                {/* Lens Emitter Flare */}
+                <circle
+                  cx={flashlightGeom.lensX}
+                  cy={flashlightGeom.lensY}
+                  r="22"
+                  fill="url(#hamsterLensFlare)"
+                />
+
+                {/* Pivoting Arcade Flashlight Held Right at Hamster English's Paw */}
+                <g
+                  transform={`translate(${flashlightGeom.pawX.toFixed(1)}, ${flashlightGeom.pawY.toFixed(1)}) rotate(${flashlightGeom.angleDeg.toFixed(1)})`}
+                >
+                  {/* Back End Cap */}
+                  <rect
+                    x="-16"
+                    y="-10"
+                    width="11"
+                    height="20"
+                    rx="4"
+                    fill="#1e3a8a"
+                    stroke="#93c5fd"
+                    strokeWidth="1.5"
+                  />
+                  {/* Cobalt Blue Grip Body */}
+                  <rect
+                    x="-8"
+                    y="-10"
+                    width="34"
+                    height="20"
+                    rx="5"
+                    fill="#2563eb"
+                    stroke="#bfdbfe"
+                    strokeWidth="1.8"
+                  />
+                  {/* Grip Stripes */}
+                  <line x1="2" y1="-7" x2="2" y2="7" stroke="#1d4ed8" strokeWidth="2.5" strokeLinecap="round" />
+                  <line x1="8" y1="-7" x2="8" y2="7" stroke="#1d4ed8" strokeWidth="2.5" strokeLinecap="round" />
+                  <line x1="14" y1="-7" x2="14" y2="7" stroke="#1d4ed8" strokeWidth="2.5" strokeLinecap="round" />
+                  {/* Glowing Red Power Button */}
+                  <rect x="17" y="-13" width="8" height="4.5" rx="2" fill="#f43f5e" stroke="#ffe4e6" strokeWidth="1" />
+                  {/* Flared Golden Flashlight Head */}
+                  <path
+                    d="M 24 -10 L 42 -16 L 47 -16 L 47 16 L 42 16 L 24 10 Z"
+                    fill="#f59e0b"
+                    stroke="#fef08a"
+                    strokeWidth="2"
+                    strokeLinejoin="round"
+                  />
+                  {/* Glowing Glass Lens */}
+                  <ellipse cx="47" cy="0" rx="4.5" ry="14" fill="#fef9c3" stroke="#ffffff" strokeWidth="1.5" />
+                </g>
+              </svg>
             )}
           </div>
 
@@ -1070,7 +1494,11 @@ export function RevealGuessGame({
             <div className="space-y-4">
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                  {phase === 'PEELING' ? 'Students Shout a Number or Guess!' : 'Card Revealed'}
+                  {phase === 'PEELING'
+                    ? revealMode === 'spotlight'
+                      ? 'Watch the Spotlight & Guess!'
+                      : 'Students Shout a Number or Guess!'
+                    : 'Card Revealed'}
                 </p>
                 <h3 className="text-2xl font-black mt-1">
                   {phase === 'PEELING'
@@ -1086,7 +1514,7 @@ export function RevealGuessGame({
 
               {phase === 'PEELING' && (
                 <div className="flex flex-col gap-2.5">
-                  {revealMode === 'tiles' && (
+                  {revealMode === 'tiles' ? (
                     <button
                       type="button"
                       onClick={handlePeelRandom}
@@ -1094,6 +1522,19 @@ export function RevealGuessGame({
                     >
                       <Layers size={18} />
                       <span>Peel Random Tile</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setAutoSpotlight((prev) => !prev)}
+                      className={`w-full py-3.5 px-4 rounded-2xl font-black text-base flex items-center justify-center gap-2 shadow cursor-pointer transition ${
+                        autoSpotlight
+                          ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                          : 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+                      }`}
+                    >
+                      {autoSpotlight ? <Pause size={18} /> : <Play size={18} className="fill-current" />}
+                      <span>{autoSpotlight ? 'Pause Spotlight' : 'Auto Spotlight'}</span>
                     </button>
                   )}
                   <button
@@ -1107,7 +1548,7 @@ export function RevealGuessGame({
                 </div>
               )}
 
-              {/* Quick Team Award Buttons (any buzzing team can claim points!) */}
+              {/* Quick Team Award Buttons */}
               <div className="space-y-2 pt-2 border-t border-white/10">
                 <p className="text-xs font-bold text-slate-300">
                   {awardedThisCard ? 'Points Awarded!' : 'Award Correct Guess To:'}

@@ -411,6 +411,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   };
 
   const MAX_HP = 100;
+  const HITS_TO_KO = 10;
+  const DAMAGE_PER_HIT = MAX_HP / HITS_TO_KO; // 10 HP per hit -> 10 hits = 0 HP K.O.
   const createInitialTeamState = () => ({
     score: 0,
     points: 0,
@@ -459,8 +461,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
   // 3-second countdown timer before subsequent questions appear & anti-spam HP drain controls
   const NEXT_QUESTION_DELAY_SEC = 3;
-  const WRONG_ANSWER_HP_DRAIN = 10;
-  const SPAM_PRESS_HP_DRAIN = 8;
+  const WRONG_ANSWER_HP_DRAIN = DAMAGE_PER_HIT;
+  const SPAM_PRESS_HP_DRAIN = DAMAGE_PER_HIT;
 
   const [nextQuestionCountdown, setNextQuestionCountdown] = useState<{
     single: number;
@@ -1255,18 +1257,10 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
           isRageArt || nextStreak >= 3 ? 'super_combo' : baseCycle[(nextScoreHits - 1) % 3];
         const move: 'Attack' | 'Kick' = strikeStyle === 'punch' ? 'Attack' : 'Kick';
 
-        const rawDamage = isRageArt
-          ? 34
-          : nextStreak === 2
-            ? 25
-            : strikeStyle === 'jump_kick'
-              ? 22
-              : 20;
-
-        // Counter-Parry / Reflex Guard Check: if defender has active Reflex Guard Shield, deflect 60% of incoming damage!
-        const defenderGuarded = Boolean(defenderTeam.shield);
-        const damage = defenderGuarded ? Math.max(8, Math.round(rawDamage * 0.4)) : rawDamage;
-        const parriedDamage = defenderGuarded ? rawDamage - damage : 0;
+        // Exact 10-hit K.O. rule for Single Device & Tournament modes: every landed hit deals 10 HP
+        const defenderGuarded = false;
+        const damage = DAMAGE_PER_HIT;
+        const parriedDamage = 0;
         const isCrit = isRageArt || nextStreak >= 2 || strikeStyle === 'jump_kick';
 
         const nextDefenderHp = Math.max(0, prevDefenderHp - damage);
@@ -1551,7 +1545,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       const strikeStyle: FightingStrikeStyle = baseCycle[(nextScoreHits - 1) % baseCycle.length];
       const move: 'Attack' | 'Kick' = strikeStyle === 'punch' ? 'Attack' : 'Kick';
 
-      const damage = 12;
+      const damage = DAMAGE_PER_HIT;
       const nextDefenderHp = Math.max(0, prevDefenderHp - damage);
       const targetDefeated = nextDefenderHp <= 0;
       const isPerfectKO = targetDefeated && attackerHpNow >= MAX_HP;
@@ -1662,7 +1656,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       const currentRage = teamState.rage || 0;
       const isRageArt = currentRage >= 80 || attackerHpNow <= 30;
 
-      const damage = isRageArt ? 38 : 30;
+      const damage = DAMAGE_PER_HIT;
       const nextDefenderHp = Math.max(0, prevDefenderHp - damage);
       const targetDefeated = nextDefenderHp <= 0;
       const isPerfectKO = targetDefeated && attackerHpNow >= MAX_HP;
