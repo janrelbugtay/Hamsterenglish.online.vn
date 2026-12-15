@@ -59,6 +59,9 @@ import {
   BaamboozleBlueButton,
   BaamboozleSlider
 } from './MysteryBox3DLobby';
+import { YouTubeBgmHandle, YouTubeBgmPlayer } from './YouTubeBgmPlayer';
+
+const ROYALE_HOST_BATTLE_MUSIC_ID = '1ZCmQkKN5tc';
 
 export interface SumoRoyaleQuestion {
   id: number | string;
@@ -1019,6 +1022,7 @@ export function SumoRoyaleMultiplayer({
 }) {
   const role = initialRole;
   const [soundMuted, setSoundMuted] = useState(false);
+  const hostBattleMusicRef = useRef<YouTubeBgmHandle | null>(null);
 
   // ============================================================================
   // HOST SETTINGS & ROOM STATE
@@ -3472,6 +3476,9 @@ export function SumoRoyaleMultiplayer({
 
   const handleStartTournament = () => {
     unlockFightingAudio();
+    if (role === 'host') {
+      hostBattleMusicRef.current?.play();
+    }
     let workingPlayers: SumoRoyalePlayer[] = playersRef.current.map((p) => ({
       ...p,
       character: resolveSumoFighterKey(p.character),
@@ -3580,6 +3587,7 @@ export function SumoRoyaleMultiplayer({
   };
 
   const handlePlayAgainInSameRoom = () => {
+    hostBattleMusicRef.current?.stop();
     hostSyncSeqRef.current++;
     resolvingRoundRef.current = 0;
     const baseResetPlayers: SumoRoyalePlayer[] = playersRef.current.map((p) => ({
@@ -5484,6 +5492,11 @@ export function SumoRoyaleMultiplayer({
   // ============================================================================
   // RENDER 2: HOST SETTINGS VIEW (Blue Single-Player Hamster Combat Design + "Host Now")
   // ============================================================================
+  const isHostBattleMusicActive =
+    role === 'host' &&
+    (phase === 'VS_INTRO' || phase === 'QUESTION' || phase === 'CLASH_RESULT');
+
+  const renderHostView = () => {
   if (phase === 'SETTINGS') {
     const energyPaceLabel =
       startingEnergy <= 2
@@ -6418,6 +6431,7 @@ export function SumoRoyaleMultiplayer({
                     setNextMatchups([]);
                     setResultEndsAt(0);
                     setPhase('CHAMPION');
+                    hostBattleMusicRef.current?.stop();
                     playRoyaleSFX('victory', soundMuted);
                     pushHostStateToServer(
                       { phase: 'CHAMPION', nextMatchups: [], resultEndsAt: 0 },
@@ -7037,5 +7051,21 @@ export function SumoRoyaleMultiplayer({
         </div>
       </GameBackground>
     </div>
+  );
+  };
+
+  return (
+    <>
+      {renderHostView()}
+      {role === 'host' && (
+        <YouTubeBgmPlayer
+          ref={hostBattleMusicRef}
+          videoId={ROYALE_HOST_BATTLE_MUSIC_ID}
+          shouldPlay={isHostBattleMusicActive}
+          soundEnabled={!soundMuted}
+          soundVolume={65}
+        />
+      )}
+    </>
   );
 }

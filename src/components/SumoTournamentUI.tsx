@@ -14,6 +14,8 @@ import {
   Trophy,
   UserCheck,
   Users,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { DojoClass, getSavedClasses } from '../views/ClassRecord';
@@ -588,13 +590,14 @@ export const SumoTournamentVictoryCutscene: React.FC<SumoTournamentVictoryCutsce
 };
 
 /* ==========================================================================
- * 3. FIT-TO-SCREEN SYMMETRIC TOURNAMENT BRACKET + ADVANCEMENT CUTSCENE
+ * 3. FIT-TO-SCREEN SYMMETRIC TOURNAMENT BRACKET + ARENA PAIRING STAGE
  * ========================================================================== */
 
 interface SumoTournamentBracketStageProps {
   bracket: TournamentBracketState;
   advancementEvent?: TournamentAdvancementEvent | null;
   soundMuted?: boolean;
+  onToggleSoundMute?: () => void;
   isPeekMode?: boolean;
   onClearAdvancement?: () => void;
   onSelectMatch: (matchId: string) => void;
@@ -612,18 +615,25 @@ interface PositionedNode {
   y: number;
   centerY: number;
   colIndex: number;
+  rowIndex: number;
 }
 
 interface BracketEdge {
   id: string;
   fromId: string;
   toId: string;
+  side: 'left' | 'right' | 'final';
   d: string;
   isCompleted: boolean;
+  isFromActive: boolean;
   isAdvancingNow: boolean;
 }
 
-function computeFitBracketLayout(bracket: TournamentBracketState) {
+function computeFitBracketLayout(
+  bracket: TournamentBracketState,
+  viewportW: number,
+  viewportH: number
+) {
   const R = bracket.totalRounds;
   const maxSideRows = Math.max(
     1,
@@ -634,33 +644,51 @@ function computeFitBracketLayout(bracket: TournamentBracketState) {
     })
   );
 
-  // Adaptive virtual card dimensions so small brackets feel roomy & 32-player brackets stay crystal clear
   const isLarge = R >= 5 || maxSideRows >= 6;
   const isMedium = !isLarge && (R === 4 || maxSideRows >= 4);
 
-  const CARD_W = isLarge ? 168 : isMedium ? 178 : 196;
-  const CARD_H = isLarge ? 50 : isMedium ? 56 : 64;
-  const COL_GAP = isLarge ? 28 : isMedium ? 38 : 52;
-  const ROW_GAP = isLarge ? 10 : isMedium ? 16 : 24;
-  const HEADER_H = 26;
-  const PAD_X = 24;
-  const PAD_Y = 18;
+  const CARD_W = isLarge ? 196 : isMedium ? 216 : R === 3 ? 242 : 272;
+  const COL_GAP = isLarge ? 20 : isMedium ? 30 : R === 3 ? 44 : 60;
+  const HEADER_H = 34;
+  const PAD_X = isLarge ? 14 : 22;
+  const PAD_Y = 20;
 
   const totalCols = R <= 1 ? 1 : 2 * R - 1;
   const centerCol = R <= 1 ? 0 : R - 1;
   const canvasW = PAD_X * 2 + totalCols * CARD_W + (totalCols - 1) * COL_GAP;
 
-  // Give center column extra room if R === 1, otherwise height comes from outermost column rows
+  // Match virtual canvas height to real viewport aspect ratio so the bracket fills
+  // the screen cleanly with big, legible cards and zero wasted empty space.
+  const safeW = Math.max(640, viewportW);
+  const safeH = Math.max(320, viewportH);
+  const targetCanvasH = (safeH / safeW) * canvasW;
+  const targetContentH = Math.max(260, targetCanvasH - PAD_Y * 2 - HEADER_H);
+
+  const ROW_GAP = isLarge ? 10 : isMedium ? 14 : 20;
+  const idealCardH = Math.floor(
+    (targetContentH - Math.max(0, maxSideRows - 1) * ROW_GAP) / maxSideRows
+  );
+  const minCardH = isLarge ? 64 : isMedium ? 72 : 82;
+  const maxCardH = isLarge ? 82 : isMedium ? 96 : 110;
+  const CARD_H = Math.max(minCardH, Math.min(maxCardH, idealCardH));
+
+  const naturalContentH =
+    maxSideRows * CARD_H + Math.max(0, maxSideRows - 1) * ROW_GAP;
   const minContentH = Math.max(
-    220,
-    maxSideRows * CARD_H + Math.max(0, maxSideRows - 1) * ROW_GAP
+    naturalContentH,
+    Math.min(targetContentH, naturalContentH * 1.15)
   );
   const canvasH = PAD_Y * 2 + HEADER_H + minContentH;
 
   const getColX = (colIndex: number) => PAD_X + colIndex * (CARD_W + COL_GAP);
 
   const nodeMap = new Map<string, PositionedNode>();
-  const colHeaders: Array<{ colIndex: number; x: number; label: string; tone: 'left' | 'right' | 'center' }> = [];
+  const colHeaders: Array<{
+    colIndex: number;
+    x: number;
+    label: string;
+    tone: 'left' | 'right' | 'center';
+  }> = [];
 
   if (R === 1) {
     const finalMatch = bracket.rounds[0]?.[0];
@@ -673,11 +701,14 @@ function computeFitBracketLayout(bracket: TournamentBracketState) {
         y,
         centerY: y + CARD_H / 2,
         colIndex: 0,
+        rowIndex: 0,
       });
       colHeaders.push({ colIndex: 0, x, label: 'Championship', tone: 'center' });
     }
   } else {
-    // Helper to position one conference side (round 0 -> R - 2)
+    const usableTop = PAD_Y + HEADER_H;
+
+    // Position Left and Right conferences as strictly independent symmetric trees
     const positionConference = (side: 'left' | 'right') => {
       for (let r = 0; r < R - 1; r++) {
         const colIndex = side === 'left' ? r : totalCols - 1 - r;
@@ -694,15 +725,13 @@ function computeFitBracketLayout(bracket: TournamentBracketState) {
 
         const desiredCenters: number[] = matches.map((match, idx) => {
           if (r === 0) {
-            // Evenly distribute outermost column across full vertical span
-            const usableTop = PAD_Y + HEADER_H;
             const step = minContentH / matches.length;
             return usableTop + step * (idx + 0.5);
           }
 
-          // Align with direct children in the previous round
+          // Align exactly to direct children on the SAME side from previous round
           const children = bracket.rounds[r - 1]
-            .filter((c) => c.nextMatchId === match.id)
+            .filter((c) => c.side === side && c.nextMatchId === match.id)
             .map((c) => nodeMap.get(c.id))
             .filter((n): n is PositionedNode => Boolean(n));
 
@@ -710,19 +739,17 @@ function computeFitBracketLayout(bracket: TournamentBracketState) {
             return children.reduce((acc, c) => acc + c.centerY, 0) / children.length;
           }
 
-          const usableTop = PAD_Y + HEADER_H;
           const step = minContentH / matches.length;
           return usableTop + step * (idx + 0.5);
         });
 
-        // Prevent any vertical overlap when odd-count rounds shift parent alignment
+        // Guarantee zero vertical overlap while preserving centered symmetry
         const minPitch = CARD_H + 8;
         for (let i = 1; i < desiredCenters.length; i++) {
           if (desiredCenters[i] - desiredCenters[i - 1] < minPitch) {
             desiredCenters[i] = desiredCenters[i - 1] + minPitch;
           }
         }
-        // Keep within bottom bound if pushed down
         const maxBottom = canvasH - PAD_Y - CARD_H / 2;
         if (
           desiredCenters.length > 0 &&
@@ -731,7 +758,7 @@ function computeFitBracketLayout(bracket: TournamentBracketState) {
           const overflow = desiredCenters[desiredCenters.length - 1] - maxBottom;
           for (let i = 0; i < desiredCenters.length; i++) {
             desiredCenters[i] = Math.max(
-              PAD_Y + HEADER_H + CARD_H / 2,
+              usableTop + CARD_H / 2,
               desiredCenters[i] - overflow
             );
           }
@@ -745,6 +772,7 @@ function computeFitBracketLayout(bracket: TournamentBracketState) {
             y: centerY - CARD_H / 2,
             centerY,
             colIndex,
+            rowIndex: idx,
           });
         });
       }
@@ -757,13 +785,14 @@ function computeFitBracketLayout(bracket: TournamentBracketState) {
     const finalMatch = bracket.rounds[R - 1]?.[0];
     if (finalMatch) {
       const x = getColX(centerCol);
-      const centerY = PAD_Y + HEADER_H + minContentH / 2;
+      const centerY = usableTop + minContentH / 2;
       nodeMap.set(finalMatch.id, {
         match: finalMatch,
         x,
         y: centerY - CARD_H / 2,
         centerY,
         colIndex: centerCol,
+        rowIndex: 0,
       });
       colHeaders.push({
         colIndex: centerCol,
@@ -777,12 +806,14 @@ function computeFitBracketLayout(bracket: TournamentBracketState) {
   return {
     CARD_W,
     CARD_H,
+    COL_GAP,
     canvasW,
     canvasH,
     nodeMap,
     nodes: Array.from(nodeMap.values()),
     colHeaders,
     isCompactCard: isLarge,
+    isMediumCard: isMedium,
   };
 }
 
@@ -790,6 +821,7 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
   bracket,
   advancementEvent = null,
   soundMuted = false,
+  onToggleSoundMute,
   isPeekMode = false,
   onClearAdvancement,
   onSelectMatch,
@@ -803,14 +835,14 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
   const [showFullBracketInChampion, setShowFullBracketInChampion] = useState(false);
   const [cutscenePhase, setCutscenePhase] = useState<'idle' | 'advancing' | 'spotlight'>('idle');
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const [viewportSize, setViewportSize] = useState({ width: 1280, height: 560 });
+  const [viewportSize, setViewportSize] = useState({ width: 1360, height: 580 });
 
   const activeMatch = useMemo(
     () => findMatchById(bracket, bracket.activeMatchId),
     [bracket]
   );
 
-  // Measure available bracket viewport so the entire symmetric tree scales with ZERO scrollbars
+  // Measure available bracket viewport so the entire symmetric tree scales cleanly with ZERO scrollbars
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
@@ -847,12 +879,12 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
           'round'
         );
       }
-    }, 1250);
+    }, 1350);
 
     const t2 = window.setTimeout(() => {
       setCutscenePhase('idle');
       onClearAdvancement?.();
-    }, 2900);
+    }, 3100);
 
     return () => {
       window.clearTimeout(t1);
@@ -860,12 +892,15 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
     };
   }, [advancementEvent?.id, isPeekMode, soundMuted]);
 
-  const layout = useMemo(() => computeFitBracketLayout(bracket), [bracket]);
+  const layout = useMemo(
+    () => computeFitBracketLayout(bracket, viewportSize.width, viewportSize.height),
+    [bracket, viewportSize.width, viewportSize.height]
+  );
 
-  // Compute exact SVG orthogonal connectors between every match and its parent match
+  // Compute exact orthogonal SVG connectors between every match and its parent match
   const edges = useMemo<BracketEdge[]>(() => {
     const result: BracketEdge[] = [];
-    const { CARD_W, CARD_H, nodeMap } = layout;
+    const { CARD_W, CARD_H, COL_GAP, nodeMap } = layout;
 
     for (const node of layout.nodes) {
       const m = node.match;
@@ -878,15 +913,28 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
       const y1 = node.centerY;
 
       const x2 = isLeftToRight ? parent.x : parent.x + CARD_W;
-      // Connect cleanly to Slot A (upper half) or Slot B (lower half) unless parent is a single-slot Lucky Bye
-      const slotOffset = parent.match.isBye
-        ? 0
-        : m.nextSlot === 'A'
-        ? -CARD_H * 0.22
-        : CARD_H * 0.22;
-      const y2 = parent.centerY + slotOffset;
+      // Exact slot center alignment: top half = 25% of card height, bottom half = 75%
+      let y2 = parent.centerY;
+      if (parent.match.side === 'final') {
+        y2 = isLeftToRight
+          ? parent.y + CARD_H * 0.25
+          : parent.y + CARD_H * 0.75;
+      } else if (parent.match.isBye) {
+        y2 = parent.y + CARD_H * 0.25;
+      } else {
+        y2 =
+          m.nextSlot === 'A'
+            ? parent.y + CARD_H * 0.25
+            : parent.y + CARD_H * 0.75;
+      }
 
-      const midX = (x1 + x2) / 2;
+      // Hug neatly to the gap adjacent to the parent when spanning an empty skipped column
+      const horizontalSpan = Math.abs(x2 - x1);
+      const midX =
+        horizontalSpan > COL_GAP * 1.5
+          ? x2 + (isLeftToRight ? -COL_GAP * 0.5 : COL_GAP * 0.5)
+          : (x1 + x2) / 2;
+
       const d = `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
 
       const isAdvancingNow =
@@ -902,55 +950,129 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
         id: `${m.id}->${parent.match.id}`,
         fromId: m.id,
         toId: parent.match.id,
+        side: m.side,
         d,
-        isCompleted: m.status === 'completed' && !m.isBye,
+        isCompleted: m.status === 'completed',
+        isFromActive: m.id === bracket.activeMatchId,
         isAdvancingNow,
       });
     }
 
     return result;
-  }, [layout, advancementEvent, cutscenePhase]);
+  }, [layout, advancementEvent, cutscenePhase, bracket.activeMatchId]);
 
-  // Calculate exact uniform fit-to-screen scale (zero scrollbars!)
+  // Uniform fit-to-screen scale (zero scrollbars, maximum legibility)
   const fitScale = useMemo(() => {
-    const padW = Math.max(200, viewportSize.width - 16);
-    const padH = Math.max(180, viewportSize.height - 16);
+    const padW = Math.max(200, viewportSize.width - 14);
+    const padH = Math.max(180, viewportSize.height - 14);
     const raw = Math.min(padW / layout.canvasW, padH / layout.canvasH);
-    return Math.min(1.18, Math.max(0.32, raw));
+    return Math.min(1.22, Math.max(0.35, raw));
   }, [viewportSize, layout.canvasW, layout.canvasH]);
 
   const hasAnyCompletedMatch = bracket.completedPlayableCount > 0;
+  const totalCols = bracket.totalRounds <= 1 ? 1 : 2 * bracket.totalRounds - 1;
+  const nameFontClass = layout.isCompactCard
+    ? 'text-[13px] leading-tight'
+    : layout.isMediumCard
+    ? 'text-[14.5px] leading-tight'
+    : 'text-[16px] leading-tight';
 
   return (
     <div
       id="game-container"
-      className="w-full h-[100dvh] max-h-[100dvh] bg-[#060d1f] text-white flex flex-col font-sans relative overflow-hidden select-none"
+      className="w-full h-[100dvh] max-h-[100dvh] bg-[#0a1636] text-white flex flex-col font-sans relative overflow-hidden select-none"
     >
-      {/* Inline SVG animation keyframes for advancing gold energy beam */}
+      {/* Compositor-only Arena & Bracket Animations */}
       <style>{`
         @keyframes bracketBeamFlow {
-          0% { stroke-dashoffset: 240; opacity: 0.4; }
-          40% { opacity: 1; }
+          0% { stroke-dashoffset: 320; opacity: 0.45; }
+          30% { opacity: 1; }
           100% { stroke-dashoffset: 0; opacity: 1; }
         }
         .bracket-beam-animate {
-          stroke-dasharray: 240;
+          stroke-dasharray: 320;
           stroke-dashoffset: 0;
           animation: bracketBeamFlow 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
         }
+        @keyframes bracketActiveDash {
+          from { stroke-dashoffset: 28; }
+          to { stroke-dashoffset: 0; }
+        }
+        .bracket-active-dash {
+          stroke-dasharray: 8 6;
+          animation: bracketActiveDash 0.85s linear infinite;
+        }
+        @keyframes bracketCardDealIn {
+          0% { opacity: 0; transform: translateY(10px) scale(0.94); }
+          100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        .bracket-card-deal {
+          animation: bracketCardDealIn 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+        }
+        @keyframes bracketActiveHalo {
+          0%, 100% { box-shadow: 0 0 0 2px rgba(251,191,36,0.95), 0 0 24px rgba(251,191,36,0.55); }
+          50% { box-shadow: 0 0 0 3px rgba(254,240,138,1), 0 0 36px rgba(251,191,36,0.85); }
+        }
+        .bracket-active-halo {
+          animation: bracketActiveHalo 1.9s ease-in-out infinite;
+        }
+        @keyframes bracketSlotImpact {
+          0% { transform: scale(1.06); background-color: rgba(251,191,36,0.65); }
+          100% { transform: scale(1); background-color: rgba(251,191,36,0.28); }
+        }
+        .bracket-slot-impact {
+          animation: bracketSlotImpact 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @keyframes matchupSlideFromLeft {
+          0% { opacity: 0; transform: translateX(-22px); }
+          100% { opacity: 1; transform: translateX(0); }
+        }
+        @keyframes matchupSlideFromRight {
+          0% { opacity: 0; transform: translateX(22px); }
+          100% { opacity: 1; transform: translateX(0); }
+        }
+        .matchup-enter-left {
+          animation: matchupSlideFromLeft 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+        }
+        .matchup-enter-right {
+          animation: matchupSlideFromRight 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+        }
+        @keyframes startBtnSheen {
+          0% { transform: translateX(-140%) skewX(-20deg); }
+          45%, 100% { transform: translateX(260%) skewX(-20deg); }
+        }
+        .start-btn-sheen {
+          animation: startBtnSheen 2.8s ease-in-out infinite;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .bracket-beam-animate,
+          .bracket-active-dash,
+          .bracket-card-deal,
+          .bracket-active-halo,
+          .bracket-slot-impact,
+          .matchup-enter-left,
+          .matchup-enter-right,
+          .start-btn-sheen {
+            animation: none !important;
+          }
+        }
       `}</style>
 
-      {/* Stadium Radial Lighting Backdrop */}
+      {/* Vibrant Royal Championship Stadium Backdrop (Blue Left / Gold Center / Crimson Right) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,_rgba(245,158,11,0.12)_0%,_rgba(12,24,52,0.88)_48%,_#040814_100%)]"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(ellipse 68% 58% at 50% 48%, rgba(251,191,36,0.13) 0%, rgba(15,34,82,0.5) 48%, rgba(8,18,46,0.96) 100%), linear-gradient(90deg, rgba(14,74,158,0.42) 0%, rgba(12,26,64,0.2) 44%, rgba(12,26,64,0.2) 56%, rgba(159,18,57,0.38) 100%)',
+        }}
       />
 
       {/* ============================================================
-       * 1. SLIM TOP CONTROL BAR (~48px)
+       * 1. SLIM TOP CONTROL BAR
        * ============================================================ */}
-      <header className="relative z-30 w-full px-3 sm:px-5 py-2 border-b border-white/10 bg-slate-950/80 backdrop-blur-md flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+      <header className="relative z-30 w-full px-3 sm:px-5 py-2 border-b border-sky-300/20 bg-[#07112b]/85 backdrop-blur-md flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           {isPeekMode && onClosePeek ? (
             <button
               onClick={onClosePeek}
@@ -962,22 +1084,22 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
           ) : (
             <button
               onClick={onExitTournament}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Lobby</span>
             </button>
           )}
 
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 flex items-center justify-center shadow-sm shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 flex items-center justify-center shadow-[0_0_16px_rgba(251,191,36,0.45)] shrink-0">
               <Trophy className="w-4 h-4 stroke-[2.6]" />
             </div>
             <div className="flex items-baseline gap-2.5 min-w-0">
-              <h1 className="text-sm sm:text-base font-black uppercase tracking-wide truncate">
+              <h1 className="text-sm sm:text-base font-black tracking-wide truncate text-white">
                 {bracket.className} Tournament
               </h1>
-              <span className="hidden md:inline text-xs font-semibold text-slate-400 tabular-nums whitespace-nowrap">
+              <span className="hidden md:inline text-xs font-bold text-sky-200/80 tabular-nums whitespace-nowrap">
                 {bracket.participants.length} Students · {bracket.completedPlayableCount} /{' '}
                 {bracket.totalPlayableCount} Matches
               </span>
@@ -990,7 +1112,7 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
             <>
               <button
                 onClick={onShuffleBracket}
-                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                 title={
                   hasAnyCompletedMatch
                     ? 'Restart with freshly shuffled pairings'
@@ -1004,41 +1126,56 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
               </button>
               <button
                 onClick={onChangeClass}
-                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
               >
                 <Users className="w-3.5 h-3.5 text-sky-300" />
                 <span className="hidden sm:inline">Change Class</span>
               </button>
             </>
           )}
+          {onToggleSoundMute && (
+            <button
+              type="button"
+              onClick={onToggleSoundMute}
+              className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white transition-colors cursor-pointer"
+              title={soundMuted ? 'Unmute Tournament Music' : 'Mute Tournament Music'}
+              aria-label={soundMuted ? 'Unmute Tournament Music' : 'Mute Tournament Music'}
+            >
+              {soundMuted ? (
+                <VolumeX className="w-4 h-4 text-rose-300" />
+              ) : (
+                <Volume2 className="w-4 h-4 text-amber-300" />
+              )}
+            </button>
+          )}
           <FullscreenButton
             targetId="game-container"
-            className="!p-1.5 !rounded-lg !bg-white/10 hover:!bg-white/15 !text-white !border !border-white/15"
+            className="!p-1.5 !rounded-lg !bg-white/10 hover:!bg-white/20 !text-white !border !border-white/20"
           />
         </div>
       </header>
 
       {/* ============================================================
-       * 2. GRAND CHAMPION CEREMONY OR COMPACT ACTIVE PAIR BAR + FIT-TO-SCREEN BRACKET
+       * 2. GRAND CHAMPION CEREMONY OR HIGH-VISIBILITY PAIRING STAGE + BRACKET
        * ============================================================ */}
       {bracket.champion && !showFullBracketInChampion ? (
         <div className="relative z-20 flex-1 min-h-0 flex items-center justify-center p-4 sm:p-6">
-          <section className="w-full max-w-3xl rounded-3xl bg-gradient-to-b from-slate-900/95 via-slate-900/90 to-slate-950/95 border-2 border-amber-400/70 shadow-[0_24px_80px_rgba(245,158,11,0.22)] p-6 sm:p-8 text-center animate-in fade-in zoom-in-95 duration-300">
+          <section className="w-full max-w-3xl rounded-3xl bg-gradient-to-b from-[#132557]/95 via-[#0e1c42]/95 to-[#08112b]/95 border-2 border-amber-400/80 shadow-[0_24px_80px_rgba(245,158,11,0.3)] p-6 sm:p-8 text-center animate-in fade-in zoom-in-95 duration-300">
             <div className="inline-flex items-center gap-2 text-amber-300 font-black text-xs sm:text-sm uppercase tracking-[0.22em] mb-2">
               <Crown className="w-5 h-5" />
               <span>Tournament Champion</span>
             </div>
 
-            <h2 className="text-4xl sm:text-6xl font-black italic uppercase tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-amber-200 via-amber-400 to-orange-500 drop-shadow-[0_4px_18px_rgba(245,158,11,0.35)]">
+            <h2 className="text-4xl sm:text-6xl font-black italic uppercase tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-amber-100 via-amber-300 to-orange-400 drop-shadow-[0_4px_18px_rgba(245,158,11,0.45)]">
               {bracket.champion.name}
             </h2>
-            <p className="text-sm sm:text-base font-bold text-slate-300 mt-1">
+            <p className="text-sm sm:text-base font-bold text-sky-100/90 mt-1">
               {bracket.className} Champion · {bracket.participants.length} Students
             </p>
 
             {bracket.championFighter && (
               <div className="my-5 flex flex-col items-center">
-                <div className="w-44 h-44 sm:w-52 sm:h-52 rounded-3xl bg-gradient-to-b from-amber-500/20 via-indigo-950/70 to-slate-950 border-2 border-amber-400/50 shadow-[0_0_40px_rgba(251,191,36,0.28)] flex items-center justify-center overflow-hidden">
+                <div className="w-44 h-44 sm:w-52 sm:h-52 rounded-3xl bg-gradient-to-b from-amber-400/25 via-indigo-900/70 to-slate-950 border-2 border-amber-400/70 shadow-[0_0_44px_rgba(251,191,36,0.35)] flex items-center justify-center overflow-hidden">
                   <SumoCharacter
                     team="left"
                     character={bracket.championFighter}
@@ -1047,7 +1184,7 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
                     className="!w-full !h-full"
                   />
                 </div>
-                <span className="mt-2 text-xs font-bold text-amber-300/90">
+                <span className="mt-2 text-xs font-bold text-amber-200">
                   Winning Fighter · {getFighterDisplayName(bracket.championFighter)}
                 </span>
               </div>
@@ -1063,20 +1200,20 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
               </button>
               <button
                 onClick={() => setShowFullBracketInChampion(true)}
-                className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-bold text-sm sm:text-base transition-colors cursor-pointer flex items-center gap-2"
+                className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-sm sm:text-base transition-colors cursor-pointer flex items-center gap-2"
               >
                 <Trophy className="w-4 h-4 text-amber-300" />
                 <span>View Final Bracket</span>
               </button>
               <button
                 onClick={onChangeClass}
-                className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-bold text-sm sm:text-base transition-colors cursor-pointer"
+                className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-sm sm:text-base transition-colors cursor-pointer"
               >
                 Choose Another Class
               </button>
               <button
                 onClick={onExitTournament}
-                className="px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 font-bold text-sm sm:text-base transition-colors cursor-pointer"
+                className="px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/15 text-slate-100 font-bold text-sm sm:text-base transition-colors cursor-pointer"
               >
                 Lobby
               </button>
@@ -1085,40 +1222,52 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
         </div>
       ) : (
         <>
-          {/* COMPACT ACTIVE PAIR SPOTLIGHT BAR (~66px) */}
+          {/* HIGH-VISIBILITY ACTIVE PAIRING SPOTLIGHT BANNER */}
           {bracket.champion && showFullBracketInChampion ? (
-            <div className="relative z-20 w-full px-4 py-2 bg-amber-400/10 border-b border-amber-400/30 flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-2 text-amber-300 font-black text-sm">
-                <Crown className="w-4 h-4" />
+            <div className="relative z-20 w-full px-4 py-2.5 bg-amber-400/15 border-b border-amber-400/40 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2 text-amber-200 font-black text-base">
+                <Crown className="w-5 h-5 text-amber-300" />
                 <span>Champion: {bracket.champion.name}</span>
               </div>
               <button
                 onClick={() => setShowFullBracketInChampion(false)}
-                className="px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs cursor-pointer"
+                className="px-4 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs sm:text-sm cursor-pointer"
               >
                 Back to Champion Ceremony
               </button>
             </div>
           ) : activeMatch && activeMatch.playerA && activeMatch.playerB ? (
             <div
-              className={`relative z-20 w-full px-3 sm:px-5 py-2 border-b transition-colors shrink-0 ${
+              className={`relative z-20 w-full px-3 sm:px-6 py-2.5 sm:py-3 border-b-2 transition-colors shrink-0 overflow-hidden ${
                 cutscenePhase === 'spotlight'
-                  ? 'bg-gradient-to-r from-sky-950/95 via-amber-950/45 to-rose-950/95 border-amber-400/70'
-                  : 'bg-gradient-to-r from-[#091838]/95 via-slate-900/95 to-[#380b19]/95 border-white/10'
+                  ? 'border-amber-300 shadow-[0_8px_36px_rgba(251,191,36,0.3)]'
+                  : 'border-sky-300/25 shadow-[0_8px_28px_rgba(2,6,23,0.45)]'
               }`}
+              style={{
+                background:
+                  cutscenePhase === 'spotlight'
+                    ? 'linear-gradient(90deg, #0b3b8c 0%, #1d4ed8 32%, #78350f 50%, #be123c 68%, #7f1030 100%)'
+                    : 'linear-gradient(90deg, #0b2f73 0%, #154296 34%, #101b3d 50%, #991339 66%, #6b0d28 100%)',
+              }}
             >
-              <div className="max-w-[1560px] mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
-                {/* Blue Corner Student */}
-                <div className="flex items-center justify-end gap-2.5 min-w-0">
+              <div className="max-w-[1640px] mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-5">
+                {/* BLUE CORNER — HUGE VISIBLE NAME */}
+                <div
+                  key={`left-${activeMatch.id}`}
+                  className="matchup-enter-left flex items-center justify-end gap-3 sm:gap-4 min-w-0"
+                >
                   <div className="min-w-0 text-right">
-                    <div className="text-sm sm:text-lg font-black italic uppercase tracking-tight text-white truncate">
+                    <div className="text-[11px] sm:text-xs font-extrabold tracking-wider text-sky-200/95 truncate">
+                      Blue Corner · {getFighterDisplayName(activeMatch.fighterA)}
+                    </div>
+                    <div
+                      className="text-xl sm:text-3xl lg:text-[2.15rem] font-black italic tracking-tight text-white drop-shadow-[0_3px_10px_rgba(2,6,23,0.85)] leading-[1.08] truncate"
+                      title={activeMatch.playerA.name}
+                    >
                       {activeMatch.playerA.name}
                     </div>
-                    <div className="text-[11px] font-bold text-sky-300/90 truncate">
-                      {getFighterDisplayName(activeMatch.fighterA)}
-                    </div>
                   </div>
-                  <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-gradient-to-br from-sky-500/40 to-slate-950 border-2 border-sky-400 flex items-center justify-center overflow-hidden shrink-0">
+                  <div className="w-13 h-13 sm:w-[66px] sm:h-[66px] rounded-2xl bg-gradient-to-br from-sky-400/50 via-blue-900/80 to-slate-950 border-2 border-sky-300 shadow-[0_0_20px_rgba(56,189,248,0.45)] flex items-center justify-center overflow-hidden shrink-0">
                     {activeMatch.fighterA && (
                       <SumoCharacter
                         team="left"
@@ -1129,44 +1278,57 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
                   </div>
                 </div>
 
-                {/* Center Controls: Match Label + Start Match + Reroll */}
-                <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                  {!isPeekMode && (
-                    <button
-                      onClick={() => onRerollFighters(activeMatch.id)}
-                      className="p-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-amber-300 transition-colors cursor-pointer"
-                      title="Randomize Fighters"
-                    >
-                      <Dices className="w-4 h-4" />
-                    </button>
-                  )}
+                {/* CENTER VS + START MATCH ACTION */}
+                <div className="flex flex-col items-center gap-1 shrink-0">
+                  <div className="text-[11px] font-black tracking-[0.16em] text-amber-200 uppercase tabular-nums whitespace-nowrap">
+                    {activeMatch.roundLabel} · Match {activeMatch.matchNumber} /{' '}
+                    {bracket.totalPlayableCount}
+                  </div>
+                  <div className="flex items-center gap-2 sm:gap-2.5">
+                    {!isPeekMode && (
+                      <button
+                        onClick={() => onRerollFighters(activeMatch.id)}
+                        className="w-10 h-10 rounded-xl bg-white/12 hover:bg-white/25 border border-white/25 text-amber-300 transition-all active:scale-95 cursor-pointer flex items-center justify-center"
+                        title="Randomize Fighters"
+                        aria-label="Randomize Fighters"
+                      >
+                        <Dices className="w-5 h-5" />
+                      </button>
+                    )}
 
-                  {!isPeekMode ? (
-                    <button
-                      onClick={() => {
-                        onClearAdvancement?.();
-                        onStartMatch(activeMatch);
-                      }}
-                      className={`px-4 sm:px-6 py-2 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-slate-950 font-black text-xs sm:text-sm uppercase tracking-wider shadow-[0_3px_0_#b45309,0_0_22px_rgba(251,191,36,0.45)] active:translate-y-0.5 transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
-                        cutscenePhase === 'spotlight' ? 'scale-105 ring-2 ring-white' : ''
-                      }`}
-                    >
-                      <Play className="w-3.5 h-3.5 fill-slate-950" />
-                      <span>Start Match</span>
-                      <span className="hidden md:inline text-[11px] font-extrabold opacity-80 tabular-nums">
-                        ({activeMatch.matchNumber}/{bracket.totalPlayableCount})
-                      </span>
-                    </button>
-                  ) : (
-                    <div className="px-3 py-1.5 rounded-lg bg-amber-400/15 border border-amber-400/40 text-amber-300 font-black text-xs uppercase tracking-wider">
-                      VS · Match {activeMatch.matchNumber}
-                    </div>
-                  )}
+                    {!isPeekMode ? (
+                      <button
+                        onClick={() => {
+                          onClearAdvancement?.();
+                          onStartMatch(activeMatch);
+                        }}
+                        className={`relative overflow-hidden px-5 sm:px-7 py-2.5 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:from-amber-200 hover:to-amber-400 text-slate-950 font-black text-sm sm:text-base uppercase tracking-wider shadow-[0_4px_0_#b45309,0_0_28px_rgba(251,191,36,0.55)] active:translate-y-0.5 transition-all cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+                          cutscenePhase === 'spotlight'
+                            ? 'scale-105 ring-2 ring-white'
+                            : ''
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="start-btn-sheen pointer-events-none absolute inset-y-0 w-10 bg-white/45 blur-[2px]"
+                        />
+                        <Play className="w-4 h-4 fill-slate-950 relative z-10" />
+                        <span className="relative z-10">Start Match</span>
+                      </button>
+                    ) : (
+                      <div className="px-4 py-2 rounded-xl bg-amber-400/20 border border-amber-300/60 text-amber-200 font-black text-xs sm:text-sm uppercase tracking-wider">
+                        VS · Match {activeMatch.matchNumber}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                {/* Red Corner Student */}
-                <div className="flex items-center justify-start gap-2.5 min-w-0">
-                  <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-gradient-to-br from-rose-500/40 to-slate-950 border-2 border-rose-400 flex items-center justify-center overflow-hidden shrink-0">
+                {/* RED CORNER — HUGE VISIBLE NAME */}
+                <div
+                  key={`right-${activeMatch.id}`}
+                  className="matchup-enter-right flex items-center justify-start gap-3 sm:gap-4 min-w-0"
+                >
+                  <div className="w-13 h-13 sm:w-[66px] sm:h-[66px] rounded-2xl bg-gradient-to-br from-rose-400/50 via-rose-900/80 to-slate-950 border-2 border-rose-300 shadow-[0_0_20px_rgba(251,113,133,0.45)] flex items-center justify-center overflow-hidden shrink-0">
                     {activeMatch.fighterB && (
                       <SumoCharacter
                         team="right"
@@ -1176,11 +1338,14 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
                     )}
                   </div>
                   <div className="min-w-0 text-left">
-                    <div className="text-sm sm:text-lg font-black italic uppercase tracking-tight text-white truncate">
-                      {activeMatch.playerB.name}
+                    <div className="text-[11px] sm:text-xs font-extrabold tracking-wider text-rose-200/95 truncate">
+                      Red Corner · {getFighterDisplayName(activeMatch.fighterB)}
                     </div>
-                    <div className="text-[11px] font-bold text-rose-300/90 truncate">
-                      {getFighterDisplayName(activeMatch.fighterB)}
+                    <div
+                      className="text-xl sm:text-3xl lg:text-[2.15rem] font-black italic tracking-tight text-white drop-shadow-[0_3px_10px_rgba(2,6,23,0.85)] leading-[1.08] truncate"
+                      title={activeMatch.playerB.name}
+                    >
+                      {activeMatch.playerB.name}
                     </div>
                   </div>
                 </div>
@@ -1198,11 +1363,11 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
             {/* Floating Broadcast Cutscene Ribbon during Bracket Advancement / Next Pair Spotlight */}
             {cutscenePhase !== 'idle' && advancementEvent && (
               <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-40 animate-in fade-in slide-in-from-top-3 duration-300">
-                <div className="px-5 py-2 rounded-2xl bg-slate-950/90 border-2 border-amber-400 shadow-[0_12px_40px_rgba(245,158,11,0.45)] backdrop-blur-md flex items-center gap-2.5 whitespace-nowrap">
+                <div className="px-6 py-2.5 rounded-2xl bg-[#07112b]/95 border-2 border-amber-300 shadow-[0_14px_44px_rgba(251,191,36,0.5)] backdrop-blur-md flex items-center gap-3 whitespace-nowrap">
                   {cutscenePhase === 'advancing' ? (
                     <>
-                      <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
-                      <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-amber-200">
+                      <Sparkles className="w-5 h-5 text-amber-300 shrink-0" />
+                      <span className="text-sm sm:text-base font-black uppercase tracking-wider text-amber-200">
                         {advancementEvent.winner.name} advances
                         {advancementEvent.toRoundLabel
                           ? ` to ${advancementEvent.toRoundLabel}`
@@ -1212,8 +1377,8 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
                     </>
                   ) : activeMatch?.playerA && activeMatch?.playerB ? (
                     <>
-                      <Swords className="w-4 h-4 text-amber-300 shrink-0" />
-                      <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-white">
+                      <Swords className="w-5 h-5 text-amber-300 shrink-0" />
+                      <span className="text-sm sm:text-base font-black uppercase tracking-wider text-white">
                         Up Next:{' '}
                         <span className="text-sky-300">{activeMatch.playerA.name}</span>{' '}
                         <span className="text-amber-300">vs</span>{' '}
@@ -1248,30 +1413,30 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
                     key={`hdr-${hdr.colIndex}`}
                     style={{
                       left: `${hdr.x}px`,
-                      top: '14px',
+                      top: '12px',
                       width: `${layout.CARD_W}px`,
                     }}
-                    className={`absolute text-center text-[11px] font-black uppercase tracking-[0.18em] truncate ${
+                    className={`absolute text-center text-[13px] font-black uppercase tracking-[0.16em] truncate ${
                       hdr.tone === 'center'
-                        ? 'text-amber-300'
+                        ? 'text-amber-300 drop-shadow-[0_2px_8px_rgba(251,191,36,0.45)]'
                         : hdr.tone === 'left'
-                        ? 'text-sky-300/85'
-                        : 'text-rose-300/85'
+                        ? 'text-sky-300'
+                        : 'text-rose-300'
                     }`}
                   >
                     {hdr.label}
                   </div>
                 ))}
 
-                {/* Exact Orthogonal SVG Connectors + Animated Gold Advancement Trails */}
+                {/* Exact Orthogonal SVG Connectors + Active Energy Flow + Winner Gold Beams */}
                 <svg
                   width={layout.canvasW}
                   height={layout.canvasH}
                   className="pointer-events-none absolute inset-0 overflow-visible"
                 >
                   <defs>
-                    <filter id="goldGlow" x="-30%" y="-30%" width="160%" height="160%">
-                      <feGaussianBlur stdDeviation="3.5" result="blur" />
+                    <filter id="goldGlow" x="-40%" y="-40%" width="180%" height="180%">
+                      <feGaussianBlur stdDeviation="4" result="blur" />
                       <feMerge>
                         <feMergeNode in="blur" />
                         <feMergeNode in="SourceGraphic" />
@@ -1279,33 +1444,65 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
                     </filter>
                   </defs>
 
-                  {edges.map((edge) => (
-                    <g key={edge.id}>
-                      <path
-                        d={edge.d}
-                        fill="none"
-                        stroke={
-                          edge.isCompleted
-                            ? 'rgba(251, 191, 36, 0.55)'
-                            : 'rgba(148, 163, 184, 0.25)'
-                        }
-                        strokeWidth={edge.isCompleted ? 2.2 : 1.5}
-                        strokeLinejoin="round"
-                      />
-                      {edge.isAdvancingNow && (
+                  {edges.map((edge) => {
+                    const baseStroke = edge.isCompleted
+                      ? '#fbbf24'
+                      : edge.side === 'left'
+                      ? 'rgba(56, 189, 248, 0.52)'
+                      : edge.side === 'right'
+                      ? 'rgba(251, 113, 133, 0.52)'
+                      : 'rgba(251, 191, 36, 0.55)';
+
+                    return (
+                      <g key={edge.id}>
                         <path
                           d={edge.d}
                           fill="none"
-                          stroke="#fde047"
-                          strokeWidth={4}
-                          strokeLinecap="round"
+                          stroke={baseStroke}
+                          strokeWidth={edge.isCompleted ? 3 : 2}
                           strokeLinejoin="round"
-                          filter="url(#goldGlow)"
-                          className="bracket-beam-animate"
+                          strokeLinecap="round"
                         />
-                      )}
-                    </g>
-                  ))}
+
+                        {/* Animated pulse showing where the currently UP NEXT match winner will advance */}
+                        {edge.isFromActive && !edge.isAdvancingNow && (
+                          <path
+                            d={edge.d}
+                            fill="none"
+                            stroke="#fde047"
+                            strokeWidth={3}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="bracket-active-dash"
+                          />
+                        )}
+
+                        {/* Winner Advancement Cutscene Beam + Traveling Golden Comet Orb */}
+                        {edge.isAdvancingNow && (
+                          <>
+                            <path
+                              d={edge.d}
+                              fill="none"
+                              stroke="#fef08a"
+                              strokeWidth={5}
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              filter="url(#goldGlow)"
+                              className="bracket-beam-animate"
+                            />
+                            <circle r="6" fill="#ffffff" filter="url(#goldGlow)">
+                              <animateMotion
+                                dur="0.95s"
+                                repeatCount="1"
+                                fill="freeze"
+                                path={edge.d}
+                              />
+                            </circle>
+                          </>
+                        )}
+                      </g>
+                    );
+                  })}
                 </svg>
 
                 {/* Center Championship Trophy Emblem & Champion Podium around Grand Final */}
@@ -1317,51 +1514,54 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
                       <div
                         style={{
                           left: `${finalNode.x}px`,
-                          top: `${finalNode.y - 58}px`,
+                          top: `${finalNode.y - 68}px`,
                           width: `${layout.CARD_W}px`,
                         }}
                         className="absolute flex flex-col items-center pointer-events-none"
                       >
-                        <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 border-2 border-white shadow-[0_0_24px_rgba(251,191,36,0.5)] flex items-center justify-center text-slate-950">
-                          <Trophy className="w-5 h-5 stroke-[2.6]" />
+                        <div className="w-13 h-13 rounded-2xl bg-gradient-to-b from-amber-200 via-amber-400 to-amber-500 border-2 border-white shadow-[0_0_28px_rgba(251,191,36,0.65)] flex items-center justify-center text-slate-950">
+                          <Trophy className="w-6 h-6 stroke-[2.6]" />
                         </div>
                       </div>
 
                       <div
                         style={{
                           left: `${finalNode.x}px`,
-                          top: `${finalNode.y + layout.CARD_H + 12}px`,
+                          top: `${finalNode.y + layout.CARD_H + 14}px`,
                           width: `${layout.CARD_W}px`,
                         }}
-                        className={`absolute rounded-xl border-2 px-2.5 py-1.5 text-center transition-all ${
+                        className={`absolute rounded-xl border-2 px-3 py-2 text-center transition-all ${
                           bracket.champion
-                            ? 'border-amber-400 bg-amber-400/15 shadow-[0_0_20px_rgba(251,191,36,0.35)]'
-                            : 'border-dashed border-amber-400/35 bg-slate-900/60'
+                            ? 'border-amber-300 bg-gradient-to-b from-amber-400/30 to-amber-600/20 shadow-[0_0_28px_rgba(251,191,36,0.5)]'
+                            : 'border-amber-300/45 bg-[#12224d]/90'
                         }`}
                       >
-                        <div className="text-[9px] font-black uppercase tracking-[0.2em] text-amber-300 flex items-center justify-center gap-1">
-                          <Crown className="w-3 h-3" />
+                        <div className="text-[11px] font-black uppercase tracking-[0.18em] text-amber-300 flex items-center justify-center gap-1.5">
+                          <Crown className="w-3.5 h-3.5" />
                           <span>Champion</span>
                         </div>
                         <div
-                          className={`text-xs font-black truncate mt-0.5 ${
-                            bracket.champion ? 'text-white' : 'text-slate-500 italic'
+                          className={`text-[15px] font-black truncate mt-0.5 ${
+                            bracket.champion ? 'text-white' : 'text-sky-200/50 italic'
                           }`}
                         >
-                          {bracket.champion ? bracket.champion.name : 'TBD'}
+                          {bracket.champion ? bracket.champion.name : 'Awaiting Winner'}
                         </div>
                       </div>
                     </>
                   );
                 })()}
 
-                {/* Positioned Match Nodes */}
+                {/* Uniform Positioned Match Rectangles */}
                 {layout.nodes.map((node) => {
                   const m = node.match;
                   const isActive = m.id === bracket.activeMatchId;
                   const isReady = m.status === 'ready';
                   const isCompleted = m.status === 'completed';
                   const isBye = m.isBye;
+                  const isLeftSide = m.side === 'left';
+                  const isRightSide = m.side === 'right';
+                  const isFinalNode = m.side === 'final';
                   const clickable = isReady && !isPeekMode;
 
                   const isReceivingWinner =
@@ -1369,6 +1569,14 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
                     advancementEvent?.toMatchId === m.id;
                   const isSpotlightedNow =
                     cutscenePhase === 'spotlight' && isActive;
+
+                  // Staggered deal-in delay from outer columns toward Grand Final
+                  const distFromOuter = isLeftSide
+                    ? node.colIndex
+                    : isRightSide
+                    ? Math.max(0, totalCols - 1 - node.colIndex)
+                    : bracket.totalRounds - 1;
+                  const dealDelayMs = distFromOuter * 65 + node.rowIndex * 22;
 
                   const renderSlot = (slot: 'A' | 'B') => {
                     const player = slot === 'A' ? m.playerA : m.playerB;
@@ -1380,87 +1588,117 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
                     const isFlashingSlot =
                       isReceivingWinner && advancementEvent?.toSlot === slot;
 
+                    if (isBye && slot === 'B') {
+                      return (
+                        <div className="flex items-center justify-between gap-1.5 px-2.5 flex-1 min-h-0 bg-sky-400/12 text-sky-200">
+                          <span className="text-[11px] font-black uppercase tracking-[0.14em] truncate">
+                            Lucky Bye
+                          </span>
+                          <span className="text-[10px] font-extrabold text-amber-300 shrink-0">
+                            Auto →
+                          </span>
+                        </div>
+                      );
+                    }
+
                     return (
                       <div
-                        className={`flex items-center justify-between gap-1.5 px-2 flex-1 min-h-0 transition-all ${
-                          slot === 'A' && !isBye ? 'border-b border-white/10' : ''
+                        className={`flex items-center justify-between gap-1.5 px-2.5 flex-1 min-h-0 transition-all ${
+                          slot === 'A'
+                            ? isActive
+                              ? 'border-b border-amber-300/45'
+                              : isLeftSide
+                              ? 'border-b border-sky-300/25'
+                              : isRightSide
+                              ? 'border-b border-rose-300/25'
+                              : 'border-b border-amber-300/30'
+                            : ''
                         } ${
                           isFlashingSlot
-                            ? 'bg-amber-400/35 text-amber-100'
+                            ? 'bracket-slot-impact text-amber-50'
                             : isWinner
-                            ? 'bg-emerald-500/18 text-emerald-200'
+                            ? 'bg-emerald-500/28 text-emerald-100'
                             : isLoser
-                            ? 'text-slate-500 line-through'
+                            ? 'bg-slate-950/35 text-slate-400/80 line-through'
+                            : isActive
+                            ? slot === 'A'
+                              ? 'bg-sky-500/22 text-white'
+                              : 'bg-rose-500/22 text-white'
                             : player
                             ? 'text-white'
-                            : 'text-slate-500 italic'
+                            : 'text-slate-300/50 italic'
                         }`}
                       >
                         <span
-                          className={`truncate font-extrabold ${
-                            layout.isCompactCard ? 'text-[10.5px]' : 'text-[11.5px]'
-                          }`}
-                          title={player?.name || (isBye ? 'Lucky Bye' : 'TBD')}
+                          className={`truncate font-black tracking-tight ${nameFontClass}`}
+                          title={player?.name || (isBye ? 'Waiting for winner' : 'Waiting')}
                         >
-                          {player ? player.name : 'TBD'}
+                          {player ? player.name : isBye ? 'R1 Winner' : '—'}
                         </span>
 
                         {isWinner && !isBye && (
-                          <Trophy className="w-3 h-3 text-amber-300 shrink-0" />
-                        )}
-                        {isBye && (
-                          <span className="text-[9px] font-black uppercase tracking-wider text-sky-300 shrink-0">
-                            LUCKY BYE
-                          </span>
+                          <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                         )}
                       </div>
                     );
                   };
 
+                  // Distinct, vibrant conference color system (60-30-10 discipline)
+                  const cardSurfaceClass = isSpotlightedNow
+                    ? 'border-amber-200 bg-[#1a2c5b] bracket-active-halo scale-[1.06] z-30'
+                    : isReceivingWinner
+                    ? 'border-amber-300 ring-2 ring-amber-300 bg-[#192b59] shadow-[0_0_28px_rgba(251,191,36,0.75)] scale-[1.04] z-20'
+                    : isActive
+                    ? 'border-amber-300 bg-[#172854] bracket-active-halo z-20'
+                    : isFinalNode
+                    ? 'border-amber-300/75 bg-gradient-to-b from-[#1e2d5a] to-[#141f42] shadow-[0_6px_22px_rgba(251,191,36,0.22)] z-10'
+                    : isBye
+                    ? isLeftSide
+                      ? 'border-sky-300/60 border-dashed bg-[#10295a]/90 z-10'
+                      : 'border-rose-300/60 border-dashed bg-[#3a1637]/90 z-10'
+                    : isReady
+                    ? isLeftSide
+                      ? 'border-sky-400/85 bg-gradient-to-b from-[#163675] to-[#112859] hover:border-amber-300 hover:scale-[1.03] shadow-[0_4px_14px_rgba(14,165,233,0.22)] z-10'
+                      : 'border-rose-400/85 bg-gradient-to-b from-[#4d1839] to-[#36112b] hover:border-amber-300 hover:scale-[1.03] shadow-[0_4px_14px_rgba(244,63,94,0.22)] z-10'
+                    : isCompleted
+                    ? 'border-emerald-400/65 bg-[#102a46] z-10'
+                    : isLeftSide
+                    ? 'border-sky-300/30 bg-[#102047]/92 z-10'
+                    : 'border-rose-300/30 bg-[#2a1432]/92 z-10';
+
                   return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      disabled={!clickable}
-                      onClick={clickable ? () => onSelectMatch(m.id) : undefined}
+                    <div
+                      key={`${bracket.id}-${m.id}`}
                       style={{
                         left: `${node.x}px`,
                         top: `${node.y}px`,
                         width: `${layout.CARD_W}px`,
                         height: `${layout.CARD_H}px`,
+                        animationDelay: `${dealDelayMs}ms`,
                       }}
-                      className={`absolute rounded-lg overflow-hidden border text-left flex flex-col transition-all duration-200 ${
-                        isSpotlightedNow
-                          ? 'border-amber-300 ring-2 ring-amber-400 bg-slate-900 shadow-[0_0_28px_rgba(251,191,36,0.75)] scale-105 z-30'
-                          : isReceivingWinner
-                          ? 'border-amber-400 ring-2 ring-amber-300/80 bg-slate-900 shadow-[0_0_24px_rgba(251,191,36,0.65)] scale-[1.03] z-20'
-                          : isActive
-                          ? 'border-amber-400 ring-1 ring-amber-400/70 bg-[#131e3a] shadow-[0_0_20px_rgba(251,191,36,0.45)] z-20'
-                          : isBye
-                          ? 'border-sky-400/35 border-dashed bg-sky-950/35 z-10'
-                          : isReady
-                          ? 'border-sky-400/50 bg-[#0f1a33] hover:border-amber-300 hover:bg-[#172547] z-10'
-                          : isCompleted
-                          ? 'border-emerald-500/35 bg-[#0c162b] z-10'
-                          : 'border-white/12 bg-[#0b1326]/90 z-10'
-                      } ${clickable ? 'cursor-pointer' : 'cursor-default'}`}
+                      className={`bracket-card-deal absolute ${
+                        isActive || isSpotlightedNow ? 'z-30' : 'z-10'
+                      }`}
                     >
-                      {/* Match micro-indicator corner for Active Match */}
+                      {/* Clean floating UP NEXT eyebrow ABOVE the card (never overlaps student names!) */}
                       {isActive && (
-                        <span className="pointer-events-none absolute -top-0.5 right-1 px-1.5 py-[1px] rounded-b bg-amber-400 text-slate-950 text-[8px] font-black uppercase tracking-wider">
-                          Next
-                        </span>
+                        <div className="pointer-events-none absolute -top-[18px] left-1/2 -translate-x-1/2 px-2.5 py-[1px] rounded-t-md bg-amber-300 text-slate-950 text-[10px] font-black uppercase tracking-[0.16em] whitespace-nowrap shadow-[0_-2px_12px_rgba(251,191,36,0.55)]">
+                          Up Next
+                        </div>
                       )}
 
-                      {isBye ? (
-                        renderSlot('A')
-                      ) : (
-                        <>
-                          {renderSlot('A')}
-                          {renderSlot('B')}
-                        </>
-                      )}
-                    </button>
+                      <button
+                        type="button"
+                        disabled={!clickable}
+                        onClick={clickable ? () => onSelectMatch(m.id) : undefined}
+                        className={`w-full h-full rounded-xl overflow-hidden border-2 text-left flex flex-col transition-transform duration-150 ${cardSurfaceClass} ${
+                          clickable ? 'cursor-pointer' : 'cursor-default'
+                        }`}
+                      >
+                        {renderSlot('A')}
+                        {renderSlot('B')}
+                      </button>
+                    </div>
                   );
                 })}
               </div>

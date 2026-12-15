@@ -63,6 +63,10 @@ import {
   SumoTournamentVictoryCutscene,
   TournamentClassPickerModal,
 } from "../components/SumoTournamentUI";
+import { YouTubeBgmHandle, YouTubeBgmPlayer } from "../components/YouTubeBgmPlayer";
+
+const HAMSTER_BATTLE_MUSIC_ID = "1ZCmQkKN5tc";
+const TOURNAMENT_PAIRING_MUSIC_ID = "CSo5xx27xY4";
 
 let soundMutedGlobal = false;
 
@@ -446,6 +450,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const [activeKey, setActiveKey] = useState<{ team: 'left' | 'right'; index: number } | null>(null);
   const [isRumbling, setIsRumbling] = useState(false);
   const [soundMuted, setSoundMuted] = useState(false);
+  const battleMusicRef = useRef<YouTubeBgmHandle | null>(null);
+  const tournamentPairingMusicRef = useRef<YouTubeBgmHandle | null>(null);
   const [powerCallout, setPowerCallout] = useState<string | null>(null);
   const [roundBanner, setRoundBanner] = useState<string | null>(null);
   const [roundNumber, setRoundNumber] = useState<number>(1);
@@ -725,6 +731,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     matchOverRef.current = false;
     setShowStartBattleModal(false);
     setScreen('playing');
+    tournamentPairingMusicRef.current?.stop();
+    battleMusicRef.current?.play();
     playFightingSFX('round_start');
     setRoundBanner(customIntro?.bannerText || `ROUND ${nextRoundNum}`);
     announceTekkenVoice(
@@ -746,6 +754,10 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     setShowTournamentPeek(false);
     setShowStartBattleModal(false);
     setScreen('tournament');
+    battleMusicRef.current?.stop();
+    if (!built.champion) {
+      tournamentPairingMusicRef.current?.play();
+    }
 
     const firstMatch = findMatchById(built, built.activeMatchId);
     if (firstMatch?.fighterA && firstMatch?.fighterB) {
@@ -762,6 +774,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
   const handleStartTournamentMatch = (match: TournamentMatch) => {
     if (!match.playerA || !match.playerB) return;
+    tournamentPairingMusicRef.current?.stop();
     const fA: SumoCharacterType = match.fighterA || 'warrior_mouse';
     const fB: SumoCharacterType = match.fighterB || 'fighter';
     setLeftCharacter(fA);
@@ -779,6 +792,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   };
 
   const handleExitTournament = () => {
+    battleMusicRef.current?.stop();
+    tournamentPairingMusicRef.current?.stop();
     setTournamentBracket(null);
     setActiveTournamentMatchId(null);
     setRecordedTournamentMatchId(null);
@@ -894,6 +909,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       setRightTeam((p: any) => ({ ...p, pushing: false }));
     }
 
+    battleMusicRef.current?.stop();
     setFinishReason(earlyWinner === 'Draw' ? 'draw' : 'time');
     setWinner(earlyWinner);
     playFightingSFX('win');
@@ -1871,6 +1887,11 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     );
   };
 
+  const shouldPlayBattleMusic = screen === 'playing' && !winner;
+  const shouldPlayPairingMusic =
+    screen === 'tournament' && Boolean(tournamentBracket) && !tournamentBracket?.champion;
+
+  const renderScreen = () => {
   if (screen === 'royale') {
     return (
       <SumoRoyaleMultiplayer
@@ -2309,6 +2330,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
           bracket={tournamentBracket}
           advancementEvent={pendingAdvancement}
           soundMuted={soundMuted}
+          onToggleSoundMute={() => setSoundMuted((prev) => !prev)}
           onClearAdvancement={() => setPendingAdvancement(null)}
           onSelectMatch={(matchId) => {
             setPendingAdvancement(null);
@@ -3476,6 +3498,31 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         )}
       </div>
     );
+  };
+
+  return (
+    <>
+      {renderScreen()}
+      {screen !== 'royale' && (
+        <>
+          <YouTubeBgmPlayer
+            ref={battleMusicRef}
+            videoId={HAMSTER_BATTLE_MUSIC_ID}
+            shouldPlay={shouldPlayBattleMusic}
+            soundEnabled={!soundMuted}
+            soundVolume={soundVolume}
+          />
+          <YouTubeBgmPlayer
+            ref={tournamentPairingMusicRef}
+            videoId={TOURNAMENT_PAIRING_MUSIC_ID}
+            shouldPlay={shouldPlayPairingMusic}
+            soundEnabled={!soundMuted}
+            soundVolume={soundVolume}
+          />
+        </>
+      )}
+    </>
+  );
 }
 
 function GameEditor({ game, onSave, onCancel, folders }: { game: GameData, onSave: (q: GameData) => void, onCancel: () => void, folders: { id: string; name: string }[] }) {

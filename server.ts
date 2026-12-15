@@ -3,7 +3,6 @@ import express from "express";
 import fs from "fs";
 import path from "path";
 import zlib from "zlib";
-import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type, ThinkingLevel, GenerateVideosOperation } from "@google/genai";
 import multer from "multer";
 import { WebSocketServer, WebSocket } from "ws";
@@ -9715,20 +9714,22 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     }
   });
 
-  // Vite middleware for development (bind port 3000 first, then initialize Vite asynchronously)
-  let vitePromise: ReturnType<typeof createViteServer> | null = null;
+  // Vite middleware for development (bind port 3000 first, then load & initialize Vite asynchronously)
+  let vitePromise: Promise<any> | null = null;
   const getViteServer = () => {
     if (!vitePromise) {
       const disableHmr = process.env.DISABLE_HMR === "true";
-      vitePromise = createViteServer({
-        server: {
-          middlewareMode: true,
-          hmr: !disableHmr,
-          ws: disableHmr ? (false as const) : undefined,
-          watch: disableHmr ? null : undefined,
-        },
-        appType: "spa",
-      });
+      vitePromise = import("vite").then(({ createServer: createViteServer }) =>
+        createViteServer({
+          server: {
+            middlewareMode: true,
+            hmr: !disableHmr,
+            ws: disableHmr ? (false as const) : undefined,
+            watch: disableHmr ? null : undefined,
+          },
+          appType: "spa",
+        })
+      );
       vitePromise.catch((err) => {
         console.error("Vite middleware initialization error:", err);
         vitePromise = null;
