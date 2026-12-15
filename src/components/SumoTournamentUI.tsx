@@ -7,10 +7,12 @@ import {
   FastForward,
   Play,
   RefreshCw,
+  RotateCcw,
   Search,
   Shuffle,
   Sparkles,
   Swords,
+  Trash2,
   Trophy,
   UserCheck,
   Users,
@@ -26,6 +28,13 @@ import {
   findMatchById,
   getFighterDisplayName,
 } from '../utils/sumoTournament';
+import {
+  SavedTournamentEntry,
+  deleteClassTournament,
+  findSavedTournamentForClass,
+  loadSavedTournaments,
+  readLocalSavedTournaments,
+} from '../lib/sumoTournamentPersistence';
 import { SumoCharacter, SumoCharacterType } from './SumoStadiumEnvironment';
 import { FullscreenButton } from './FullscreenButton';
 import { announceTekkenVoice, playFightingSFX } from '../utils/fightingAudio';
@@ -37,19 +46,26 @@ import { announceTekkenVoice, playFightingSFX } from '../utils/fightingAudio';
 interface TournamentClassPickerModalProps {
   isOpen: boolean;
   userId?: string | null;
+  savedTournaments?: Record<string, SavedTournamentEntry>;
   onClose: () => void;
-  onConfirmRoster: (studentNames: string[], className: string) => void;
+  onConfirmRoster: (studentNames: string[], className: string, classId?: string) => void;
+  onResumeSavedTournament?: (bracket: TournamentBracketState) => void;
+  onDeleteSavedTournament?: (classKey: string) => void;
   onGoToClassRecord?: () => void;
 }
 
 export const TournamentClassPickerModal: React.FC<TournamentClassPickerModalProps> = ({
   isOpen,
   userId,
+  savedTournaments: externalSavedTournaments,
   onClose,
   onConfirmRoster,
+  onResumeSavedTournament,
+  onDeleteSavedTournament,
   onGoToClassRecord,
 }) => {
   const [savedClasses, setSavedClasses] = useState<DojoClass[]>([]);
+  const [savedMap, setSavedMap] = useState<Record<string, SavedTournamentEntry>>({});
   const [tab, setTab] = useState<'classes' | 'manual'>('classes');
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [selectedStudentIds, setSelectedStudentIds] = useState<Set<string>>(new Set());
@@ -59,9 +75,24 @@ export const TournamentClassPickerModal: React.FC<TournamentClassPickerModalProp
 
   useEffect(() => {
     if (!isOpen) return;
+    let cancelled = false;
     const list = getSavedClasses(userId);
     setSavedClasses(list);
     setStudentSearch('');
+
+    const immediateSaved = {
+      ...readLocalSavedTournaments(userId),
+      ...(externalSavedTournaments || {}),
+    };
+    setSavedMap(immediateSaved);
+
+    loadSavedTournaments(userId)
+      .then((merged) => {
+        if (!cancelled) {
+          setSavedMap((prev) => ({ ...prev, ...merged }));
+        }
+      })
+      .catch(() => {});
 
     if (list.length > 0) {
       setTab('classes');
@@ -73,12 +104,45 @@ export const TournamentClassPickerModal: React.FC<TournamentClassPickerModalProp
       setSelectedClassId('');
       setSelectedStudentIds(new Set());
     }
-  }, [isOpen, userId]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, userId, externalSavedTournaments]);
 
   const activeClass = useMemo(
     () => savedClasses.find((c) => c.id === selectedClassId) || null,
     [savedClasses, selectedClassId]
   );
+
+  const activeSavedTournament = useMemo(() => {
+    if (tab === 'classes' && activeClass) {
+      return findSavedTournamentForClass(savedMap, activeClass.id, activeClass.name);
+    }
+    return null;
+  }, [tab, activeClass, savedMap]);
+
+  const savedCustomTournaments = useMemo(
+    () =>
+      Object.values(savedMap)
+        .filter((entry) => !entry.classId)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, 8),
+    [savedMap]
+  );
+
+  const handleClearSaved = async (classKey: string) => {
+    setSavedMap((prev) => {
+      const next = { ...prev };
+      delete next[classKey];
+      return next;
+    });
+    if (onDeleteSavedTournament) {
+      onDeleteSavedTournament(classKey);
+    } else {
+      await deleteClassTournament(classKey, userId).catch(() => {});
+    }
+  };
 
   const handleSelectClass = (cls: DojoClass) => {
     setSelectedClassId(cls.id);
@@ -234,6 +298,7 @@ export const TournamentClassPickerModal: React.FC<TournamentClassPickerModalProp
                     {savedClasses.map((cls) => {
                       const isSelected = cls.id === selectedClassId;
                       const count = (cls.students || []).length;
+                      const clsSaved = findSavedTournamentForClass(savedMap, cls.id, cls.name);
                       return (
                         <button
                           key={cls.id}
@@ -255,6 +320,23 @@ export const TournamentClassPickerModal: React.FC<TournamentClassPickerModalProp
                               {cls.grade ? `${cls.grade} · ` : ''}
                               {count} {count === 1 ? 'student' : 'students'}
                             </div>
+                            {clsSaved && (
+                              <div
+                                className={`text-[11px] font-extrabold truncate mt-0.5 ${
+                                  clsSaved.championName
+                                    ? 'text-amber-600'
+                                    : clsSaved.completedPlayableCount > 0
+                                    ? 'text-emerald-600'
+                                    : 'text-indigo-600'
+                                }`}
+                              >
+                                {clsSaved.championName
+                                  ? `Champion: ${clsSaved.championName}`
+                                  : clsSaved.completedPlayableCount > 0
+                                  ? `Saved · ${clsSaved.completedPlayableCount}/${clsSaved.totalPlayableCount} matches`
+                                  : 'Saved pairing ready'}
+                              </div>
+                            )}
                           </div>
                           {isSelected && (
                             <div className="w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center shrink-0">
@@ -271,6 +353,54 @@ export const TournamentClassPickerModal: React.FC<TournamentClassPickerModalProp
                 <div className="flex flex-col min-w-0 bg-slate-50 rounded-2xl border border-slate-200 p-3.5">
                   {activeClass ? (
                     <>
+                      {activeSavedTournament && onResumeSavedTournament && (
+                        <div className="mb-3 p-3 rounded-xl bg-gradient-to-r from-indigo-950 via-blue-950 to-slate-900 text-white border border-indigo-400/40 flex flex-wrap items-center justify-between gap-2.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-300">
+                              <Trophy className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                {activeSavedTournament.championName
+                                  ? 'Saved Tournament Complete'
+                                  : 'Saved Match Pairing'}
+                              </span>
+                            </div>
+                            <div className="text-xs sm:text-sm font-extrabold text-white truncate mt-0.5">
+                              {activeSavedTournament.championName
+                                ? `Champion: ${activeSavedTournament.championName}`
+                                : activeSavedTournament.nextMatchSummary
+                                ? `Up Next: ${activeSavedTournament.nextMatchSummary}`
+                                : `${activeSavedTournament.participantCount} students paired`}
+                            </div>
+                            <div className="text-[11px] font-semibold text-sky-200/85 tabular-nums">
+                              {activeSavedTournament.completedPlayableCount} /{' '}
+                              {activeSavedTournament.totalPlayableCount} matches completed
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onResumeSavedTournament(activeSavedTournament.bracket)
+                              }
+                              className="px-3.5 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                            >
+                              <Play className="w-3.5 h-3.5 fill-slate-950" />
+                              <span>Resume</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleClearSaved(activeSavedTournament.classKey)}
+                              className="p-2 rounded-lg bg-white/10 hover:bg-rose-500/80 text-slate-200 hover:text-white transition-colors cursor-pointer"
+                              title="Clear saved pairing for this class"
+                              aria-label="Clear saved pairing for this class"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                         <div>
                           <div className="font-black text-slate-900 text-base flex items-center gap-2">
@@ -278,7 +408,7 @@ export const TournamentClassPickerModal: React.FC<TournamentClassPickerModalProp
                             <span>{activeClass.name}</span>
                           </div>
                           <div className="text-xs font-semibold text-slate-500">
-                            Uncheck any absent students before building the bracket
+                            Uncheck any absent students before building a new bracket
                           </div>
                         </div>
 
@@ -356,6 +486,45 @@ export const TournamentClassPickerModal: React.FC<TournamentClassPickerModalProp
             )
           ) : (
             <div className="flex flex-col gap-3">
+              {savedCustomTournaments.length > 0 && onResumeSavedTournament && (
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] font-black uppercase tracking-wider text-slate-500 mb-2">
+                    Saved Custom Tournaments
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {savedCustomTournaments.map((entry) => (
+                      <div
+                        key={entry.classKey}
+                        className="inline-flex items-center gap-1 rounded-xl bg-white border border-indigo-200 pl-3 pr-1.5 py-1.5 shadow-2xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onResumeSavedTournament(entry.bracket)}
+                          className="text-left flex items-center gap-2 cursor-pointer group"
+                        >
+                          <Play className="w-3.5 h-3.5 text-indigo-600 fill-indigo-600 shrink-0" />
+                          <span className="text-xs font-black text-slate-900 group-hover:text-indigo-700">
+                            {entry.className}
+                          </span>
+                          <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+                            ({entry.completedPlayableCount}/{entry.totalPlayableCount})
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleClearSaved(entry.classKey)}
+                          className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          title="Delete saved custom tournament"
+                          aria-label="Delete saved custom tournament"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-black uppercase tracking-wider text-slate-500 mb-1.5">
                   Tournament Title
@@ -380,8 +549,7 @@ export const TournamentClassPickerModal: React.FC<TournamentClassPickerModalProp
                   className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 font-semibold text-sm text-slate-900 focus:outline-none focus:border-indigo-500 resize-y"
                 />
                 <p className="text-xs font-semibold text-slate-500 mt-1.5">
-                  Supports 2 to 64 students. Every round pairs students equally with at most 1 lucky
-                  bye when odd.
+                  Supports 2 to 64 students. Match pairings are saved automatically as you play.
                 </p>
               </div>
             </div>
@@ -395,9 +563,9 @@ export const TournamentClassPickerModal: React.FC<TournamentClassPickerModalProp
               <span className="text-rose-600">Select at least 2 players to start a tournament</span>
             ) : (
               <span>
-                {Math.floor(selectedNames.length / 2)} equal Round 1{' '}
-                {Math.floor(selectedNames.length / 2) === 1 ? 'match' : 'matches'}
-                {selectedNames.length % 2 === 1 ? ' · 1 Lucky Bye' : ' · 0 Byes'}
+                {Math.floor(selectedNames.length / 2)} Round 1{' '}
+                {Math.floor(selectedNames.length / 2) === 1 ? 'match' : 'matches'} · Pairings
+                auto-save per class
               </span>
             )}
           </div>
@@ -409,21 +577,51 @@ export const TournamentClassPickerModal: React.FC<TournamentClassPickerModalProp
             >
               Cancel
             </button>
-            <button
-              disabled={!canStart}
-              onClick={() => {
-                if (!canStart) return;
-                const title =
-                  tab === 'classes' && activeClass
-                    ? activeClass.name
-                    : manualClassName.trim() || 'Class Tournament';
-                onConfirmRoster(selectedNames, title);
-              }}
-              className="px-5 py-2.5 rounded-xl bg-gradient-to-b from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 disabled:opacity-45 disabled:cursor-not-allowed text-slate-950 font-black text-sm sm:text-base shadow-[0_4px_0_#b45309] active:translate-y-0.5 transition-all cursor-pointer flex items-center gap-2"
-            >
-              <Trophy className="w-4 h-4 stroke-[2.5]" />
-              <span>Create Tournament ({selectedNames.length})</span>
-            </button>
+            {tab === 'classes' && activeSavedTournament && onResumeSavedTournament ? (
+              <>
+                <button
+                  disabled={!canStart}
+                  onClick={() => {
+                    if (!canStart) return;
+                    const title = activeClass
+                      ? activeClass.name
+                      : manualClassName.trim() || 'Class Tournament';
+                    onConfirmRoster(selectedNames, title, activeClass?.id);
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-indigo-100 hover:bg-indigo-200 disabled:opacity-45 disabled:cursor-not-allowed text-indigo-900 font-black text-sm transition-colors cursor-pointer flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>New Bracket ({selectedNames.length})</span>
+                </button>
+                <button
+                  onClick={() => onResumeSavedTournament(activeSavedTournament.bracket)}
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-b from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 font-black text-sm sm:text-base shadow-[0_4px_0_#b45309] active:translate-y-0.5 transition-all cursor-pointer flex items-center gap-2"
+                >
+                  <Play className="w-4 h-4 fill-slate-950" />
+                  <span>Resume Saved Pairing</span>
+                </button>
+              </>
+            ) : (
+              <button
+                disabled={!canStart}
+                onClick={() => {
+                  if (!canStart) return;
+                  const title =
+                    tab === 'classes' && activeClass
+                      ? activeClass.name
+                      : manualClassName.trim() || 'Class Tournament';
+                  onConfirmRoster(
+                    selectedNames,
+                    title,
+                    tab === 'classes' ? activeClass?.id : undefined
+                  );
+                }}
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-b from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 disabled:opacity-45 disabled:cursor-not-allowed text-slate-950 font-black text-sm sm:text-base shadow-[0_4px_0_#b45309] active:translate-y-0.5 transition-all cursor-pointer flex items-center gap-2"
+              >
+                <Trophy className="w-4 h-4 stroke-[2.5]" />
+                <span>Create Tournament ({selectedNames.length})</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

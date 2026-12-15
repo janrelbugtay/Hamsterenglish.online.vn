@@ -63,6 +63,13 @@ import {
   SumoTournamentVictoryCutscene,
   TournamentClassPickerModal,
 } from "../components/SumoTournamentUI";
+import {
+  SavedTournamentEntry,
+  deleteClassTournament,
+  loadSavedTournaments,
+  readLocalSavedTournaments,
+  saveClassTournament,
+} from "../lib/sumoTournamentPersistence";
 import { YouTubeBgmHandle, YouTubeBgmPlayer } from "../components/YouTubeBgmPlayer";
 
 const HAMSTER_BATTLE_MUSIC_ID = "1ZCmQkKN5tc";
@@ -180,11 +187,49 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const [showModeModal, setShowModeModal] = useState(false);
   const [showCharacterModal, setShowCharacterModal] = useState(false);
   const [tournamentBracket, setTournamentBracket] = useState<TournamentBracketState | null>(null);
+  const [savedClassTournaments, setSavedClassTournaments] = useState<
+    Record<string, SavedTournamentEntry>
+  >(() => readLocalSavedTournaments(user?.uid));
   const [showTournamentClassPicker, setShowTournamentClassPicker] = useState(false);
   const [showTournamentPeek, setShowTournamentPeek] = useState(false);
   const [activeTournamentMatchId, setActiveTournamentMatchId] = useState<string | null>(null);
   const [recordedTournamentMatchId, setRecordedTournamentMatchId] = useState<string | null>(null);
   const [pendingAdvancement, setPendingAdvancement] = useState<TournamentAdvancementEvent | null>(null);
+
+  // Hydrate saved per-class tournament pairings whenever active user changes
+  useEffect(() => {
+    let cancelled = false;
+    setSavedClassTournaments(readLocalSavedTournaments(user?.uid));
+    loadSavedTournaments(user?.uid)
+      .then((merged) => {
+        if (!cancelled) {
+          setSavedClassTournaments(merged);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid]);
+
+  // Automatically save the active class tournament pairing on every creation, match result, reroll, or reshuffle
+  useEffect(() => {
+    if (!tournamentBracket) return;
+    let cancelled = false;
+    saveClassTournament(tournamentBracket, user?.uid)
+      .then((entry) => {
+        if (!cancelled) {
+          setSavedClassTournaments((prev) => ({
+            ...prev,
+            [entry.classKey]: entry,
+          }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [tournamentBracket, user?.uid]);
   const [leftCharacter, setLeftCharacter] = useState<SumoCharacterType>('messi');
   const [rightCharacter, setRightCharacter] = useState<SumoCharacterType>('ronaldo');
   const [cameraMode, setCameraMode] = useState<SumoCameraMode>('dynamic');
@@ -746,9 +791,11 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   };
 
   // Tournament Mode Handlers
-  const handleConfirmTournamentRoster = (studentNames: string[], className: string) => {
-    const built = buildTournamentBracket(studentNames, className);
-    setTournamentBracket(built);
+  const openTournamentBracketStage = (
+    bracketToOpen: TournamentBracketState,
+    announceFirstMatch: boolean
+  ) => {
+    setTournamentBracket(bracketToOpen);
     setActiveTournamentMatchId(null);
     setRecordedTournamentMatchId(null);
     setPendingAdvancement(null);
@@ -757,21 +804,45 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     setShowStartBattleModal(false);
     setScreen('tournament');
     battleMusicRef.current?.stop();
-    if (!built.champion) {
+    if (!bracketToOpen.champion) {
       tournamentPairingMusicRef.current?.play();
     }
 
-    const firstMatch = findMatchById(built, built.activeMatchId);
-    if (firstMatch?.fighterA && firstMatch?.fighterB) {
-      preloadSumoModels([firstMatch.fighterA, firstMatch.fighterB]);
+    const nextMatch = findMatchById(bracketToOpen, bracketToOpen.activeMatchId);
+    if (nextMatch?.fighterA && nextMatch?.fighterB) {
+      preloadSumoModels([nextMatch.fighterA, nextMatch.fighterB]);
     }
-    if (firstMatch?.playerA && firstMatch?.playerB && !soundMuted) {
+    if (nextMatch?.playerA && nextMatch?.playerB && !soundMuted) {
       playFightingSFX('round_start');
       announceTekkenVoice(
-        `First match! ${firstMatch.playerA.name} versus ${firstMatch.playerB.name}`,
+        announceFirstMatch
+          ? `First match! ${nextMatch.playerA.name} versus ${nextMatch.playerB.name}`
+          : `Next match! ${nextMatch.playerA.name} versus ${nextMatch.playerB.name}`,
         'round'
       );
     }
+  };
+
+  const handleConfirmTournamentRoster = (
+    studentNames: string[],
+    className: string,
+    classId?: string
+  ) => {
+    const built = buildTournamentBracket(studentNames, className, classId);
+    openTournamentBracketStage(built, true);
+  };
+
+  const handleResumeSavedTournament = (savedBracket: TournamentBracketState) => {
+    openTournamentBracketStage(savedBracket, savedBracket.completedPlayableCount === 0);
+  };
+
+  const handleDeleteSavedTournament = (classKey: string) => {
+    setSavedClassTournaments((prev) => {
+      const next = { ...prev };
+      delete next[classKey];
+      return next;
+    });
+    deleteClassTournament(classKey, user?.uid).catch(() => {});
   };
 
   const handleStartTournamentMatch = (match: TournamentMatch) => {
@@ -2309,8 +2380,11 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         <TournamentClassPickerModal
           isOpen={showTournamentClassPicker}
           userId={user?.uid}
+          savedTournaments={savedClassTournaments}
           onClose={() => setShowTournamentClassPicker(false)}
           onConfirmRoster={handleConfirmTournamentRoster}
+          onResumeSavedTournament={handleResumeSavedTournament}
+          onDeleteSavedTournament={handleDeleteSavedTournament}
           onGoToClassRecord={() => onViewChange('class-record')}
         />
       </div>
@@ -2365,8 +2439,11 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         <TournamentClassPickerModal
           isOpen={showTournamentClassPicker}
           userId={user?.uid}
+          savedTournaments={savedClassTournaments}
           onClose={() => setShowTournamentClassPicker(false)}
           onConfirmRoster={handleConfirmTournamentRoster}
+          onResumeSavedTournament={handleResumeSavedTournament}
+          onDeleteSavedTournament={handleDeleteSavedTournament}
           onGoToClassRecord={() => onViewChange('class-record')}
         />
       </>

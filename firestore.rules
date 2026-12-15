@@ -181,5 +181,54 @@ service cloud.firestore {
         ]);
       allow delete: if isVerifiedAdmin() && isValidId(updateId);
     }
+
+    function isValidSumoTournament(data, ownerUid, classKey) {
+      return data.keys().hasAll([
+          'classKey', 'className', 'userId', 'bracketJson',
+          'participantCount', 'completedPlayableCount', 'totalPlayableCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'classKey', 'classId', 'className', 'userId', 'bracketJson',
+          'participantCount', 'completedPlayableCount', 'totalPlayableCount',
+          'championName', 'nextMatchSummary', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.classKey) &&
+        data.classKey == classKey &&
+        data.userId is string && data.userId == ownerUid &&
+        data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        (!('classId' in data) || (data.classId is string && data.classId.size() <= 128)) &&
+        data.className is string && data.className.size() >= 1 && data.className.size() <= 120 &&
+        data.bracketJson is string && data.bracketJson.size() >= 2 && data.bracketJson.size() <= 200000 &&
+        data.participantCount is number && data.participantCount >= 2 && data.participantCount <= 64 &&
+        data.completedPlayableCount is number && data.completedPlayableCount >= 0 && data.completedPlayableCount <= 128 &&
+        data.totalPlayableCount is number && data.totalPlayableCount >= 1 && data.totalPlayableCount <= 128 &&
+        (!('championName' in data) || (data.championName is string && data.championName.size() <= 120)) &&
+        (!('nextMatchSummary' in data) || (data.nextMatchSummary is string && data.nextMatchSummary.size() <= 200)) &&
+        data.createdAt is number &&
+        data.updatedAt is number;
+    }
+
+    // Per-class auto-saved Hamster Combat tournament pairings (strictly owner-scoped)
+    match /sumoTournaments/{userId}/classes/{classKey} {
+      allow get: if isSignedIn() && isValidId(classKey) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow create: if isSignedIn() &&
+        isValidId(classKey) &&
+        (request.auth.uid == userId || isAdmin()) &&
+        isValidSumoTournament(request.resource.data, userId, classKey);
+      allow update: if isSignedIn() &&
+        isValidId(classKey) &&
+        (request.auth.uid == userId || isAdmin()) &&
+        isValidSumoTournament(request.resource.data, userId, classKey) &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.classKey == resource.data.classKey &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'classId', 'className', 'bracketJson',
+          'participantCount', 'completedPlayableCount', 'totalPlayableCount',
+          'championName', 'nextMatchSummary', 'createdAt', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(classKey) && (request.auth.uid == userId || isAdmin());
+    }
   }
 }

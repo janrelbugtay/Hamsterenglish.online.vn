@@ -49,6 +49,8 @@ export interface TournamentAdvancementEvent {
 
 export interface TournamentBracketState {
   id: string;
+  classId?: string;
+  classKey?: string;
   className: string;
   participants: TournamentParticipant[];
   bracketSize: number;
@@ -60,6 +62,43 @@ export interface TournamentBracketState {
   completedPlayableCount: number;
   totalPlayableCount: number;
   createdAt: number;
+  updatedAt?: number;
+}
+
+function shortStableHash(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/**
+ * Generates a Firestore-safe document ID (^[a-zA-Z0-9_-]+$, <= 100 chars)
+ * uniquely identifying either a saved class (by classId) or a custom tournament title.
+ */
+export function makeTournamentClassKey(
+  classId?: string | null,
+  className?: string | null
+): string {
+  const rawId = (classId || '').trim();
+  if (rawId) {
+    const clean = rawId.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/_+/g, '_').slice(0, 80);
+    if (clean === rawId && clean.length > 0) {
+      return `cls_${clean}`;
+    }
+    const prefix = clean.slice(0, 64) || 'class';
+    return `cls_${prefix}_${shortStableHash(rawId)}`;
+  }
+
+  const normalizedName = (className || 'Class Tournament').trim().toLowerCase();
+  const slug = normalizedName
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 56);
+  const hash = shortStableHash(normalizedName || 'default');
+  return `custom_${slug || 'roster'}_${hash}`;
 }
 
 export function getFighterDisplayName(fighterId: SumoCharacterType | null): string {
@@ -154,8 +193,13 @@ export function findMatchById(
  */
 export function buildTournamentBracket(
   rawNames: string[],
-  className: string
+  className: string,
+  classId?: string
 ): TournamentBracketState {
+  const cleanClassName = className.trim() || 'Class Tournament';
+  const cleanClassId = classId?.trim() || undefined;
+  const classKey = makeTournamentClassKey(cleanClassId, cleanClassName);
+  const now = Date.now();
   const cleanedNames = rawNames
     .map((n) => n.trim())
     .filter((n) => n.length > 0)
@@ -200,8 +244,10 @@ export function buildTournamentBracket(
     };
 
     return {
-      id: `tourney-${Date.now()}`,
-      className: className.trim() || 'Class Tournament',
+      id: `tourney-${now}`,
+      classId: cleanClassId,
+      classKey,
+      className: cleanClassName,
       participants,
       bracketSize,
       totalRounds: 1,
@@ -211,7 +257,8 @@ export function buildTournamentBracket(
       championFighter: null,
       completedPlayableCount: 0,
       totalPlayableCount: 1,
-      createdAt: Date.now(),
+      createdAt: now,
+      updatedAt: now,
     };
   }
 
@@ -374,8 +421,10 @@ export function buildTournamentBracket(
   const activeMatchId = findNextPlayableMatchId(rounds);
 
   return {
-    id: `tourney-${Date.now()}`,
-    className: className.trim() || 'Class Tournament',
+    id: `tourney-${now}`,
+    classId: cleanClassId,
+    classKey,
+    className: cleanClassName,
     participants,
     bracketSize,
     totalRounds,
@@ -385,7 +434,8 @@ export function buildTournamentBracket(
     championFighter: null,
     completedPlayableCount: 0,
     totalPlayableCount: playableNumber,
-    createdAt: Date.now(),
+    createdAt: now,
+    updatedAt: now,
   };
 }
 
@@ -514,6 +564,7 @@ export function recordTournamentMatchWinner(
     champion,
     championFighter,
     completedPlayableCount,
+    updatedAt: Date.now(),
   };
 
   const advancementEvent: TournamentAdvancementEvent = {
@@ -550,6 +601,7 @@ export function selectTournamentMatch(
   return {
     ...state,
     activeMatchId: matchId,
+    updatedAt: Date.now(),
   };
 }
 
@@ -572,6 +624,7 @@ export function rerollTournamentMatchFighters(
   return {
     ...state,
     rounds: clonedRounds,
+    updatedAt: Date.now(),
   };
 }
 
@@ -580,7 +633,8 @@ export function reshuffleTournamentBracket(
 ): TournamentBracketState {
   return buildTournamentBracket(
     state.participants.map((p) => p.name),
-    state.className
+    state.className,
+    state.classId
   );
 }
 
@@ -646,6 +700,7 @@ export function addFighterToTournamentMatch(
     participants: [...state.participants, newParticipant],
     rounds: clonedRounds,
     activeMatchId: nextActiveId,
+    updatedAt: Date.now(),
   };
 }
 

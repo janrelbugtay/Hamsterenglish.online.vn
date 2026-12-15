@@ -151,6 +151,71 @@
         }
       },
       "required": ["id", "title", "summary", "category", "highlights", "publishedAt", "updatedAt", "authorUid"]
+    },
+    "SumoTournamentRecord": {
+      "title": "Hamster Combat Class Tournament",
+      "description": "Automatically saved Hamster Combat tournament bracket pairing and match progress per class",
+      "type": "object",
+      "properties": {
+        "classKey": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "classId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "className": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "bracketJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200000
+        },
+        "participantCount": {
+          "type": "number"
+        },
+        "completedPlayableCount": {
+          "type": "number"
+        },
+        "totalPlayableCount": {
+          "type": "number"
+        },
+        "championName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "nextMatchSummary": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "classKey",
+        "className",
+        "userId",
+        "bracketJson",
+        "participantCount",
+        "completedPlayableCount",
+        "totalPlayableCount",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -183,6 +248,12 @@
         "$ref": "#/entities/AppUpdate"
       },
       "description": "What's New product announcements readable by all users and managed only by verified Admin"
+    },
+    "sumoTournaments/{userId}/classes/{classKey}": {
+      "schema": {
+        "$ref": "#/entities/SumoTournamentRecord"
+      },
+      "description": "Per-class auto-saved Hamster Combat tournament brackets and pairings owned by each teacher"
     }
   }
 }
