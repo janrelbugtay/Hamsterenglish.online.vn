@@ -31,7 +31,9 @@ export type FightingProjectileType =
   | 'classroom_prop'
   | 'kamehameha'
   | 'sky_dash'
-  | 'laser_eyes';
+  | 'laser_eyes'
+  | 'hamster_tackle'
+  | 'hamster_lift_throw';
 
 export interface FightingAttackEvent {
   id: number;
@@ -117,6 +119,8 @@ interface ActiveAttackSequence {
   ballLaunched: boolean;
   kameChargeStarted?: boolean;
   skyLaunchSfxFired?: boolean;
+  liftSfxFired?: boolean;
+  throwSfxFired?: boolean;
   stage1Started: boolean;
   stage2Started: boolean;
   stage3Started: boolean;
@@ -913,6 +917,65 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     rightRageMesh.visible = false;
     vfxGroup.add(leftRageMesh, rightRageMesh);
 
+    // Dedicated 3D Seismic Ground-Slam Shockwave Rig (Hamster English Lift-and-Throw Finisher)
+    const seismicGroup = new THREE.Group();
+    seismicGroup.visible = false;
+    vfxGroup.add(seismicGroup);
+
+    const seismicInnerRingGeo = new THREE.TorusGeometry(0.95, 0.14, 10, 36);
+    const seismicInnerRingMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#fde047'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const seismicInnerRing = new THREE.Mesh(seismicInnerRingGeo, seismicInnerRingMat);
+    seismicInnerRing.rotation.x = Math.PI / 2;
+    seismicInnerRing.position.y = 0.12;
+    seismicGroup.add(seismicInnerRing);
+
+    const seismicOuterRingGeo = new THREE.TorusGeometry(1.15, 0.1, 10, 42);
+    const seismicOuterRingMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#38bdf8'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const seismicOuterRing = new THREE.Mesh(seismicOuterRingGeo, seismicOuterRingMat);
+    seismicOuterRing.rotation.x = Math.PI / 2;
+    seismicOuterRing.position.y = 0.08;
+    seismicGroup.add(seismicOuterRing);
+
+    const seismicCraterGeo = new THREE.PlaneGeometry(3.4, 3.4);
+    const seismicCraterMat = new THREE.MeshBasicMaterial({
+      map: auraTex,
+      color: new THREE.Color('#f97316'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const seismicCraterMesh = new THREE.Mesh(seismicCraterGeo, seismicCraterMat);
+    seismicCraterMesh.rotation.x = -Math.PI / 2;
+    seismicCraterMesh.position.y = 0.05;
+    seismicGroup.add(seismicCraterMesh);
+
+    const seismicPillarGeo = new THREE.CylinderGeometry(0.65, 1.35, 3.6, 18, 1, true);
+    const seismicPillarMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#fef08a'),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const seismicPillarMesh = new THREE.Mesh(seismicPillarGeo, seismicPillarMat);
+    seismicPillarMesh.position.y = 1.8;
+    seismicGroup.add(seismicPillarMesh);
+
     // Modular 3D Special Attack Rigs: Classroom Props (Mia/Annie/Mike), Kamehameha (Finn), Sky-Dash (Shrimpken), Laser Eyes (AI Fighters)
     const classroomPropRig = createClassroomPropRig();
     const kamehamehaRig = createKamehamehaRig();
@@ -944,7 +1007,11 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       katanaWaveCoreGeo,
       guardHexGeo,
       parryBarrierGeo,
-      rageFlameRingGeo
+      rageFlameRingGeo,
+      seismicInnerRingGeo,
+      seismicOuterRingGeo,
+      seismicCraterGeo,
+      seismicPillarGeo
     );
     disposables.materials.push(
       slashMat,
@@ -968,7 +1035,11 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       rightGuardMat,
       parryBarrierMat,
       leftRageMat,
-      rightRageMat
+      rightRageMat,
+      seismicInnerRingMat,
+      seismicOuterRingMat,
+      seismicCraterMat,
+      seismicPillarMat
     );
 
     // 42 High-Velocity Glowing Spark Shards
@@ -1055,6 +1126,43 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     let koSlowMoTimer = 0;
     let rageStageDimTimer = 0;
     let cameraRollZ = 0;
+    let seismicTimer = 0;
+    let seismicDuration = 0.72;
+    let seismicIsMega = false;
+
+    const triggerSeismicSlamVFX = (slamX: number, isMega: boolean) => {
+      seismicDuration = isMega ? 0.85 : 0.68;
+      seismicTimer = seismicDuration;
+      seismicIsMega = isMega;
+      seismicGroup.position.set(slamX, 0, 0);
+      seismicGroup.visible = true;
+      seismicInnerRing.scale.setScalar(0.35);
+      seismicOuterRing.scale.setScalar(0.45);
+      seismicCraterMesh.scale.setScalar(0.4);
+      seismicPillarMesh.scale.set(0.65, 0.2, 0.65);
+      seismicInnerRingMat.color.set(isMega ? '#fef08a' : '#fbbf24');
+      seismicOuterRingMat.color.set(isMega ? '#ef4444' : '#38bdf8');
+      seismicCraterMat.color.set(isMega ? '#f97316' : '#f59e0b');
+      seismicInnerRingMat.opacity = 1;
+      seismicOuterRingMat.opacity = 0.95;
+      seismicCraterMat.opacity = 0.95;
+      seismicPillarMat.opacity = 0.85;
+
+      // Erupt a radial ground dust geyser around the slam crater
+      const puffCount = isMega ? 14 : 10;
+      for (let i = 0; i < puffCount; i++) {
+        const angle = (i / puffCount) * Math.PI * 2;
+        const speed = (isMega ? 3.8 : 2.9) + Math.random() * 1.8;
+        spawnDustPuff(
+          slamX + Math.cos(angle) * 0.35,
+          0.18,
+          Math.sin(angle) * 0.35,
+          Math.cos(angle) * speed,
+          2.2 + Math.random() * 2.1,
+          isMega ? 1.85 : 1.45
+        );
+      }
+    };
 
     const launchSignatureProjectile = (
       kind: FightingProjectileType,
@@ -1516,7 +1624,16 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         let projectileType: FightingProjectileType = 'none';
         let classroomPropKind: ClassroomPropKind | undefined;
 
-        if (attackerKey === 'finn' && (comboTier >= 3 || nextEv.isRageArt)) {
+        if (attackerKey === 'hamster_english') {
+          // Hamster English Signature Grappling Moveset:
+          // - Normal single hits (1x, non-KO): Heavy Tackle Push shoving the opponent across the arena
+          // - Combos (2x/3x+), Rage Arts & K.O. Finishers: Overhead Lift-and-Throw with cinematic seismic ground slam
+          const useLiftThrow =
+            comboTier >= 2 || Boolean(nextEv.isRageArt) || Boolean(nextEv.targetDefeated);
+          projectileType = useLiftThrow ? 'hamster_lift_throw' : 'hamster_tackle';
+          if (isLeftAttacker) leftLastAttackWasProjectile = false;
+          else rightLastAttackWasProjectile = false;
+        } else if (attackerKey === 'finn' && (comboTier >= 3 || nextEv.isRageArt)) {
           projectileType = 'kamehameha';
           if (isLeftAttacker) leftLastAttackWasProjectile = true;
           else rightLastAttackWasProjectile = true;
@@ -1561,14 +1678,18 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         }
 
         const isProjectileAttack = projectileType !== 'none';
+        const isHamsterGrapple =
+          projectileType === 'hamster_tackle' || projectileType === 'hamster_lift_throw';
         const resolvedStyle: FightingStrikeStyle =
           projectileType === 'soccer_ball'
             ? 'kick'
             : projectileType === 'sky_dash'
               ? 'jump_kick'
-              : isProjectileAttack
-                ? 'punch'
-                : rawStyle;
+              : projectileType === 'hamster_lift_throw'
+                ? 'super_combo'
+                : isProjectileAttack
+                  ? 'punch'
+                  : rawStyle;
 
         // Measure actual GLB clip lengths so every special, projectile, and close-combat attack completes cleanly!
         const atkClipDur = getClipDuration(attackerInst, 'Attack', 0.96);
@@ -1591,7 +1712,20 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         let ballLaunchAt = 0.28;
         let ballFlightDur = 0.25;
 
-        if (projectileType === 'kamehameha') {
+        if (projectileType === 'hamster_tackle') {
+          // Hamster English Heavy Tackle Push: 0.36s low-stance sprint -> 0.48s body-check shove across the arena!
+          ballLaunchAt = 0.36;
+          ballFlightDur = 0.48;
+          stage1TimeScale = 1.35;
+          stage1Dur = ballLaunchAt + ballFlightDur + 0.14;
+        } else if (projectileType === 'hamster_lift_throw') {
+          // Hamster English Overhead Lift-and-Throw:
+          // 0.00-0.30s dash clinch -> 0.30-0.68s overhead lift -> 0.68-0.86s heave -> 0.86-1.38s aerial throw -> 1.38s seismic slam!
+          ballLaunchAt = 0.86;
+          ballFlightDur = 0.52;
+          stage1TimeScale = 1.25;
+          stage1Dur = ballLaunchAt + ballFlightDur + 0.34;
+        } else if (projectileType === 'kamehameha') {
           // Dragon Ball Kamehameha: 0.56s energy charge-up -> 0.78s full-arena plasma beam blast!
           ballLaunchAt = 0.56;
           ballFlightDur = 0.78;
@@ -1648,7 +1782,18 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         const stage2End = stage1End + stage2Dur;
         const strikeEnd = stage2End + stage3Dur;
         const returnEnd =
-          isProjectileAttack && projectileType !== 'sky_dash' ? strikeEnd : strikeEnd + 0.38;
+          isProjectileAttack && projectileType !== 'sky_dash' && !isHamsterGrapple
+            ? strikeEnd
+            : strikeEnd + 0.38;
+
+        const computedStrikeX =
+          projectileType === 'hamster_tackle'
+            ? Math.max(-3.55, Math.min(3.55, defenderHomeX - dir * 0.1))
+            : projectileType === 'hamster_lift_throw'
+              ? defenderHomeX - dir * 0.82
+              : isProjectileAttack && projectileType !== 'sky_dash'
+                ? attackerHomeX
+                : defenderHomeX - dir * 1.54;
 
         activeAttack = {
           event: nextEv,
@@ -1659,15 +1804,14 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           ballLaunched: false,
           kameChargeStarted: false,
           skyLaunchSfxFired: false,
+          liftSfxFired: false,
+          throwSfxFired: false,
           stage1Started: false,
           stage2Started: false,
           stage3Started: false,
           elapsed: 0,
           startX: attackerInst.root.position.x,
-          strikeX:
-            isProjectileAttack && projectileType !== 'sky_dash'
-              ? attackerHomeX
-              : defenderHomeX - dir * 1.54,
+          strikeX: computedStrikeX,
           homeX: attackerHomeX,
           hit1Fired: false,
           hit2Fired: false,
@@ -1763,11 +1907,19 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
         attackerAuraMesh.visible = false;
 
+        // Synchronized defender grapple/tackle override (driven frame-by-frame during Hamster English's Tackle Push & Lift-and-Throw)
+        let defenderGrappleSide: 'left' | 'right' | null = null;
+        let defenderGrappleX = 0;
+        let defenderGrappleY = 0;
+        let defenderGrappleRotZ = 0;
+        let defenderGrappleClip: string | null = null;
+
         // =====================================================================
         // ATTACK CHOREOGRAPHY:
         // - Single attacks alternate per fighter:
         //   (1) Stationary 3D Signature Projectile (Soccer Ball / Ninja Shuriken / Katana Crescent Wave)
         //   (2) Close Combat Dash Forward -> full attack/kick -> Dash Back
+        // - Hamster English: Heavy Tackle Push on normal hits, Overhead Lift-and-Throw on combos/K.O.s
         // - 2x, 3x+, and Rage Art Super Finishers are ALWAYS Close Combat ONLY
         // =====================================================================
         if (activeAttack) {
@@ -1973,7 +2125,328 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               forceRestartClip = true;
             }
 
-            if (projType === 'laser_eyes') {
+            if (projType === 'hamster_tackle') {
+              // ===============================================================
+              // HAMSTER ENGLISH SIGNATURE (NORMAL HIT): HEAVY TACKLE PUSH!
+              // Low shoulder charge -> body-check collision -> shoves opponent sliding back across the arena!
+              // ===============================================================
+              const chargeDur = activeAttack.ballLaunchAt; // 0.36s
+              const shoveDur = activeAttack.ballFlightDur; // 0.48s
+              const contactX = defenderHomeX - dir * 1.15;
+              const shoveEndX = activeAttack.strikeX;
+              const defenderPushedX = Math.max(-3.95, Math.min(3.95, defenderHomeX + dir * 1.55));
+
+              if (strikeTime < chargeDur) {
+                // Phase A: Explosive low-stance sumo tackle sprint!
+                const cU = easeInOutQuad(Math.max(0, Math.min(1, strikeTime / chargeDur)));
+                moveClip = 'Run';
+                clipTimeScale = 2.05;
+                customAttackerX = activeAttack.startX + (contactX - activeAttack.startX) * cU;
+                hopY = Math.sin(cU * Math.PI * 2.5) * 0.06;
+                bodyTiltZ = -dir * (0.18 + 0.2 * cU);
+
+                if (!activeAttack.skyLaunchSfxFired) {
+                  activeAttack.skyLaunchSfxFired = true;
+                  playFightingSFX('dash');
+                  playFighterBattleCry('hamster_english', 'attack');
+                }
+
+                if (t - activeAttack.lastDustTime >= 0.05) {
+                  activeAttack.lastDustTime = t;
+                  spawnDustPuff(
+                    customAttackerX - dir * 0.45,
+                    0.18,
+                    (Math.random() - 0.5) * 0.45,
+                    -dir * (1.8 + Math.random() * 1.2),
+                    0.9 + Math.random() * 0.6,
+                    1.15
+                  );
+                }
+              } else if (strikeTime < chargeDur + shoveDur) {
+                // Phase B: Heavy shoulder collision & sustained floor push shoving the opponent far back!
+                const sU = easeOutCubic(
+                  Math.max(0, Math.min(1, (strikeTime - chargeDur) / shoveDur))
+                );
+                moveClip = 'Attack';
+                clipTimeScale = 1.2;
+                customAttackerX = contactX + (shoveEndX - contactX) * sU;
+                hopY = 0.04 * (1 - sU);
+                bodyTiltZ = -dir * (0.34 - 0.14 * sU);
+
+                // Drive the opponent backward in lockstep with Hamster English's shove!
+                defenderGrappleSide = defenderSide;
+                defenderGrappleX = defenderHomeX + (defenderPushedX - defenderHomeX) * sU;
+                defenderGrappleY = Math.sin(sU * Math.PI) * 0.14;
+                defenderGrappleRotZ = -dir * (0.36 * (1 - sU * 0.35));
+                defenderGrappleClip = 'Hurt';
+
+                if (!activeAttack.hit1Fired) {
+                  activeAttack.hit1Fired = true;
+                  const isKO = Boolean(activeAttack.event.targetDefeated);
+                  playFighterBattleCry('hamster_english', 'punch');
+                  playFightingSFX(isKO ? 'ko' : defenderGuarded ? 'parry' : 'tackle_push');
+                  window.setTimeout(
+                    () => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'),
+                    55
+                  );
+
+                  triggerImpactVFX(
+                    contactX + dir * 0.48,
+                    dir,
+                    'punch',
+                    1,
+                    true,
+                    isKO,
+                    'hamster_english'
+                  );
+                  pushHitPopup(
+                    'hamster-tackle',
+                    defenderSide,
+                    isKO
+                      ? 'K.O.!'
+                      : defenderGuarded
+                        ? `PARRY! -${activeAttack.event.damage}`
+                        : `-${activeAttack.event.damage}`,
+                    isKO
+                      ? 'TACKLE PUSH K.O.!'
+                      : defenderGuarded
+                        ? 'TACKLE GUARDED!'
+                        : 'HAMSTER TACKLE PUSH!',
+                    1,
+                    isKO
+                  );
+                  if (isKO) triggerComboBannerOverlay(4, 'K.O.!');
+                }
+
+                // Continuous sand-skid dust billowing under the shoved opponent's feet!
+                if (t - activeAttack.lastDustTime >= 0.055) {
+                  activeAttack.lastDustTime = t;
+                  spawnDustPuff(
+                    defenderGrappleX - dir * 0.25,
+                    0.16,
+                    (Math.random() - 0.5) * 0.5,
+                    dir * (2.2 + Math.random() * 1.4),
+                    0.85 + Math.random() * 0.55,
+                    1.35
+                  );
+                }
+
+                // Hand off seamlessly to recoil/stagger at the end of the shove (zero snap!)
+                if (!activeAttack.hit2Fired && sU >= 0.88) {
+                  activeAttack.hit2Fired = true;
+                  const isKO = Boolean(activeAttack.event.targetDefeated);
+                  applyDefenderImpactReaction(isKO, 0.52, 1.45, 1.55, false);
+                  if (isLeft) {
+                    rightRecoilX = defenderPushedX - RIGHT_HOME_X;
+                  } else {
+                    leftRecoilX = defenderPushedX - LEFT_HOME_X;
+                  }
+                }
+              } else {
+                // Brief follow-through settle before sprinting home
+                moveClip = 'Attack';
+                clipTimeScale = 1.0;
+                customAttackerX = shoveEndX;
+                hopY = 0;
+                bodyTiltZ = 0;
+              }
+            } else if (projType === 'hamster_lift_throw') {
+              // ===============================================================
+              // HAMSTER ENGLISH SIGNATURE (COMBOS / RAGE ART / K.O.):
+              // OVERHEAD LIFT-AND-THROW + CINEMATIC SEISMIC GROUND SLAM SHOCKWAVE!
+              // ===============================================================
+              const dashEnd = 0.3;
+              const liftEnd = 0.68;
+              const heaveEnd = activeAttack.ballLaunchAt; // 0.86s
+              const slamTime = activeAttack.ballLaunchAt + activeAttack.ballFlightDur; // 1.38s
+              const clinchX = activeAttack.strikeX; // defenderHomeX - dir * 0.82
+              const slamX = Math.max(-3.9, Math.min(3.9, defenderHomeX + dir * 1.48));
+              const isMegaThrow =
+                Boolean(activeAttack.event.targetDefeated) || isRageArt || activeAttack.comboTier >= 3;
+
+              if (strikeTime < dashEnd) {
+                // Beat 1: High-speed rush right into grappling range!
+                const dU = easeInOutQuad(Math.max(0, Math.min(1, strikeTime / dashEnd)));
+                moveClip = 'Run';
+                clipTimeScale = 2.0;
+                customAttackerX = activeAttack.startX + (clinchX - activeAttack.startX) * dU;
+                hopY = Math.sin(dU * Math.PI * 2) * 0.06;
+                bodyTiltZ = -dir * 0.22 * dU;
+
+                if (!activeAttack.skyLaunchSfxFired) {
+                  activeAttack.skyLaunchSfxFired = true;
+                  playFightingSFX('dash');
+                  playFighterBattleCry('hamster_english', 'attack');
+                }
+                if (t - activeAttack.lastDustTime >= 0.05) {
+                  activeAttack.lastDustTime = t;
+                  spawnDustPuff(
+                    customAttackerX - dir * 0.35,
+                    0.16,
+                    (Math.random() - 0.5) * 0.4,
+                    -dir * 2.0,
+                    0.85,
+                    1.2
+                  );
+                }
+              } else if (strikeTime < liftEnd) {
+                // Beat 2: Clinch & hoist the opponent high overhead!
+                const lU = easeOutCubic(
+                  Math.max(0, Math.min(1, (strikeTime - dashEnd) / (liftEnd - dashEnd)))
+                );
+                const holdX = clinchX + dir * 0.14;
+                moveClip = 'Jump';
+                clipTimeScale = 0.9;
+                customAttackerX = clinchX + dir * 0.14 * lU;
+                hopY = Math.sin(lU * Math.PI) * 0.1;
+                bodyTiltZ = dir * 0.16 * lU;
+
+                // Lift opponent cleanly above Hamster English's head and rotate horizontally!
+                defenderGrappleSide = defenderSide;
+                defenderGrappleX = defenderHomeX + (holdX - defenderHomeX) * lU;
+                defenderGrappleY = lU * 2.68;
+                defenderGrappleRotZ = -dir * Math.PI * 0.48 * lU;
+                defenderGrappleClip = 'Hurt';
+
+                if (!activeAttack.liftSfxFired) {
+                  activeAttack.liftSfxFired = true;
+                  playFightingSFX('lift_heave');
+                  zoomPulse = 0.85;
+                  zoomFocusX = holdX * 0.45;
+                }
+                if (t - activeAttack.lastDustTime >= 0.075) {
+                  activeAttack.lastDustTime = t;
+                  spawnDustPuff(
+                    holdX + (Math.random() - 0.5) * 0.8,
+                    0.14,
+                    (Math.random() - 0.5) * 0.5,
+                    (Math.random() - 0.5) * 1.4,
+                    1.4 + Math.random() * 0.8,
+                    1.1
+                  );
+                }
+              } else if (strikeTime < heaveEnd) {
+                // Beat 3: Powerful back-arch wind-up & forward overhead heave!
+                const hU = Math.max(0, Math.min(1, (strikeTime - liftEnd) / (heaveEnd - liftEnd)));
+                const holdX = clinchX + dir * 0.14;
+                moveClip = 'Attack';
+                clipTimeScale = 1.45;
+                customAttackerX = holdX + dir * 0.18 * hU;
+                hopY = 0;
+                // Arch back then whip violently forward to hurl!
+                bodyTiltZ = hU < 0.45 ? dir * (0.16 + hU * 0.35) : -dir * ((hU - 0.45) / 0.55) * 0.38;
+
+                defenderGrappleSide = defenderSide;
+                defenderGrappleX =
+                  hU < 0.45
+                    ? holdX - dir * 0.24 * (hU / 0.45)
+                    : holdX - dir * 0.24 + dir * 0.65 * ((hU - 0.45) / 0.55);
+                defenderGrappleY = 2.68 + Math.sin(hU * Math.PI) * 0.32;
+                defenderGrappleRotZ = -dir * (Math.PI * 0.48 + hU * 0.45);
+                defenderGrappleClip = 'Hurt';
+
+                if (!activeAttack.throwSfxFired && hU >= 0.4) {
+                  activeAttack.throwSfxFired = true;
+                  forceRestartClip = true;
+                  playFightingSFX('sky_launch');
+                  playFighterBattleCry('hamster_english', 'heavy');
+                  zoomPulse = 1.1;
+                  zoomFocusX = (holdX + slamX) * 0.35;
+                }
+              } else if (strikeTime < slamTime) {
+                // Beat 4: Opponent soars across the arena in a dramatic parabolic aerial arc & plunges to the floor!
+                const tU = Math.max(
+                  0,
+                  Math.min(1, (strikeTime - heaveEnd) / Math.max(0.01, slamTime - heaveEnd))
+                );
+                const launchStartX = clinchX + dir * 0.55;
+                moveClip = 'Victory';
+                clipTimeScale = 1.15;
+                customAttackerX = clinchX + dir * 0.24 * (1 - tU * 0.5);
+                hopY = 0;
+                bodyTiltZ = -dir * 0.24 * (1 - tU);
+
+                defenderGrappleSide = defenderSide;
+                defenderGrappleX = launchStartX + (slamX - launchStartX) * tU;
+                // Soars high up to ~3.55 units then accelerates steeply down to ground impact!
+                defenderGrappleY = Math.max(
+                  0.18,
+                  2.68 * (1 - Math.pow(tU, 1.35)) + Math.sin(tU * Math.PI) * 1.65
+                );
+                // Dramatic mid-air tumble spin
+                defenderGrappleRotZ = -dir * (Math.PI * 0.62 + tU * Math.PI * 1.35);
+                defenderGrappleClip = 'Fall';
+
+                zoomFocusX = defenderGrappleX * 0.42;
+              } else {
+                // Beat 5: CINEMATIC GROUND SLAM + 3D SEISMIC SHOCKWAVE!
+                moveClip = 'Victory';
+                clipTimeScale = 1.05;
+                customAttackerX = clinchX;
+                hopY = 0;
+                bodyTiltZ = 0;
+
+                if (!activeAttack.hit1Fired) {
+                  activeAttack.hit1Fired = true;
+                  const isKO = Boolean(activeAttack.event.targetDefeated);
+                  playFightingSFX('ground_slam');
+                  if (isKO) {
+                    window.setTimeout(() => playFightingSFX('ko'), 70);
+                  }
+                  window.setTimeout(
+                    () => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'),
+                    50
+                  );
+
+                  // Fire dedicated 3D multi-ring seismic shockwave crater + impact bursts + heavy camera shake!
+                  triggerSeismicSlamVFX(slamX, isMegaThrow);
+                  triggerImpactVFX(
+                    slamX,
+                    dir,
+                    'super_combo',
+                    isMegaThrow ? 3 : 2,
+                    true,
+                    isKO,
+                    'hamster_english'
+                  );
+                  shakeTime = Math.max(shakeTime, isMegaThrow ? 0.62 : 0.46);
+                  shakeIntensity = Math.max(shakeIntensity, isMegaThrow ? 0.48 : 0.34);
+
+                  const slamSublabel = isKO
+                    ? 'MEGA LIFT & THROW K.O.!!'
+                    : isRageArt
+                      ? 'RAGE LIFT & THROW SLAM!!'
+                      : activeAttack.comboTier >= 3
+                        ? 'SUPER LIFT & THROW SLAM!!'
+                        : 'OVERHEAD LIFT & THROW!!';
+
+                  pushHitPopup(
+                    'hamster-lift-throw',
+                    defenderSide,
+                    isKO
+                      ? 'K.O.!'
+                      : defenderGuarded
+                        ? `PARRY! -${activeAttack.event.damage}`
+                        : `-${activeAttack.event.damage}`,
+                    slamSublabel,
+                    isMegaThrow ? 3 : 2,
+                    isKO
+                  );
+                  triggerComboBannerOverlay(
+                    isKO ? 4 : 3,
+                    isKO ? 'MEGA SLAM K.O.!' : 'LIFT & THROW SLAM!!'
+                  );
+
+                  // Crash defender into the sand right inside the seismic shockwave crater!
+                  applyDefenderImpactReaction(isKO, 0.72, 1.38, 1.48, true);
+                  if (isLeft) {
+                    rightRecoilX = slamX - RIGHT_HOME_X;
+                  } else {
+                    leftRecoilX = slamX - LEFT_HOME_X;
+                  }
+                }
+              }
+            } else if (projType === 'laser_eyes') {
               // ===============================================================
               // AI FIGHTERS SIGNATURE: GLOWING LASER EYES DUAL-BEAM STRIKE!
               // ===============================================================
@@ -3046,6 +3519,25 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         leftTargetX += leftDefeated ? 0 : leftRecoilX;
         rightTargetX += rightDefeated ? 0 : rightRecoilX;
 
+        // Apply synchronized grapple/tackle transforms directly to the defender during Hamster English's Tackle Push & Lift-and-Throw!
+        if (defenderGrappleSide === 'left' && !leftDefeated) {
+          leftTargetX = defenderGrappleX;
+          leftTargetY = Math.max(0, defenderGrappleY);
+          leftTargetRotZ = defenderGrappleRotZ;
+          if (defenderGrappleClip) {
+            leftDesiredClip = defenderGrappleClip;
+            leftClipOptions = { fadeDuration: 0.04, loopOnce: false, timeScale: 1.25 };
+          }
+        } else if (defenderGrappleSide === 'right' && !rightDefeated) {
+          rightTargetX = defenderGrappleX;
+          rightTargetY = Math.max(0, defenderGrappleY);
+          rightTargetRotZ = defenderGrappleRotZ;
+          if (defenderGrappleClip) {
+            rightDesiredClip = defenderGrappleClip;
+            rightClipOptions = { fadeDuration: 0.04, loopOnce: false, timeScale: 1.25 };
+          }
+        }
+
         playNormalizedFighterClip(leftInst, leftDesiredClip, leftClipOptions);
         playNormalizedFighterClip(rightInst, rightDesiredClip, rightClipOptions);
 
@@ -3053,23 +3545,27 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         rightInst.mixer?.update(p.rightFrozen ? 0 : dt);
 
         const leftIsMovingFast =
-          activeAttack && activeAttack.event.attacker === 'left' && activeAttack.elapsed < activeAttack.returnEnd;
+          (activeAttack && activeAttack.event.attacker === 'left' && activeAttack.elapsed < activeAttack.returnEnd) ||
+          defenderGrappleSide === 'left';
         const rightIsMovingFast =
-          activeAttack && activeAttack.event.attacker === 'right' && activeAttack.elapsed < activeAttack.returnEnd;
+          (activeAttack && activeAttack.event.attacker === 'right' && activeAttack.elapsed < activeAttack.returnEnd) ||
+          defenderGrappleSide === 'right';
 
         leftInst.root.position.x +=
           (leftTargetX - leftInst.root.position.x) * (leftIsMovingFast ? 0.78 : smoothFast);
         leftInst.root.position.y +=
           (leftTargetY - leftInst.root.position.y) * (leftIsMovingFast ? 0.78 : smoothFast);
         leftInst.root.rotation.y += (leftTargetYaw - leftInst.root.rotation.y) * smoothFast;
-        leftInst.root.rotation.z += (leftTargetRotZ - leftInst.root.rotation.z) * smoothMed;
+        leftInst.root.rotation.z +=
+          (leftTargetRotZ - leftInst.root.rotation.z) * (defenderGrappleSide === 'left' ? 0.72 : smoothMed);
 
         rightInst.root.position.x +=
           (rightTargetX - rightInst.root.position.x) * (rightIsMovingFast ? 0.78 : smoothFast);
         rightInst.root.position.y +=
           (rightTargetY - rightInst.root.position.y) * (rightIsMovingFast ? 0.78 : smoothFast);
         rightInst.root.rotation.y += (rightTargetYaw - rightInst.root.rotation.y) * smoothFast;
-        rightInst.root.rotation.z += (rightTargetRotZ - rightInst.root.rotation.z) * smoothMed;
+        rightInst.root.rotation.z +=
+          (rightTargetRotZ - rightInst.root.rotation.z) * (defenderGrappleSide === 'right' ? 0.72 : smoothMed);
 
         // Update embedded 3D Frozen (ground ice spikes + frost aura) & Dizzy (tilted 5-star halo + groggy sway)
         leftInst.updateStatusVFX(
@@ -3372,6 +3868,35 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
           groundRing.visible = false;
           energyDome.visible = false;
           flashMesh.visible = false;
+        }
+      }
+
+      if (seismicTimer > 0) {
+        seismicTimer = Math.max(0, seismicTimer - rawDt);
+        const sProg = 1 - seismicTimer / Math.max(0.01, seismicDuration);
+        const ease = easeOutCubic(sProg);
+        const fade = Math.max(0, 1 - Math.pow(sProg, 1.35));
+
+        const innerScale = 0.4 + ease * (seismicIsMega ? 3.8 : 2.9);
+        const outerScale = 0.55 + ease * (seismicIsMega ? 5.2 : 4.1);
+        seismicInnerRing.scale.set(innerScale, innerScale, 1 + (1 - ease) * 0.6);
+        seismicOuterRing.scale.set(outerScale, outerScale, 1);
+        seismicCraterMesh.scale.setScalar(0.6 + ease * (seismicIsMega ? 2.4 : 1.9));
+        seismicCraterMesh.rotation.z += rawDt * 2.5;
+
+        const pillarH = 0.25 + ease * (seismicIsMega ? 1.55 : 1.15);
+        const pillarW = 0.7 + ease * (seismicIsMega ? 1.85 : 1.35);
+        seismicPillarMesh.scale.set(pillarW, pillarH, pillarW);
+        seismicPillarMesh.position.y = 1.8 * pillarH * 0.5;
+        seismicPillarMesh.rotation.y += rawDt * 7.5;
+
+        seismicInnerRingMat.opacity = fade * 0.96;
+        seismicOuterRingMat.opacity = fade * 0.88;
+        seismicCraterMat.opacity = Math.max(0, 1 - sProg * 1.15) * 0.9;
+        seismicPillarMat.opacity = Math.max(0, 1 - sProg * 1.9) * 0.72;
+
+        if (seismicTimer <= 0) {
+          seismicGroup.visible = false;
         }
       }
 

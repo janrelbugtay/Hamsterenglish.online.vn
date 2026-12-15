@@ -16,6 +16,7 @@ import {
 } from './classPersistence';
 import {
   findMatchById,
+  isBracketPairingHealthy,
   makeTournamentClassKey,
   TournamentBracketState,
 } from '../utils/sumoTournament';
@@ -68,7 +69,8 @@ function isValidBracketState(obj: unknown): obj is TournamentBracketState {
     Array.isArray(b.rounds) &&
     typeof b.totalRounds === 'number' &&
     typeof b.totalPlayableCount === 'number' &&
-    typeof b.completedPlayableCount === 'number'
+    typeof b.completedPlayableCount === 'number' &&
+    isBracketPairingHealthy(b as TournamentBracketState)
   );
 }
 
@@ -192,6 +194,7 @@ function getBracketContentSignature(bracket: TournamentBracketState): string {
     activeMatchId: bracket.activeMatchId,
     completed: bracket.completedPlayableCount,
     rounds: bracket.rounds,
+    matchHistory: bracket.matchHistory || [],
     champion: bracket.champion?.id || null,
   });
 }
@@ -267,12 +270,13 @@ export async function loadSavedTournaments(
 }
 
 /**
- * Automatically persists a class tournament's pairings, fighters, and progress
+ * Automatically persists a class tournament's pairings, fighters, progress, and match history
  * both to localStorage (immediate) and Firestore (cross-device sync).
  */
 export async function saveClassTournament(
   bracket: TournamentBracketState,
-  userId?: string | null
+  userId?: string | null,
+  options?: { forceCloud?: boolean }
 ): Promise<SavedTournamentEntry> {
   const entry = buildSavedTournamentEntry({
     ...bracket,
@@ -296,9 +300,10 @@ export async function saveClassTournament(
   }
 
   // Deduplicate identical consecutive cloud writes to conserve Firestore write quota
+  // unless the user explicitly clicked the Save button.
   const dedupeKey = `${uid}:${entry.classKey}`;
   const contentSig = getBracketContentSignature(entry.bracket);
-  if (lastWrittenHashByKey.get(dedupeKey) === contentSig) {
+  if (!options?.forceCloud && lastWrittenHashByKey.get(dedupeKey) === contentSig) {
     return entry;
   }
 

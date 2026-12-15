@@ -47,6 +47,25 @@ export interface TournamentAdvancementEvent {
   timestamp: number;
 }
 
+export interface TournamentMatchHistoryEntry {
+  id: string;
+  matchId: string;
+  matchNumber: number;
+  roundLabel: string;
+  playerAName: string;
+  playerBName: string;
+  fighterA: SumoCharacterType | null;
+  fighterB: SumoCharacterType | null;
+  winnerSide: 'left' | 'right';
+  winnerName: string;
+  loserName: string;
+  pointsA: number;
+  pointsB: number;
+  hpA: number;
+  hpB: number;
+  completedAt: number;
+}
+
 export interface TournamentBracketState {
   id: string;
   classId?: string;
@@ -61,8 +80,47 @@ export interface TournamentBracketState {
   championFighter: SumoCharacterType | null;
   completedPlayableCount: number;
   totalPlayableCount: number;
+  matchHistory?: TournamentMatchHistoryEntry[];
   createdAt: number;
   updatedAt?: number;
+}
+
+export function getTournamentMatchHistory(
+  state: TournamentBracketState | null | undefined
+): TournamentMatchHistoryEntry[] {
+  if (!state) return [];
+  if (Array.isArray(state.matchHistory) && state.matchHistory.length > 0) {
+    return state.matchHistory;
+  }
+  const reconstructed: TournamentMatchHistoryEntry[] = [];
+  for (const round of state.rounds || []) {
+    for (const m of round) {
+      if (m.isBye || m.status !== 'completed' || !m.playerA || !m.playerB || !m.winnerSide) {
+        continue;
+      }
+      const winnerName = m.winnerSide === 'left' ? m.playerA.name : m.playerB.name;
+      const loserName = m.winnerSide === 'left' ? m.playerB.name : m.playerA.name;
+      reconstructed.push({
+        id: `hist-${m.id}`,
+        matchId: m.id,
+        matchNumber: m.matchNumber,
+        roundLabel: m.roundLabel,
+        playerAName: m.playerA.name,
+        playerBName: m.playerB.name,
+        fighterA: m.fighterA,
+        fighterB: m.fighterB,
+        winnerSide: m.winnerSide,
+        winnerName,
+        loserName,
+        pointsA: m.pointsA ?? 0,
+        pointsB: m.pointsB ?? 0,
+        hpA: m.hpA ?? 0,
+        hpB: m.hpB ?? 0,
+        completedAt: state.updatedAt || state.createdAt || Date.now(),
+      });
+    }
+  }
+  return reconstructed.sort((a, b) => a.matchNumber - b.matchNumber);
 }
 
 function shortStableHash(input: string): string {
@@ -184,12 +242,73 @@ export function findMatchById(
 }
 
 /**
- * Pure Power-of-2 Symmetric Tournament Bracket Builder (Zero Lucky Byes)
+ * Validates that a bracket has zero orphaned Round-1 open slots, exact N-1 playable matches,
+ * and can cleanly advance to a single champion without deadlocking.
+ */
+export function isBracketPairingHealthy(
+  state: TournamentBracketState | null | undefined
+): boolean {
+  if (!state || !Array.isArray(state.participants) || state.participants.length < 2) {
+    return false;
+  }
+  if (!Array.isArray(state.rounds) || state.rounds.length === 0) {
+    return false;
+  }
+
+  const expectedPlayable = state.participants.length - 1;
+  const allMatches = state.rounds.flat();
+  const realMatches = allMatches.filter((m) => !m.isBye);
+  if (realMatches.length !== expectedPlayable || state.totalPlayableCount !== expectedPlayable) {
+    return false;
+  }
+
+  // Every non-bye Round-1 match MUST have both playerA and playerB paired
+  const r0 = state.rounds[0] || [];
+  for (const m of r0) {
+    if (!m.isBye && (!m.playerA || !m.playerB)) {
+      return false;
+    }
+  }
+
+  // If no champion yet, there MUST be at least one ready playable match
+  if (!state.champion) {
+    const hasReady = realMatches.some(
+      (m) => m.status === 'ready' && Boolean(m.playerA) && Boolean(m.playerB)
+    );
+    if (!hasReady) return false;
+  }
+
+  return true;
+}
+
+/**
+ * Computes conference-aware round labels based on how many conference rounds remain
+ * before the Grand Final.
+ */
+function getConferenceRoundLabel(
+  roundIndex: number,
+  confRoundsCount: number,
+  matchesInThisConfRound: number
+): string {
+  const stepsToFinal = confRoundsCount - roundIndex; // 1 => feeds Grand Final directly
+  if (stepsToFinal === 1 && matchesInThisConfRound === 1) return 'Semifinals';
+  if (stepsToFinal === 2 && matchesInThisConfRound <= 2) return 'Quarterfinals';
+  return `Round ${roundIndex + 1}`;
+}
+
+/**
+ * Complete Single-Elimination Symmetric Tournament Bracket Builder (2 to 64 Students)
  *
- * Pads any class size up to the next power of 2 (2, 4, 8, 16, 32, 64) split into
- * two 100% symmetric Left & Right conferences. Any extra slots needed to make the
- * bracket even are left as interactive "+ Add Fighter" slots in Round 1 (at most 1
- * open slot per Round-1 match, never on Match 1) so there are ZERO Lucky Byes anywhere.
+ * Mathematical guarantees for EVERY class size N (2 <= N <= 64):
+ * 1. ALL N students appear in Round 1.
+ *    - If N is even: N/2 real Round-1 matches (100% paired, 0 byes).
+ *    - If N is odd: (N-1)/2 real Round-1 matches + exactly 1 Lucky Bye.
+ * 2. Conferences are split Even+Even (when N is even) or Even+Odd (when N is odd)
+ *    so Round 1 NEVER has 2 byes.
+ * 3. Every subsequent round pairs ALL advancing contenders 1-vs-1; if a conference
+ *    round has an odd number of contenders, at most 1 alternating pass-through Lucky Bye
+ *    advances automatically so NO student ever receives two consecutive byes.
+ * 4. Total playable matches ALWAYS equals N - 1, guaranteed to finish cleanly with 1 Champion.
  */
 export function buildTournamentBracket(
   rawNames: string[],
@@ -212,16 +331,14 @@ export function buildTournamentBracket(
     seed: idx + 1,
   }));
 
-  const count = Math.max(2, participants.length);
-
-  // Next power of 2 >= count (2, 4, 8, 16, 32, 64) -> zero Lucky Byes in every round!
+  const count = participants.length;
   let bracketSize = 2;
-  while (bracketSize < count && bracketSize < 64) {
+  while (bracketSize < Math.max(2, count) && bracketSize < 64) {
     bracketSize *= 2;
   }
 
-  // Special case: 2 slots -> single Grand Final match
-  if (bracketSize === 2) {
+  // Special case: 2 players -> single Grand Final match
+  if (count <= 2) {
     const [fA, fB] = pickDistinctRandomFighters();
     const hasBoth = Boolean(participants[0] && participants[1]);
     const finalMatch: TournamentMatch = {
@@ -249,7 +366,7 @@ export function buildTournamentBracket(
       classKey,
       className: cleanClassName,
       participants,
-      bracketSize,
+      bracketSize: 2,
       totalRounds: 1,
       rounds: [[finalMatch]],
       activeMatchId: finalMatch.status === 'ready' ? finalMatch.id : null,
@@ -257,16 +374,201 @@ export function buildTournamentBracket(
       championFighter: null,
       completedPlayableCount: 0,
       totalPlayableCount: 1,
+      matchHistory: [],
       createdAt: now,
       updatedAt: now,
     };
   }
 
-  const totalRounds = Math.round(Math.log2(bracketSize));
-  const conferenceRoundsCount = totalRounds - 1;
-  const confR1Matches = bracketSize / 4; // Exact power of 2 matches per side in Round 1
+  // Split N players into Left & Right conferences:
+  // - Even N: ALWAYS Even + Even (0 Round-1 byes across the whole class!)
+  // - Odd N:  ALWAYS Even + Odd  (EXACTLY 1 Round-1 Lucky Bye across the whole class!)
+  let leftCount: number;
+  let rightCount: number;
+  if (count % 2 === 0) {
+    const half = count / 2;
+    if (half % 2 === 0) {
+      leftCount = half;
+      rightCount = half;
+    } else {
+      leftCount = half + 1;
+      rightCount = half - 1;
+    }
+  } else {
+    leftCount = Math.ceil(count / 2);
+    rightCount = Math.floor(count / 2);
+  }
 
+  const leftPlayers = participants.slice(0, leftCount);
+  const rightPlayers = participants.slice(leftCount, leftCount + rightCount);
+
+  // Build one pure single-elimination conference tree for any M >= 1 players
+  const buildConferenceTree = (
+    confPlayers: TournamentParticipant[],
+    side: 'left' | 'right'
+  ): TournamentMatch[][] => {
+    const confRounds: TournamentMatch[][] = [];
+
+    // Round 0: Pair ALL conference players 1-vs-1; at most 1 bottom Lucky Bye if odd
+    const r0: TournamentMatch[] = [];
+    const pairCount = Math.floor(confPlayers.length / 2);
+    for (let i = 0; i < pairCount; i++) {
+      const [fA, fB] = pickDistinctRandomFighters();
+      r0.push({
+        id: `${side}-r0-m${i}`,
+        roundIndex: 0,
+        matchIndex: i,
+        side,
+        roundLabel: 'Round 1',
+        matchNumber: 0,
+        playerA: confPlayers[i * 2],
+        playerB: confPlayers[i * 2 + 1],
+        fighterA: fA,
+        fighterB: fB,
+        winnerId: null,
+        winnerSide: null,
+        isBye: false,
+        status: 'ready',
+        nextMatchId: null,
+        nextSlot: null,
+      });
+    }
+
+    if (confPlayers.length % 2 === 1) {
+      const byePlayer = confPlayers[confPlayers.length - 1];
+      r0.push({
+        id: `${side}-r0-m${r0.length}`,
+        roundIndex: 0,
+        matchIndex: r0.length,
+        side,
+        roundLabel: 'Round 1',
+        matchNumber: 0,
+        playerA: byePlayer,
+        playerB: null,
+        fighterA: null,
+        fighterB: null,
+        winnerId: byePlayer.id,
+        winnerSide: 'left',
+        isBye: true,
+        status: 'completed',
+        nextMatchId: null,
+        nextSlot: null,
+      });
+    }
+
+    confRounds.push(r0);
+
+    // Subsequent conference rounds until exactly 1 conference finalist remains
+    let r = 1;
+    while (confRounds[r - 1].length > 1) {
+      const prevRound = confRounds[r - 1];
+      const K = prevRound.length;
+      const nextRound: TournamentMatch[] = [];
+
+      // Alternate bye placement (top on odd rounds, bottom on even rounds)
+      // so a student with a Round-1 bottom bye is ALWAYS paired in Round 2!
+      const hasOddBye = K % 2 === 1;
+      const byeAtTop = hasOddBye && r % 2 === 1;
+      const byeAtBottom = hasOddBye && r % 2 === 0;
+
+      const makePassThroughBye = (feeder: TournamentMatch, idx: number): TournamentMatch => {
+        const preResolvedPlayer =
+          feeder.isBye && feeder.status === 'completed' ? feeder.playerA : null;
+        const byeNode: TournamentMatch = {
+          id: `${side}-r${r}-m${idx}`,
+          roundIndex: r,
+          matchIndex: idx,
+          side,
+          roundLabel: `Round ${r + 1}`,
+          matchNumber: 0,
+          playerA: preResolvedPlayer,
+          playerB: null,
+          fighterA: null,
+          fighterB: null,
+          winnerId: preResolvedPlayer ? preResolvedPlayer.id : null,
+          winnerSide: preResolvedPlayer ? 'left' : null,
+          isBye: true,
+          status: preResolvedPlayer ? 'completed' : 'pending',
+          nextMatchId: null,
+          nextSlot: null,
+        };
+        feeder.nextMatchId = byeNode.id;
+        feeder.nextSlot = 'A';
+        return byeNode;
+      };
+
+      const makeRealParent = (
+        childA: TournamentMatch,
+        childB: TournamentMatch,
+        idx: number
+      ): TournamentMatch => {
+        const preA = childA.isBye && childA.status === 'completed' ? childA.playerA : null;
+        const preB = childB.isBye && childB.status === 'completed' ? childB.playerA : null;
+        const bothPreReady = Boolean(preA && preB);
+        const [fA, fB] = bothPreReady ? pickDistinctRandomFighters() : [null, null];
+        const parent: TournamentMatch = {
+          id: `${side}-r${r}-m${idx}`,
+          roundIndex: r,
+          matchIndex: idx,
+          side,
+          roundLabel: `Round ${r + 1}`,
+          matchNumber: 0,
+          playerA: preA,
+          playerB: preB,
+          fighterA: fA,
+          fighterB: fB,
+          winnerId: null,
+          winnerSide: null,
+          isBye: false,
+          status: bothPreReady ? 'ready' : 'pending',
+          nextMatchId: null,
+          nextSlot: null,
+        };
+        childA.nextMatchId = parent.id;
+        childA.nextSlot = 'A';
+        childB.nextMatchId = parent.id;
+        childB.nextSlot = 'B';
+        return parent;
+      };
+
+      if (byeAtTop) {
+        nextRound.push(makePassThroughBye(prevRound[0], 0));
+        for (let i = 1; i < K; i += 2) {
+          nextRound.push(makeRealParent(prevRound[i], prevRound[i + 1], nextRound.length));
+        }
+      } else {
+        const limit = byeAtBottom ? K - 1 : K;
+        for (let i = 0; i < limit; i += 2) {
+          nextRound.push(makeRealParent(prevRound[i], prevRound[i + 1], nextRound.length));
+        }
+        if (byeAtBottom) {
+          nextRound.push(makePassThroughBye(prevRound[K - 1], nextRound.length));
+        }
+      }
+
+      confRounds.push(nextRound);
+      r += 1;
+    }
+
+    // Apply clean conference round labels (Round 1, Quarterfinals, Semifinals)
+    const confRoundsCount = confRounds.length;
+    for (let ri = 0; ri < confRoundsCount; ri++) {
+      const label = getConferenceRoundLabel(ri, confRoundsCount, confRounds[ri].length);
+      for (const m of confRounds[ri]) {
+        m.roundLabel = label;
+      }
+    }
+
+    return confRounds;
+  };
+
+  const leftConfRounds = buildConferenceTree(leftPlayers, 'left');
+  const rightConfRounds = buildConferenceTree(rightPlayers, 'right');
+
+  const conferenceRoundsCount = Math.max(leftConfRounds.length, rightConfRounds.length);
+  const totalRounds = conferenceRoundsCount + 1;
   const finalRoundIndex = totalRounds - 1;
+
   const grandFinal: TournamentMatch = {
     id: `r${finalRoundIndex}-final`,
     roundIndex: finalRoundIndex,
@@ -286,113 +588,35 @@ export function buildTournamentBracket(
     nextSlot: null,
   };
 
-  // Build one pure binary-tree conference (Left or Right)
-  const buildSymmetricConference = (
-    side: 'left' | 'right',
-    finalSlot: 'A' | 'B'
-  ): TournamentMatch[][] => {
-    const confRounds: TournamentMatch[][] = [];
-
-    for (let r = 0; r < conferenceRoundsCount; r++) {
-      const slotCount = confR1Matches / Math.pow(2, r);
-      const totalContendersInRound = bracketSize / Math.pow(2, r);
-      const roundLabel = getRoundLabel(r, totalRounds, totalContendersInRound);
-      const roundMatches: TournamentMatch[] = [];
-
-      for (let m = 0; m < slotCount; m++) {
-        roundMatches.push({
-          id: `${side}-r${r}-m${m}`,
-          roundIndex: r,
-          matchIndex: m,
-          side,
-          roundLabel,
-          matchNumber: 0,
-          playerA: null,
-          playerB: null,
-          fighterA: null,
-          fighterB: null,
-          winnerId: null,
-          winnerSide: null,
-          isBye: false,
-          status: 'pending',
-          nextMatchId: null,
-          nextSlot: null,
-        });
-      }
-      confRounds.push(roundMatches);
-    }
-
-    // Strict 2-to-1 binary wiring within this conference
-    for (let r = 0; r < confRounds.length - 1; r++) {
-      const curRound = confRounds[r];
-      const nextRound = confRounds[r + 1];
-      for (let nmIdx = 0; nmIdx < nextRound.length; nmIdx++) {
-        const parent = nextRound[nmIdx];
-        const childA = curRound[nmIdx * 2];
-        const childB = curRound[nmIdx * 2 + 1];
-        if (childA) {
-          childA.nextMatchId = parent.id;
-          childA.nextSlot = 'A';
-        }
-        if (childB) {
-          childB.nextMatchId = parent.id;
-          childB.nextSlot = 'B';
-        }
-      }
-    }
-
-    const confChampionMatch = confRounds[confRounds.length - 1]?.[0];
-    if (confChampionMatch) {
-      confChampionMatch.nextMatchId = grandFinal.id;
-      confChampionMatch.nextSlot = finalSlot;
-    }
-
-    return confRounds;
-  };
-
-  const leftConfRounds = buildSymmetricConference('left', 'A');
-  const rightConfRounds = buildSymmetricConference('right', 'B');
-
-  // Distribute open "+ Add Fighter" slots evenly across Round 1 (at most 1 per match,
-  // never on Match 1 so the first pair is always ready to start immediately!)
-  const totalR1Matches = confR1Matches * 2;
-  const openSlotCount = Math.max(0, bracketSize - participants.length);
-
-  // Order candidate matches from bottom of Right/Left alternating upward so Match 0 stays full
-  const candidateOrder: TournamentMatch[] = [];
-  for (let offset = confR1Matches - 1; offset >= 0; offset--) {
-    if (rightConfRounds[0]?.[offset]) candidateOrder.push(rightConfRounds[0][offset]);
-    if (offset > 0 && leftConfRounds[0]?.[offset]) {
-      candidateOrder.push(leftConfRounds[0][offset]);
+  // Wire Left Conference Champion -> Grand Final Slot A
+  const leftChampMatch = leftConfRounds[leftConfRounds.length - 1]?.[0];
+  if (leftChampMatch) {
+    leftChampMatch.nextMatchId = grandFinal.id;
+    leftChampMatch.nextSlot = 'A';
+    if (leftChampMatch.isBye && leftChampMatch.status === 'completed' && leftChampMatch.playerA) {
+      grandFinal.playerA = leftChampMatch.playerA;
     }
   }
-  if (leftConfRounds[0]?.[0]) {
-    candidateOrder.push(leftConfRounds[0][0]);
+
+  // Wire Right Conference Champion -> Grand Final Slot B
+  const rightChampMatch = rightConfRounds[rightConfRounds.length - 1]?.[0];
+  if (rightChampMatch) {
+    rightChampMatch.nextMatchId = grandFinal.id;
+    rightChampMatch.nextSlot = 'B';
+    if (
+      rightChampMatch.isBye &&
+      rightChampMatch.status === 'completed' &&
+      rightChampMatch.playerA
+    ) {
+      grandFinal.playerB = rightChampMatch.playerA;
+    }
   }
 
-  const openMatchIds = new Set<string>(
-    candidateOrder.slice(0, Math.min(openSlotCount, totalR1Matches)).map((m) => m.id)
-  );
-
-  // Populate all Round-1 matches (every match gets playerA; non-open matches also get playerB)
-  const allR1Matches = [...(leftConfRounds[0] || []), ...(rightConfRounds[0] || [])];
-  let pCursor = 0;
-  for (const match of allR1Matches) {
-    match.playerA = participants[pCursor++] || null;
-    if (!openMatchIds.has(match.id)) {
-      match.playerB = participants[pCursor++] || null;
-    } else {
-      match.playerB = null;
-    }
-
-    if (match.playerA && match.playerB) {
-      const [fA, fB] = pickDistinctRandomFighters();
-      match.fighterA = fA;
-      match.fighterB = fB;
-      match.status = 'ready';
-    } else {
-      match.status = 'pending';
-    }
+  if (grandFinal.playerA && grandFinal.playerB) {
+    const [fA, fB] = pickDistinctRandomFighters();
+    grandFinal.fighterA = fA;
+    grandFinal.fighterB = fB;
+    grandFinal.status = 'ready';
   }
 
   // Assemble combined rounds array
@@ -409,12 +633,16 @@ export function buildTournamentBracket(
   }
   rounds.push([grandFinal]);
 
-  // Number all matches cleanly in round order
+  // Number ONLY real playable matches (exact count is ALWAYS N - 1)
   let playableNumber = 0;
   for (let r = 0; r < rounds.length; r++) {
     for (const match of rounds[r]) {
-      playableNumber += 1;
-      match.matchNumber = playableNumber;
+      if (!match.isBye) {
+        playableNumber += 1;
+        match.matchNumber = playableNumber;
+      } else {
+        match.matchNumber = 0;
+      }
     }
   }
 
@@ -434,6 +662,7 @@ export function buildTournamentBracket(
     championFighter: null,
     completedPlayableCount: 0,
     totalPlayableCount: playableNumber,
+    matchHistory: [],
     createdAt: now,
     updatedAt: now,
   };
@@ -557,6 +786,32 @@ export function recordTournamentMatchWinner(
     .flat()
     .filter((m) => !m.isBye && m.status === 'completed').length;
 
+  const completedAt = Date.now();
+  const losingParticipant = winnerSide === 'left' ? target.playerB : target.playerA;
+  const existingHistory = Array.isArray(state.matchHistory) ? state.matchHistory : [];
+  const nextHistoryEntry: TournamentMatchHistoryEntry = {
+    id: `hist-${target.id}-${completedAt}`,
+    matchId: target.id,
+    matchNumber: target.matchNumber,
+    roundLabel: target.roundLabel,
+    playerAName: target.playerA?.name || 'Blue',
+    playerBName: target.playerB?.name || 'Red',
+    fighterA: target.fighterA,
+    fighterB: target.fighterB,
+    winnerSide,
+    winnerName: winningParticipant.name,
+    loserName: losingParticipant?.name || 'Opponent',
+    pointsA: stats?.pointsA ?? target.pointsA ?? 0,
+    pointsB: stats?.pointsB ?? target.pointsB ?? 0,
+    hpA: stats?.hpA ?? target.hpA ?? 0,
+    hpB: stats?.hpB ?? target.hpB ?? 0,
+    completedAt,
+  };
+  const updatedHistory = [
+    ...existingHistory.filter((h) => h.matchId !== target.id),
+    nextHistoryEntry,
+  ];
+
   const nextState: TournamentBracketState = {
     ...state,
     rounds: clonedRounds,
@@ -564,7 +819,8 @@ export function recordTournamentMatchWinner(
     champion,
     championFighter,
     completedPlayableCount,
-    updatedAt: Date.now(),
+    matchHistory: updatedHistory,
+    updatedAt: completedAt,
   };
 
   const advancementEvent: TournamentAdvancementEvent = {

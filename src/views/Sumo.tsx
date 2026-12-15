@@ -494,7 +494,21 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
   const [winner, setWinner] = useState<string | null>(null);
-  const [activeKey, setActiveKey] = useState<{ team: 'left' | 'right'; index: number } | null>(null);
+  const [activeKeys, setActiveKeys] = useState<{ left: number | null; right: number | null }>({
+    left: null,
+    right: null,
+  });
+  const activeKeyTimersRef = useRef<{ left: any; right: any }>({ left: null, right: null });
+  const flashTeamActiveKey = useCallback((team: 'left' | 'right', index: number) => {
+    if (activeKeyTimersRef.current[team]) {
+      clearTimeout(activeKeyTimersRef.current[team]);
+    }
+    setActiveKeys((prev) => ({ ...prev, [team]: index }));
+    activeKeyTimersRef.current[team] = setTimeout(() => {
+      setActiveKeys((prev) => (prev[team] === index ? { ...prev, [team]: null } : prev));
+      activeKeyTimersRef.current[team] = null;
+    }, 160);
+  }, []);
   const [isRumbling, setIsRumbling] = useState(false);
   const [soundMuted, setSoundMuted] = useState(false);
   const battleMusicRef = useRef<YouTubeBgmHandle | null>(null);
@@ -1426,11 +1440,23 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         }
 
         // Sync health bar drop, floating score flash & Tekken announcer voice directly to the finisher impact frame
-        const impactDelayMs = isRageArt || nextStreak >= 3 ? 1550 : nextStreak === 2 ? 1120 : 620;
+        const attackerChar = isLeft ? leftCharacter : rightCharacter;
+        const isHamsterEnglishAttacker = attackerChar === 'hamster_english';
+        const isHamsterLiftThrow =
+          isHamsterEnglishAttacker && (targetDefeated || isRageArt || nextStreak >= 2);
+        const impactDelayMs = isHamsterLiftThrow
+          ? 1480
+          : isHamsterEnglishAttacker
+            ? 560
+            : isRageArt || nextStreak >= 3
+              ? 1550
+              : nextStreak === 2
+                ? 1120
+                : 620;
 
         setTimeout(() => {
           setIsRumbling(true);
-          setTimeout(() => setIsRumbling(false), isRageArt || nextStreak >= 2 ? 380 : 260);
+          setTimeout(() => setIsRumbling(false), isHamsterLiftThrow || isRageArt || nextStreak >= 2 ? 420 : 260);
           flashTeamScoreDelta(sideKey, totalAward);
 
           if (isLeft) {
@@ -1465,6 +1491,17 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             if (defenderGuarded) {
               announceTekkenVoice('Counter Parry!', 'combo');
               triggerPowerCallout(`🛡️ ${defenderName} COUNTER-PARRIED 60%! (-${damage} HP)`);
+            } else if (isHamsterLiftThrow) {
+              announceTekkenVoice(
+                isRageArt ? 'Mega Lift and Throw! Ultimate Slam!' : 'Overhead Lift and Throw!',
+                'super'
+              );
+              triggerPowerCallout(
+                `💥 ${attackerName} LIFT & THROW SLAM! (${nextStreak}x) +${hitPoints} PTS`
+              );
+            } else if (isHamsterEnglishAttacker) {
+              announceTekkenVoice('Tackle push!', 'combo');
+              triggerPowerCallout(`💪 ${attackerName} TACKLE PUSH! +${hitPoints} PTS`);
             } else if (isRageArt) {
               announceTekkenVoice('Rage Art! Ultimate Finisher!', 'super');
               triggerPowerCallout(`🔥 ${attackerName} RAGE ART ULTIMATE! +${hitPoints} PTS`);
@@ -1573,6 +1610,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       startNextQuestionCountdown,
       clearAllQuestionTimers,
       clearTeamStunTimers,
+      leftCharacter,
+      rightCharacter,
     ]
   );
 
@@ -1828,51 +1867,161 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     const handleKeyDown = (e: KeyboardEvent) => {
       // Disable keyboard answering in 1-Word Flashcard Drag-and-Drop mode (Tablet / Smart Board only)
       if (stateRef.current.screen !== 'playing' || isFlashcardWordCombat) return;
-      const key = e.key.toLowerCase();
-      
-      const leftOptsCount = stateRef.current.leftTeam?.q?.options?.length || 4;
-      const rightOptsCount = stateRef.current.rightTeam?.q?.options?.length || 4;
-      
-      let leftMap: Record<string, number> = {};
-      if (leftOptsCount === 2) {
-        // 2 Options: A and D
-        leftMap = { a: 0, d: 1, 1: 0, 2: 1, q: 0, e: 1 };
-      } else if (leftOptsCount === 3) {
-        // 3 Options: A, S, D
-        leftMap = { a: 0, s: 1, d: 2, 1: 0, 2: 1, 3: 2, q: 0, w: 1, e: 2 };
-      } else {
-        // 4 Options: W, A, S, D
-        leftMap = { w: 0, a: 1, s: 2, d: 3, 1: 0, 2: 1, 3: 2, 4: 3 };
-      }
-          
-      let rightMap: Record<string, number> = {};
-      if (rightOptsCount === 2) {
-        // 2 Options: Left and Right arrows
-        rightMap = { arrowleft: 0, arrowright: 1, 1: 0, 2: 1, j: 0, l: 1, 7: 0, 8: 1 };
-      } else if (rightOptsCount === 3) {
-        // 3 Options: Left, Down, Right arrows
-        rightMap = { arrowleft: 0, arrowdown: 1, arrowright: 2, 1: 0, 2: 1, 3: 2, j: 0, k: 1, l: 2, 7: 0, 8: 1, 9: 2 };
-      } else {
-        // 4 Options: Up, Left, Down, Right arrows
-        rightMap = { arrowup: 0, arrowleft: 1, arrowdown: 2, arrowright: 3, 1: 0, 2: 1, 3: 2, 4: 3, i: 0, j: 1, k: 2, l: 3, 7: 0, 8: 1, 9: 2, 0: 3 };
+
+      // Ignore key presses while typing inside any input/textarea/editable field
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
       }
 
-      if (key in leftMap) {
-         const idx = leftMap[key];
-         setActiveKey({ team: 'left', index: idx });
-         setTimeout(() => setActiveKey(null), 160);
-         handleAnswer('left', idx, e.repeat);
-      } else if (key in rightMap) {
-         if (key.startsWith('arrow')) e.preventDefault();
-         const idx = rightMap[key];
-         setActiveKey({ team: 'right', index: idx });
-         setTimeout(() => setActiveKey(null), 160);
-         handleAnswer('right', idx, e.repeat);
+      // Prevent stray Enter/Space from activating a previously clicked team button via residual DOM focus
+      if (
+        (e.code === 'Space' || e.code === 'Enter') &&
+        document.activeElement instanceof HTMLButtonElement
+      ) {
+        e.preventDefault();
+        document.activeElement.blur();
+        return;
+      }
+
+      const code = e.code || '';
+      const key = e.key.toLowerCase();
+
+      const leftOptsCount = stateRef.current.leftTeam?.q?.options?.length || 4;
+      const rightOptsCount = stateRef.current.rightTeam?.q?.options?.length || 4;
+
+      // STRICTLY DISJOINT physical e.code bindings (immune to CapsLock & Vietnamese Telex/VNI IME):
+      // Blue (Left) ONLY: WASD / Q-E / Top-row Digit1-4
+      let leftCodeMap: Record<string, number> = {};
+      if (leftOptsCount === 2) {
+        leftCodeMap = { KeyA: 0, KeyD: 1, KeyQ: 0, KeyE: 1, Digit1: 0, Digit2: 1 };
+      } else if (leftOptsCount === 3) {
+        leftCodeMap = {
+          KeyA: 0,
+          KeyS: 1,
+          KeyD: 2,
+          KeyQ: 0,
+          KeyW: 1,
+          KeyE: 2,
+          Digit1: 0,
+          Digit2: 1,
+          Digit3: 2,
+        };
+      } else {
+        leftCodeMap = {
+          KeyW: 0,
+          KeyA: 1,
+          KeyS: 2,
+          KeyD: 3,
+          Digit1: 0,
+          Digit2: 1,
+          Digit3: 2,
+          Digit4: 3,
+        };
+      }
+
+      // Red (Right) ONLY: Arrow keys / IJKL / Numpad / Top-row Digit7-0 (ZERO overlap with Left!)
+      let rightCodeMap: Record<string, number> = {};
+      if (rightOptsCount === 2) {
+        rightCodeMap = {
+          ArrowLeft: 0,
+          ArrowRight: 1,
+          KeyJ: 0,
+          KeyL: 1,
+          Numpad4: 0,
+          Numpad6: 1,
+          Numpad1: 0,
+          Numpad2: 1,
+          Digit7: 0,
+          Digit8: 1,
+        };
+      } else if (rightOptsCount === 3) {
+        rightCodeMap = {
+          ArrowLeft: 0,
+          ArrowDown: 1,
+          ArrowRight: 2,
+          KeyJ: 0,
+          KeyK: 1,
+          KeyL: 2,
+          Numpad4: 0,
+          Numpad5: 1,
+          Numpad6: 2,
+          Numpad1: 0,
+          Numpad2: 1,
+          Numpad3: 2,
+          Digit7: 0,
+          Digit8: 1,
+          Digit9: 2,
+        };
+      } else {
+        rightCodeMap = {
+          ArrowUp: 0,
+          ArrowLeft: 1,
+          ArrowDown: 2,
+          ArrowRight: 3,
+          KeyI: 0,
+          KeyJ: 1,
+          KeyK: 2,
+          KeyL: 3,
+          Numpad8: 0,
+          Numpad4: 1,
+          Numpad5: 2,
+          Numpad6: 3,
+          Numpad1: 0,
+          Numpad2: 1,
+          Numpad3: 2,
+          Numpad0: 3,
+          Digit7: 0,
+          Digit8: 1,
+          Digit9: 2,
+          Digit0: 3,
+        };
+      }
+
+      // Fallback key check ONLY if e.code is unavailable on legacy virtual keyboards (strictly disjoint)
+      let leftFallbackKeyMap: Record<string, number> = {};
+      let rightFallbackKeyMap: Record<string, number> = {};
+      if (!code) {
+        leftFallbackKeyMap =
+          leftOptsCount === 2
+            ? { a: 0, d: 1, q: 0, e: 1 }
+            : leftOptsCount === 3
+              ? { a: 0, s: 1, d: 2, q: 0, w: 1, e: 2 }
+              : { w: 0, a: 1, s: 2, d: 3 };
+        rightFallbackKeyMap =
+          rightOptsCount === 2
+            ? { arrowleft: 0, arrowright: 1, j: 0, l: 1 }
+            : rightOptsCount === 3
+              ? { arrowleft: 0, arrowdown: 1, arrowright: 2, j: 0, k: 1, l: 2 }
+              : { arrowup: 0, arrowleft: 1, arrowdown: 2, arrowright: 3, i: 0, j: 1, k: 2, l: 3 };
+      }
+
+      if (code in leftCodeMap || key in leftFallbackKeyMap) {
+        const idx = code in leftCodeMap ? leftCodeMap[code] : leftFallbackKeyMap[key];
+        if (document.activeElement instanceof HTMLButtonElement) {
+          document.activeElement.blur();
+        }
+        flashTeamActiveKey('left', idx);
+        handleAnswer('left', idx, e.repeat);
+      } else if (code in rightCodeMap || key in rightFallbackKeyMap) {
+        if (code.startsWith('Arrow') || key.startsWith('arrow')) e.preventDefault();
+        if (document.activeElement instanceof HTMLButtonElement) {
+          document.activeElement.blur();
+        }
+        const idx = code in rightCodeMap ? rightCodeMap[code] : rightFallbackKeyMap[key];
+        flashTeamActiveKey('right', idx);
+        handleAnswer('right', idx, e.repeat);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleAnswer]);
+  }, [handleAnswer, isFlashcardWordCombat, flashTeamActiveKey]);
 
   const scaleShift = fontSizeScale === 'large' ? -1 : fontSizeScale === 'small' ? 1 : 0;
 
@@ -2417,6 +2566,16 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               return next;
             })
           }
+          onSaveTournament={async () => {
+            if (!tournamentBracket) return;
+            const savedEntry = await saveClassTournament(tournamentBracket, user?.uid, {
+              forceCloud: true,
+            });
+            setSavedClassTournaments((prev) => ({
+              ...prev,
+              [savedEntry.classKey]: savedEntry,
+            }));
+          }}
           onShuffleBracket={() => {
             setTournamentBracket((prev) => {
               if (!prev) return prev;
@@ -3157,6 +3316,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               rightPoints={rightTeam.points || 0}
               finishReason={finishReason}
               attackEvent={attackEvent}
+              useExplicitAttacks={true}
               leftShield={Boolean(leftTeam.shield)}
               rightShield={Boolean(rightTeam.shield)}
               leftRage={leftTeam.rage || 0}
@@ -3341,14 +3501,17 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                         {(() => {
                           const blueKeys = getBlueKeyHints(leftTeam.q?.options?.length || 4);
                           return leftTeam.q?.options.map((opt: string, idx: number) => {
-                            const isKeyActive = activeKey?.team === 'left' && activeKey?.index === idx;
+                            const isKeyActive = activeKeys.left === idx;
                             const keyLabel = blueKeys[idx] || '';
                             return (
                               <button
                                 key={idx}
-                                onClick={() => {
-                                  setActiveKey({ team: 'left', index: idx });
-                                  setTimeout(() => setActiveKey(null), 160);
+                                type="button"
+                                tabIndex={-1}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={(e) => {
+                                  e.currentTarget.blur();
+                                  flashTeamActiveKey('left', idx);
                                   handleAnswer('left', idx);
                                 }}
                                 disabled={Boolean(winner)}
@@ -3455,14 +3618,17 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                         {(() => {
                           const redKeys = getRedKeyHints(rightTeam.q?.options?.length || 4);
                           return rightTeam.q?.options.map((opt: string, idx: number) => {
-                            const isKeyActive = activeKey?.team === 'right' && activeKey?.index === idx;
+                            const isKeyActive = activeKeys.right === idx;
                             const keyLabel = redKeys[idx] || '';
                             return (
                               <button
                                 key={idx}
-                                onClick={() => {
-                                  setActiveKey({ team: 'right', index: idx });
-                                  setTimeout(() => setActiveKey(null), 160);
+                                type="button"
+                                tabIndex={-1}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={(e) => {
+                                  e.currentTarget.blur();
+                                  flashTeamActiveKey('right', idx);
                                   handleAnswer('right', idx);
                                 }}
                                 disabled={Boolean(winner)}

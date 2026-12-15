@@ -172,6 +172,7 @@ export interface CircularSumoArenaProps {
   rightPoints?: number;
   finishReason?: 'ko' | 'perfect' | 'time' | 'draw' | null;
   attackEvent?: FightingAttackEvent | null;
+  useExplicitAttacks?: boolean;
   powerCallout?: string | null;
   cameraMode?: SumoCameraMode;
   onCycleCamera?: () => void;
@@ -210,6 +211,7 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
   rightPoints,
   finishReason = null,
   attackEvent = null,
+  useExplicitAttacks = false,
   powerCallout = null,
   compact = false,
   mini = false,
@@ -239,8 +241,22 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
   });
 
   useEffect(() => {
-    if (attackEvent) return;
     const prev = prevPushRef.current;
+
+    // When the parent drives combat via explicit attackEvent (Single Device / Tournament),
+    // never synthesize fallback attacks from HP deltas (e.g. wrong-answer or spam self-HP penalties).
+    if (useExplicitAttacks || attackEvent) {
+      prev.left = leftPushing;
+      prev.right = rightPushing;
+      prev.battlePos = battlePos;
+      prev.leftHp = effectiveLeftHp;
+      prev.rightHp = effectiveRightHp;
+      if (useExplicitAttacks && derivedEvent) {
+        setDerivedEvent(null);
+      }
+      return;
+    }
+
     const posDelta = battlePos - prev.battlePos;
     const rightTookDmg = effectiveRightHp < prev.rightHp;
     const leftTookDmg = effectiveLeftHp < prev.leftHp;
@@ -293,6 +309,8 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
     prev.rightHp = effectiveRightHp;
   }, [
     attackEvent,
+    useExplicitAttacks,
+    derivedEvent,
     battlePos,
     effectiveLeftHp,
     effectiveRightHp,
@@ -307,7 +325,7 @@ export const CircularSumoArena: React.FC<CircularSumoArenaProps> = ({
     rightTeamMembers,
   ]);
 
-  const effectiveAttack = attackEvent || derivedEvent;
+  const effectiveAttack = useExplicitAttacks ? attackEvent : attackEvent || derivedEvent;
   const leftIsWinner =
     roundWinnerSide === 'left' || Boolean(winner && (winner === 'Blue Team' || winner === leftName));
   const rightIsWinner =

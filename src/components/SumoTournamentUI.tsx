@@ -5,11 +5,12 @@ import {
   Crown,
   Dices,
   FastForward,
+  History,
   Play,
   RefreshCw,
   RotateCcw,
+  Save,
   Search,
-  Shuffle,
   Sparkles,
   Swords,
   Trash2,
@@ -27,6 +28,7 @@ import {
   TournamentMatch,
   findMatchById,
   getFighterDisplayName,
+  getTournamentMatchHistory,
 } from '../utils/sumoTournament';
 import {
   SavedTournamentEntry,
@@ -800,6 +802,7 @@ interface SumoTournamentBracketStageProps {
   onClearAdvancement?: () => void;
   onSelectMatch: (matchId: string) => void;
   onRerollFighters: (matchId: string) => void;
+  onSaveTournament?: () => Promise<void> | void;
   onShuffleBracket: () => void;
   onStartMatch: (match: TournamentMatch) => void;
   onChangeClass: () => void;
@@ -1024,6 +1027,7 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
   onClearAdvancement,
   onSelectMatch,
   onRerollFighters,
+  onSaveTournament,
   onShuffleBracket,
   onStartMatch,
   onChangeClass,
@@ -1031,6 +1035,10 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
   onClosePeek,
 }) => {
   const [showFullBracketInChampion, setShowFullBracketInChampion] = useState(false);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [isSavingNow, setIsSavingNow] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const savedFeedbackTimerRef = useRef<number | null>(null);
   const [cutscenePhase, setCutscenePhase] = useState<'idle' | 'advancing' | 'spotlight'>('idle');
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [viewportSize, setViewportSize] = useState({ width: 1360, height: 580 });
@@ -1039,6 +1047,33 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
     () => findMatchById(bracket, bracket.activeMatchId),
     [bracket]
   );
+
+  const matchHistory = useMemo(() => getTournamentMatchHistory(bracket), [bracket]);
+
+  useEffect(() => {
+    return () => {
+      if (savedFeedbackTimerRef.current !== null) {
+        window.clearTimeout(savedFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleManualSave = async () => {
+    if (isSavingNow) return;
+    setIsSavingNow(true);
+    try {
+      await onSaveTournament?.();
+      setJustSaved(true);
+      if (savedFeedbackTimerRef.current !== null) {
+        window.clearTimeout(savedFeedbackTimerRef.current);
+      }
+      savedFeedbackTimerRef.current = window.setTimeout(() => {
+        setJustSaved(false);
+      }, 1800);
+    } finally {
+      setIsSavingNow(false);
+    }
+  };
 
   // Measure available bracket viewport so the entire symmetric tree scales cleanly with ZERO scrollbars
   useEffect(() => {
@@ -1167,7 +1202,6 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
     return Math.min(1.22, Math.max(0.35, raw));
   }, [viewportSize, layout.canvasW, layout.canvasH]);
 
-  const hasAnyCompletedMatch = bracket.completedPlayableCount > 0;
   const totalCols = bracket.totalRounds <= 1 ? 1 : 2 * bracket.totalRounds - 1;
   const nameFontClass = layout.isCompactCard
     ? 'text-[13px] leading-tight'
@@ -1309,17 +1343,34 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
           {!isPeekMode && (
             <>
               <button
-                onClick={onShuffleBracket}
-                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
-                title={
-                  hasAnyCompletedMatch
-                    ? 'Restart with freshly shuffled pairings'
-                    : 'Shuffle bracket pairings'
-                }
+                type="button"
+                onClick={handleManualSave}
+                disabled={isSavingNow}
+                className={`px-3 py-1.5 rounded-lg border font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                  justSaved
+                    ? 'bg-emerald-500/25 border-emerald-400/70 text-emerald-200'
+                    : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/40 text-white'
+                }`}
+                title="Save tournament pairing and match history (also auto-saves automatically)"
               >
-                <Shuffle className="w-3.5 h-3.5 text-amber-300" />
+                {justSaved ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-300 stroke-[3]" />
+                ) : (
+                  <Save className="w-3.5 h-3.5 text-emerald-300" />
+                )}
                 <span className="hidden sm:inline">
-                  {hasAnyCompletedMatch ? 'Reshuffle' : 'Shuffle Pairs'}
+                  {isSavingNow ? 'Saving...' : justSaved ? 'Saved!' : 'Save'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowHistoryModal(true)}
+                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                title="View saved match history for this class"
+              >
+                <History className="w-3.5 h-3.5 text-amber-300" />
+                <span className="hidden sm:inline">
+                  History{matchHistory.length > 0 ? ` (${matchHistory.length})` : ''}
                 </span>
               </button>
               <button
@@ -1831,7 +1882,11 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
                           className={`truncate font-black tracking-tight ${nameFontClass}`}
                           title={player?.name || (isBye ? 'Waiting for winner' : 'Waiting')}
                         >
-                          {player ? player.name : isBye ? 'R1 Winner' : '—'}
+                          {player
+                            ? player.name
+                            : isBye
+                            ? `R${Math.max(1, m.roundIndex)} Winner`
+                            : '—'}
                         </span>
 
                         {isWinner && !isBye && (
@@ -1903,6 +1958,132 @@ export const SumoTournamentBracketStage: React.FC<SumoTournamentBracketStageProp
             </div>
           </div>
         </>
+      )}
+
+      {/* Saved Match History Modal */}
+      {showHistoryModal && (
+        <div
+          className="fixed inset-0 z-[140] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => setShowHistoryModal(false)}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[82dvh] rounded-3xl bg-[#0d1c44] border-2 border-sky-300/35 shadow-[0_28px_80px_rgba(2,6,23,0.7)] flex flex-col overflow-hidden text-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-[#07112b] border-b border-sky-300/20 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-amber-400/20 border border-amber-300/50 text-amber-300 flex items-center justify-center shrink-0">
+                  <History className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base sm:text-lg font-black uppercase tracking-wide truncate">
+                    {bracket.className} — Match History
+                  </h2>
+                  <p className="text-xs font-semibold text-sky-200/80 tabular-nums">
+                    {matchHistory.length} / {bracket.totalPlayableCount} matches saved automatically
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHistoryModal(false)}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                aria-label="Close match history"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
+              {matchHistory.length === 0 ? (
+                <div className="py-12 text-center">
+                  <Trophy className="w-10 h-10 text-amber-300/40 mx-auto mb-3" />
+                  <p className="text-sm font-bold text-sky-100">No matches completed yet</p>
+                  <p className="text-xs font-semibold text-sky-200/65 mt-1">
+                    Every finished match and winner is saved automatically here for this class.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2.5">
+                  {[...matchHistory].reverse().map((item) => {
+                    const leftWon = item.winnerSide === 'left';
+                    const timeStr = new Date(item.completedAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    });
+                    return (
+                      <div
+                        key={item.id}
+                        className="rounded-2xl bg-[#12265a]/90 border border-sky-300/20 p-3 sm:p-3.5 flex flex-col gap-2"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-black uppercase tracking-wider text-sky-200/80">
+                          <span>
+                            {item.roundLabel} · Match {item.matchNumber}
+                          </span>
+                          <span className="tabular-nums text-sky-300/75">{timeStr}</span>
+                        </div>
+
+                        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3">
+                          <div
+                            className={`rounded-xl px-2.5 py-2 border ${
+                              leftWon
+                                ? 'bg-emerald-500/20 border-emerald-400/60'
+                                : 'bg-slate-950/35 border-white/10 opacity-75'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span
+                                className={`text-sm font-black truncate ${
+                                  leftWon ? 'text-emerald-100' : 'text-slate-300 line-through'
+                                }`}
+                              >
+                                {item.playerAName}
+                              </span>
+                              {leftWon && (
+                                <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                              )}
+                            </div>
+                            <div className="text-[11px] font-bold text-sky-200/80 tabular-nums mt-0.5 truncate">
+                              {getFighterDisplayName(item.fighterA)} · {item.hpA} HP ·{' '}
+                              {item.pointsA} pts
+                            </div>
+                          </div>
+
+                          <span className="text-xs font-black text-amber-300 uppercase">vs</span>
+
+                          <div
+                            className={`rounded-xl px-2.5 py-2 border ${
+                              !leftWon
+                                ? 'bg-emerald-500/20 border-emerald-400/60'
+                                : 'bg-slate-950/35 border-white/10 opacity-75'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span
+                                className={`text-sm font-black truncate ${
+                                  !leftWon ? 'text-emerald-100' : 'text-slate-300 line-through'
+                                }`}
+                              >
+                                {item.playerBName}
+                              </span>
+                              {!leftWon && (
+                                <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                              )}
+                            </div>
+                            <div className="text-[11px] font-bold text-rose-200/80 tabular-nums mt-0.5 truncate">
+                              {getFighterDisplayName(item.fighterB)} · {item.hpB} HP ·{' '}
+                              {item.pointsB} pts
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

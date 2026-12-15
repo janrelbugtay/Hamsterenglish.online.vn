@@ -17,6 +17,9 @@ export type FightingSfxType =
   | 'prop_throw'
   | 'prop_smash'
   | 'sky_launch'
+  | 'tackle_push'
+  | 'lift_heave'
+  | 'ground_slam'
   | 'knockdown'
   | 'parry'
   | 'rage_ignite'
@@ -895,6 +898,122 @@ export function playFightingSFX(type: FightingSfxType): void {
       rg.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
       rush.connect(bp);
       rush.start(now);
+      return;
+    }
+
+    if (type === 'tackle_push') {
+      // Heavy body-check shoulder slam + abrasive sand-skid push
+      const impact = ctx.createOscillator();
+      const ig = ctx.createGain();
+      impact.type = 'triangle';
+      impact.frequency.setValueAtTime(195, now);
+      impact.frequency.exponentialRampToValueAtTime(38, now + 0.24);
+      ig.gain.setValueAtTime(0.62 * vol, now);
+      ig.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      impact.connect(ig);
+      ig.connect(echoBus);
+      impact.start(now);
+      impact.stop(now + 0.28);
+
+      // Sustained sliding sand scrape as the opponent is shoved backward
+      const skid = ctx.createBufferSource();
+      skid.buffer = createNoiseBuffer(ctx, 0.42, 0.16);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 1.4;
+      bp.frequency.setValueAtTime(1200, now + 0.03);
+      bp.frequency.exponentialRampToValueAtTime(420, now + 0.42);
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.01, now);
+      sg.gain.linearRampToValueAtTime(0.38 * vol, now + 0.05);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      skid.connect(bp);
+      bp.connect(sg);
+      sg.connect(echoBus);
+      skid.start(now);
+      return;
+    }
+
+    if (type === 'lift_heave') {
+      // Rising muscular grapple lift + high-momentum aerial throw whoosh
+      const lift = ctx.createOscillator();
+      const lg = ctx.createGain();
+      lift.type = 'sawtooth';
+      lift.frequency.setValueAtTime(125, now);
+      lift.frequency.exponentialRampToValueAtTime(520, now + 0.36);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'bandpass';
+      lp.Q.value = 1.8;
+      lp.frequency.setValueAtTime(420, now);
+      lp.frequency.exponentialRampToValueAtTime(1950, now + 0.36);
+      lg.gain.setValueAtTime(0.24 * vol, now);
+      lg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      lift.connect(lp);
+      lp.connect(lg);
+      lg.connect(echoBus);
+      lift.start(now);
+      lift.stop(now + 0.4);
+
+      const whoosh = ctx.createBufferSource();
+      whoosh.buffer = createNoiseBuffer(ctx, 0.34, 0.11);
+      const wg = ctx.createGain();
+      wg.gain.setValueAtTime(0.32 * vol, now + 0.04);
+      wg.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      whoosh.connect(lp);
+      whoosh.start(now + 0.02);
+      return;
+    }
+
+    if (type === 'ground_slam') {
+      // Massive seismic shockwave crater slam (sub-bass drop + distorted crunch + sand eruption)
+      const sub = ctx.createOscillator();
+      const subG = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(165, now);
+      sub.frequency.exponentialRampToValueAtTime(24, now + 0.46);
+      subG.gain.setValueAtTime(0.75 * vol, now);
+      subG.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = createDistortionCurve(42);
+      sub.connect(shaper);
+      shaper.connect(subG);
+      subG.connect(echoBus);
+      sub.start(now);
+      sub.stop(now + 0.5);
+
+      // Seismic shockwave harmonic boom
+      const boom = ctx.createOscillator();
+      const bg = ctx.createGain();
+      boom.type = 'sawtooth';
+      boom.frequency.setValueAtTime(98, now);
+      boom.frequency.exponentialRampToValueAtTime(34, now + 0.36);
+      const boomLp = ctx.createBiquadFilter();
+      boomLp.type = 'lowpass';
+      boomLp.frequency.setValueAtTime(640, now);
+      boomLp.frequency.exponentialRampToValueAtTime(140, now + 0.36);
+      bg.gain.setValueAtTime(0.42 * vol, now);
+      bg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      boom.connect(boomLp);
+      boomLp.connect(bg);
+      bg.connect(echoBus);
+      boom.start(now);
+      boom.stop(now + 0.4);
+
+      // Crater debris & sand geyser burst
+      const blast = ctx.createBufferSource();
+      blast.buffer = createNoiseBuffer(ctx, 0.38, 0.09);
+      const blastLp = ctx.createBiquadFilter();
+      blastLp.type = 'lowpass';
+      blastLp.frequency.setValueAtTime(1650, now);
+      blastLp.frequency.exponentialRampToValueAtTime(320, now + 0.38);
+      const blastG = ctx.createGain();
+      blastG.gain.setValueAtTime(0.5 * vol, now);
+      blastG.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      blast.connect(blastLp);
+      blastLp.connect(blastG);
+      blastG.connect(echoBus);
+      blast.start(now);
       return;
     }
 
