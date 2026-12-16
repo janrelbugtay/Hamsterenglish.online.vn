@@ -54,6 +54,7 @@ export interface SetupCurriculumHeaderProps {
     topicName: string
   ) => void;
   maxOptionsPerQuestion?: number;
+  hideTopic?: boolean;
 }
 
 export function SetupCurriculumHeader({
@@ -69,6 +70,7 @@ export function SetupCurriculumHeader({
   setAutoPhotosEnabled,
   setAutoRecommendPhoto,
   onApplyModeToAll,
+  hideTopic = false,
 }: SetupCurriculumHeaderProps) {
   const handleSetAutoPhotos = useCallback(
     (enabled: boolean) => {
@@ -127,23 +129,25 @@ export function SetupCurriculumHeader({
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Row 1: Topic, Class Level & Folder */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* Row 1: Topic (optional), Class Level & Folder */}
+      <div className={`grid grid-cols-1 ${hideTopic ? 'md:grid-cols-2' : 'md:grid-cols-3'} gap-4`}>
         {/* TOPIC */}
-        <div className="flex flex-col gap-1.5">
-          <label className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider px-1">
-            Topic
-          </label>
-          <input
-            type="text"
-            data-no-translate="true"
-            data-game-topic="true"
-            placeholder="e.g. Animals, Present Simple..."
-            value={topic}
-            onChange={(e) => setTopic(e.target.value)}
-            className="w-full text-sm font-medium bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none text-slate-800 dark:text-white px-3.5 py-2.5 rounded-xl focus:border-blue-500 placeholder-slate-400 dark:placeholder-slate-500 transition-colors"
-          />
-        </div>
+        {!hideTopic && (
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider px-1">
+              Topic
+            </label>
+            <input
+              type="text"
+              data-no-translate="true"
+              data-game-topic="true"
+              placeholder="e.g. Animals, Present Simple..."
+              value={topic}
+              onChange={(e) => setTopic(e.target.value)}
+              className="w-full text-sm font-medium bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 outline-none text-slate-800 dark:text-white px-3.5 py-2.5 rounded-xl focus:border-blue-500 placeholder-slate-400 dark:placeholder-slate-500 transition-colors"
+            />
+          </div>
+        )}
 
         {/* CLASS LEVEL */}
         <div className="flex flex-col gap-1.5">

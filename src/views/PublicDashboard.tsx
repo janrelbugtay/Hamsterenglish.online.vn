@@ -3,6 +3,7 @@ import { collection, query, where, getDocs, onSnapshot, doc, getDoc, deleteDoc }
 import { db, safeFirestoreWrite } from "../lib/firebase";
 import { ViewState } from "../types";
 import { GameThumbnail } from "../components/GameThumbnail";
+import { extractGamePreviewMedia } from "../utils/gamePreviewMedia";
 import { 
   Gamepad2, 
   Play, 
@@ -104,6 +105,7 @@ export function matchGameGlobalSuccess(game: any, gsId: string): boolean {
 }
 
 export type SortMode = 
+  | 'media'
   | 'latest'
   | 'grade-asc'
   | 'cambridge-asc'
@@ -250,7 +252,7 @@ export function PublicDashboard({
   const [searchTerm, setSearchTerm] = useState("");
   const [filterType, setFilterType] = useState<string>("all");
   const [selectedLevel, setSelectedLevel] = useState<string>("all");
-  const [sortBy, setSortBy] = useState<SortMode>('latest');
+  const [sortBy, setSortBy] = useState<SortMode>('media');
   const [onlyMyGames, setOnlyMyGames] = useState(false);
   const [onlyOthersGames, setOnlyOthersGames] = useState(false);
   const [modeModalGame, setModeModalGame] = useState<any | null>(null);
@@ -659,11 +661,38 @@ export function PublicDashboard({
     });
   }, [games, searchTerm, filterType, onlyMyGames, onlyOthersGames, selectedLevel, user]);
 
+  // Precompute media display priority: 2 = has GIFs, 1 = has images/pictures, 0 = text/template only
+  const mediaPriorityMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const g of games) {
+      const id = String(g?.id || '');
+      if (!id) continue;
+      const media = extractGamePreviewMedia(g);
+      if (media.gifCount > 0 || media.isGif) {
+        map.set(id, 2);
+      } else if (media.hasMedia) {
+        map.set(id, 1);
+      } else {
+        map.set(id, 0);
+      }
+    }
+    return map;
+  }, [games]);
+
   // Sorted games
   const sortedGames = useMemo(() => {
     const list = [...filteredGames];
+    const getMediaPriority = (g: any) => mediaPriorityMap.get(String(g?.id || '')) ?? 0;
 
     switch (sortBy) {
+      case 'media':
+        return list.sort((a, b) => {
+          const ma = getMediaPriority(a);
+          const mb = getMediaPriority(b);
+          if (ma !== mb) return mb - ma;
+          return getGameTime(b) - getGameTime(a);
+        });
+
       case 'latest':
         return list.sort((a, b) => getGameTime(b) - getGameTime(a));
 
@@ -675,6 +704,9 @@ export function PublicDashboard({
           const ca = getGameCambridgeRank(a);
           const cb = getGameCambridgeRank(b);
           if (ca !== cb) return ca - cb;
+          const ma = getMediaPriority(a);
+          const mb = getMediaPriority(b);
+          if (ma !== mb) return mb - ma;
           return getGameTime(b) - getGameTime(a);
         });
 
@@ -686,6 +718,9 @@ export function PublicDashboard({
           const ga = extractGradeNumber(a) ?? 999;
           const gb = extractGradeNumber(b) ?? 999;
           if (ga !== gb) return ga - gb;
+          const ma = getMediaPriority(a);
+          const mb = getMediaPriority(b);
+          if (ma !== mb) return mb - ma;
           return getGameTime(b) - getGameTime(a);
         });
 
@@ -694,6 +729,9 @@ export function PublicDashboard({
           const qa = getGameQuestionCount(a);
           const qb = getGameQuestionCount(b);
           if (qa !== qb) return qb - qa;
+          const ma = getMediaPriority(a);
+          const mb = getMediaPriority(b);
+          if (ma !== mb) return mb - ma;
           return getGameTime(b) - getGameTime(a);
         });
 
@@ -708,9 +746,14 @@ export function PublicDashboard({
         return list.sort((a, b) => getGameTime(a) - getGameTime(b));
 
       default:
-        return list.sort((a, b) => getGameTime(b) - getGameTime(a));
+        return list.sort((a, b) => {
+          const ma = getMediaPriority(a);
+          const mb = getMediaPriority(b);
+          if (ma !== mb) return mb - ma;
+          return getGameTime(b) - getGameTime(a);
+        });
     }
-  }, [filteredGames, sortBy]);
+  }, [filteredGames, sortBy, mediaPriorityMap]);
 
   // Freshly published (within last 48 hours)?
   const isRecentGame = (game: any) => {
@@ -732,18 +775,18 @@ export function PublicDashboard({
 
   return (
     <div className="max-w-7xl mx-auto py-6 sm:py-8 px-4 flex flex-col gap-6">
-      {/* Clean Editorial Community Header */}
-      <div className="bg-white dark:bg-slate-900 px-6 py-6 sm:px-8 sm:py-7 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+      {/* Vibrant Editorial Community Header */}
+      <div className="bg-gradient-to-r from-indigo-950 via-indigo-900 to-violet-900 px-6 py-6 sm:px-8 sm:py-7 rounded-2xl border border-indigo-800/60 shadow-md text-white flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div className="min-w-0">
-          <div className="flex items-center gap-2.5 mb-1.5">
-            <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/70 dark:border-indigo-800/60 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
+          <div className="flex items-center gap-3 mb-1.5">
+            <div className="w-10 h-10 rounded-xl bg-white/12 border border-white/15 flex items-center justify-center text-amber-300 shrink-0">
               <Users className="w-5 h-5" />
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
               Community Hub
             </h1>
           </div>
-          <p className="text-slate-500 dark:text-slate-400 text-sm sm:text-[15px] max-w-2xl leading-relaxed">
+          <p className="text-indigo-100/85 text-sm sm:text-[15px] max-w-2xl leading-relaxed">
             Discover, play, and share classroom games created by teachers from around the world.
           </p>
         </div>
@@ -751,21 +794,21 @@ export function PublicDashboard({
         <div className="flex flex-wrap items-center gap-4 sm:gap-6 shrink-0">
           <div className="flex items-center gap-5 sm:gap-6 tabular-nums">
             <div>
-              <div className="text-2xl font-extrabold text-slate-900 dark:text-white leading-none">
+              <div className="text-2xl font-black text-white leading-none">
                 {pageVisits.toLocaleString()}
               </div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mt-1">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-200/80 mt-1">
                 Users
               </div>
             </div>
 
-            <div className="w-px h-8 bg-slate-200 dark:bg-slate-800" aria-hidden="true" />
+            <div className="w-px h-8 bg-white/15" aria-hidden="true" />
 
             <div>
-              <div className="text-2xl font-extrabold text-slate-900 dark:text-white leading-none">
+              <div className="text-2xl font-black text-white leading-none">
                 {games.length.toLocaleString()}
               </div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mt-1">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-200/80 mt-1">
                 Public Games
               </div>
             </div>
@@ -775,7 +818,7 @@ export function PublicDashboard({
             onClick={handleManualRefresh}
             title="Refresh Community Hub"
             disabled={isRefreshing}
-            className="w-10 h-10 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 transition-colors cursor-pointer disabled:opacity-50"
+            className="w-10 h-10 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl flex items-center justify-center text-white transition-colors cursor-pointer disabled:opacity-50"
           >
             <RefreshCw size={17} className={isRefreshing ? "animate-spin" : ""} />
           </button>
@@ -854,6 +897,18 @@ export function PublicDashboard({
             </span>
 
             <button
+              onClick={() => setSortBy('media')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer text-xs ${
+                sortBy === 'media'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                  : 'bg-slate-100/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Sparkles size={13} className={sortBy === 'media' ? 'text-amber-400' : 'text-slate-400'} />
+              <span>GIFs &amp; Images</span>
+            </button>
+
+            <button
               onClick={() => setSortBy('latest')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer text-xs ${
                 sortBy === 'latest'
@@ -895,6 +950,7 @@ export function PublicDashboard({
                 onChange={(e) => setSortBy(e.target.value as SortMode)}
                 className="pl-2.5 pr-6 py-1.5 bg-slate-100/80 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 rounded-lg font-semibold text-xs text-slate-700 dark:text-slate-200 cursor-pointer appearance-none outline-none border border-slate-200/60 dark:border-slate-700"
               >
+                <option value="media">More: GIFs &amp; Images First</option>
                 <option value="latest">More: Latest Published</option>
                 <option value="grade-asc">More: Grade (1 to 12)</option>
                 <option value="cambridge-asc">More: Cambridge (Starters to IELTS)</option>
@@ -1049,7 +1105,8 @@ export function PublicDashboard({
         <div className="text-slate-400">
           Sorted by:{' '}
           <span className="text-slate-700 dark:text-slate-200 font-semibold">
-            {sortBy === 'latest' ? 'Latest Published' :
+            {sortBy === 'media' ? 'GIFs & Images First' :
+             sortBy === 'latest' ? 'Latest Published' :
              sortBy === 'grade-asc' ? 'Grade (1 to 12)' :
              sortBy === 'cambridge-asc' ? 'Cambridge (Starters to IELTS)' :
              sortBy === 'questions-desc' ? 'Most Questions' :
@@ -1120,9 +1177,15 @@ export function PublicDashboard({
                   openGameInNewTab(game);
                 }}
               >
-                {/* Media Showcase Stage — GIF-first question photo or fallback generated preview */}
-                <div className="aspect-[16/10] bg-slate-900 flex items-center justify-center relative overflow-hidden border-b border-slate-100 dark:border-slate-800">
-                  <GameThumbnail gameType={game.gameType} info={info} game={game} showGifBadge={true} />
+                {/* Media Showcase Stage — GIF-first question photo or clean game-mode art cover */}
+                <div className="aspect-[16/10] bg-slate-100 dark:bg-slate-800 flex items-center justify-center relative overflow-hidden border-b border-slate-100 dark:border-slate-800">
+                  <GameThumbnail
+                    gameType={game.gameType}
+                    info={info}
+                    game={game}
+                    showGifBadge={true}
+                    variant="community"
+                  />
 
                   {/* Clean Hover Play Overlay */}
                   <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity duration-200 z-20">
@@ -1133,9 +1196,20 @@ export function PublicDashboard({
                   </div>
                 </div>
 
-                {/* Card Content Body — Clean Unboxed Typographic Hierarchy */}
+                {/* Card Content Body — Title-First Clean Unboxed Typographic Hierarchy */}
                 <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                   <div className="flex flex-col gap-1.5">
+                    {/* Prominent 2-line Game Topic / Title */}
+                    <h3
+                      {...(game.topic || game.name || game.title
+                        ? { "data-no-translate": "true", "data-game-topic": "true" }
+                        : {})}
+                      className="font-extrabold text-[15px] text-slate-900 dark:text-white leading-snug line-clamp-2 min-h-[2.5rem] group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors"
+                      title={game.topic || game.name || game.title}
+                    >
+                      {game.topic || game.name || game.title || "Untitled Game"}
+                    </h3>
+
                     {/* Unboxed Metadata Line (Game Mode · Count · Level · Status) */}
                     <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex-wrap tabular-nums">
                       <span className="text-indigo-600 dark:text-indigo-400 font-bold truncate max-w-[120px]">
@@ -1165,17 +1239,6 @@ export function PublicDashboard({
                         </>
                       ) : null}
                     </div>
-
-                    {/* Prominent 2-line Game Topic / Title */}
-                    <h3
-                      {...(game.topic || game.name || game.title
-                        ? { "data-no-translate": "true", "data-game-topic": "true" }
-                        : {})}
-                      className="font-bold text-[15px] text-slate-900 dark:text-white leading-snug line-clamp-2 min-h-[2.5rem] group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors"
-                      title={game.topic || game.name || game.title}
-                    >
-                      {game.topic || game.name || game.title || "Untitled Game"}
-                    </h3>
                   </div>
 
                   {/* Footer: Creator Attribution & Actions */}

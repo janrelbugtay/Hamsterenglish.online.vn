@@ -4,6 +4,7 @@ export interface PreviewMediaCandidate {
   url: string;
   isGif: boolean;
   isStickerOrIcon: boolean;
+  isTransparentCutout: boolean;
   source: 'question' | 'option' | 'cover';
 }
 
@@ -17,6 +18,7 @@ export interface ExtractedGamePreviewMedia {
 }
 
 const VIDEO_OR_AUDIO_EXT_RE = /\.(mp4|webm|mov|m4v|avi|mkv|mp3|wav|ogg|m4a)(\?|#|$)/i;
+const WEBPAGE_VIDEO_HOST_RE = /^https?:\/\/(?:www\.|m\.)?(?:youtube\.com|youtu\.be|vimeo\.com|tiktok\.com|dailymotion\.com)\b/i;
 const TEMPLATE_CARD_ART_RE = /^\/images\/[a-z0-9-]+-card(-v\d+)?\.(jpg|jpeg|png|webp)(\?.*)?$/i;
 
 /**
@@ -63,8 +65,28 @@ export function isGifMediaUrl(url: string): boolean {
 }
 
 /**
- * Detects tiny emoji/icon assets (like 72x72 Twemoji) or transparent vector stickers
- * so full photos and real GIFs can be prioritized above them and icons framed nicely.
+ * Detects GIPHY animated stickers specifically (transparent backgrounds) vs full-frame GIFs.
+ */
+function isGiphyStickerUrl(url: string): boolean {
+  const lower = url.toLowerCase();
+  if (!lower.includes('giphy.com')) return false;
+  if (lower.includes('sticker') || lower.includes('/stickers/')) return true;
+  // GIPHY v1 URLs encode `ct=s` inside the base64 `v1.` token for stickers (vs `ct=g` for GIFs)
+  try {
+    const match = url.match(/v1\.([A-Za-z0-9_-]+)/);
+    if (match && match[1]) {
+      const decoded = atob(match[1].replace(/-/g, '+').replace(/_/g, '/'));
+      if (decoded.includes('ct=s') || decoded.includes('stickers')) return true;
+    }
+  } catch {
+    // Ignore malformed base64 tokens
+  }
+  return false;
+}
+
+/**
+ * Detects tiny emoji/icon assets (like 72x72 Twemoji) so full photos, illustrations,
+ * and real GIFs can be prioritized above them.
  */
 export function isStickerOrIconUrl(url: string): boolean {
   if (!url || typeof url !== 'string') return false;
@@ -82,7 +104,36 @@ export function isStickerOrIconUrl(url: string): boolean {
     return true;
   }
 
-  if (lower.includes('giphy.com') && (lower.includes('sticker') || pathOnly.includes('/stickers/'))) {
+  if (isGiphyStickerUrl(url)) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Detects transparent PNG cutouts, pictograms (e.g. ARASAAC, Rawpixel, Wikimedia PNGs),
+ * SVGs, and stickers that need a clean bright studio background with `object-contain`
+ * instead of dark `object-cover` cropping.
+ */
+export function isTransparentCutoutUrl(url: string): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const lower = url.toLowerCase();
+  const pathOnly = lower.split(/[?#]/)[0];
+
+  if (isStickerOrIconUrl(url)) return true;
+
+  if (
+    lower.includes('arasaac.org') ||
+    lower.includes('rawpixel.com') ||
+    lower.includes('openclipart') ||
+    lower.includes('vecteezy') ||
+    lower.includes('clipart') ||
+    lower.startsWith('data:image/png') ||
+    lower.startsWith('data:image/svg') ||
+    pathOnly.endsWith('.png') ||
+    pathOnly.endsWith('.svg')
+  ) {
     return true;
   }
 
@@ -119,8 +170,9 @@ function extractCleanMediaUrl(raw: unknown): string | null {
 
   if (!isAllowedProtocol) return null;
 
-  // Exclude non-image media files
+  // Exclude non-image media files and video webpage links (YouTube/Vimeo)
   if (VIDEO_OR_AUDIO_EXT_RE.test(candidate)) return null;
+  if (WEBPAGE_VIDEO_HOST_RE.test(candidate)) return null;
 
   // Exclude generic static game-mode card art if accidentally saved on a game object
   if (TEMPLATE_CARD_ART_RE.test(candidate)) return null;
@@ -135,8 +187,8 @@ interface InternalScoredCandidate extends PreviewMediaCandidate {
 
 /**
  * Extracts all question/card pictures and GIFs from a game object.
- * Prioritizes animated GIFs first, then full question/card photos, then option photos,
- * and finally small icon/Twemoji PNGs.
+ * Prioritizes animated GIFs first, then full photos and high-res illustrations,
+ * then option pictures, and finally small Twemoji icons.
  */
 export function extractGamePreviewMedia(game: any): ExtractedGamePreviewMedia {
   if (!game || typeof game !== 'object') {
@@ -161,26 +213,30 @@ export function extractGamePreviewMedia(game: any): ExtractedGamePreviewMedia {
 
     const isGif = explicitGifHint || isGifMediaUrl(url);
     const isStickerOrIcon = isStickerOrIconUrl(url);
+    const isTransparentCutout = isTransparentCutoutUrl(url);
 
     // Priority tiers (higher = chosen first):
-    // 600: Question/card GIF (full scene)
-    // 550: Question/card GIF sticker
-    // 500: Option/answer GIF
+    // 600: Question/card full animated GIF
+    // 550: Question/card animated GIF sticker
+    // 500: Option/answer full animated GIF
+    // 480: Option/answer animated GIF sticker
     // 450: Top-level cover GIF
-    // 300: Question/card full photo/illustration
+    // 320: Question/card full photo (JPG/WebP)
+    // 290: Question/card high-res illustration/cutout (ARASAAC, Rawpixel, Wikimedia PNG)
     // 250: Top-level cover photo
-    // 200: Option/answer full photo/illustration
-    // 100: Question/card Twemoji/icon
-    //  50: Option/answer Twemoji/icon
+    // 220: Option/answer full photo (JPG/WebP)
+    // 190: Option/answer high-res illustration/cutout
+    // 100: Question/card Twemoji/small icon
+    //  50: Option/answer Twemoji/small icon
     let score = 0;
     if (isGif) {
       if (source === 'question') score = isStickerOrIcon ? 550 : 600;
       else if (source === 'option') score = isStickerOrIcon ? 480 : 500;
       else score = 450;
     } else if (!isStickerOrIcon) {
-      if (source === 'question') score = 300;
+      if (source === 'question') score = isTransparentCutout ? 290 : 320;
       else if (source === 'cover') score = 250;
-      else score = 200;
+      else score = isTransparentCutout ? 190 : 220;
     } else {
       score = source === 'question' ? 100 : 50;
     }
@@ -189,6 +245,7 @@ export function extractGamePreviewMedia(game: any): ExtractedGamePreviewMedia {
       url,
       isGif,
       isStickerOrIcon,
+      isTransparentCutout,
       source,
       score,
       order: orderCounter++,
@@ -299,7 +356,6 @@ export function extractGamePreviewMedia(game: any): ExtractedGamePreviewMedia {
 
   for (const col of collections) {
     if (!Array.isArray(col)) continue;
-    // Cap scan at 80 items per collection for snappy list rendering
     const limit = Math.min(col.length, 80);
     for (let i = 0; i < limit; i++) {
       scanItem(col[i]);
@@ -320,12 +376,15 @@ export function extractGamePreviewMedia(game: any): ExtractedGamePreviewMedia {
     return a.order - b.order;
   });
 
-  const candidates: PreviewMediaCandidate[] = collected.map(({ url, isGif, isStickerOrIcon, source }) => ({
-    url,
-    isGif,
-    isStickerOrIcon,
-    source,
-  }));
+  const candidates: PreviewMediaCandidate[] = collected.map(
+    ({ url, isGif, isStickerOrIcon, isTransparentCutout, source }) => ({
+      url,
+      isGif,
+      isStickerOrIcon,
+      isTransparentCutout,
+      source,
+    })
+  );
 
   let gifCount = 0;
   let imageCount = 0;

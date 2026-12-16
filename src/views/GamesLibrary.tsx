@@ -1378,7 +1378,7 @@ export const GamesLibrary = ({
             )}
 
             {displayedGames.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 items-start">
                 {displayedGames.map((game) => {
                   const folderLabel = getFolderNameForGame(game);
                   const itemCount =
@@ -1420,7 +1420,7 @@ export const GamesLibrary = ({
                     >
                       {/* When questions/cards contain pictures or GIFs: showcase media in the top part */}
                       {previewMedia.hasMedia && (
-                        <div className="relative h-36 sm:h-40 w-full rounded-t-2xl overflow-hidden bg-slate-900 border-b border-slate-100 dark:border-slate-800 shrink-0">
+                        <div className="relative h-36 sm:h-40 w-full rounded-t-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 border-b border-slate-100 dark:border-slate-800 shrink-0">
                           <GameMediaCover
                             candidates={previewMedia.candidates}
                             alt={gameTitleText}
@@ -1431,6 +1431,7 @@ export const GamesLibrary = ({
                                 info={templateObj}
                                 game={game}
                                 disableQuestionMedia={true}
+                                variant="community"
                               />
                             )}
                           />

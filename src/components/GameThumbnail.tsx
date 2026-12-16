@@ -1,6 +1,7 @@
 import React from 'react';
 import { Gamepad2, Sparkles, HelpCircle, CheckCircle2, Gift, Trophy, Zap, Play } from 'lucide-react';
 import { extractGamePreviewMedia, PreviewMediaCandidate } from '../utils/gamePreviewMedia';
+import { parseOptionContent } from '../utils/mediaAndPresets';
 
 import noiseControlCardImg from '../assets/images/noise_control_card_1795022921714.jpg';
 
@@ -13,6 +14,7 @@ export interface GameThumbnailProps {
   compact?: boolean;
   disableQuestionMedia?: boolean;
   showGifBadge?: boolean;
+  variant?: 'default' | 'community';
 }
 
 export interface GameMediaCoverProps {
@@ -26,15 +28,16 @@ export interface GameMediaCoverProps {
 
 /**
  * Renders the highest-priority GIF or picture from a game's questions/cards.
- * Automatically cascades to the next candidate on load error, and seamlessly
- * falls back to `renderFallback()` if all external URLs fail.
+ * - Transparent PNG cutouts / ARASAAC pictograms / Rawpixel illustrations / Twemoji / stickers
+ *   render uncropped (`object-contain`) on a crisp light studio stage so dark outlines stay sharp.
+ * - Full-frame animated GIFs and photos render full-bleed (`object-cover`).
+ * Automatically cascades to the next candidate on load error and falls back cleanly.
  */
 export const GameMediaCover: React.FC<GameMediaCoverProps> = ({
   candidates,
   alt,
   compact = false,
   showGifBadge = true,
-  bgGradient = 'from-slate-900 via-slate-800 to-slate-900',
   renderFallback,
 }) => {
   const firstUrl = candidates[0]?.url || '';
@@ -53,9 +56,15 @@ export const GameMediaCover: React.FC<GameMediaCoverProps> = ({
     setCandidateIdx((prev) => prev + 1);
   };
 
+  const useStudioFrame = active.isTransparentCutout || active.isStickerOrIcon;
+
   if (compact) {
     return (
-      <div className="absolute inset-0 w-full h-full bg-slate-100 dark:bg-slate-800 overflow-hidden pointer-events-none select-none">
+      <div
+        className={`absolute inset-0 w-full h-full overflow-hidden pointer-events-none select-none ${
+          useStudioFrame ? 'bg-white flex items-center justify-center' : 'bg-slate-100 dark:bg-slate-800'
+        }`}
+      >
         <img
           src={active.url}
           loading="lazy"
@@ -63,7 +72,7 @@ export const GameMediaCover: React.FC<GameMediaCoverProps> = ({
           referrerPolicy="no-referrer"
           alt={alt}
           onError={handleError}
-          className={`w-full h-full ${active.isStickerOrIcon ? 'object-contain p-1.5' : 'object-cover'}`}
+          className={`w-full h-full ${useStudioFrame ? 'object-contain p-1' : 'object-cover'}`}
         />
       </div>
     );
@@ -72,14 +81,20 @@ export const GameMediaCover: React.FC<GameMediaCoverProps> = ({
   return (
     <div
       className={`absolute inset-0 w-full h-full overflow-hidden pointer-events-none select-none ${
-        active.isStickerOrIcon
-          ? `bg-gradient-to-br ${bgGradient} flex items-center justify-center`
+        useStudioFrame
+          ? 'bg-gradient-to-br from-slate-50 via-white to-indigo-50/80 flex items-center justify-center'
           : 'bg-slate-900'
       }`}
     >
-      {active.isStickerOrIcon ? (
+      {useStudioFrame ? (
         <>
-          <div className="absolute inset-0 bg-white/10 dark:bg-black/15" />
+          <div
+            className="absolute inset-0 opacity-40"
+            style={{
+              backgroundImage: 'radial-gradient(rgba(99,102,241,0.16) 1px, transparent 1px)',
+              backgroundSize: '14px 14px',
+            }}
+          />
           <img
             src={active.url}
             loading="lazy"
@@ -87,7 +102,7 @@ export const GameMediaCover: React.FC<GameMediaCoverProps> = ({
             referrerPolicy="no-referrer"
             alt={alt}
             onError={handleError}
-            className="relative z-10 max-w-[78%] max-h-[78%] object-contain drop-shadow-md group-hover:scale-[1.06] transition-transform duration-300"
+            className="relative z-10 max-w-[84%] max-h-[84%] object-contain drop-shadow-sm group-hover:scale-[1.06] transition-transform duration-300"
           />
         </>
       ) : (
@@ -104,7 +119,7 @@ export const GameMediaCover: React.FC<GameMediaCoverProps> = ({
 
       {/* Subtle top-right GIF indicator when showcasing an animated GIF */}
       {showGifBadge && active.isGif && (
-        <span className="absolute top-2.5 right-2.5 z-20 px-2 py-0.5 rounded-md bg-slate-950/75 backdrop-blur-xs text-white text-[10px] font-extrabold tracking-wider uppercase shadow-xs">
+        <span className="absolute top-2.5 right-2.5 z-20 px-2 py-0.5 rounded-md bg-slate-950/80 backdrop-blur-sm text-white text-[10px] font-black tracking-wider uppercase ring-1 ring-white/20 shadow-xs">
           GIF
         </span>
       )}
@@ -505,6 +520,7 @@ export const GameThumbnail = React.memo(({
   compact = false,
   disableQuestionMedia = false,
   showGifBadge = true,
+  variant = 'default',
 }: GameThumbnailProps) => {
   const normalizedType = (gameType || game?.gameType || '').toLowerCase().trim();
   const previewMedia = React.useMemo(
@@ -1370,6 +1386,60 @@ export const GameThumbnail = React.memo(({
   );
   };
 
+  const renderCommunityFallback = (): React.ReactNode => {
+    const cleanPrompt = (
+      parseOptionContent(firstQuestion || '').text ||
+      parseOptionContent(firstSentenceText || '').text ||
+      ''
+    ).trim();
+
+    if (resolvedCardImg) {
+      return (
+        <div className="absolute inset-0 w-full h-full overflow-hidden bg-slate-900 pointer-events-none select-none">
+          <img
+            src={resolvedCardImg}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            alt={info?.title || cleanTitle}
+            className="w-full h-full object-cover group-hover:scale-[1.05] transition-transform duration-300"
+          />
+          {cleanPrompt && (
+            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/90 via-slate-950/60 to-transparent pt-8 pb-2.5 px-3">
+              <p
+                data-quiz-question="true"
+                className="text-[11px] font-semibold text-white/95 line-clamp-1 leading-snug drop-shadow-xs"
+              >
+                “{cleanPrompt}”
+              </p>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div className={`absolute inset-0 w-full h-full bg-gradient-to-br ${palette.bgGradient} overflow-hidden flex flex-col justify-between p-3.5 pointer-events-none select-none`}>
+        <div className="flex items-center justify-between">
+          <span className="text-xl leading-none drop-shadow-xs">{emojis[0]}</span>
+          <span className="text-[10px] font-bold text-white/80 uppercase tracking-wider">
+            {info?.title || normalizedType.replace(/-/g, ' ') || 'Game'}
+          </span>
+        </div>
+        {cleanPrompt && (
+          <p
+            data-quiz-question="true"
+            className="text-xs font-bold text-white line-clamp-2 leading-snug drop-shadow-xs"
+          >
+            “{cleanPrompt}”
+          </p>
+        )}
+      </div>
+    );
+  };
+
+  const activeFallback = variant === 'community' ? renderCommunityFallback : renderSyntheticThumbnail;
+
   if (previewMedia?.hasMedia) {
     return (
       <GameMediaCover
@@ -1377,11 +1447,12 @@ export const GameThumbnail = React.memo(({
         alt={cleanTitle || info?.title || 'Game preview'}
         showGifBadge={showGifBadge}
         bgGradient={palette.bgGradient}
-        renderFallback={renderSyntheticThumbnail}
+        renderFallback={activeFallback}
       />
     );
   }
 
-  return <>{renderSyntheticThumbnail()}</>;
+  return <>{activeFallback()}</>;
 });
+
 

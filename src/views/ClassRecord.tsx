@@ -778,7 +778,7 @@ export function ClassRecord({
   const [showAutoGroupModal, setShowAutoGroupModal] = useState(false);
   const [autoGroupType, setAutoGroupType] = useState<'by_count' | 'by_size'>('by_count');
   const [autoGroupValue, setAutoGroupValue] = useState<number>(3);
-  const [autoGroupNaming, setAutoGroupNaming] = useState<'numbers' | 'nato' | 'animals'>('animals');
+  const [autoGroupNames, setAutoGroupNames] = useState<string[]>(['Team 1', 'Team 2', 'Team 3']);
   const [autoGroupPreview, setAutoGroupPreview] = useState<StudentGroup[] | null>(null);
 
   // Group Award & Deduct Modal
@@ -1810,12 +1810,12 @@ export function ClassRecord({
     window.setTimeout(() => setRecentTransaction(null), 4000);
   };
 
-  // Generate random groups helper
+  // Generate random groups helper (defaults to Team 1, Team 2, Team 3...)
   const generateRandomGroupList = (
     students: DojoStudent[],
     type: 'by_count' | 'by_size',
     val: number,
-    naming: 'numbers' | 'nato' | 'animals'
+    customNames?: string[]
   ): StudentGroup[] => {
     if (students.length === 0) return [];
     const shuffled = [...students];
@@ -1832,16 +1832,9 @@ export function ClassRecord({
       numGroups = Math.max(1, Math.ceil(students.length / size));
     }
 
-    const namePools = {
-      numbers: Array.from({ length: 25 }, (_, i) => `Group ${i + 1}`),
-      nato: ['Team Alpha', 'Team Bravo', 'Team Charlie', 'Team Delta', 'Team Echo', 'Team Foxtrot', 'Team Golf', 'Team Hotel', 'Team India', 'Team Juliet', 'Team Kilo', 'Team Lima'],
-      animals: ['Team Tigers', 'Team Lions', 'Team Eagles', 'Team Dragons', 'Team Falcons', 'Team Wolves', 'Team Bears', 'Team Sharks', 'Team Panthers', 'Team Hawks', 'Team Foxes', 'Team Cobras']
-    };
-    const pool = namePools[naming] || namePools.animals;
-
     const grps: StudentGroup[] = Array.from({ length: numGroups }, (_, i) => ({
       id: `grp_${Date.now()}_${i}_${Math.random().toString(36).substr(2, 4)}`,
-      name: pool[i] || `Group ${i + 1}`,
+      name: customNames?.[i]?.trim() || `Team ${i + 1}`,
       studentIds: []
     }));
 
@@ -1853,27 +1846,60 @@ export function ClassRecord({
     return grps;
   };
 
+  // Sync editable group names array to match the exact number of groups
+  const buildSyncedGroupNames = (count: number, existingNames: string[]): string[] =>
+    Array.from({ length: count }, (_, i) =>
+      typeof existingNames[i] === 'string' ? existingNames[i] : `Team ${i + 1}`
+    );
+
   // Open auto group modal and initialize preview
   const handleOpenAutoGroup = () => {
-    const preview = generateRandomGroupList(activeClass.students, autoGroupType, autoGroupValue, autoGroupNaming);
+    const preview = generateRandomGroupList(activeClass.students, autoGroupType, autoGroupValue);
+    const defaultNames = Array.from({ length: preview.length }, (_, i) => `Team ${i + 1}`);
+    setAutoGroupNames(defaultNames);
     setAutoGroupPreview(preview);
     setShowAutoGroupModal(true);
   };
 
-  // Re-shuffle preview
-  const handleReshufflePreview = (type = autoGroupType, val = autoGroupValue, naming = autoGroupNaming) => {
-    const preview = generateRandomGroupList(activeClass.students, type, val, naming);
+  // Re-shuffle preview while preserving typed custom group names
+  const handleReshufflePreview = (
+    type = autoGroupType,
+    val = autoGroupValue,
+    names = autoGroupNames
+  ) => {
+    const preview = generateRandomGroupList(activeClass.students, type, val, names);
+    const syncedNames = buildSyncedGroupNames(preview.length, names);
+    setAutoGroupNames(syncedNames);
     setAutoGroupPreview(preview);
+  };
+
+  // Update a specific group's custom name live in inputs and preview
+  const handleAutoGroupNameChange = (index: number, nextName: string) => {
+    setAutoGroupNames(prev => {
+      const updated = [...prev];
+      updated[index] = nextName;
+      return updated;
+    });
+    setAutoGroupPreview(prev => {
+      if (!prev) return prev;
+      return prev.map((g, idx) =>
+        idx === index ? { ...g, name: nextName.trim() || `Team ${idx + 1}` } : g
+      );
+    });
   };
 
   // Apply auto groups
   const handleApplyAutoGroups = () => {
     if (!autoGroupPreview || autoGroupPreview.length === 0) return;
+    const finalGroups = autoGroupPreview.map((g, idx) => ({
+      ...g,
+      name: (autoGroupNames[idx] || g.name || `Team ${idx + 1}`).trim() || `Team ${idx + 1}`,
+    }));
     const updated = classes.map(c => {
       if (c.id !== activeClass.id) return c;
       return {
         ...c,
-        groups: autoGroupPreview
+        groups: finalGroups
       };
     });
     saveClasses(updated);
@@ -1881,26 +1907,7 @@ export function ClassRecord({
     setClassViewMode('groups');
     playCashSound(true);
     setRecentTransaction({
-      text: `Created ${autoGroupPreview.length} random student groups! 🎲`,
-      amount: 0,
-      time: Date.now()
-    });
-  };
-
-  // Quick 1-click random grouping right inside the groups view
-  const handleQuickRandomGroup = () => {
-    if (activeClass.students.length === 0) return;
-    const count = Math.max(2, Math.min(4, Math.ceil(activeClass.students.length / 4)));
-    const grps = generateRandomGroupList(activeClass.students, 'by_count', count, 'animals');
-    const updated = classes.map(c => {
-      if (c.id !== activeClass.id) return c;
-      return { ...c, groups: grps };
-    });
-    saveClasses(updated);
-    setClassViewMode('groups');
-    playCashSound(true);
-    setRecentTransaction({
-      text: `Generated ${grps.length} random groups! 🎲`,
+      text: `Created ${finalGroups.length} student groups! 🎲`,
       amount: 0,
       time: Date.now()
     });
@@ -2220,17 +2227,16 @@ export function ClassRecord({
       {/* ============================================================ */}
       <aside className="w-56 sm:w-60 bg-white border-r border-slate-200/80 h-full flex flex-col shrink-0 select-none">
         
-        {/* SIDEBAR HEADER */}
-        <div className="p-4 sm:p-5 flex items-center justify-between border-b border-slate-100">
-          <div className="flex items-center gap-2.5 cursor-pointer" onClick={() => { setIsAllClassesView(false); setIsBinView(false); }}>
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-[#04422e] to-[#0d6e4f] text-emerald-300 flex items-center justify-center shadow-md shadow-emerald-950/20 border border-emerald-600/40">
-              <DollarSign size={22} className="stroke-[2.5]" />
-            </div>
-            <div>
-              <h1 className="font-black text-slate-900 text-sm sm:text-base leading-tight tracking-tight">Class Rewards</h1>
-              <span className="text-[10px] font-bold text-emerald-600 uppercase tracking-wider">Economy & Rewards</span>
-            </div>
-          </div>
+        {/* SIDEBAR HEADER: BACK */}
+        <div className="p-3 sm:p-4 border-b border-slate-100 bg-white">
+          <button
+            type="button"
+            onClick={() => onViewChange('home')}
+            className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold text-slate-700 bg-slate-50 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/80 transition-colors cursor-pointer"
+          >
+            <ArrowLeft size={16} className="text-slate-500 shrink-0" />
+            <span>Back</span>
+          </button>
         </div>
 
         {/* YOUR CLASSES NAVIGATION */}
@@ -2433,20 +2439,6 @@ export function ClassRecord({
               )}
             </button>
           </div>
-        </div>
-
-        {/* BOTTOM: RETURN TO GAMES */}
-        <div className="p-3 border-t border-slate-100 bg-white">
-          <button 
-            onClick={() => onViewChange('home')}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer"
-          >
-            <div className="flex items-center gap-2">
-              <ArrowLeft size={16} className="text-slate-400" />
-              <span>Back to Games</span>
-            </div>
-            <span className="text-[10px] bg-slate-100 px-2 py-0.5 rounded text-slate-400 font-mono">ESC</span>
-          </button>
         </div>
       </aside>
 
@@ -2720,55 +2712,14 @@ export function ClassRecord({
           /* NO CLASSES ONBOARDING VIEW */
           /* ============================================================ */
           <div className="flex-1 overflow-y-auto p-6 md:p-12 flex flex-col items-center justify-center">
-            <div className="w-full max-w-lg text-center p-8 sm:p-10 bg-slate-50/80 rounded-3xl border-2 border-dashed border-slate-200 shadow-xs">
-              <div className="w-20 h-20 rounded-3xl bg-emerald-100 text-emerald-700 border border-emerald-200 flex items-center justify-center mx-auto mb-5 text-4xl shadow-xs">
-                🐹
-              </div>
-              <h3 className="text-2xl sm:text-3xl font-black text-slate-900 mb-2">No Classes Added Yet</h3>
-              <p className="text-sm font-medium text-slate-500 mb-6 leading-relaxed">
-                Add your classes to award classroom dollars, unlock cute hamster hats & accessories, and celebrate with glowing team rewards!
-              </p>
-
-              {false && cloudQuotaNotice && (
-                <div className="mb-5 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-left flex items-start gap-2.5">
-                  <AlertCircle size={18} className="text-amber-600 shrink-0 mt-0.5" />
-                  <p className="text-xs font-semibold text-amber-900 leading-relaxed">
-                    Device IndexedDB & Server Vaults are active and will safely save every class you create or restore.
-                  </p>
-                </div>
-              )}
-
-              <div className="flex flex-col sm:flex-row items-center gap-3 w-full">
-                <button
-                  type="button"
-                  onClick={() => setShowNewClassModal(true)}
-                  className="flex-1 w-full py-4 px-5 rounded-2xl font-bold text-sm bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2.5 transition-all cursor-pointer hover:scale-102 active:scale-98"
-                >
-                  <Plus size={20} className="stroke-[3]" />
-                  <span>Add Your First Class</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleRecoverMyClasses}
-                  className="w-full sm:w-auto py-4 px-5 rounded-2xl font-bold text-sm bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200/90 shadow-xs flex items-center justify-center gap-2 transition-all cursor-pointer hover:scale-102 active:scale-98"
-                  title="Scan Device IndexedDB, Server Backup, and Cloud Vaults"
-                >
-                  <RotateCcw size={18} />
-                  <span>Recover / Sync</span>
-                </button>
-              </div>
-
-              <div className="mt-3 flex items-center justify-center">
-                <button
-                  type="button"
-                  onClick={() => backupFileInputRef.current?.click()}
-                  className="py-2 px-4 rounded-xl font-bold text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Upload size={14} />
-                  <span>Import Backup File (.json)</span>
-                </button>
-              </div>
-            </div>
+            <button
+              type="button"
+              onClick={() => setShowNewClassModal(true)}
+              className="py-4 px-8 rounded-2xl font-bold text-base bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2.5 transition-all cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
+            >
+              <Plus size={20} className="stroke-[3]" />
+              <span>Add Your First Class</span>
+            </button>
           </div>
         ) : isAllClassesView ? (
           /* ALL CLASSES GRID VIEW */
@@ -2933,65 +2884,6 @@ export function ClassRecord({
                     </div>
                   </button>
 
-                  {/* Total Class Prize Vault */}
-                  <div 
-                    onClick={() => {
-                      setWholeClassMode('award');
-                      setIsAwardingWholeClass(true);
-                    }}
-                    className={`flex items-center gap-2.5 px-4 py-2 rounded-2xl text-white shadow-md cursor-pointer hover:scale-102 active:scale-98 transition-all ${
-                      totalClassDollars < 0 
-                        ? 'bg-gradient-to-r from-rose-600 to-pink-700 shadow-rose-600/20' 
-                        : 'bg-gradient-to-r from-emerald-500 to-teal-600 shadow-emerald-600/20'
-                    }`}
-                    title="Click to award or deduct dollars from the entire class"
-                  >
-                    <div className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center font-black">
-                      {totalClassDollars < 0 ? '⚠️' : '💰'}
-                    </div>
-                    <div>
-                      <p className={`text-[10px] font-black uppercase tracking-wider leading-tight ${
-                        totalClassDollars < 0 ? 'text-rose-100' : 'text-emerald-100'
-                      }`}>Class Vault</p>
-                      <p className="text-base sm:text-lg font-black tracking-tight leading-tight">
-                        {totalClassDollars < 0 ? `-$${Math.abs(totalClassDollars)}` : `$${totalClassDollars}`}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Give All Button (Class Vault Design) */}
-                  <button
-                    onClick={() => {
-                      setWholeClassMode('award');
-                      setIsAwardingWholeClass(true);
-                    }}
-                    className="flex items-center gap-2 px-3.5 py-2 rounded-2xl text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-md shadow-emerald-600/20 hover:scale-102 active:scale-98 transition-all cursor-pointer border border-emerald-400/30"
-                    title="Award or deduct dollars from the entire class"
-                  >
-                    <div className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center font-black">
-                      <DollarSign size={16} className="stroke-[3]" />
-                    </div>
-                    <div className="text-left">
-                      <p className="text-[10px] font-black uppercase tracking-wider text-emerald-100 leading-tight">ACTION</p>
-                      <p className="text-xs sm:text-sm font-black tracking-tight leading-tight">Give All</p>
-                    </div>
-                  </button>
-
-                  {/* Random Student Picker (Class Vault Design) */}
-                  <button
-                    onClick={handlePickRandomStudent}
-                    className="flex items-center gap-2 px-3.5 py-2 rounded-2xl text-white bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 shadow-md shadow-purple-600/20 hover:scale-102 active:scale-98 transition-all cursor-pointer border border-purple-400/30"
-                    title="Select a random student to answer or win"
-                  >
-                    <div className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center font-black">
-                      <Shuffle size={16} />
-                    </div>
-                    <div className="text-left">
-                      <p className="text-[10px] font-black uppercase tracking-wider text-purple-100 leading-tight">PICKER</p>
-                      <p className="text-xs sm:text-sm font-black tracking-tight leading-tight">Random</p>
-                    </div>
-                  </button>
-
                   {/* Add Students Button (MADE BIGGER & VAULT DESIGN!) */}
                   <button
                     onClick={() => setShowAddStudentsModal(true)}
@@ -3145,7 +3037,7 @@ export function ClassRecord({
                     </p>
                   </div>
 
-                  {/* AUTO & RANDOM GROUP BUTTONS INSIDE THE GROUP VIEW */}
+                  {/* AUTO & MANUAL GROUP BUTTONS INSIDE THE GROUP VIEW */}
                   <div className="flex items-center gap-2.5 flex-wrap">
                     <button
                       type="button"
@@ -3156,28 +3048,6 @@ export function ClassRecord({
                       <Shuffle size={16} />
                       <span>Auto Group</span>
                     </button>
-
-                    <button
-                      type="button"
-                      onClick={handleQuickRandomGroup}
-                      className="px-4 py-2.5 rounded-2xl font-black text-xs sm:text-sm bg-purple-50 hover:bg-purple-100 text-purple-800 border-2 border-purple-200 flex items-center gap-2 transition-all hover:scale-105 active:scale-95 cursor-pointer shadow-xs"
-                      title="Instantly generate balanced random groups in 1 click"
-                    >
-                      <Shuffle size={16} />
-                      <span>Random Group</span>
-                    </button>
-
-                    {(activeClass.groups?.length || 0) > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleShuffleExistingGroups}
-                        className="px-3.5 py-2.5 rounded-2xl font-bold text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center gap-1.5 transition-colors cursor-pointer border border-slate-200/80"
-                        title="Randomly shuffle students among existing groups"
-                      >
-                        <RotateCcw size={15} />
-                        <span className="hidden sm:inline">Shuffle</span>
-                      </button>
-                    )}
 
                     <button
                       type="button"
@@ -3198,7 +3068,7 @@ export function ClassRecord({
                     </div>
                     <h4 className="text-xl font-black text-slate-900 mb-2">No Groups Created Yet</h4>
                     <p className="text-sm text-slate-400 mb-8 leading-relaxed">
-                      Create student groups manually by picking members, or auto-generate balanced random teams in one click!
+                      Create student groups manually by picking members, or auto-generate balanced teams!
                     </p>
                     <div className="flex items-center justify-center gap-3.5 flex-wrap">
                       <button
@@ -3207,15 +3077,7 @@ export function ClassRecord({
                         className="px-5 py-3 rounded-2xl font-black text-sm bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-lg shadow-purple-600/30 flex items-center gap-2.5 cursor-pointer hover:scale-105 active:scale-95 transition-all"
                       >
                         <Shuffle size={18} />
-                        <span>Auto Group (Custom Size)</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleQuickRandomGroup}
-                        className="px-5 py-3 rounded-2xl font-black text-sm bg-purple-50 hover:bg-purple-100 text-purple-800 border-2 border-purple-200 flex items-center gap-2.5 cursor-pointer hover:scale-105 active:scale-95 transition-all"
-                      >
-                        <Shuffle size={18} />
-                        <span>1-Click Random Group</span>
+                        <span>Auto Group</span>
                       </button>
                       <button
                         type="button"
@@ -4414,7 +4276,7 @@ export function ClassRecord({
                     type="button"
                     onClick={() => {
                       setAutoGroupType('by_count');
-                      handleReshufflePreview('by_count', autoGroupValue, autoGroupNaming);
+                      handleReshufflePreview('by_count', autoGroupValue, autoGroupNames);
                     }}
                     className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                       autoGroupType === 'by_count'
@@ -4428,7 +4290,7 @@ export function ClassRecord({
                     type="button"
                     onClick={() => {
                       setAutoGroupType('by_size');
-                      handleReshufflePreview('by_size', 4, autoGroupNaming);
+                      handleReshufflePreview('by_size', 4, autoGroupNames);
                       setAutoGroupValue(4);
                     }}
                     className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
@@ -4454,7 +4316,7 @@ export function ClassRecord({
                       type="button"
                       onClick={() => {
                         setAutoGroupValue(num);
-                        handleReshufflePreview(autoGroupType, num, autoGroupNaming);
+                        handleReshufflePreview(autoGroupType, num, autoGroupNames);
                       }}
                       className={`w-12 h-10 rounded-xl font-black text-sm border transition-all cursor-pointer ${
                         autoGroupValue === num
@@ -4468,31 +4330,25 @@ export function ClassRecord({
                 </div>
               </div>
 
-              {/* NAMING CONVENTION */}
+              {/* EDITABLE GROUP NAMES (DEFAULT: Team 1, Team 2, Team 3...) */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">Team Naming Style</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { id: 'animals', label: '🦁 Animals', example: 'Tigers, Lions' },
-                    { id: 'nato', label: '🚀 NATO', example: 'Alpha, Bravo' },
-                    { id: 'numbers', label: '🔢 Numbers', example: 'Group 1, 2' },
-                  ].map(n => (
-                    <button
-                      key={n.id}
-                      type="button"
-                      onClick={() => {
-                        setAutoGroupNaming(n.id as any);
-                        handleReshufflePreview(autoGroupType, autoGroupValue, n.id as any);
-                      }}
-                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                        autoGroupNaming === n.id
-                          ? 'bg-purple-50 border-purple-500 text-purple-900 ring-1 ring-purple-500'
-                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <p className="text-xs font-black">{n.label}</p>
-                      <span className="text-[10px] text-slate-400">{n.example}</span>
-                    </button>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Group Names ({autoGroupPreview?.length || 0})
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(autoGroupPreview || []).map((group, idx) => (
+                    <div key={`name-input-${idx}`} className="relative flex items-center">
+                      <span className="absolute left-2.5 w-5 h-5 rounded-md bg-purple-100 text-purple-700 text-[10px] font-black flex items-center justify-center pointer-events-none tabular-nums">
+                        {idx + 1}
+                      </span>
+                      <input
+                        type="text"
+                        value={autoGroupNames[idx] ?? `Team ${idx + 1}`}
+                        onChange={(e) => handleAutoGroupNameChange(idx, e.target.value)}
+                        placeholder={`Team ${idx + 1}`}
+                        className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-purple-500/30 focus:border-purple-500 transition-colors"
+                      />
+                    </div>
                   ))}
                 </div>
               </div>
