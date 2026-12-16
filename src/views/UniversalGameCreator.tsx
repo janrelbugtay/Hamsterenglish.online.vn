@@ -876,12 +876,6 @@ export function UniversalGameCreator({
                 <span className="max-w-[120px] truncate">{classLevel.trim()}</span>
               </>
             )}
-            {contentMode !== 'words' && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>{contentMode === 'photos_gifs' ? 'Images only' : 'Words + Images'}</span>
-              </>
-            )}
           </div>
         </div>
 

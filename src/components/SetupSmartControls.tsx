@@ -220,64 +220,6 @@ export function SetupCurriculumHeader({
           )}
         </div>
       </div>
-
-      {/* Row 2: Clean Generate Images / GIFs Bar (no extra details below, neither pre-selected) */}
-      <div className="bg-gradient-to-r from-purple-50/90 via-white to-sky-50/90 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800/90 border border-purple-200/80 dark:border-slate-700 rounded-2xl px-4 py-2.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-xs">
-        <button
-          type="button"
-          onClick={() => {
-            const targetMode: AnswerContentMode =
-              contentMode === 'words' ? 'both' : contentMode;
-            applyMode(targetMode);
-          }}
-          className="flex items-center gap-2.5 text-left group cursor-pointer"
-          title="Auto-generate images/GIFs for answer options"
-        >
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-purple-600 to-indigo-600 text-white shadow-sm shadow-purple-500/25 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-            <Sparkles size={16} />
-          </div>
-          <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-800 dark:text-slate-100 group-hover:text-purple-700 dark:group-hover:text-purple-400 transition-colors">
-            Generate Images / GIFs
-          </span>
-        </button>
-
-        {/* Options: Display Only Images | Both (Neither pre-selected when contentMode === 'words') */}
-        <div className="grid grid-cols-2 w-full sm:w-auto bg-slate-100/90 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 p-1 rounded-xl gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              const nextMode: AnswerContentMode =
-                contentMode === 'photos_gifs' ? 'words' : 'photos_gifs';
-              applyMode(nextMode);
-            }}
-            className={`px-4 py-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-              contentMode === 'photos_gifs'
-                ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-slate-700/60 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <ImageIcon size={14} />
-            <span>Display Only Images</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              const nextMode: AnswerContentMode =
-                contentMode === 'both' ? 'words' : 'both';
-              applyMode(nextMode);
-            }}
-            className={`px-4 py-2 rounded-lg text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-              contentMode === 'both'
-                ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950 shadow-sm'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-slate-700/60 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            <Sparkles size={14} />
-            <span>Both</span>
-          </button>
-        </div>
-      </div>
     </div>
   );
 }

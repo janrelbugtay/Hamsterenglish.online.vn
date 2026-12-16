@@ -4200,35 +4200,24 @@ function GameEditor({ game, onSave, onCancel, folders }: { game: GameData, onSav
         )}
 
         <div className="p-6 flex flex-col gap-6 bg-slate-100 dark:bg-slate-900/50" onPaste={handleBulkPaste}>
-          {/* Smart Paste Banner */}
-          <div className="bg-blue-500/10 dark:bg-blue-500/5 border border-blue-500/20 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-full bg-blue-500/20 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 font-bold">
-                <Info size={18} />
+          <div className="flex items-center justify-end gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setShowVideoGuide(true)}
+              className="px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-purple-500/25 flex items-center gap-1.5 cursor-pointer border border-purple-400/30"
+              title="Watch Video Tutorial: How to Bulk Paste with AI"
+            >
+              <div className="w-4 h-4 rounded-full bg-white text-purple-700 flex items-center justify-center shrink-0">
+                <Play size={10} className="ml-0.5 fill-current" />
               </div>
-              <p className="text-xs sm:text-sm font-medium">
-                <span className="font-bold">Smart Paste:</span> Paste multiple lines, numbered Q&As, or Excel rows directly into any box below — they will automatically populate!
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto flex-wrap">
-              <button
-                type="button"
-                onClick={() => setShowVideoGuide(true)}
-                className="px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-purple-500/25 flex items-center gap-1.5 cursor-pointer border border-purple-400/30"
-                title="Watch Video Tutorial: How to Bulk Paste with AI"
-              >
-                <div className="w-4 h-4 rounded-full bg-white text-purple-700 flex items-center justify-center shrink-0">
-                  <Play size={10} className="ml-0.5 fill-current" />
-                </div>
-                <span>How to Bulk Paste</span>
-              </button>
-              <button
-                onClick={() => setShowBulkPasteModal(true)}
-                className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
-              >
-                <ClipboardList size={14} /> Bulk Paste Modal
-              </button>
-            </div>
+              <span>How to Bulk Paste</span>
+            </button>
+            <button
+              onClick={() => setShowBulkPasteModal(true)}
+              className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
+            >
+              <ClipboardList size={14} /> Bulk Paste Modal
+            </button>
           </div>
 
           {questions.map((q, index) => (

@@ -716,15 +716,31 @@ export async function fetchRecommendedCartoonPng(word: string): Promise<string |
   return null;
 }
 
+export type PhotoVisualMode = 'cartoon_white' | 'photo' | 'scene';
+export type PhotoFraming = 'all' | 'square' | 'landscape';
+export type CartoonLook = 'cartoon2d' | 'cute3d' | 'vector';
+
 export interface PhotoSearchResult {
   id: string;
   alt_description: string;
+  title?: string;
   isCartoonPng?: boolean;
+  mediaKind?: PhotoVisualMode;
   source?: string;
+  width?: number;
+  height?: number;
+  aspectCategory?: 'landscape' | 'square' | 'portrait';
+  isAiGenerated?: boolean;
   urls: {
     regular: string;
     small: string;
   };
+}
+
+export interface StudyMediaSearchResponse {
+  results: PhotoSearchResult[];
+  page: number;
+  hasMore: boolean;
 }
 
 export interface GifSearchResult {
@@ -738,201 +754,254 @@ export interface GifSearchResult {
   };
 }
 
+const FEATURED_STUDY_CARTOONS: { word: string; arasaacId: number }[] = [
+  { word: 'Apple', arasaacId: 2462 },
+  { word: 'Classroom', arasaacId: 9815 },
+  { word: 'Book', arasaacId: 25191 },
+  { word: 'School', arasaacId: 32446 },
+  { word: 'Teacher', arasaacId: 6556 },
+  { word: 'Microscope', arasaacId: 8168 },
+  { word: 'Rocket', arasaacId: 2344 },
+  { word: 'Earth', arasaacId: 3160 },
+  { word: 'Sun', arasaacId: 7252 },
+  { word: 'Rainbow', arasaacId: 2986 },
+  { word: 'Cat', arasaacId: 7114 },
+  { word: 'Dog', arasaacId: 7202 },
+  { word: 'Lion', arasaacId: 25187 },
+  { word: 'Butterfly', arasaacId: 26200 },
+  { word: 'Flower', arasaacId: 7104 },
+  { word: 'Tree', arasaacId: 3057 },
+  { word: 'Airplane', arasaacId: 6924 },
+  { word: 'Doctor', arasaacId: 6561 },
+  { word: 'Pizza', arasaacId: 2527 },
+  { word: 'Guitar', arasaacId: 2417 },
+];
+
 /**
- * Multi-source Photo Search (Prioritizes PNGs, removes Clipart):
- * - Instant transparent PNGs (strict whole-word match)
- * - Wikimedia & Openverse transparent PNGs and high-res Photos (strict title match)
- * - Wikipedia Canonical Lead Photos
+ * Returns crisp 500x500 outlined educational cartoons on pure white canvas
+ * (replaces low-resolution 72x72 emoji icons in the Photos picker).
+ */
+export function getFeaturedStudyCartoons(): PhotoSearchResult[] {
+  return FEATURED_STUDY_CARTOONS.map(({ word, arasaacId }) => {
+    const url = `https://static.arasaac.org/pictograms/${arasaacId}/${arasaacId}_500.png`;
+    return {
+      id: `featured-cartoon-${arasaacId}`,
+      alt_description: word,
+      title: word,
+      isCartoonPng: true,
+      mediaKind: 'cartoon_white',
+      source: 'Outlined Cartoon',
+      width: 500,
+      height: 500,
+      aspectCategory: 'square',
+      urls: {
+        regular: url,
+        small: url,
+      },
+    };
+  });
+}
+
+const CLIENT_ARCHIVAL_BLOCK_REGEX =
+  /\b(18\d{2}|19[0-6]\d|vintage|antique|retro|stereograph|stereoscopic|engraving|lithograph|etching|woodcut|blueprint|patent|catalogue|catalog|ausstellung|postcard|monochrome|sepia|manuscript|archival|coat\s+of\s+arms|flag\s+of|map\s+of|locator\s+map|signature|scanned|black\s+and\s+white|technical\s+drawing|floor\s+plan|schematic|silhouette)\b/i;
+
+/**
+ * Paginated, accuracy-filtered Study & Presentation Media Search
+ * Uses the upgraded server proxy (/api/photo-search) with crisp high-res cartoons
+ * (never blurry 72x72 Twemoji icons).
+ */
+export async function searchStudyMedia(
+  rawQuery: string,
+  options: {
+    mode?: PhotoVisualMode;
+    framing?: PhotoFraming;
+    page?: number;
+    signal?: AbortSignal;
+  } = {}
+): Promise<StudyMediaSearchResponse> {
+  const mode: PhotoVisualMode = options.mode || 'cartoon_white';
+  const framing: PhotoFraming = options.framing || 'all';
+  const page = Math.max(1, options.page || 1);
+  const query = rawQuery.trim();
+
+  if (!query) {
+    return {
+      results: mode === 'cartoon_white' ? getFeaturedStudyCartoons() : [],
+      page: 1,
+      hasMore: false,
+    };
+  }
+
+  const seenUrls = new Set<string>();
+  const combined: PhotoSearchResult[] = [];
+  const pushUnique = (item: PhotoSearchResult) => {
+    const reg = item?.urls?.regular;
+    if (!reg || seenUrls.has(reg)) return;
+    seenUrls.add(reg);
+    combined.push({
+      ...item,
+      title: item.title || item.alt_description || query,
+      alt_description: item.alt_description || item.title || query,
+    });
+  };
+
+  let hasMore = false;
+
+  try {
+    const params = new URLSearchParams({
+      q: query,
+      mode,
+      framing,
+      page: String(page),
+    });
+    const res = await fetch(`/api/photo-search?${params.toString()}`, {
+      signal: options.signal,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.results)) {
+        data.results.forEach((item: PhotoSearchResult) => pushUnique(item));
+      }
+      hasMore = Boolean(data?.hasMore);
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw err;
+    }
+  }
+
+  // Clean fallback if server endpoint returned empty on page 1
+  if (combined.length === 0 && page === 1 && !options.signal?.aborted) {
+    try {
+      const ovCategory = mode === 'photo' ? 'photograph' : 'illustration';
+      const ovQuery = mode === 'cartoon_white' ? `${query} cartoon` : query;
+      const ovRes = await fetchWithTimeout(
+        `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
+          ovQuery
+        )}&category=${ovCategory}&mature=false&page_size=20`,
+        4500
+      );
+      if (ovRes.ok) {
+        const data = await ovRes.json();
+        if (Array.isArray(data?.results)) {
+          data.results.forEach((item: any) => {
+            const title = item?.title || query;
+            const full = item?.url || item?.thumbnail;
+            const small = item?.thumbnail || full;
+            if (!full || CLIENT_ARCHIVAL_BLOCK_REGEX.test(title)) return;
+            pushUnique({
+              id: `ov-fb-${item.id}`,
+              alt_description: title,
+              title,
+              isCartoonPng: mode === 'cartoon_white',
+              mediaKind: mode,
+              source: mode === 'photo' ? 'Photo' : 'Illustrated Cartoon',
+              width: item.width,
+              height: item.height,
+              aspectCategory:
+                item.width && item.height
+                  ? item.width / item.height >= 1.2
+                    ? 'landscape'
+                    : item.width / item.height <= 0.82
+                      ? 'portrait'
+                      : 'square'
+                  : 'square',
+              urls: { regular: full, small },
+            });
+          });
+        }
+      }
+    } catch {
+      // Ignore fallback errors
+    }
+  }
+
+  return {
+    results: combined,
+    page,
+    hasMore,
+  };
+}
+
+/**
+ * Generates an accurate study/presentation illustration on demand via /api/generate-image
+ */
+export async function generateStudyCartoon(
+  rawPrompt: string,
+  options: {
+    mode?: PhotoVisualMode;
+    cartoonLook?: CartoonLook;
+    framing?: PhotoFraming;
+  } = {}
+): Promise<PhotoSearchResult> {
+  const prompt = rawPrompt.trim();
+  const mode: PhotoVisualMode = options.mode || 'cartoon_white';
+  const cartoonLook: CartoonLook = options.cartoonLook || 'cartoon2d';
+  const aspectRatio: '1:1' | '16:9' = options.framing === 'landscape' ? '16:9' : '1:1';
+
+  const res = await fetch('/api/generate-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      prompt,
+      mode,
+      cartoonLook,
+      aspectRatio,
+    }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.imageUrl) {
+    throw new Error(data?.error || 'Could not generate illustration right now.');
+  }
+
+  const labelByMode =
+    mode === 'cartoon_white'
+      ? 'AI White-BG Cartoon'
+      : mode === 'scene'
+        ? 'AI Cartoon Scene'
+        : 'AI Study Photo';
+
+  return {
+    id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    alt_description: prompt,
+    title: prompt,
+    isCartoonPng: mode === 'cartoon_white',
+    mediaKind: mode,
+    source: labelByMode,
+    width: aspectRatio === '16:9' ? 1280 : 1024,
+    height: aspectRatio === '16:9' ? 720 : 1024,
+    aspectCategory: aspectRatio === '16:9' ? 'landscape' : 'square',
+    isAiGenerated: true,
+    urls: {
+      regular: data.imageUrl,
+      small: data.imageUrl,
+    },
+  };
+}
+
+/**
+ * Legacy-compatible Multi-source Photo Search wrapper
  */
 export async function searchPhotosMultiSource(
   rawQuery: string,
   prioritizePng: boolean = true,
   onProgress?: (partial: PhotoSearchResult[]) => void
 ): Promise<PhotoSearchResult[]> {
-  const query = rawQuery.trim();
-  const cleanQ = normalizeKeyword(query) || query.toLowerCase();
-  if (!cleanQ) {
-    const starter = getInstantCartoonGallery('');
-    onProgress?.(starter);
-    return starter;
+  const cleanQ = normalizeKeyword(rawQuery.trim()) || rawQuery.trim().toLowerCase();
+  if (prioritizePng && cleanQ) {
+    const instant = getInstantCartoonGallery(cleanQ);
+    if (instant.length > 0) {
+      onProgress?.(instant);
+    }
   }
-
-  const results: PhotoSearchResult[] = [];
-  const seenUrls = new Set<string>();
-
-  const sortResults = (list: PhotoSearchResult[]) => {
-    return [...list].sort((a, b) => {
-      if (prioritizePng) {
-        const aP = a.isCartoonPng ? 1 : 0;
-        const bP = b.isCartoonPng ? 1 : 0;
-        if (bP !== aP) return bP - aP;
-      }
-      return 0;
-    });
-  };
-
-  const notifyProgress = () => {
-    if (!onProgress) return;
-    onProgress(sortResults(results));
-  };
-
-  const pushUnique = (item: PhotoSearchResult) => {
-    if (!item?.urls?.regular || seenUrls.has(item.urls.regular)) return;
-    seenUrls.add(item.urls.regular);
-    results.push(item);
-  };
-
-  // 1. Instant local PNG matches (strict whole-word match)
-  const instantMatches = getInstantCartoonGallery(cleanQ);
-  instantMatches.forEach((m) => pushUnique(m));
-  if (results.length > 0) {
-    notifyProgress();
-  }
-
-  const tasks: Promise<void>[] = [];
-
-  // Task A: Wikipedia Lead Image & Related Articles (Canonical high-accuracy photos & PNGs)
-  tasks.push(
-    (async () => {
-      try {
-        const wpUrl = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-          `intitle:${cleanQ}`
-        )}&gsrlimit=10&prop=pageimages&piprop=thumbnail&pithumbsize=500&format=json&origin=*`;
-        const res = await fetchWithTimeout(wpUrl, 2400);
-        if (res.ok) {
-          const data = await res.json();
-          const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
-          (pages as any[]).forEach((page: any) => {
-            const thumb = page?.thumbnail?.source;
-            const title = page?.title || '';
-            if (thumb && isRelevantMediaTitle(title, cleanQ)) {
-              const isPng = thumb.toLowerCase().endsWith('.png');
-              pushUnique({
-                id: `wp-${page.pageid}`,
-                alt_description: title,
-                isCartoonPng: isPng,
-                source: isPng ? 'PNG' : 'Photo',
-                urls: { regular: thumb, small: thumb },
-              });
-            }
-          });
-          notifyProgress();
-        }
-      } catch {
-        // Ignore
-      }
-    })()
-  );
-
-  // Task B: Wikimedia Commons PNGs prioritized (strict intitle match, no clipart/icons)
-  tasks.push(
-    (async () => {
-      try {
-        const pngWikiQuery = `intitle:"${cleanQ}" filemime:png -coat -flag -map -diagram -signature`;
-        const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-          pngWikiQuery
-        )}&gsrnamespace=6&gsrlimit=16&prop=imageinfo&iiprop=url|mime&iiurlwidth=500&format=json&origin=*`;
-        const res = await fetchWithTimeout(url, 2500);
-        if (res.ok) {
-          const data = await res.json();
-          const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
-          (pages as any[]).forEach((page: any) => {
-            const rawTitle = (page.title || '').replace(/^File:/i, '');
-            if (!isRelevantMediaTitle(rawTitle, cleanQ)) return;
-            const info = page?.imageinfo?.[0];
-            const thumb = info?.thumburl || info?.url;
-            if (thumb) {
-              pushUnique({
-                id: `wiki-png-${page.pageid}`,
-                alt_description: rawTitle,
-                isCartoonPng: true,
-                source: 'PNG',
-                urls: { regular: thumb, small: thumb },
-              });
-            }
-          });
-          notifyProgress();
-        }
-      } catch {
-        // Ignore
-      }
-    })()
-  );
-
-  // Task C: Openverse Photography & PNGs (High-quality curated photos & PNGs, no clipart)
-  tasks.push(
-    (async () => {
-      try {
-        const ovUrl = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
-          cleanQ
-        )}&category=photograph&page_size=20&mature=false`;
-        const res = await fetchWithTimeout(ovUrl, 2600);
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data?.results)) {
-            data.results.forEach((item: any) => {
-              const title = item?.title || '';
-              if (!isRelevantMediaTitle(title, cleanQ)) return;
-              const thumb = item?.thumbnail || item?.url;
-              const full = item?.url || thumb;
-              if (thumb && full) {
-                const isPng = full.toLowerCase().endsWith('.png');
-                pushUnique({
-                  id: `ov-${item.id}`,
-                  alt_description: title || cleanQ,
-                  isCartoonPng: isPng,
-                  source: isPng ? 'PNG' : 'Photo',
-                  urls: { regular: full, small: thumb },
-                });
-              }
-            });
-            notifyProgress();
-          }
-        }
-      } catch {
-        // Ignore
-      }
-    })()
-  );
-
-  // Task D: Wikimedia Commons Real Photos (strict intitle match)
-  tasks.push(
-    (async () => {
-      try {
-        const photoWikiQuery = `intitle:"${cleanQ}" filetype:bitmap -svg -icon -coat -flag -map -diagram`;
-        const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-          photoWikiQuery
-        )}&gsrnamespace=6&gsrlimit=18&prop=imageinfo&iiprop=url|mime&iiurlwidth=500&format=json&origin=*`;
-        const res = await fetchWithTimeout(url, 2500);
-        if (res.ok) {
-          const data = await res.json();
-          const pages = data?.query?.pages ? Object.values(data.query.pages) : [];
-          (pages as any[]).forEach((page: any) => {
-            const rawTitle = (page.title || '').replace(/^File:/i, '');
-            if (!isRelevantMediaTitle(rawTitle, cleanQ)) return;
-            const info = page?.imageinfo?.[0];
-            const thumb = info?.thumburl || info?.url;
-            if (thumb && info?.mime && (info.mime.includes('jpeg') || info.mime.includes('png') || info.mime.includes('webp'))) {
-              const isPng = info.mime.includes('png');
-              pushUnique({
-                id: `wiki-realphoto-${page.pageid}`,
-                alt_description: rawTitle,
-                isCartoonPng: isPng,
-                source: isPng ? 'PNG' : 'Photo',
-                urls: { regular: thumb, small: thumb },
-              });
-            }
-          });
-          notifyProgress();
-        }
-      } catch {
-        // Ignore
-      }
-    })()
-  );
-
-  await Promise.allSettled(tasks);
-  return sortResults(results);
+  const { results } = await searchStudyMedia(rawQuery, {
+    mode: prioritizePng ? 'cartoon_white' : 'photo',
+    framing: 'all',
+    page: 1,
+  });
+  onProgress?.(results);
+  return results;
 }
 
 // Public GIPHY API Keys (tried in order for real GIPHY GIFs and Stickers)

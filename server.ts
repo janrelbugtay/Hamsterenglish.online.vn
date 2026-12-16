@@ -4139,11 +4139,12 @@ async function startServer() {
     }
   });
 
-  // Image Generation Endpoint (gemini-3.1-flash-lite-image)
+  // Image Generation Endpoint (gemini-3.1-flash-lite-image via Interactions API)
   app.post("/api/generate-image", async (req, res) => {
     try {
-      const { prompt } = req.body;
-      if (!prompt) return res.status(400).json({ error: "Prompt is required" });
+      const { prompt, mode = "raw", cartoonLook = "cartoon2d", aspectRatio = "1:1" } = req.body || {};
+      const cleanPrompt = String(prompt || "").trim();
+      if (!cleanPrompt) return res.status(400).json({ error: "Prompt is required" });
       if (!hasValidGeminiKey()) {
         return res.status(400).json({
           error:
@@ -4151,27 +4152,63 @@ async function startServer() {
         });
       }
 
+      const safeAspect: "1:1" | "16:9" | "4:3" =
+        aspectRatio === "16:9" ? "16:9" : aspectRatio === "4:3" ? "4:3" : "1:1";
+
+      let finalPrompt = cleanPrompt;
+      if (mode === "cartoon_white") {
+        const styleDesc =
+          cartoonLook === "cute3d"
+            ? "a charming, polished 3D Pixar-style educational cartoon illustration with soft studio lighting and friendly rounded proportions"
+            : cartoonLook === "vector"
+              ? "a vibrant, glossy digital storybook cartoon clipart illustration with smooth painterly highlights, rich cel-shading, crisp clean edges, and lively bright colors"
+              : "a crisp, high-resolution 2D educational vector cartoon illustration with clean thin dark outlines, bright flat cel-shaded colors, and simple unmistakable shapes";
+        finalPrompt = `Create ${styleDesc} clearly depicting "${cleanPrompt}" for studying and presentations. The single centered subject must be cleanly isolated on a pure solid white (#FFFFFF) background with a clean white margin around all sides. No background scenery, no gray backdrop, no border frame, no cast ground box, and strictly no text, letters, numbers, labels, or watermarks.`;
+      } else if (mode === "scene") {
+        const styleDesc =
+          cartoonLook === "cute3d"
+            ? "a vibrant 3D animated classroom cartoon scene with warm Pixar-style lighting"
+            : cartoonLook === "vector"
+              ? "a vibrant, glossy digital storybook cartoon illustration scene with rich warm highlights and clean colors"
+              : "a crisp, colorful 2D educational cartoon illustration scene with clean outlines and bright flat cel-shading";
+        finalPrompt = `Create ${styleDesc} clearly depicting "${cleanPrompt}" with a complete, colorful scenic background suitable for an educational presentation slide or study flashcard. Make the main concept unmistakable at a glance, classroom-safe, and strictly free of any text, letters, labels, signs with words, or watermarks.`;
+      } else if (mode === "photo") {
+        finalPrompt = `Create a crisp, modern, well-lit real-world educational photograph clearly depicting "${cleanPrompt}" suitable for a clean study slide or presentation. Bright natural color, sharp focus, contemporary setting, and strictly no text, captions, logos, or watermarks.`;
+      }
+
       const ai = getAiClient();
-      const response = await ai.models.generateContent({
+      const interaction = await ai.interactions.create({
         model: "gemini-3.1-flash-lite-image",
-        contents: { parts: [{ text: prompt }] },
-        config: {
-          imageConfig: {
-            aspectRatio: "1:1",
-          },
+        input: finalPrompt,
+        response_format: {
+          type: "image",
+          aspect_ratio: safeAspect,
         },
+        store: false,
       });
 
-      let imageUrl = null;
-      for (const part of response.candidates?.[0]?.content?.parts || []) {
-        if (part.inlineData) {
-          imageUrl = `data:${part.inlineData.mimeType};base64,${part.inlineData.data}`;
-          break;
+      let imageUrl: string | null = null;
+      const outImg = (interaction as any)?.output_image;
+      if (outImg?.data) {
+        const mimeType = outImg.mime_type || "image/png";
+        imageUrl = `data:${mimeType};base64,${outImg.data}`;
+      } else if (Array.isArray((interaction as any)?.steps)) {
+        for (const step of (interaction as any).steps) {
+          if (step?.type === "model_output" && Array.isArray(step.content)) {
+            for (const block of step.content) {
+              if (block?.type === "image" && block.data) {
+                const mimeType = block.mime_type || "image/png";
+                imageUrl = `data:${mimeType};base64,${block.data}`;
+                break;
+              }
+            }
+          }
+          if (imageUrl) break;
         }
       }
 
       if (imageUrl) {
-        res.json({ imageUrl });
+        res.json({ imageUrl, aspectRatio: safeAspect });
       } else {
         res.status(500).json({ error: "Failed to generate image" });
       }
@@ -5839,193 +5876,657 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     }
   });
 
-  // Multi-Source Photo Search Endpoint (Prioritizes Cartoon PNGs via ARASAAC + Wikimedia Cartoon PNGs + Openverse)
+  // Multi-Source Study & Presentation Media Search Endpoint
+  // Modes: 'cartoon_white' (default: clean cartoons on white bg), 'photo' (modern photos), 'scene' (colorful illustrations/scenes)
+  // Framing: 'all' | 'square' | 'landscape'  |  Pagination: page=1..10
   app.get("/api/photo-search", async (req, res) => {
     try {
       const query = ((req.query.q as string) || "").trim();
-      const prioritizeCartoon = req.query.cartoon !== "0";
       if (!query) return res.status(400).json({ error: "Query is required" });
 
-      const combinedPhotos: any[] = [];
-      const seenUrls = new Set<string>();
-      const pushPhoto = (
-        id: string,
+      const rawMode = String(req.query.mode || "").toLowerCase();
+      const mode: "cartoon_white" | "photo" | "scene" =
+        rawMode === "photo" || req.query.cartoon === "0"
+          ? "photo"
+          : rawMode === "scene"
+            ? "scene"
+            : "cartoon_white";
+
+      const rawFraming = String(req.query.framing || "all").toLowerCase();
+      const framing: "all" | "square" | "landscape" =
+        rawFraming === "landscape" || rawFraming === "square" ? rawFraming : "all";
+
+      const page = Math.max(1, Math.min(10, parseInt(String(req.query.page || "1"), 10) || 1));
+
+      const isHistoricalQuery =
+        /\b(ancient|vintage|historical|history|antique|medieval|retro|18\d{2}|19[0-5]\d|ww1|ww2|world\s+war|victorian|renaissance|roman|egyptian|fossil|dinosaur)\b/i.test(
+          query
+        );
+
+      const ARCHIVAL_BLOCK_REGEX =
+        /\b(18\d{2}|19[0-6]\d|vintage|antique|retro|digitally\s+enhanced|stereograph|stereoscopic|engraving|lithograph|etching|woodcut|blueprint|patent|catalogue|catalog|ausstellung|postcard|monochrome|sepia|daguerreotype|tintype|albumen|manuscript|facsimile|microfilm|archival|archive\s+scan|plate\s*\d+|plate\b|fig\.\s*\d+|coat\s+of\s+arms|heraldry|emblem|flag\s+of|map\s+of|locator\s+map|blank\s+map|signature|autograph|handwriting|frontispiece|title\s+page|book\s+page|scanned|grayscale|black\s+and\s+white|b&w|technical\s+drawing|floor\s+plan|floorplan|schematic|cross[- ]section|railway\s+carriage|cattle\s+wagon|poster\s+19|poster\s+18|plakat|affiche|katalog|buch|seite\s*\d+|newspaper|gazette|pamphlet|brochure\s+scan|certificate|diploma|stamp\s+19|postage\s+stamp|seal\s+of|crest\s+of|botanical\s+print|antient|silhouette|dislocation|quadrature|meantone)\b/i;
+
+      const ARCHIVAL_OPENVERSE_PROVIDERS = new Set([
+        "rijksmuseum",
+        "smithsonian",
+        "europeana",
+        "clevelandmuseum",
+        "nypl",
+        "brooklynmuseum",
+        "met",
+        "wellcome",
+        "wellcome_collection",
+        "museumsvictoria",
+        "statensmuseum",
+        "nationalmuseum",
+        "britishlibrary",
+        "loc",
+        "biodiversity",
+        "science_museum",
+        "smk",
+        "nordiska_museet",
+        "digitaltmuseum",
+        "finnish_national_gallery",
+        "thorvaldsensmuseum",
+        "svgsilh",
+      ]);
+
+      const queryTokens = query
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-]/g, " ")
+        .split(/\s+/)
+        .filter((t) => t.length >= 2 && !["the", "and", "for", "with", "of", "in", "on", "to", "at", "by"].includes(t));
+
+      const cleanTitle = (raw: string): string => {
+        const cleaned = (raw || query)
+          .replace(/^File:/i, "")
+          .replace(/\.(png|jpe?g|webp|svg|gif|tiff?|bmp|eps)$/i, "")
+          .replace(/[_-]+/g, " ")
+          .replace(/\s*\(\d+\)\s*$/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        return cleaned.length > 72 ? `${cleaned.slice(0, 69)}...` : cleaned || query;
+      };
+
+      const hasQueryMatchInTitle = (title: string): boolean => {
+        if (queryTokens.length === 0) return true;
+        const lower = title.toLowerCase();
+        return queryTokens.some((token) => {
+          const singular = token.endsWith("s") && token.length > 3 ? token.slice(0, -1) : token;
+          const escaped = singular.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          return new RegExp(`\\b${escaped}(s|es|ing|ed)?\\b`, "i").test(lower);
+        });
+      };
+
+      const isArchivalOrJunk = (title: string, url: string, provider?: string, filetype?: string): boolean => {
+        const lowerTitle = (title || "").toLowerCase();
+        const lowerUrl = (url || "").toLowerCase();
+        const lowerType = (filetype || "").toLowerCase();
+        if (
+          lowerType === "tif" ||
+          lowerType === "tiff" ||
+          lowerUrl.endsWith(".tif") ||
+          lowerUrl.endsWith(".tiff") ||
+          lowerUrl.endsWith(".pdf") ||
+          lowerUrl.endsWith(".djvu")
+        ) {
+          return true;
+        }
+        // Only inspect filename (not domain) for wiki/logo junk so upload.wikimedia.org is NOT blocked!
+        let filename = lowerUrl;
+        try {
+          const pathname = new URL(url).pathname;
+          filename = decodeURIComponent(pathname.split("/").pop() || "").toLowerCase();
+        } catch {
+          filename = lowerUrl.split("/").pop() || lowerUrl;
+        }
+        if (
+          /\b(wikimedia[-_]?logo|wikipedia[-_]?logo|wikisource|wikibooks|edit[-_]icon|nuvola|ambox|crystal_clear_app|flag_of_|coat_of_arms|locator_map|blank_map)\b/i.test(
+            filename
+          )
+        ) {
+          return true;
+        }
+        if (!isHistoricalQuery) {
+          if (provider && ARCHIVAL_OPENVERSE_PROVIDERS.has(provider.toLowerCase())) {
+            return true;
+          }
+          if (ARCHIVAL_BLOCK_REGEX.test(lowerTitle) || ARCHIVAL_BLOCK_REGEX.test(filename)) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      const getAspectCategory = (w?: number, h?: number): "landscape" | "square" | "portrait" => {
+        if (!w || !h || w <= 0 || h <= 0) return "square";
+        const ratio = w / h;
+        if (ratio >= 1.2) return "landscape";
+        if (ratio <= 0.82) return "portrait";
+        return "square";
+      };
+
+      const computeRelevanceScore = (
         title: string,
-        regular: string,
-        small?: string,
-        isCartoonPng: boolean = false,
-        source: string = "Photo"
-      ) => {
+        sourcePriority: number,
+        width: number,
+        height: number,
+        aspectCat: "landscape" | "square" | "portrait",
+        isCartoon: boolean,
+        filetype?: string
+      ): number => {
+        const lower = title.toLowerCase();
+        let score = sourcePriority;
+        let matchedTokens = 0;
+        for (const token of queryTokens) {
+          const singular = token.endsWith("s") && token.length > 3 ? token.slice(0, -1) : token;
+          const regex = new RegExp(`\\b${singular.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(s|es)?\\b`, "i");
+          if (regex.test(lower)) matchedTokens++;
+        }
+        if (queryTokens.length > 0) {
+          score += Math.round((matchedTokens / queryTokens.length) * 42);
+          if (lower === query.toLowerCase()) score += 20;
+        }
+        if (width >= 500 || height >= 500) score += 10;
+        if (width >= 1000) score += 8;
+        if (mode === "cartoon_white") {
+          if (/\b(cartoon|clipart|sticker|vector|drawing|illustration)\b/i.test(lower)) score += 14;
+          if ((filetype || "").toLowerCase() === "png") score += 12;
+          if (isCartoon) score += 16;
+        }
+        if (framing === "landscape") {
+          if (aspectCat === "landscape") score += 26;
+          else if (aspectCat === "portrait") score -= 35;
+        } else if (framing === "square") {
+          if (aspectCat === "square") score += 22;
+          else if (aspectCat === "landscape") score -= 6;
+          else score -= 12;
+        }
+        return score;
+      };
+
+      interface InternalPhotoResult {
+        id: string;
+        alt_description: string;
+        title: string;
+        isCartoonPng: boolean;
+        mediaKind: "cartoon_white" | "photo" | "scene";
+        source: string;
+        width?: number;
+        height?: number;
+        aspectCategory: "landscape" | "square" | "portrait";
+        relevanceScore: number;
+        urls: { regular: string; small: string };
+      }
+
+      const combinedPhotos: InternalPhotoResult[] = [];
+      const seenUrls = new Set<string>();
+      const seenTitleKeys = new Map<string, number>();
+      let anyProviderHasMore = false;
+
+      const pushPhoto = (opts: {
+        id: string;
+        rawTitle: string;
+        regular: string;
+        small?: string;
+        isCartoonPng: boolean;
+        mediaKind: "cartoon_white" | "photo" | "scene";
+        source: string;
+        provider?: string;
+        filetype?: string;
+        width?: number;
+        height?: number;
+        sourcePriority: number;
+        requireTitleMatch?: boolean;
+      }) => {
+        const regular = (opts.regular || "").trim();
+        const small = (opts.small || regular).trim();
         if (!regular || seenUrls.has(regular)) return;
+        if (isArchivalOrJunk(opts.rawTitle, regular, opts.provider, opts.filetype)) return;
+        if (opts.width && opts.height && (opts.width < 240 || opts.height < 240)) return;
+        const title = cleanTitle(opts.rawTitle);
+        if (opts.requireTitleMatch && !hasQueryMatchInTitle(title)) return;
+        const aspectCategory = getAspectCategory(opts.width, opts.height);
+        if (framing === "landscape" && opts.width && opts.height && opts.width / opts.height < 1.05) {
+          return;
+        }
+
+        const relevanceScore = computeRelevanceScore(
+          title,
+          opts.sourcePriority,
+          opts.width || 0,
+          opts.height || 0,
+          aspectCategory,
+          opts.isCartoonPng,
+          opts.filetype
+        );
+
+        // Deduplicate near-identical Rawpixel eps/jpg/png variants by normalized title, keeping highest score (PNG wins!)
+        const dedupKey =
+          opts.provider === "rawpixel"
+            ? `rawpixel::${title.toLowerCase().replace(/\b(png|jpg|eps|vector|clipart|sticker|collage element|transparent background|illustration|cartoon|drawing)\b/g, "").replace(/\s+/g, " ").trim()}`
+            : "";
+
+        if (dedupKey && dedupKey.length > 12) {
+          const existingIdx = seenTitleKeys.get(dedupKey);
+          if (existingIdx !== undefined) {
+            if (relevanceScore > combinedPhotos[existingIdx].relevanceScore) {
+              seenUrls.add(regular);
+              combinedPhotos[existingIdx] = {
+                id: opts.id,
+                alt_description: title,
+                title,
+                isCartoonPng: opts.isCartoonPng,
+                mediaKind: opts.mediaKind,
+                source: opts.source,
+                width: opts.width,
+                height: opts.height,
+                aspectCategory,
+                relevanceScore,
+                urls: { regular, small },
+              };
+            }
+            return;
+          }
+          seenTitleKeys.set(dedupKey, combinedPhotos.length);
+        }
+
         seenUrls.add(regular);
         combinedPhotos.push({
-          id,
-          alt_description: title || query,
-          isCartoonPng,
-          source,
-          urls: {
-            regular,
-            small: small || regular,
-          },
+          id: opts.id,
+          alt_description: title,
+          title,
+          isCartoonPng: opts.isCartoonPng,
+          mediaKind: opts.mediaKind,
+          source: opts.source,
+          width: opts.width,
+          height: opts.height,
+          aspectCategory,
+          relevanceScore,
+          urls: { regular, small },
         });
+      };
+
+      const fetchJsonSafe = async (url: string, headers: Record<string, string> = {}, timeoutMs = 7500) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const response = await fetch(url, { headers, signal: controller.signal });
+          if (!response.ok) return null;
+          return await response.json();
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      const ovAspectParam =
+        framing === "landscape"
+          ? "&aspect_ratio=wide"
+          : framing === "square"
+            ? "&aspect_ratio=square"
+            : "";
+
+      const ovHeaders = {
+        "User-Agent": "ESLGameStudio/2.1 (Educational Study & Presentation Platform)",
+        Accept: "application/json",
+      };
+      const wikiHeaders = {
+        "User-Agent": "ESLGameStudio/2.1 (https://hamsterenglish.online; educational-study-app)",
       };
 
       const tasks: Promise<void>[] = [];
 
-      // Source 1: ARASAAC Educational Cartoon Pictograms (500px Transparent Cartoon PNGs — Priority #1!)
-      tasks.push(
-        (async () => {
-          try {
-            const araRes = await fetch(
-              `https://api.arasaac.org/v1/pictograms/en/search/${encodeURIComponent(query)}`
-            );
-            if (araRes.ok) {
-              const araData: any = await araRes.json();
+      if (mode === "cartoon_white") {
+        // 1. ARASAAC Crisp 500x500 Outlined Educational Cartoons (Sample #2 style on pure white/transparent canvas)
+        if (page === 1) {
+          tasks.push(
+            (async () => {
+              const araData: any = await fetchJsonSafe(
+                `https://api.arasaac.org/v1/pictograms/en/search/${encodeURIComponent(query)}`,
+                {},
+                4500
+              );
               if (Array.isArray(araData)) {
-                araData.slice(0, 16).forEach((item: any, idx: number) => {
+                araData.slice(0, 24).forEach((item: any, idx: number) => {
                   if (item?._id) {
+                    const allKeywords: string[] = Array.isArray(item.keywords)
+                      ? item.keywords.map((k: any) => String(k?.keyword || "")).filter(Boolean)
+                      : [];
+                    const bestKw =
+                      allKeywords.find((k) => hasQueryMatchInTitle(k)) ||
+                      allKeywords[0] ||
+                      query;
+                    if (allKeywords.length > 0 && !allKeywords.some((k) => hasQueryMatchInTitle(k))) {
+                      return;
+                    }
                     const pngUrl = `https://static.arasaac.org/pictograms/${item._id}/${item._id}_500.png`;
-                    const kw = item.keywords?.[0]?.keyword || query;
-                    pushPhoto(
-                      `arasaac-${item._id}-${idx}`,
-                      `${kw} (Cartoon PNG)`,
-                      pngUrl,
-                      pngUrl,
-                      true,
-                      "ARASAAC Cartoon PNG"
-                    );
+                    pushPhoto({
+                      id: `arasaac-${item._id}-${idx}`,
+                      rawTitle: bestKw,
+                      regular: pngUrl,
+                      small: pngUrl,
+                      isCartoonPng: true,
+                      mediaKind: "cartoon_white",
+                      source: "Outlined Cartoon",
+                      filetype: "png",
+                      width: 500,
+                      height: 500,
+                      sourcePriority: 52,
+                    });
                   }
                 });
               }
-            }
-          } catch (e) {
-            // Continue
-          }
-        })()
-      );
+            })()
+          );
+        }
 
-      // Source 2: Wikimedia Commons Cartoon PNGs, Clipart & Vector Illustrations (rendered as PNG)
-      tasks.push(
-        (async () => {
-          try {
-            const gsr = prioritizeCartoon
-              ? `filetype:bitmap|drawing ${query} cartoon OR clipart OR illustration OR icon`
-              : `filetype:bitmap ${query}`;
-            const wikiRes = await fetch(
+        // 2. Openverse Glossy Cartoons, Stickers & Clipart (Sample #3 style — page_size=20 max for anonymous API)
+        tasks.push(
+          (async () => {
+            const ovQuery = page % 2 === 1 ? `${query} cartoon` : `${query} clipart`;
+            const ovPage = Math.ceil(page / 2);
+            const data: any = await fetchJsonSafe(
+              `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
+                ovQuery
+              )}&category=illustration&mature=false&page_size=20&page=${ovPage}${ovAspectParam}`,
+              ovHeaders,
+              7500
+            );
+            if (Array.isArray(data?.results)) {
+              if ((data.page_count && ovPage < data.page_count) || data.results.length >= 12) {
+                anyProviderHasMore = true;
+              }
+              data.results.forEach((img: any) => {
+                if (!img?.url) return;
+                const prov = (img.provider || img.source || "").toLowerCase();
+                const isRawpixel = prov === "rawpixel";
+                pushPhoto({
+                  id: `ov-cartoon-${img.id}`,
+                  rawTitle: img.title || query,
+                  regular: img.url,
+                  small: isRawpixel ? img.url : (img.thumbnail || img.url),
+                  isCartoonPng: true,
+                  mediaKind: "cartoon_white",
+                  source: isRawpixel ? "Illustrated Cartoon" : "Vector Cartoon",
+                  provider: prov,
+                  filetype: img.filetype,
+                  width: img.width,
+                  height: img.height,
+                  sourcePriority: isRawpixel ? 56 : 36,
+                  requireTitleMatch: true,
+                });
+              });
+            }
+          })()
+        );
+
+        // 3. Wikimedia Commons Crisp SVG Cartoon / Clipart Vectors (rendered as 640px PNG)
+        tasks.push(
+          (async () => {
+            const offset = (page - 1) * 18;
+            const gsr = `${query} (cartoon OR clipart) filemime:svg -coat -flag -map -diagram -signature -blueprint -logo -seal -crest`;
+            const wikiData: any = await fetchJsonSafe(
               `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
                 gsr
-              )}&gsrnamespace=6&gsrlimit=24&prop=imageinfo&iiprop=url|mime&iiurlwidth=500&format=json`,
-              { headers: { "User-Agent": "ESLGameStudio/1.0 (Educational Game App)" } }
+              )}&gsrnamespace=6&gsrlimit=20&gsroffset=${offset}&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=640&format=json`,
+              wikiHeaders,
+              6500
             );
-            if (wikiRes.ok) {
-              const wikiData: any = await wikiRes.json();
-              const pages = wikiData?.query?.pages ? Object.values(wikiData.query.pages) : [];
-              (pages as any[]).forEach((p: any) => {
-                const info = p?.imageinfo?.[0];
-                const thumb = info?.thumburl || info?.url;
-                if (thumb) {
-                  const isPng =
-                    thumb.toLowerCase().endsWith(".png") ||
-                    (info?.mime && (info.mime.includes("png") || info.mime.includes("svg")));
-                  pushPhoto(
-                    `wiki-cartoon-${p.pageid}`,
-                    (p.title || query).replace(/^File:/i, ""),
-                    thumb,
-                    thumb,
-                    Boolean(isPng),
-                    isPng ? "Cartoon PNG" : "Wikimedia Commons"
-                  );
-                }
+            const pages = wikiData?.query?.pages ? Object.values(wikiData.query.pages) : [];
+            if (pages.length >= 12) anyProviderHasMore = true;
+            (pages as any[]).forEach((p: any) => {
+              const info = p?.imageinfo?.[0];
+              const thumb = info?.thumburl || info?.url;
+              if (!thumb) return;
+              pushPhoto({
+                id: `wiki-vec-${p.pageid}`,
+                rawTitle: p.title || query,
+                regular: thumb,
+                small: thumb,
+                isCartoonPng: true,
+                mediaKind: "cartoon_white",
+                source: "Vector Cartoon",
+                filetype: "svg",
+                width: info?.thumbwidth || info?.width,
+                height: info?.thumbheight || info?.height,
+                sourcePriority: 34,
+                requireTitleMatch: true,
+              });
+            });
+          })()
+        );
+      } else if (mode === "scene") {
+        // Full-scene colorful illustrations & educational artwork
+        tasks.push(
+          (async () => {
+            const data: any = await fetchJsonSafe(
+              `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
+                `${query} illustration`
+              )}&category=illustration&mature=false&page_size=20&page=${page}${ovAspectParam}`,
+              ovHeaders,
+              7500
+            );
+            if (Array.isArray(data?.results)) {
+              if ((data.page_count && page < data.page_count) || data.results.length >= 12) {
+                anyProviderHasMore = true;
+              }
+              data.results.forEach((img: any) => {
+                if (!img?.url) return;
+                pushPhoto({
+                  id: `ov-scene-${img.id}`,
+                  rawTitle: img.title || query,
+                  regular: img.url,
+                  small: img.thumbnail || img.url,
+                  isCartoonPng: false,
+                  mediaKind: "scene",
+                  source: "Cartoon Scene",
+                  provider: img.provider || img.source,
+                  filetype: img.filetype,
+                  width: img.width,
+                  height: img.height,
+                  sourcePriority: 42,
+                  requireTitleMatch: true,
+                });
               });
             }
-          } catch (e) {
-            // Continue
-          }
-        })()
-      );
+          })()
+        );
 
-      // Source 3: Openverse API (with User-Agent header & PNG extension priority)
-      tasks.push(
-        (async () => {
-          try {
-            const ovUrl = prioritizeCartoon
-              ? `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&extension=png&page_size=20`
-              : `https://api.openverse.org/v1/images/?q=${encodeURIComponent(query)}&page_size=20`;
-            const response = await fetch(ovUrl, {
-              headers: {
-                "User-Agent": "ESLGameStudio/1.0 (Educational Classroom Platform)",
-                Accept: "application/json",
-              },
+        tasks.push(
+          (async () => {
+            const offset = (page - 1) * 20;
+            const gsr = `${query} (cartoon OR illustration OR artwork) -coat -flag -map -diagram -signature -blueprint -engraving -lithograph -poster -scan`;
+            const wikiData: any = await fetchJsonSafe(
+              `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+                gsr
+              )}&gsrnamespace=6&gsrlimit=24&gsroffset=${offset}&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=800&format=json`,
+              wikiHeaders,
+              6500
+            );
+            const pages = wikiData?.query?.pages ? Object.values(wikiData.query.pages) : [];
+            if (pages.length >= 14) anyProviderHasMore = true;
+            (pages as any[]).forEach((p: any) => {
+              const info = p?.imageinfo?.[0];
+              const thumb = info?.thumburl || info?.url;
+              if (!thumb) return;
+              pushPhoto({
+                id: `wiki-scene-${p.pageid}`,
+                rawTitle: p.title || query,
+                regular: thumb,
+                small: thumb,
+                isCartoonPng: false,
+                mediaKind: "scene",
+                source: "Scene Art",
+                width: info?.thumbwidth || info?.width,
+                height: info?.thumbheight || info?.height,
+                sourcePriority: 28,
+                requireTitleMatch: true,
+              });
             });
-            if (response.ok) {
-              const data: any = await response.json();
-              if (Array.isArray(data?.results)) {
-                data.results.forEach((img: any) => {
-                  if (img?.url) {
-                    const isPng = img.url.toLowerCase().endsWith(".png") || img.filetype === "png";
-                    pushPhoto(
-                      `ov-${img.id}`,
-                      img.title || query,
-                      img.url,
-                      img.thumbnail || img.url,
-                      isPng,
-                      isPng ? "Openverse PNG" : "Openverse Photo"
-                    );
-                  }
+          })()
+        );
+      } else {
+        // Real Modern Photos Mode (Strictly modern color photography — no archival PNG scans!)
+        const unsplashKey = (process.env.UNSPLASH_API_KEY || "").trim();
+        if (unsplashKey) {
+          tasks.push(
+            (async () => {
+              const orientParam =
+                framing === "landscape"
+                  ? "&orientation=landscape"
+                  : framing === "square"
+                    ? "&orientation=squarish"
+                    : "";
+              const uData: any = await fetchJsonSafe(
+                `https://api.unsplash.com/search/photos?query=${encodeURIComponent(
+                  query
+                )}&page=${page}&per_page=24&content_filter=high${orientParam}`,
+                { Authorization: `Client-ID ${unsplashKey}` },
+                6500
+              );
+              if (Array.isArray(uData?.results)) {
+                if (uData.total_pages && page < uData.total_pages) anyProviderHasMore = true;
+                uData.results.forEach((img: any) => {
+                  const regular = img?.urls?.regular || img?.urls?.full;
+                  const small = img?.urls?.small || regular;
+                  if (!regular) return;
+                  pushPhoto({
+                    id: `unsplash-${img.id}`,
+                    rawTitle: img.alt_description || img.description || query,
+                    regular,
+                    small,
+                    isCartoonPng: false,
+                    mediaKind: "photo",
+                    source: "Unsplash",
+                    width: img.width,
+                    height: img.height,
+                    sourcePriority: 54,
+                  });
                 });
               }
-            }
-          } catch (e) {
-            // Continue
-          }
-        })()
-      );
+            })()
+          );
+        }
 
-      // Source 4: Wikimedia Commons General High-Res Photos
-      tasks.push(
-        (async () => {
-          try {
-            const wikiPhotoRes = await fetch(
-              `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
-                `filetype:bitmap ${query}`
-              )}&gsrnamespace=6&gsrlimit=16&prop=imageinfo&iiprop=url|mime&iiurlwidth=500&format=json`,
-              { headers: { "User-Agent": "ESLGameStudio/1.0 (Educational Game App)" } }
+        // Openverse Modern Photography (blocks vintage museum archives, page_size=20 max)
+        tasks.push(
+          (async () => {
+            const data: any = await fetchJsonSafe(
+              `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
+                query
+              )}&category=photograph&mature=false&page_size=20&page=${page}${ovAspectParam}`,
+              ovHeaders,
+              7500
             );
-            if (wikiPhotoRes.ok) {
-              const wikiData: any = await wikiPhotoRes.json();
-              const pages = wikiData?.query?.pages ? Object.values(wikiData.query.pages) : [];
-              (pages as any[]).forEach((p: any) => {
-                const info = p?.imageinfo?.[0];
-                const thumb = info?.thumburl || info?.url;
-                if (thumb) {
-                  const isPng = thumb.toLowerCase().endsWith(".png");
-                  pushPhoto(
-                    `wiki-gen-${p.pageid}`,
-                    (p.title || query).replace(/^File:/i, ""),
-                    thumb,
-                    thumb,
-                    isPng,
-                    isPng ? "PNG Photo" : "Commons Photo"
-                  );
-                }
+            if (Array.isArray(data?.results)) {
+              if ((data.page_count && page < data.page_count) || data.results.length >= 12) {
+                anyProviderHasMore = true;
+              }
+              data.results.forEach((img: any) => {
+                if (!img?.url) return;
+                pushPhoto({
+                  id: `ov-photo-${img.id}`,
+                  rawTitle: img.title || query,
+                  regular: img.url,
+                  small: img.thumbnail || img.url,
+                  isCartoonPng: false,
+                  mediaKind: "photo",
+                  source: "Photo",
+                  provider: img.provider || img.source,
+                  filetype: img.filetype,
+                  width: img.width,
+                  height: img.height,
+                  sourcePriority: 38,
+                });
               });
             }
-          } catch (e) {
-            // Continue
-          }
-        })()
-      );
+          })()
+        );
+
+        // Wikimedia Commons Modern JPEG Color Photos
+        tasks.push(
+          (async () => {
+            const offset = (page - 1) * 20;
+            const gsr = `filemime:jpeg ${query} -coat -flag -map -diagram -signature -blueprint -engraving -lithograph -poster -stereograph -scan -monochrome -black -189* -190* -191* -192*`;
+            const wikiData: any = await fetchJsonSafe(
+              `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+                gsr
+              )}&gsrnamespace=6&gsrlimit=24&gsroffset=${offset}&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=800&format=json`,
+              wikiHeaders,
+              6500
+            );
+            const pages = wikiData?.query?.pages ? Object.values(wikiData.query.pages) : [];
+            if (pages.length >= 14) anyProviderHasMore = true;
+            (pages as any[]).forEach((p: any) => {
+              const info = p?.imageinfo?.[0];
+              const thumb = info?.thumburl || info?.url;
+              if (!thumb) return;
+              pushPhoto({
+                id: `wiki-photo-${p.pageid}`,
+                rawTitle: p.title || query,
+                regular: thumb,
+                small: thumb,
+                isCartoonPng: false,
+                mediaKind: "photo",
+                source: "Photo",
+                width: info?.thumbwidth || info?.width,
+                height: info?.thumbheight || info?.height,
+                sourcePriority: 30,
+                requireTitleMatch: true,
+              });
+            });
+          })()
+        );
+
+        // Wikipedia Canonical Topic Lead Photos (page 1 only)
+        if (page === 1) {
+          tasks.push(
+            (async () => {
+              const wpData: any = await fetchJsonSafe(
+                `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+                  query
+                )}&gsrlimit=12&prop=pageimages&piprop=thumbnail&pithumbsize=800&format=json`,
+                wikiHeaders,
+                5500
+              );
+              const pages = wpData?.query?.pages ? Object.values(wpData.query.pages) : [];
+              (pages as any[]).forEach((p: any) => {
+                const thumb = p?.thumbnail?.source;
+                if (!thumb || thumb.toLowerCase().includes(".svg")) return;
+                pushPhoto({
+                  id: `wp-photo-${p.pageid}`,
+                  rawTitle: p.title || query,
+                  regular: thumb,
+                  small: thumb,
+                  isCartoonPng: false,
+                  mediaKind: "photo",
+                  source: "Reference Photo",
+                  width: p?.thumbnail?.width,
+                  height: p?.thumbnail?.height,
+                  sourcePriority: 34,
+                });
+              });
+            })()
+          );
+        }
+      }
 
       await Promise.allSettled(tasks);
 
-      if (prioritizeCartoon) {
-        combinedPhotos.sort((a, b) => (b.isCartoonPng ? 1 : 0) - (a.isCartoonPng ? 1 : 0));
-      }
+      combinedPhotos.sort((a, b) => b.relevanceScore - a.relevanceScore);
 
-      res.json({ results: combinedPhotos });
+      res.json({
+        results: combinedPhotos,
+        page,
+        hasMore: anyProviderHasMore && page < 8,
+        mode,
+        framing,
+      });
     } catch (err: any) {
       console.error("Photo search error:", err);
-      res.json({ results: [] });
+      res.json({ results: [], page: 1, hasMore: false });
     }
   });
 
