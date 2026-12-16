@@ -1,5 +1,6 @@
 import React from 'react';
 import { Gamepad2, Sparkles, HelpCircle, CheckCircle2, Gift, Trophy, Zap, Play } from 'lucide-react';
+import { extractGamePreviewMedia, PreviewMediaCandidate } from '../utils/gamePreviewMedia';
 
 import noiseControlCardImg from '../assets/images/noise_control_card_1795022921714.jpg';
 
@@ -10,7 +11,106 @@ export interface GameThumbnailProps {
   info?: any;
   game?: any;
   compact?: boolean;
+  disableQuestionMedia?: boolean;
+  showGifBadge?: boolean;
 }
+
+export interface GameMediaCoverProps {
+  candidates: PreviewMediaCandidate[];
+  alt: string;
+  compact?: boolean;
+  showGifBadge?: boolean;
+  bgGradient?: string;
+  renderFallback: () => React.ReactNode;
+}
+
+/**
+ * Renders the highest-priority GIF or picture from a game's questions/cards.
+ * Automatically cascades to the next candidate on load error, and seamlessly
+ * falls back to `renderFallback()` if all external URLs fail.
+ */
+export const GameMediaCover: React.FC<GameMediaCoverProps> = ({
+  candidates,
+  alt,
+  compact = false,
+  showGifBadge = true,
+  bgGradient = 'from-slate-900 via-slate-800 to-slate-900',
+  renderFallback,
+}) => {
+  const firstUrl = candidates[0]?.url || '';
+  const [candidateIdx, setCandidateIdx] = React.useState(0);
+
+  React.useEffect(() => {
+    setCandidateIdx(0);
+  }, [firstUrl, candidates.length]);
+
+  const active = candidates[candidateIdx];
+  if (!active) {
+    return <>{renderFallback()}</>;
+  }
+
+  const handleError = () => {
+    setCandidateIdx((prev) => prev + 1);
+  };
+
+  if (compact) {
+    return (
+      <div className="absolute inset-0 w-full h-full bg-slate-100 dark:bg-slate-800 overflow-hidden pointer-events-none select-none">
+        <img
+          src={active.url}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          alt={alt}
+          onError={handleError}
+          className={`w-full h-full ${active.isStickerOrIcon ? 'object-contain p-1.5' : 'object-cover'}`}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`absolute inset-0 w-full h-full overflow-hidden pointer-events-none select-none ${
+        active.isStickerOrIcon
+          ? `bg-gradient-to-br ${bgGradient} flex items-center justify-center`
+          : 'bg-slate-900'
+      }`}
+    >
+      {active.isStickerOrIcon ? (
+        <>
+          <div className="absolute inset-0 bg-white/10 dark:bg-black/15" />
+          <img
+            src={active.url}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            alt={alt}
+            onError={handleError}
+            className="relative z-10 max-w-[78%] max-h-[78%] object-contain drop-shadow-md group-hover:scale-[1.06] transition-transform duration-300"
+          />
+        </>
+      ) : (
+        <img
+          src={active.url}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          alt={alt}
+          onError={handleError}
+          className="w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-300"
+        />
+      )}
+
+      {/* Subtle top-right GIF indicator when showcasing an animated GIF */}
+      {showGifBadge && active.isGif && (
+        <span className="absolute top-2.5 right-2.5 z-20 px-2 py-0.5 rounded-md bg-slate-950/75 backdrop-blur-xs text-white text-[10px] font-extrabold tracking-wider uppercase shadow-xs">
+          GIF
+        </span>
+      )}
+    </div>
+  );
+};
 
 interface PaletteTheme {
   bgGradient: string;
@@ -398,8 +498,19 @@ function extractGameContent(game: any, gameType: string, info: any) {
   };
 }
 
-export const GameThumbnail = React.memo(({ gameType, info = {}, game, compact = false }: GameThumbnailProps) => {
+export const GameThumbnail = React.memo(({
+  gameType,
+  info = {},
+  game,
+  compact = false,
+  disableQuestionMedia = false,
+  showGifBadge = true,
+}: GameThumbnailProps) => {
   const normalizedType = (gameType || game?.gameType || '').toLowerCase().trim();
+  const previewMedia = React.useMemo(
+    () => (game && !disableQuestionMedia ? extractGamePreviewMedia(game) : null),
+    [game, disableQuestionMedia]
+  );
   const content = React.useMemo(
     () => extractGameContent(game, normalizedType, info),
     [game, normalizedType, info?.title, info?.icon]
@@ -449,8 +560,7 @@ export const GameThumbnail = React.memo(({ gameType, info = {}, game, compact = 
     (typeof info?.icon === 'string' && info.icon.startsWith('/images/') ? info.icon : null) ||
     null;
 
-  // Compact 64x64 mode for small icons in My Games folder list
-  if (compact) {
+  const renderCompactFallback = () => {
     if (resolvedCardImg) {
       return (
         <img
@@ -471,6 +581,23 @@ export const GameThumbnail = React.memo(({ gameType, info = {}, game, compact = 
         </span>
       </div>
     );
+  };
+
+  // Compact 64x64 mode for small icons in My Games / folder previews
+  if (compact) {
+    if (previewMedia?.hasMedia) {
+      return (
+        <GameMediaCover
+          candidates={previewMedia.candidates}
+          alt={cleanTitle || info?.title || 'Game preview'}
+          compact={true}
+          showGifBadge={false}
+          bgGradient={palette.bgGradient}
+          renderFallback={renderCompactFallback}
+        />
+      );
+    }
+    return renderCompactFallback();
   }
 
   // Template card mode (no custom game object passed)
@@ -487,6 +614,7 @@ export const GameThumbnail = React.memo(({ gameType, info = {}, game, compact = 
     );
   }
 
+  const renderSyntheticThumbnail = (): React.ReactNode => {
   // 1. BUBBLE ISLAND (bubble-sentence-pro)
   if (normalizedType === 'bubble-sentence-pro' || normalizedType === 'bubble-island') {
     const isMcq = mode === 'multiple-choice';
@@ -1240,4 +1368,20 @@ export const GameThumbnail = React.memo(({ gameType, info = {}, game, compact = 
       </div>
     </div>
   );
+  };
+
+  if (previewMedia?.hasMedia) {
+    return (
+      <GameMediaCover
+        candidates={previewMedia.candidates}
+        alt={cleanTitle || info?.title || 'Game preview'}
+        showGifBadge={showGifBadge}
+        bgGradient={palette.bgGradient}
+        renderFallback={renderSyntheticThumbnail}
+      />
+    );
+  }
+
+  return <>{renderSyntheticThumbnail()}</>;
 });
+

@@ -38,7 +38,8 @@ import { collection, query, where, getDocs, doc, deleteDoc, writeBatch, addDoc, 
 import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { GameCategoryId, ViewState } from '../types';
-import { GameThumbnail } from '../components/GameThumbnail';
+import { GameThumbnail, GameMediaCover } from '../components/GameThumbnail';
+import { extractGamePreviewMedia } from '../utils/gamePreviewMedia';
 import { GameModeModal, detectOriginalGameMode, PLAYABLE_GAME_OPTIONS, isVideoQuizData } from '../components/GameModeModal';
 import { UNIVERSAL_FORMAT_LIST, UniversalQuestionType } from '../utils/universalGameAdapter';
 import { CreateHomeworkModal } from '../components/CreateHomeworkModal';
@@ -1392,11 +1393,15 @@ export const GamesLibrary = ({
                     game.isUniversalGame === true ||
                     game.gameType === 'universal-creator' ||
                     game.originalGameType === 'universal-creator';
+                  const matchedTemplate = gameTemplates.find(t => t.id === game.gameType);
+                  const templateObj = matchedTemplate || {};
                   const templateTitle = isUniversal
                     ? 'All Connected Games'
-                    : gameTemplates.find(t => t.id === game.gameType)?.title ||
+                    : matchedTemplate?.title ||
                       PLAYABLE_GAME_OPTIONS.find(o => o.id === detectOriginalGameMode(game))?.title ||
                       'Mystery Box';
+                  const previewMedia = extractGamePreviewMedia(game);
+                  const gameTitleText = game.topic || game.name || game.title || t('gamesLib.untitledGame');
 
                   return (
                     <div
@@ -1409,21 +1414,41 @@ export const GamesLibrary = ({
                       onClick={() => {
                         openGameInNewTab(game);
                       }}
-                      className={`perf-card group bg-white dark:bg-slate-900 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] hover:shadow-md transition-shadow duration-150 border border-slate-200/90 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-500/60 flex flex-col relative cursor-pointer ${
+                      className={`perf-card group bg-white dark:bg-slate-900 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] hover:shadow-lg hover:-translate-y-0.5 transition-all duration-150 border border-slate-200/90 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-500/60 flex flex-col relative cursor-pointer ${
                         openMenuId === game.id ? 'z-50' : 'z-10'
                       }`}
                     >
-                      <div className="p-5 flex flex-col h-full relative z-10 rounded-2xl">
-                        {/* Card Top: Title + 3D Game Thumbnail */}
-                        <div className="flex justify-between items-start gap-3 mb-3.5">
+                      {/* When questions/cards contain pictures or GIFs: showcase media in the top part */}
+                      {previewMedia.hasMedia && (
+                        <div className="relative h-36 sm:h-40 w-full rounded-t-2xl overflow-hidden bg-slate-900 border-b border-slate-100 dark:border-slate-800 shrink-0">
+                          <GameMediaCover
+                            candidates={previewMedia.candidates}
+                            alt={gameTitleText}
+                            showGifBadge={true}
+                            renderFallback={() => (
+                              <GameThumbnail
+                                gameType={game.gameType}
+                                info={templateObj}
+                                game={game}
+                                disableQuestionMedia={true}
+                              />
+                            )}
+                          />
+                        </div>
+                      )}
+
+                      <div className={`${previewMedia.hasMedia ? 'p-4' : 'p-5'} flex flex-col flex-1 relative z-10`}>
+                        {/* Topic & Status Header (moved down below the top picture when media exists) */}
+                        <div className={`flex justify-between items-start gap-3 ${previewMedia.hasMedia ? 'mb-3' : 'mb-3.5'}`}>
                           <div className="flex-1 min-w-0">
                             <h3
-                              className="font-extrabold text-base text-slate-900 dark:text-white line-clamp-2 leading-snug group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors"
+                              className="font-extrabold text-[15px] sm:text-base text-slate-900 dark:text-white line-clamp-2 leading-snug group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors"
                               {...(game.topic || game.name || game.title
                                 ? { 'data-no-translate': true, 'data-game-topic': true }
                                 : {})}
+                              title={gameTitleText}
                             >
-                              {game.topic || game.name || game.title || t('gamesLib.untitledGame')}
+                              {gameTitleText}
                             </h3>
 
                             {/* Clean Unboxed Status & Folder Metadata */}
@@ -1452,18 +1477,22 @@ export const GamesLibrary = ({
                             </div>
                           </div>
 
-                          <div className="w-14 h-14 bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 rounded-xl flex items-center justify-center font-bold group-hover:scale-105 transition-transform shrink-0 z-20 relative overflow-hidden shadow-2xs">
-                            <GameThumbnail
-                              gameType={game.gameType}
-                              info={gameTemplates.find(t => t.id === game.gameType) || {}}
-                              game={game}
-                              compact={true}
-                            />
-                          </div>
+                          {/* Show compact game-mode thumbnail on the right only when there is no top question picture/GIF */}
+                          {!previewMedia.hasMedia && (
+                            <div className="w-14 h-14 bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 rounded-xl flex items-center justify-center font-bold group-hover:scale-105 transition-transform shrink-0 z-20 relative overflow-hidden shadow-2xs">
+                              <GameThumbnail
+                                gameType={game.gameType}
+                                info={templateObj}
+                                game={game}
+                                compact={true}
+                                disableQuestionMedia={true}
+                              />
+                            </div>
+                          )}
                         </div>
 
                         {/* Structured Metadata Rows */}
-                        <div className="space-y-1.5 mb-4 p-3 bg-slate-50/90 dark:bg-slate-800/60 rounded-xl border border-slate-200/70 dark:border-slate-700/70 mt-auto text-xs">
+                        <div className="space-y-1.5 mb-3.5 p-3 bg-slate-50/90 dark:bg-slate-800/60 rounded-xl border border-slate-200/70 dark:border-slate-700/70 mt-auto text-xs">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-semibold text-slate-500 dark:text-slate-400">
                               {t('gamesLib.gameMode')}

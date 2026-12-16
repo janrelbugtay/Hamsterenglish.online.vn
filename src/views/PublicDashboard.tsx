@@ -731,87 +731,86 @@ export function PublicDashboard({
   };
 
   return (
-    <div className="max-w-6xl mx-auto py-8 px-4 flex flex-col gap-8">
-      {/* Header Banner */}
-      <div className="bg-gradient-to-br from-brand-purple to-indigo-600 p-8 rounded-[32px] shadow-lg text-white relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
-        <div className="absolute bottom-0 left-0 w-48 h-48 bg-brand-yellow/20 rounded-full blur-2xl translate-y-1/2 -translate-x-1/2"></div>
-        
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div>
-            <h1 className="text-4xl md:text-5xl font-black mb-3 flex items-center gap-3">
-              <Users className="w-10 h-10 text-brand-yellow" />
+    <div className="max-w-7xl mx-auto py-6 sm:py-8 px-4 flex flex-col gap-6">
+      {/* Clean Editorial Community Header */}
+      <div className="bg-white dark:bg-slate-900 px-6 py-6 sm:px-8 sm:py-7 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2.5 mb-1.5">
+            <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/70 dark:border-indigo-800/60 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
+              <Users className="w-5 h-5" />
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
               Community Hub
             </h1>
-            <p className="text-indigo-100 text-lg max-w-2xl font-medium leading-relaxed">
-              Discover, play, and share educational games created by teachers from around the world.
-            </p>
           </div>
-          
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            {/* Users Stat */}
-            <div className="bg-white/10 backdrop-blur-md border border-white/20 p-4 rounded-2xl flex items-center gap-4 shadow-sm">
-               <div className="w-12 h-12 bg-white/20 rounded-full flex items-center justify-center">
-                 <Users size={24} className="text-white" />
-               </div>
-               <div>
-                 <div className="text-3xl font-black">{pageVisits.toLocaleString()}</div>
-                 <div className="text-indigo-100 text-sm font-semibold uppercase tracking-wider">Users</div>
-               </div>
+          <p className="text-slate-500 dark:text-slate-400 text-sm sm:text-[15px] max-w-2xl leading-relaxed">
+            Discover, play, and share classroom games created by teachers from around the world.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 sm:gap-6 shrink-0">
+          <div className="flex items-center gap-5 sm:gap-6 tabular-nums">
+            <div>
+              <div className="text-2xl font-extrabold text-slate-900 dark:text-white leading-none">
+                {pageVisits.toLocaleString()}
+              </div>
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mt-1">
+                Users
+              </div>
             </div>
 
-            {/* Public Games Stat */}
-            <div className="bg-white/10 backdrop-blur-md border border-white/20 p-4 rounded-2xl flex items-center gap-4 shadow-sm">
-               <div className="w-12 h-12 bg-white/20 rounded-full flex items-center justify-center">
-                 <Gamepad2 size={24} className="text-white" />
-               </div>
-               <div>
-                 <div className="text-3xl font-black">{games.length}</div>
-                 <div className="text-indigo-100 text-sm font-semibold uppercase tracking-wider">Public Games</div>
-               </div>
-            </div>
+            <div className="w-px h-8 bg-slate-200 dark:bg-slate-800" aria-hidden="true" />
 
-            <button
-              onClick={handleManualRefresh}
-              title="Refresh Community Hub"
-              disabled={isRefreshing}
-              className="w-12 h-12 bg-white/10 hover:bg-white/20 border border-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center text-white transition-all cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw size={20} className={isRefreshing ? "animate-spin" : ""} />
-            </button>
+            <div>
+              <div className="text-2xl font-extrabold text-slate-900 dark:text-white leading-none">
+                {games.length.toLocaleString()}
+              </div>
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mt-1">
+                Public Games
+              </div>
+            </div>
           </div>
+
+          <button
+            onClick={handleManualRefresh}
+            title="Refresh Community Hub"
+            disabled={isRefreshing}
+            className="w-10 h-10 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-center text-slate-600 dark:text-slate-300 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw size={17} className={isRefreshing ? "animate-spin" : ""} />
+          </button>
         </div>
       </div>
 
-      {/* Filter and Sort Control Center */}
-      <div className="flex flex-col gap-4 bg-white dark:bg-slate-800 p-5 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-700">
+      {/* Streamlined Filter and Sort Control Center */}
+      <div className="flex flex-col gap-3.5 bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] border border-slate-200/90 dark:border-slate-800">
         {/* Row 1: Search & Dropdowns */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
           <div className="relative md:col-span-6">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={20} />
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
             <input
               type="text"
               placeholder="Search topics, game titles, class levels, or creators..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-12 pr-4 py-3 bg-slate-50 dark:bg-slate-900 border-2 border-slate-100 dark:border-slate-700 rounded-2xl focus:outline-none focus:ring-2 focus:ring-brand-purple/50 focus:border-brand-purple transition-all font-medium text-slate-800 dark:text-slate-100 placeholder:text-slate-400 text-sm"
+              className="w-full pl-10 pr-9 py-2.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition-all font-medium text-slate-800 dark:text-slate-100 placeholder:text-slate-400 text-sm"
             />
             {searchTerm && (
-              <button 
+              <button
                 onClick={() => setSearchTerm("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
               >
-                <X size={16} />
+                <X size={15} />
               </button>
             )}
           </div>
-          
+
           <div className="relative md:col-span-3">
-            <Filter className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={17} />
-            <select 
+            <Filter className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={16} />
+            <select
               value={filterType}
               onChange={(e) => setFilterType(e.target.value)}
-              className="w-full pl-10 pr-8 py-3 bg-slate-50 dark:bg-slate-900 border-2 border-slate-100 dark:border-slate-700 rounded-2xl focus:outline-none focus:ring-2 focus:ring-brand-purple/50 appearance-none font-semibold text-slate-700 dark:text-slate-200 cursor-pointer text-sm"
+              className="w-full pl-9 pr-8 py-2.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 appearance-none font-semibold text-slate-700 dark:text-slate-200 cursor-pointer text-sm"
             >
               <option value="all">All Game Types</option>
               {availableTypes.map(type => {
@@ -822,11 +821,11 @@ export function PublicDashboard({
           </div>
 
           <div className="relative md:col-span-3">
-            <GraduationCap className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={17} />
+            <GraduationCap className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={16} />
             <select
               value={selectedLevel}
               onChange={(e) => setSelectedLevel(e.target.value)}
-              className="w-full pl-10 pr-8 py-3 bg-slate-50 dark:bg-slate-900 border-2 border-slate-100 dark:border-slate-700 rounded-2xl focus:outline-none focus:ring-2 focus:ring-brand-purple/50 appearance-none font-semibold text-slate-700 dark:text-slate-200 cursor-pointer text-sm"
+              className="w-full pl-9 pr-8 py-2.5 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 appearance-none font-semibold text-slate-700 dark:text-slate-200 cursor-pointer text-sm"
             >
               <option value="all">All Grades & Courses</option>
               <optgroup label="Cambridge Courses">
@@ -847,65 +846,61 @@ export function PublicDashboard({
           </div>
         </div>
 
-        {/* Row 2: Sort Actions Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-700/60 text-sm">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-extrabold text-xs uppercase tracking-wider text-slate-400 mr-1 flex items-center gap-1">
-              <ArrowUpDown size={13} /> Sort:
+        {/* Row 2: Sort & Ownership Actions Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800 text-sm">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="font-bold text-[11px] uppercase tracking-wider text-slate-400 mr-1 flex items-center gap-1">
+              <ArrowUpDown size={12} /> Sort
             </span>
-            
-            {/* Latest Published */}
+
             <button
               onClick={() => setSortBy('latest')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-bold transition-all cursor-pointer text-xs md:text-sm shadow-sm ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer text-xs ${
                 sortBy === 'latest'
-                  ? 'bg-brand-purple text-white shadow-purple-500/25 ring-2 ring-brand-purple/30'
-                  : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                  : 'bg-slate-100/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-700'
               }`}
             >
-              <Flame size={15} className={sortBy === 'latest' ? 'text-amber-300 fill-amber-300' : 'text-slate-400'} />
-              <span>Latest Published</span>
+              <Flame size={13} className={sortBy === 'latest' ? 'text-amber-400' : 'text-slate-400'} />
+              <span>Latest</span>
             </button>
 
-            {/* Sort by Grade 1 to 12 */}
             <button
               onClick={() => setSortBy('grade-asc')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-bold transition-all cursor-pointer text-xs md:text-sm shadow-sm ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer text-xs ${
                 sortBy === 'grade-asc'
-                  ? 'bg-amber-600 text-white shadow-amber-500/25 ring-2 ring-amber-500/30'
-                  : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                  : 'bg-slate-100/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-700'
               }`}
             >
-              <GraduationCap size={15} className={sortBy === 'grade-asc' ? 'text-amber-200' : 'text-slate-400'} />
-              <span>Grade 1 → 12</span>
+              <GraduationCap size={13} />
+              <span>Grade 1–12</span>
             </button>
 
-            {/* Sort by Cambridge Course */}
             <button
               onClick={() => setSortBy('cambridge-asc')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-bold transition-all cursor-pointer text-xs md:text-sm shadow-sm ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer text-xs ${
                 sortBy === 'cambridge-asc'
-                  ? 'bg-indigo-600 text-white shadow-indigo-500/25 ring-2 ring-indigo-500/30'
-                  : 'bg-slate-100 dark:bg-slate-700/60 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                  : 'bg-slate-100/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-700'
               }`}
             >
-              <Award size={15} className={sortBy === 'cambridge-asc' ? 'text-indigo-200' : 'text-slate-400'} />
-              <span>Cambridge (Starters → IELTS)</span>
+              <Award size={13} />
+              <span>Cambridge</span>
             </button>
 
-            {/* Additional sorting options dropdown */}
             <div className="relative inline-flex items-center">
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SortMode)}
-                className="pl-2.5 pr-6 py-1.5 bg-slate-100 dark:bg-slate-700/60 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl font-semibold text-xs text-slate-700 dark:text-slate-200 cursor-pointer appearance-none outline-none border border-slate-200/50 dark:border-slate-600"
+                className="pl-2.5 pr-6 py-1.5 bg-slate-100/80 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 rounded-lg font-semibold text-xs text-slate-700 dark:text-slate-200 cursor-pointer appearance-none outline-none border border-slate-200/60 dark:border-slate-700"
               >
-                <option value="latest">Sort: Latest Published</option>
-                <option value="grade-asc">Sort: Grade (1 to 12)</option>
-                <option value="cambridge-asc">Sort: Cambridge (Starters to IELTS)</option>
-                <option value="questions-desc">Sort: Most Questions</option>
-                <option value="title-asc">Sort: Title (A - Z)</option>
-                <option value="oldest">Sort: Oldest Published</option>
+                <option value="latest">More: Latest Published</option>
+                <option value="grade-asc">More: Grade (1 to 12)</option>
+                <option value="cambridge-asc">More: Cambridge (Starters to IELTS)</option>
+                <option value="questions-desc">More: Most Questions</option>
+                <option value="title-asc">More: Title (A - Z)</option>
+                <option value="oldest">More: Oldest Published</option>
               </select>
             </div>
           </div>
@@ -914,10 +909,10 @@ export function PublicDashboard({
             {hasActiveFilters && (
               <button
                 onClick={clearAllFilters}
-                className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-slate-500 dark:text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-xl transition cursor-pointer"
+                className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors cursor-pointer"
               >
-                <X size={14} />
-                <span>Reset Filters</span>
+                <X size={13} />
+                <span>Reset</span>
               </button>
             )}
 
@@ -928,15 +923,15 @@ export function PublicDashboard({
                   setOnlyOthersGames(next);
                   if (next) setOnlyMyGames(false);
                 }}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-bold transition-all cursor-pointer text-xs md:text-sm ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer text-xs tabular-nums border ${
                   onlyOthersGames
-                    ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/20'
-                    : 'bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border border-rose-500/30 hover:bg-rose-100'
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : 'bg-white dark:bg-slate-800 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800/60 hover:bg-rose-50 dark:hover:bg-rose-950/40'
                 }`}
                 title="Admin filter: Show only games published by other users in the community"
               >
-                <ShieldAlert size={15} />
-                <span>Published by Others ({othersGamesCount})</span>
+                <ShieldAlert size={13} />
+                <span>Others ({othersGamesCount})</span>
               </button>
             )}
 
@@ -947,32 +942,31 @@ export function PublicDashboard({
                   setOnlyMyGames(next);
                   if (next) setOnlyOthersGames(false);
                 }}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl font-bold transition-all cursor-pointer text-xs md:text-sm ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer text-xs tabular-nums border ${
                   onlyMyGames
-                    ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/20'
-                    : 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-100'
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
                 }`}
               >
-                <UserCheck size={15} />
-                <span>My Published Games ({myGamesCount})</span>
+                <UserCheck size={13} />
+                <span>My Published ({myGamesCount})</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Row 3: Quick Filter Pills - Cambridge & School Grades without numbers */}
-        <div className="flex flex-col gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-700/60">
-          {/* Cambridge Course Pills */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-500 dark:text-indigo-400 shrink-0 flex items-center gap-1 min-w-[76px]">
-              <Award size={13} /> Cambridge:
+        {/* Row 3: Quick Filter Chips - Cambridge, Grades & Global Success */}
+        <div className="flex flex-col gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 shrink-0 flex items-center gap-1 min-w-[92px]">
+              <Award size={12} className="text-indigo-500" /> Cambridge
             </span>
             <button
               onClick={() => setSelectedLevel('all')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer shrink-0 ${
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
                 selectedLevel === 'all'
-                  ? 'bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900 shadow-sm'
-                  : 'bg-slate-100 dark:bg-slate-700/50 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
               }`}
             >
               All
@@ -983,10 +977,10 @@ export function PublicDashboard({
                 <button
                   key={c.id}
                   onClick={() => setSelectedLevel(isSelected ? 'all' : c.id)}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer shrink-0 border ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0 border ${
                     isSelected
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                      : 'bg-indigo-50/70 hover:bg-indigo-100/80 dark:bg-indigo-950/30 dark:hover:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 border-indigo-200/60 dark:border-indigo-800/40'
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-white dark:bg-slate-800/70 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-slate-700 dark:text-slate-300 border-slate-200/80 dark:border-slate-700'
                   }`}
                 >
                   {c.label}
@@ -995,10 +989,9 @@ export function PublicDashboard({
             })}
           </div>
 
-          {/* School Grade Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400 shrink-0 flex items-center gap-1 min-w-[76px]">
-              <GraduationCap size={13} /> Grades:
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 shrink-0 flex items-center gap-1 min-w-[92px]">
+              <GraduationCap size={12} className="text-amber-500" /> Grades
             </span>
             {ALL_GRADES.map((grade) => {
               const isSelected = selectedLevel === grade;
@@ -1006,10 +999,10 @@ export function PublicDashboard({
                 <button
                   key={grade}
                   onClick={() => setSelectedLevel(isSelected ? 'all' : grade)}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer shrink-0 border ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0 border ${
                     isSelected
-                      ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
-                      : 'bg-amber-50/70 hover:bg-amber-100/80 dark:bg-amber-950/30 dark:hover:bg-amber-900/40 text-amber-800 dark:text-amber-300 border-amber-200/60 dark:border-amber-800/40'
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : 'bg-white dark:bg-slate-800/70 hover:bg-amber-50 dark:hover:bg-amber-950/40 text-slate-700 dark:text-slate-300 border-slate-200/80 dark:border-slate-700'
                   }`}
                 >
                   {grade}
@@ -1018,10 +1011,9 @@ export function PublicDashboard({
             })}
           </div>
 
-          {/* Global Success (6 to 9) Pills directly under the grades */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none pt-1 border-t border-slate-100 dark:border-slate-700/40">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 shrink-0 flex items-center gap-1 min-w-[76px]">
-              <BookOpen size={13} /> Global Success:
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 shrink-0 flex items-center gap-1 min-w-[92px]">
+              <BookOpen size={12} className="text-emerald-500" /> Global
             </span>
             {GLOBAL_SUCCESS_LEVELS.map((gs) => {
               const isSelected = selectedLevel === gs.id;
@@ -1029,10 +1021,10 @@ export function PublicDashboard({
                 <button
                   key={gs.id}
                   onClick={() => setSelectedLevel(isSelected ? 'all' : gs.id)}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer shrink-0 border ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0 border ${
                     isSelected
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                      : 'bg-emerald-50/70 hover:bg-emerald-100/80 dark:bg-emerald-950/30 dark:hover:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800/40'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white dark:bg-slate-800/70 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 text-slate-700 dark:text-slate-300 border-slate-200/80 dark:border-slate-700'
                   }`}
                 >
                   {gs.label}
@@ -1044,18 +1036,19 @@ export function PublicDashboard({
       </div>
 
       {/* Results Header Info */}
-      <div className="flex items-center justify-between text-xs sm:text-sm text-slate-500 dark:text-slate-400 px-1 font-semibold">
+      <div className="flex items-center justify-between text-xs sm:text-sm text-slate-500 dark:text-slate-400 px-1 font-medium tabular-nums">
         <div>
-          Showing <span className="font-bold text-slate-800 dark:text-slate-100">{sortedGames.length}</span> {sortedGames.length === 1 ? 'game' : 'games'}
+          Showing <span className="font-bold text-slate-900 dark:text-white">{sortedGames.length}</span> {sortedGames.length === 1 ? 'game' : 'games'}
           {selectedLevel !== 'all' && (
-            <span> in <span className="text-brand-purple font-bold">{selectedLevel}</span></span>
+            <span> in <span className="text-indigo-600 dark:text-indigo-400 font-semibold">{selectedLevel}</span></span>
           )}
           {filterType !== 'all' && (
             <span> · {getTemplateInfo(filterType).title}</span>
           )}
         </div>
         <div className="text-slate-400">
-          Sorted by: <span className="text-slate-700 dark:text-slate-200 font-bold capitalize">
+          Sorted by:{' '}
+          <span className="text-slate-700 dark:text-slate-200 font-semibold">
             {sortBy === 'latest' ? 'Latest Published' :
              sortBy === 'grade-asc' ? 'Grade (1 to 12)' :
              sortBy === 'cambridge-asc' ? 'Cambridge (Starters to IELTS)' :
@@ -1068,17 +1061,17 @@ export function PublicDashboard({
       {/* Games Grid */}
       {loading ? (
         <div className="flex flex-col items-center justify-center py-20">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-4 border-brand-purple"></div>
-          <p className="mt-4 text-slate-500 font-semibold">Loading community games...</p>
+          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600"></div>
+          <p className="mt-4 text-slate-500 text-sm font-semibold">Loading community games...</p>
         </div>
       ) : sortedGames.length === 0 ? (
-        <div className="bg-white dark:bg-slate-800 rounded-[28px] p-12 text-center border-2 border-dashed border-slate-200 dark:border-slate-700">
-          <div className="w-20 h-20 bg-slate-100 dark:bg-slate-700 rounded-full flex items-center justify-center mx-auto mb-6">
-            <Search className="w-10 h-10 text-slate-400" />
+        <div className="bg-white dark:bg-slate-900 rounded-2xl p-12 text-center border border-dashed border-slate-200 dark:border-slate-700">
+          <div className="w-16 h-16 bg-slate-100 dark:bg-slate-800 rounded-full flex items-center justify-center mx-auto mb-5">
+            <Search className="w-8 h-8 text-slate-400" />
           </div>
-          <h3 className="text-2xl font-bold text-slate-800 dark:text-slate-200 mb-2">No games found</h3>
-          <p className="text-slate-500 max-w-md mx-auto mb-6">
-            {onlyMyGames 
+          <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">No games found</h3>
+          <p className="text-slate-500 text-sm max-w-md mx-auto mb-6">
+            {onlyMyGames
               ? "You haven't published any games to the Community yet. Go to 'My Games' and toggle 'Publish to Community' to share your work!"
               : selectedLevel !== 'all'
               ? `No games found matching ${selectedLevel}. Try switching to another grade, Cambridge course, or clear filters.`
@@ -1087,21 +1080,21 @@ export function PublicDashboard({
           {hasActiveFilters && (
             <button
               onClick={clearAllFilters}
-              className="px-6 py-2.5 bg-brand-purple text-white font-bold rounded-xl hover:bg-purple-700 transition cursor-pointer"
+              className="px-5 py-2.5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-semibold text-sm rounded-xl hover:bg-indigo-600 dark:hover:bg-indigo-500 dark:hover:text-white transition-colors cursor-pointer"
             >
               Show All Community Games
             </button>
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
           {sortedGames.map((game) => {
             const info = getTemplateInfo(game.gameType);
-            const isMultiModeCompatible = isInterchangeableGame(game);
             const isOwner = isGameOwnedByUser(game, user);
             const isFresh = isRecentGame(game);
             const badge = getGameDisplayBadge(game);
             const itemCount =
+              game.universalItems?.length ||
               game.customQuestions?.length ||
               game.questions?.length ||
               game.customSentences?.length ||
@@ -1113,7 +1106,7 @@ export function PublicDashboard({
                 ? "Sentences"
                 : game.gameType === "flashcards-match"
                 ? "Cards"
-                : "Questions";
+                : "Qs";
             const creatorLabel = (game.creatorName || "Community Teacher").trim();
             const creatorInitial = creatorLabel.charAt(0).toUpperCase() || "T";
             const canAdminDeleteOtherGame = isAdmin && !isOwner;
@@ -1122,86 +1115,84 @@ export function PublicDashboard({
             return (
               <div
                 key={game.id}
-                className="perf-card group bg-white dark:bg-slate-800/95 rounded-[26px] overflow-hidden shadow-sm hover:shadow-xl hover:-translate-y-0.5 transition-all duration-200 border border-slate-200/85 dark:border-slate-700/80 hover:border-brand-purple/40 dark:hover:border-purple-500/40 flex flex-col cursor-pointer relative"
+                className="perf-card group bg-white dark:bg-slate-900 rounded-2xl overflow-hidden shadow-[0_1px_3px_rgba(15,23,42,0.05)] hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200 border border-slate-200/90 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-500/60 flex flex-col cursor-pointer relative"
                 onClick={() => {
                   openGameInNewTab(game);
                 }}
               >
-                {/* Thumbnail Stage — clean, unobstructed top header inside GameThumbnail */}
-                <div className="aspect-[4/3] bg-slate-900 flex items-center justify-center relative overflow-hidden border-b border-slate-100 dark:border-slate-700/80">
-                  <GameThumbnail gameType={game.gameType} info={info} game={game} />
+                {/* Media Showcase Stage — GIF-first question photo or fallback generated preview */}
+                <div className="aspect-[16/10] bg-slate-900 flex items-center justify-center relative overflow-hidden border-b border-slate-100 dark:border-slate-800">
+                  <GameThumbnail gameType={game.gameType} info={info} game={game} showGifBadge={true} />
 
-                  {/* Hover Play Stage Overlay */}
-                  <div className="absolute inset-0 bg-slate-950/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity duration-200 z-20">
-                    <div className="px-4 py-2.5 bg-brand-purple text-white rounded-2xl flex items-center gap-2 transform scale-90 group-hover:scale-100 transition-transform duration-200 shadow-lg font-extrabold text-sm">
-                      <Play className="fill-current" size={16} />
+                  {/* Clean Hover Play Overlay */}
+                  <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity duration-200 z-20">
+                    <div className="px-4 py-2 bg-white text-slate-950 rounded-xl flex items-center gap-2 transform scale-95 group-hover:scale-100 transition-transform duration-200 shadow-lg font-bold text-xs tracking-tight">
+                      <Play className="fill-current" size={14} />
                       <span>Play Game</span>
                     </div>
                   </div>
                 </div>
 
-                {/* Card Content Body */}
-                <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3.5">
-                  <div className="flex flex-col gap-2">
-                    {/* Row 1: Game Mode + Status / Curriculum Badges (never overlapping the thumbnail) */}
-                    <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700/70 text-slate-700 dark:text-slate-200 text-[11px] font-extrabold tracking-tight">
-                        <Layers size={11} className="text-brand-purple dark:text-purple-400 shrink-0" />
-                        <span className="truncate max-w-[115px]">{info.title}</span>
-                        <span className="text-slate-300 dark:text-slate-500">·</span>
-                        <span className="text-slate-500 dark:text-slate-300 shrink-0">
-                          {itemCount} {itemUnit}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        {isOwner ? (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 flex items-center gap-1">
-                            <Sparkles size={10} /> Your Game
-                          </span>
-                        ) : isFresh ? (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 flex items-center gap-1">
-                            <Flame size={10} /> New
-                          </span>
-                        ) : null}
-
-                        {badge && (
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold whitespace-nowrap border ${badge.badgeClass}`}
-                          >
+                {/* Card Content Body — Clean Unboxed Typographic Hierarchy */}
+                <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                  <div className="flex flex-col gap-1.5">
+                    {/* Unboxed Metadata Line (Game Mode · Count · Level · Status) */}
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex-wrap tabular-nums">
+                      <span className="text-indigo-600 dark:text-indigo-400 font-bold truncate max-w-[120px]">
+                        {info.title}
+                      </span>
+                      <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                      <span>
+                        {itemCount} {itemUnit}
+                      </span>
+                      {badge && (
+                        <>
+                          <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                          <span className="text-slate-700 dark:text-slate-300 font-semibold truncate max-w-[95px]">
                             {badge.label}
                           </span>
-                        )}
-                      </div>
+                        </>
+                      )}
+                      {isOwner ? (
+                        <>
+                          <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                          <span className="text-emerald-600 dark:text-emerald-400 font-bold">Yours</span>
+                        </>
+                      ) : isFresh ? (
+                        <>
+                          <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                          <span className="text-amber-600 dark:text-amber-400 font-bold">New</span>
+                        </>
+                      ) : null}
                     </div>
 
-                    {/* Row 2: Full 2-line readable Game Title */}
+                    {/* Prominent 2-line Game Topic / Title */}
                     <h3
                       {...(game.topic || game.name || game.title
                         ? { "data-no-translate": "true", "data-game-topic": "true" }
                         : {})}
-                      className="font-extrabold text-[15px] sm:text-base text-slate-900 dark:text-white leading-snug line-clamp-2 min-h-[2.6rem] group-hover:text-brand-purple dark:group-hover:text-purple-400 transition-colors"
+                      className="font-bold text-[15px] text-slate-900 dark:text-white leading-snug line-clamp-2 min-h-[2.5rem] group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors"
                       title={game.topic || game.name || game.title}
                     >
                       {game.topic || game.name || game.title || "Untitled Game"}
                     </h3>
                   </div>
 
-                  {/* Row 3: Creator Attribution & Admin-Only Delete Function for Others' Games */}
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between gap-2">
+                  {/* Footer: Creator Attribution & Actions */}
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <div
-                        className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-black shrink-0 ${
+                        className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${
                           isOwner
                             ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300"
-                            : "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300"
+                            : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
                         }`}
                       >
                         {creatorInitial}
                       </div>
                       <span
                         data-no-translate="true"
-                        className="text-xs font-bold text-slate-600 dark:text-slate-300 truncate"
+                        className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate"
                         title={`Published by ${creatorLabel}`}
                       >
                         by {creatorLabel}
@@ -1217,9 +1208,9 @@ export function PublicDashboard({
                             setGameToUnpublish(game);
                           }}
                           title="Admin Only: Unpublish your game from Community (keeps it Private in My Games)"
-                          className="px-2.5 py-1.5 rounded-xl text-xs font-extrabold bg-amber-50 hover:bg-amber-600 text-amber-700 hover:text-white dark:bg-amber-950/60 dark:text-amber-300 dark:hover:bg-amber-600 dark:hover:text-white border border-amber-200 dark:border-amber-800/60 transition-colors flex items-center gap-1 cursor-pointer shadow-2xs"
+                          className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-50 hover:bg-amber-600 text-amber-700 hover:text-white dark:bg-amber-950/60 dark:text-amber-300 dark:hover:bg-amber-600 dark:hover:text-white border border-amber-200/80 dark:border-amber-800/60 transition-colors flex items-center gap-1 cursor-pointer"
                         >
-                          <EyeOff size={13} />
+                          <EyeOff size={12} />
                           <span>Unpublish</span>
                         </button>
                       )}
@@ -1232,14 +1223,14 @@ export function PublicDashboard({
                             setGameToDelete(game);
                           }}
                           title="Admin Only: Delete game published by others from Community"
-                          className="px-2.5 py-1.5 rounded-xl text-xs font-extrabold bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white dark:bg-rose-950/60 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white border border-rose-200 dark:border-rose-800/60 transition-colors flex items-center gap-1 cursor-pointer shadow-2xs"
+                          className="px-2 py-1 rounded-lg text-[11px] font-semibold bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white dark:bg-rose-950/60 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white border border-rose-200/80 dark:border-rose-800/60 transition-colors flex items-center gap-1 cursor-pointer"
                         >
-                          <Trash2 size={13} />
+                          <Trash2 size={12} />
                           <span>Delete</span>
                         </button>
                       )}
 
-                      <div className="w-7 h-7 rounded-xl bg-slate-100 dark:bg-slate-700/70 group-hover:bg-brand-purple text-slate-600 dark:text-slate-300 group-hover:text-white flex items-center justify-center transition-colors">
+                      <div className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 group-hover:bg-indigo-600 text-slate-700 dark:text-slate-300 group-hover:text-white flex items-center justify-center transition-colors">
                         <Play size={13} className="ml-0.5 fill-current" />
                       </div>
                     </div>
