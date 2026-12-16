@@ -32,6 +32,7 @@ export type ViewState =
   | "sleeping-hamster"
   | "hamscan"
   | "my-slides"
+  | "tutorials"
   | "ai-3d-character-studio"
   | "universal-creator";
 

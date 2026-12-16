@@ -19,6 +19,7 @@ import {
   CornerDownLeft,
   Box,
   Bell,
+  PlayCircle,
 } from "lucide-react";
 
 import { useAuth } from "../contexts/AuthContext";
@@ -90,6 +91,12 @@ export function Navigation({
       icon: Award,
       view: "class-rewards" as ViewState,
     },
+    {
+      id: "tutorials",
+      label: t("nav.tutorials"),
+      icon: PlayCircle,
+      view: "tutorials" as ViewState,
+    },
     ...(isAdmin
       ? [
           {
@@ -160,7 +167,7 @@ export function Navigation({
                 key={item.id}
                 type="button"
                 onClick={() => {
-                  const freeViews = ["home", "homework", "public-dashboard", "my-slides"];
+                  const freeViews = ["home", "homework", "public-dashboard", "my-slides", "tutorials"];
                   if (!user) {
                     if (freeViews.includes(item.view)) {
                       onViewChange(item.view);

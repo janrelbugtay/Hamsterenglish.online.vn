@@ -7,14 +7,14 @@ export const BOT_ARENA_HALF_D = 48;
 export const BOT_TEAM_SPAWN_X = 48.0;
 export const BOT_TEAM_SPAWN_Z = 39.0;
 
-const ALL_TEAM_ORDER: BotTeamId[] = ['red', 'blue', 'green', 'gold'];
+const ALL_TEAM_ORDER: BotTeamId[] = ['red', 'green'];
 
 export const TEAM_PAINT_HEX: Record<BotTeamId, number> = {
   solo: 0x00b982,
   red: 0xf20d45,
-  blue: 0x2583f5,
+  blue: 0x00b982,
   green: 0x00b982,
-  gold: 0xffad18
+  gold: 0xf20d45
 };
 
 export interface AiDifficultyProfile {
@@ -186,23 +186,19 @@ export function normalizeAiDifficulty(raw: unknown): AiDifficulty {
   return 'easy';
 }
 
-export function getActiveBotTeams(mode: 'solo' | 'teams', teamCount: number): BotTeamId[] {
+export function getActiveBotTeams(mode: 'solo' | 'teams', _teamCount?: number): BotTeamId[] {
   if (mode === 'solo') return [];
-  const clamped = Math.max(2, Math.min(4, Math.round(teamCount || 2)));
-  return ALL_TEAM_ORDER.slice(0, clamped);
+  return ['red', 'green'];
 }
 
 export function normalizeBotTeam(
   team: string | undefined,
   mode: 'solo' | 'teams',
-  teamCount: number
+  _teamCount?: number
 ): BotTeamId {
   if (mode === 'solo') return 'solo';
-  const active = getActiveBotTeams('teams', teamCount);
-  if (team && active.includes(team as BotTeamId)) {
-    return team as BotTeamId;
-  }
-  return active[0] || 'red';
+  if (team === 'green' || team === 'blue') return 'green';
+  return 'red';
 }
 
 export function getBotSpawnPosition(
@@ -225,33 +221,19 @@ export function getBotSpawnPosition(
 
   const jitterA = ((slotIndex % 5) - 2) * 2.8;
   const jitterB = (Math.floor(slotIndex / 5) % 3 - 1) * 2.4;
-  switch (team) {
-    case 'blue':
-      return {
-        x: Number((BOT_TEAM_SPAWN_X + jitterB).toFixed(2)),
-        z: Number(jitterA.toFixed(2)),
-        rotY: -Math.PI / 2
-      };
-    case 'green':
-      return {
-        x: Number(jitterA.toFixed(2)),
-        z: Number((BOT_TEAM_SPAWN_Z + jitterB).toFixed(2)),
-        rotY: Math.PI
-      };
-    case 'gold':
-      return {
-        x: Number(jitterA.toFixed(2)),
-        z: Number((-BOT_TEAM_SPAWN_Z + jitterB).toFixed(2)),
-        rotY: 0
-      };
-    case 'red':
-    default:
-      return {
-        x: Number((-BOT_TEAM_SPAWN_X + jitterB).toFixed(2)),
-        z: Number(jitterA.toFixed(2)),
-        rotY: Math.PI / 2
-      };
+  // Two-team symmetric bases: Red Team on West Wing, Green Team on East Wing
+  if (team === 'green' || team === 'blue') {
+    return {
+      x: Number((BOT_TEAM_SPAWN_X + jitterB).toFixed(2)),
+      z: Number(jitterA.toFixed(2)),
+      rotY: -Math.PI / 2
+    };
   }
+  return {
+    x: Number((-BOT_TEAM_SPAWN_X + jitterB).toFixed(2)),
+    z: Number(jitterA.toFixed(2)),
+    rotY: Math.PI / 2
+  };
 }
 
 export function pickBalancedTeamForNewBot(
@@ -313,7 +295,7 @@ export function createPaintballBotPlayer(
   const botCount = existingArr.filter(p => p.isBot && !p.kicked).length;
   const team = pickBalancedTeamForNewBot(existingArr, mode, teamCount, preferredTeam);
   const spawn = getBotSpawnPosition(team, mode, botCount + Math.floor(Math.random() * 3));
-  const skinIdx = botCount % 6;
+  const skinIdx = mode === 'teams' ? (team === 'green' ? 1 : 0) : botCount % 2;
   const id = `bot-${Date.now().toString(36).slice(-4)}-${Math.random().toString(36).slice(2, 6)}`;
 
   return {

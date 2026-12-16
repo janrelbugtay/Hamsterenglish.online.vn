@@ -364,7 +364,11 @@ async function processThumbnailQueue() {
   glbThumbProcessing = false;
 }
 
-function requestGlbThumbnail(glbUrl: string): Promise<string> {
+export function getCachedGlbThumbnail(glbUrl: string): string | undefined {
+  return glbThumbnailCache.get(glbUrl);
+}
+
+export function requestGlbThumbnail(glbUrl: string): Promise<string> {
   const cached = glbThumbnailCache.get(glbUrl);
   if (cached) return Promise.resolve(cached);
   return new Promise((resolve) => {

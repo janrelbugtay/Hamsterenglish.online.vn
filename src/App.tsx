@@ -39,6 +39,7 @@ import SquidGamePicker from "./views/SquidGamePicker";
 import { SleepingHamster } from "./views/SleepingHamster";
 import { HamScan } from "./views/HamScan";
 import { MySlides } from "./views/MySlides";
+import { Tutorials } from "./views/Tutorials";
 import { UniversalGameCreator } from "./views/UniversalGameCreator";
 import { useAuth } from "./contexts/AuthContext";
 import { useLanguage } from "./contexts/LanguageContext";
@@ -565,7 +566,7 @@ export default function App() {
 
   // Name Picker games, Homework, My Slides, and Hamster Paintball multiplayer links can be used freely by students without signing in
   const isNamePickerView = (v: ViewState) => v === "squid-game-picker" || v === "student-race";
-  const isPublicStudentView = (v: ViewState) => isNamePickerView(v) || v === "homework" || v === "public-dashboard" || v === "hamster-paintball" || v === "sleeping-hamster" || v === "my-slides";
+  const isPublicStudentView = (v: ViewState) => isNamePickerView(v) || v === "homework" || v === "public-dashboard" || v === "hamster-paintball" || v === "sleeping-hamster" || v === "my-slides" || v === "tutorials";
 
   // Proactively redirect to home if visitor has no session and is on an action view
   useEffect(() => {
@@ -990,6 +991,8 @@ export default function App() {
         return <GamesLibrary onViewChange={handleViewChange} isAdmin={isAdmin} publishedGames={publishedGames} />;
       case "my-slides":
         return <MySlides onViewChange={handleViewChange} />;
+      case "tutorials":
+        return <Tutorials onViewChange={handleViewChange} />;
       case "leaderboard":
         // Fallback for demo purposes
         return (

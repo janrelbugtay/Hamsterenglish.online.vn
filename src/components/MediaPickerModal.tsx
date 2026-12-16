@@ -202,23 +202,27 @@ export function MediaPickerModal({
 
     if (startTopTab === 'media') {
       runActiveMediaSearch(cleanedInit, startSubTab);
+      // Silently warm the Photos cache in the background so switching to Photos is instant
+      if (cleanedInit) {
+        searchStudyMedia(cleanedInit, {
+          mode: 'cartoon_white',
+          framing: 'all',
+          page: 1,
+        }).catch(() => {});
+      }
     }
   }, [isOpen, initialQuery, defaultTab]);
 
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (inspectedItem) {
-          setInspectedItem(null);
-        } else {
-          onClose();
-        }
+      if (e.key === 'Escape' && inspectedItem) {
+        setInspectedItem(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, inspectedItem, onClose]);
+  }, [isOpen, inspectedItem]);
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -287,11 +291,10 @@ export function MediaPickerModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-2 sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
     >
-      <div className="relative bg-white dark:bg-slate-900 w-full max-w-[95vw] xl:max-w-7xl h-[90vh] rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200 dark:border-slate-700/80">
+      <div className="relative bg-white dark:bg-slate-900 w-full max-w-[96vw] xl:max-w-7xl h-[92vh] rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-slate-200 dark:border-slate-700/80">
         {/* Sticky Top Bar: Media | Upload + Close */}
         <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/95 dark:bg-slate-900 px-3 py-2.5 shrink-0">
           <div className="grid grid-cols-2 flex-1 max-w-md gap-1.5">
@@ -326,7 +329,7 @@ export function MediaPickerModal({
             type="button"
             onClick={onClose}
             className="p-2 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white rounded-xl hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-            title="Close (Esc)"
+            title="Close"
           >
             <X size={20} />
           </button>
@@ -409,8 +412,8 @@ export function MediaPickerModal({
           {activeTab === 'media' && mediaSubTab === 'photos' && (
             <div className="space-y-4">
               {isLoading ? (
-                <div className="grid gap-3.5 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                  {Array.from({ length: 15 }).map((_, i) => (
+                <div className="grid gap-4 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
+                  {Array.from({ length: 12 }).map((_, i) => (
                     <div
                       key={i}
                       className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse aspect-square"
@@ -423,11 +426,12 @@ export function MediaPickerModal({
                 </div>
               ) : combinedPhotos.length > 0 ? (
                 <>
-                  <div className="grid gap-3.5 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                  <div className="grid gap-4 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
                     {combinedPhotos.map((photo) => {
                       const displayTitle = photo.title || photo.alt_description || query || 'Image';
                       const dimText =
                         photo.width && photo.height ? `${photo.width}×${photo.height}` : '';
+                      const isWhiteCartoon = Boolean(photo.isCartoonPng);
 
                       return (
                         <div
@@ -441,7 +445,9 @@ export function MediaPickerModal({
                               onSelect(photo.urls.regular);
                             }
                           }}
-                          className="relative group rounded-xl overflow-hidden border transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500 aspect-square bg-white border-slate-200 dark:border-slate-700/90 hover:border-blue-500"
+                          className={`relative group rounded-xl overflow-hidden border transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500 aspect-square border-slate-200 dark:border-slate-700/90 hover:border-blue-500 ${
+                            isWhiteCartoon ? 'bg-white' : 'bg-slate-100 dark:bg-slate-800'
+                          }`}
                         >
                           <img
                             src={photo.urls.small}
@@ -455,7 +461,9 @@ export function MediaPickerModal({
                                 return next;
                               });
                             }}
-                            className="w-full h-full transition-transform duration-200 group-hover:scale-[1.03] object-contain p-3"
+                            className={`w-full h-full transition-transform duration-200 group-hover:scale-[1.03] ${
+                              isWhiteCartoon ? 'object-contain p-2' : 'object-cover'
+                            }`}
                             loading="lazy"
                           />
 

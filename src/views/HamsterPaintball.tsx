@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   ArrowLeft,
@@ -94,18 +95,9 @@ import {
 } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { persistUserGameToCloudAndCache } from '../utils/platformCache';
-import paintballHamsterSunny from '../assets/images/sunny_gun_portrait_1794931013896.jpg';
-import paintballHamsterPip from '../assets/images/pip_gun_portrait_1794931015340.jpg';
-import paintballHamsterPearl from '../assets/images/pearl_gun_portrait_1794931015900.jpg';
-import paintballHamsterMocha from '../assets/images/mocha_gun_portrait_1794931060046.jpg';
-import paintballHamsterCaramel from '../assets/images/caramel_gun_portrait_1794931061424.jpg';
-import paintballHamsterPudding from '../assets/images/pudding_gun_portrait_1794931062731.jpg';
-import {
-  ERA_TEAM_PALETTE,
-  buildTeamRecoloredPortrait,
-  getCachedTeamPortrait,
-  prewarmTeamPortraits
-} from '../utils/hamsterTeamAvatar';
+import { loadFighterGlbAsset, CachedGlbAsset } from '../components/Sumo3DCharacter';
+import { getCachedGlbThumbnail, requestGlbThumbnail } from '../components/CharacterLibrary3D';
+import { ERA_TEAM_PALETTE } from '../utils/hamsterTeamAvatar';
 import {
   collection,
   query,
@@ -304,12 +296,16 @@ function normalizePaintballQuestions(rawList: any): Question[] {
 }
 
 // =============================================================
-// HAMSTER PAINTBALL CHARACTERS (6 CHARACTERS MATCHING PROFILE PORTRAITS)
+// HAMSTER PAINTBALL CHARACTERS (RED SHOOTER & GREEN SHOOTER 3D GLB)
 // =============================================================
 type HamsterOutfitStyle = 'cardigan' | 'varsity' | 'blazer' | 'hoodie' | 'overalls' | 'argyle';
+type PaintballShooterGlbKey = 'red_shooter' | 'green_shooter';
 
 interface HamsterSkin {
-  id: string;
+  id: PaintballShooterGlbKey;
+  glbKey: PaintballShooterGlbKey;
+  glbUrl: string;
+  defaultTeam: 'red' | 'green';
   breedIndex: number;
   name: string;
   portraitUrl: string;
@@ -336,142 +332,79 @@ interface HamsterSkin {
 
 const HAMSTER_SKINS: HamsterSkin[] = [
   {
-    id: 'sunny_clover',
+    id: 'red_shooter',
+    glbKey: 'red_shooter',
+    glbUrl: '/models/red-shooter.glb?v=26anims',
+    defaultTeam: 'red',
     breedIndex: 0,
-    name: 'Sunny Clover',
-    portraitUrl: paintballHamsterSunny,
-    goggleColor: 0xe11d48,
-    furColor: 0xe7b364,
-    furHex: '#e7b364',
+    name: 'Red Shooter',
+    portraitUrl: '',
+    goggleColor: 0xf20d45,
+    furColor: 0xf4c271,
+    furHex: '#f4c271',
     earInnerColor: 0xfca5a5,
     earInnerHex: '#fca5a5',
-    bellyColor: 0xfef3c7,
-    bellyHex: '#fef3c7',
-    outfitStyle: 'cardigan',
-    outfitColor: 0x15803d,
-    outfitHex: '#15803d',
-    outfitAccentColor: 0xfbbf24,
-    noseColor: 0xf472b6,
-    hasRosyCheeks: true,
-    paintColor: 0x10b981,
-    paintHex: '#10b981',
-    badgeBg: '#10b981'
-  },
-  {
-    id: 'cinnamon_pip',
-    breedIndex: 1,
-    name: 'Cinnamon Pip',
-    portraitUrl: paintballHamsterPip,
-    goggleColor: 0x2563eb,
-    furColor: 0xd97a38,
-    furHex: '#d97a38',
-    earInnerColor: 0xfdba74,
-    earInnerHex: '#fdba74',
     bellyColor: 0xfff7ed,
     bellyHex: '#fff7ed',
-    outfitStyle: 'varsity',
-    outfitColor: 0x3b96d4,
-    outfitHex: '#3b96d4',
-    outfitAccentColor: 0xfef3c7,
-    noseColor: 0x92400e,
-    paintColor: 0x0ea5e9,
-    paintHex: '#0ea5e9',
-    badgeBg: '#0ea5e9'
-  },
-  {
-    id: 'snowy_pearl',
-    breedIndex: 2,
-    name: 'Snowy Pearl',
-    portraitUrl: paintballHamsterPearl,
-    goggleColor: 0xd97706,
-    furColor: 0xf1f5f9,
-    furHex: '#f1f5f9',
-    earInnerColor: 0xfbcfe8,
-    earInnerHex: '#fbcfe8',
-    bellyColor: 0xffffff,
-    bellyHex: '#ffffff',
-    outfitStyle: 'blazer',
-    outfitColor: 0x1e3a5f,
-    outfitHex: '#1e3a5f',
-    outfitAccentColor: 0xfbbf24,
-    noseColor: 0xf472b6,
-    hasRosyCheeks: true,
-    paintColor: 0x6366f1,
-    paintHex: '#6366f1',
-    badgeBg: '#6366f1'
-  },
-  {
-    id: 'mocha_cheer',
-    breedIndex: 3,
-    name: 'Mocha Cheer',
-    portraitUrl: paintballHamsterMocha,
-    goggleColor: 0xf59e0b,
-    furColor: 0x8c5d3c,
-    furHex: '#8c5d3c',
-    earInnerColor: 0xfdba74,
-    earInnerHex: '#fdba74',
-    bellyColor: 0xfaf5ef,
-    bellyHex: '#faf5ef',
     outfitStyle: 'hoodie',
-    outfitColor: 0xf16842,
-    outfitHex: '#f16842',
-    outfitAccentColor: 0xfed7aa,
-    noseColor: 0xf472b6,
-    hasWhiteBlaze: true,
-    paintColor: 0xf97316,
-    paintHex: '#f97316',
-    badgeBg: '#f97316'
-  },
-  {
-    id: 'caramel_sprout',
-    breedIndex: 4,
-    name: 'Caramel Sprout',
-    portraitUrl: paintballHamsterCaramel,
-    goggleColor: 0x0d9488,
-    furColor: 0xde9847,
-    furHex: '#de9847',
-    earInnerColor: 0xfdba74,
-    earInnerHex: '#fdba74',
-    bellyColor: 0xfff8eb,
-    bellyHex: '#fff8eb',
-    outfitStyle: 'overalls',
-    outfitColor: 0x426c9c,
-    outfitHex: '#426c9c',
-    outfitAccentColor: 0xfbbf24,
-    shirtColor: 0xfacc15,
-    noseColor: 0x78350f,
-    hasWhiteBrows: true,
-    paintColor: 0xeab308,
-    paintHex: '#eab308',
-    badgeBg: '#eab308'
-  },
-  {
-    id: 'pudding_hop',
-    breedIndex: 5,
-    name: 'Pudding Hop',
-    portraitUrl: paintballHamsterPudding,
-    goggleColor: 0xdb2777,
-    furColor: 0x9ca3af,
-    furHex: '#9ca3af',
-    earInnerColor: 0xfda4af,
-    earInnerHex: '#fda4af',
-    bellyColor: 0xf8fafc,
-    bellyHex: '#f8fafc',
-    outfitStyle: 'argyle',
-    outfitColor: 0x4db6ac,
-    outfitHex: '#4db6ac',
-    outfitAccentColor: 0xfef3c7,
+    outfitColor: 0xf20d45,
+    outfitHex: '#F20D45',
+    outfitAccentColor: 0x1e293b,
     noseColor: 0xf472b6,
     hasRosyCheeks: true,
-    paintColor: 0x14b8a6,
-    paintHex: '#14b8a6',
-    badgeBg: '#14b8a6'
+    paintColor: 0xf20d45,
+    paintHex: '#F20D45',
+    badgeBg: '#F20D45'
+  },
+  {
+    id: 'green_shooter',
+    glbKey: 'green_shooter',
+    glbUrl: '/models/green-shooter.glb?v=26anims',
+    defaultTeam: 'green',
+    breedIndex: 1,
+    name: 'Green Shooter',
+    portraitUrl: '',
+    goggleColor: 0x00b982,
+    furColor: 0xf4c271,
+    furHex: '#f4c271',
+    earInnerColor: 0xfca5a5,
+    earInnerHex: '#fca5a5',
+    bellyColor: 0xfff7ed,
+    bellyHex: '#fff7ed',
+    outfitStyle: 'hoodie',
+    outfitColor: 0x00b982,
+    outfitHex: '#00B982',
+    outfitAccentColor: 0x1e293b,
+    noseColor: 0xf472b6,
+    hasRosyCheeks: true,
+    paintColor: 0x00b982,
+    paintHex: '#00B982',
+    badgeBg: '#00B982'
   }
 ];
 
+// Synchronous module-level cache for resolved Red Shooter & Green Shooter 3D GLBs
+const resolvedShooterGlbCache = new Map<PaintballShooterGlbKey, CachedGlbAsset>();
+
+function preloadShooterGlbAssets(): void {
+  if (typeof window === 'undefined') return;
+  (['red_shooter', 'green_shooter'] as PaintballShooterGlbKey[]).forEach(key => {
+    if (!resolvedShooterGlbCache.has(key)) {
+      loadFighterGlbAsset(key, { priority: 'high' })
+        .then(asset => {
+          resolvedShooterGlbCache.set(key, asset);
+        })
+        .catch(() => {});
+    }
+  });
+  HAMSTER_SKINS.forEach(skin => {
+    requestGlbThumbnail(skin.glbUrl).catch(() => {});
+  });
+}
+
 export type TeamId = 'solo' | 'red' | 'blue' | 'green' | 'gold';
 
-const ALL_TEAM_ORDER: TeamId[] = ['red', 'blue', 'green', 'gold'];
+const ALL_TEAM_ORDER: TeamId[] = ['red', 'green'];
 
 interface TeamThemeConfig {
   label: string;
@@ -527,21 +460,21 @@ const TEAM_CONFIG: Record<TeamId, TeamThemeConfig> = {
     cardBgClass: 'bg-rose-50 border-rose-200'
   },
   blue: {
-    label: 'Blue Team',
-    shortLabel: 'BLUE',
-    colorHex: '#2583F5',
-    colorNum: 0x2583f5,
-    bgClass: 'bg-sky-100 text-[#2583F5]',
-    borderClass: 'border-[#2583F5]',
-    textClass: 'text-[#2583F5]',
-    dotClass: 'bg-[#2583F5]',
-    ringClass: 'ring-2 ring-[#2583F5] border-white',
-    activeBtnClass: 'bg-[#2583F5] text-white border-[#2583F5] shadow-xs',
-    softBtnClass: 'bg-sky-50 hover:bg-sky-100 text-[#2583F5] border-sky-200',
-    bannerGradientClass: 'from-[#2583F5] to-blue-700 text-white',
-    hudBorderClass: 'border-[#2583F5]/35',
-    solidBgClass: 'bg-[#2583F5]',
-    cardBgClass: 'bg-sky-50 border-sky-200'
+    label: 'Green Team',
+    shortLabel: 'GREEN',
+    colorHex: '#00B982',
+    colorNum: 0x00b982,
+    bgClass: 'bg-emerald-100 text-[#00B982]',
+    borderClass: 'border-[#00B982]',
+    textClass: 'text-[#00B982]',
+    dotClass: 'bg-[#00B982]',
+    ringClass: 'ring-2 ring-[#00B982] border-white',
+    activeBtnClass: 'bg-[#00B982] text-white border-[#00B982] shadow-xs',
+    softBtnClass: 'bg-emerald-50 hover:bg-emerald-100 text-[#00B982] border-emerald-200',
+    bannerGradientClass: 'from-[#00B982] to-teal-700 text-white',
+    hudBorderClass: 'border-[#00B982]/35',
+    solidBgClass: 'bg-[#00B982]',
+    cardBgClass: 'bg-emerald-50 border-emerald-200'
   },
   green: {
     label: 'Green Team',
@@ -561,41 +494,37 @@ const TEAM_CONFIG: Record<TeamId, TeamThemeConfig> = {
     cardBgClass: 'bg-emerald-50 border-emerald-200'
   },
   gold: {
-    label: 'Gold Team',
-    shortLabel: 'GOLD',
-    colorHex: '#FFAD18',
-    colorNum: 0xffad18,
-    bgClass: 'bg-amber-100 text-amber-800',
-    borderClass: 'border-[#FFAD18]',
-    textClass: 'text-[#D98200]',
-    dotClass: 'bg-[#FFAD18]',
-    ringClass: 'ring-2 ring-[#FFAD18] border-white',
-    activeBtnClass: 'bg-[#FFAD18] text-slate-950 border-[#FFAD18] shadow-xs',
-    softBtnClass: 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200',
-    bannerGradientClass: 'from-[#FFAD18] to-amber-600 text-slate-950',
-    hudBorderClass: 'border-[#FFAD18]/45',
-    solidBgClass: 'bg-[#FFAD18]',
-    cardBgClass: 'bg-amber-50 border-amber-200'
+    label: 'Red Team',
+    shortLabel: 'RED',
+    colorHex: '#F20D45',
+    colorNum: 0xf20d45,
+    bgClass: 'bg-rose-100 text-[#F20D45]',
+    borderClass: 'border-[#F20D45]',
+    textClass: 'text-[#F20D45]',
+    dotClass: 'bg-[#F20D45]',
+    ringClass: 'ring-2 ring-[#F20D45] border-white',
+    activeBtnClass: 'bg-[#F20D45] text-white border-[#F20D45] shadow-xs',
+    softBtnClass: 'bg-rose-50 hover:bg-rose-100 text-[#F20D45] border-rose-200',
+    bannerGradientClass: 'from-[#F20D45] to-rose-700 text-white',
+    hudBorderClass: 'border-[#F20D45]/35',
+    solidBgClass: 'bg-[#F20D45]',
+    cardBgClass: 'bg-rose-50 border-rose-200'
   }
 };
 
-function getActiveTeamIds(mode: 'solo' | 'teams', count: number): TeamId[] {
+function getActiveTeamIds(mode: 'solo' | 'teams', _count?: number): TeamId[] {
   if (mode === 'solo') return [];
-  const clamped = Math.max(2, Math.min(ALL_TEAM_ORDER.length, Math.round(count || 4)));
-  return ALL_TEAM_ORDER.slice(0, clamped);
+  return ['red', 'green'];
 }
 
 function normalizeTeamForMatch(
   team: string | undefined,
   mode: 'solo' | 'teams',
-  count: number
+  _count?: number
 ): TeamId {
   if (mode === 'solo') return 'solo';
-  const active = getActiveTeamIds('teams', count);
-  if (team && active.includes(team as TeamId)) {
-    return team as TeamId;
-  }
-  return active[0] || 'red';
+  if (team === 'green' || team === 'blue') return 'green';
+  return 'red';
 }
 
 function getTeamBaseCenter(
@@ -606,18 +535,11 @@ function getTeamBaseCenter(
   if (mode === 'solo' || team === 'solo') {
     return { x: 0, z: 0, rotY: 0, halfW: 50, halfD: 40 };
   }
-  // Strict color-to-base mapping: Red = Left, Blue = Right, Green = Bottom, Gold = Top
-  switch (team) {
-    case 'blue':
-      return { x: TEAM_SPAWN_X, z: 0, rotY: -Math.PI / 2, halfW: 5.2, halfD: 9.8 };
-    case 'green':
-      return { x: 0, z: TEAM_SPAWN_Z, rotY: Math.PI, halfW: 9.8, halfD: 5.2 };
-    case 'gold':
-      return { x: 0, z: -TEAM_SPAWN_Z, rotY: 0, halfW: 9.8, halfD: 5.2 };
-    case 'red':
-    default:
-      return { x: -TEAM_SPAWN_X, z: 0, rotY: Math.PI / 2, halfW: 5.2, halfD: 9.8 };
+  // Two-team symmetric arena: Red Team = West Wing, Green Team = East Wing
+  if (team === 'green' || team === 'blue') {
+    return { x: TEAM_SPAWN_X, z: 0, rotY: -Math.PI / 2, halfW: 5.2, halfD: 9.8 };
   }
+  return { x: -TEAM_SPAWN_X, z: 0, rotY: Math.PI / 2, halfW: 5.2, halfD: 9.8 };
 }
 
 function HamsterCharacterAvatar({
@@ -634,29 +556,35 @@ function HamsterCharacterAvatar({
   className?: string;
 }) {
   const safeTeam: TeamId =
-    team === 'red' || team === 'blue' || team === 'green' || team === 'gold' ? team : 'solo';
+    team === 'red' || team === 'green'
+      ? team
+      : team === 'blue'
+      ? 'green'
+      : team === 'gold'
+      ? 'red'
+      : skin.defaultTeam;
   const [resolvedSrc, setResolvedSrc] = useState<string>(
-    () => getCachedTeamPortrait(skin.id, safeTeam) || skin.portraitUrl
+    () => getCachedGlbThumbnail(skin.glbUrl) || ''
   );
 
   useEffect(() => {
-    const immediate = getCachedTeamPortrait(skin.id, safeTeam);
+    const immediate = getCachedGlbThumbnail(skin.glbUrl);
     if (immediate) {
       setResolvedSrc(immediate);
       return;
     }
     let cancelled = false;
-    buildTeamRecoloredPortrait(skin.id, skin.portraitUrl, safeTeam).then(url => {
-      if (!cancelled) {
+    requestGlbThumbnail(skin.glbUrl).then(url => {
+      if (!cancelled && url) {
         setResolvedSrc(url);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [skin.id, skin.portraitUrl, safeTeam]);
+  }, [skin.glbUrl]);
 
-  const teamSpec = ERA_TEAM_PALETTE[safeTeam];
+  const teamSpec = ERA_TEAM_PALETTE[safeTeam] || ERA_TEAM_PALETTE[skin.defaultTeam];
 
   return (
     <div
@@ -672,13 +600,22 @@ function HamsterCharacterAvatar({
           }}
         />
       )}
-      <img
-        src={resolvedSrc}
-        alt={skin.name}
-        draggable={false}
-        referrerPolicy="no-referrer"
-        className="relative z-10 w-full h-full object-contain object-center transition-transform duration-200"
-      />
+      {resolvedSrc ? (
+        <img
+          src={resolvedSrc}
+          alt={skin.name}
+          draggable={false}
+          referrerPolicy="no-referrer"
+          className="relative z-10 w-full h-full object-contain object-center transition-transform duration-200"
+        />
+      ) : (
+        <div
+          className="relative z-10 w-4/5 h-4/5 rounded-full animate-pulse flex items-center justify-center"
+          style={{ backgroundColor: teamSpec.softGlowRgba }}
+        >
+          <Loader2 size={Math.max(14, Math.round(size * 0.24))} className="animate-spin text-slate-400" />
+        </div>
+      )}
     </div>
   );
 }
@@ -1729,11 +1666,7 @@ export default function HamsterPaintball({
         if (!camParam) camParam = hashParams.get('cam');
       }
       const parsedMode: 'solo' | 'teams' = modeParam === 'solo' ? 'solo' : 'teams';
-      const parsedTeamsNum = Number(teamsParam);
-      const parsedTeamCount =
-        Number.isFinite(parsedTeamsNum) && parsedTeamsNum >= 2
-          ? Math.min(ALL_TEAM_ORDER.length, Math.round(parsedTeamsNum))
-          : 4;
+      const parsedTeamCount = 2;
       const parsedCam: 'close' | 'balanced' | 'tactical' =
         camParam === 'close' || camParam === 'tactical' ? camParam : 'balanced';
       if (urlRoom && /^[0-9A-Za-z]{4,8}$/.test(urlRoom.trim())) {
@@ -1751,7 +1684,7 @@ export default function HamsterPaintball({
         code: String(initialGame.roomCode).trim().toUpperCase().slice(0, 6),
         isJoiningStudent: true,
         initialMode: 'teams',
-        initialTeamCount: 4,
+        initialTeamCount: 2,
         initialCam: 'balanced'
       };
     }
@@ -1764,7 +1697,7 @@ export default function HamsterPaintball({
       code: generated,
       isJoiningStudent: false,
       initialMode: 'teams',
-      initialTeamCount: 4,
+      initialTeamCount: 2,
       initialCam: 'balanced'
     };
   };
@@ -1977,13 +1910,8 @@ export default function HamsterPaintball({
   const [myTeam, setMyTeam] = useState<TeamId>(() => {
     if (typeof window !== 'undefined') {
       const savedTeam = sessionStorage.getItem('hamster_pb_my_team');
-      if (
-        savedTeam === 'red' ||
-        savedTeam === 'blue' ||
-        savedTeam === 'green' ||
-        savedTeam === 'gold'
-      ) {
-        return savedTeam;
+      if (savedTeam === 'green' || savedTeam === 'blue') {
+        return 'green';
       }
     }
     return 'red';
@@ -2685,14 +2613,10 @@ export default function HamsterPaintball({
   }, [playerName, role]);
 
   useEffect(() => {
-    if (screen === 'join' || screen === 'lobby') {
-      const priority: TeamId =
-        myTeam === 'red' || myTeam === 'blue' || myTeam === 'green' || myTeam === 'gold'
-          ? myTeam
-          : 'red';
-      prewarmTeamPortraits(HAMSTER_SKINS, priority);
+    if (screen === 'join' || screen === 'lobby' || screen === 'game') {
+      preloadShooterGlbAssets();
     }
-  }, [screen, myTeam]);
+  }, [screen]);
 
   const [aimReticlePct, setAimReticlePct] = useState<{ x: number; y: number }>({ x: 50, y: 46 });
   const aimReticlePctRef = useRef<{ x: number; y: number }>({ x: 50, y: 46 });
@@ -6456,6 +6380,17 @@ export default function HamsterPaintball({
 
   const disposeObject3D = (root: THREE.Object3D | undefined | null) => {
     if (!root) return;
+    if (root.userData) {
+      root.userData.disposed = true;
+      if (root.userData.glbMixer) {
+        try {
+          (root.userData.glbMixer as THREE.AnimationMixer).stopAllAction();
+          if (root.userData.glbClone) {
+            (root.userData.glbMixer as THREE.AnimationMixer).uncacheRoot(root.userData.glbClone);
+          }
+        } catch {}
+      }
+    }
     const protectedGeoms = new Set<THREE.BufferGeometry>([
       sharedProjCoreGeom,
       sharedProjHaloGeom,
@@ -6485,6 +6420,7 @@ export default function HamsterPaintball({
 
     root.traverse(obj => {
       const anyObj = obj as any;
+      if (anyObj.userData?.sharedArenaAsset) return;
       if (anyObj.geometry && !protectedGeoms.has(anyObj.geometry)) {
         anyObj.geometry.dispose?.();
       }
@@ -7542,6 +7478,19 @@ export default function HamsterPaintball({
     rightArmGroup.add(rightPaw);
     bodyGroup.add(rightArmGroup);
 
+    // 5b. Mount Authentic 3D Red Shooter / Green Shooter GLB Character Model
+    const proceduralHideList: THREE.Object3D[] = [
+      leftLeg,
+      rightLeg,
+      ...bodyGroup.children.filter(c => c !== leftArmGroup && c !== rightArmGroup),
+      leftArm,
+      leftPaw,
+      rightArm,
+      rightPaw
+    ];
+    const glbVisualGroup = new THREE.Group();
+    bodyGroup.add(glbVisualGroup);
+
     // 6. Colorful Sporty Speedball Paintball Marker Gun
     const markerGroup = new THREE.Group();
     markerGroup.position.set(0.46, 1.22, 0.72);
@@ -7865,6 +7814,7 @@ export default function HamsterPaintball({
       immunityRing1,
       immunityRing2,
       bodyGroup,
+      glbVisualGroup,
       headGroup,
       markerGroup,
       boltMesh,
@@ -7877,8 +7827,119 @@ export default function HamsterPaintball({
       skinIdx,
       callsign,
       team,
-      isHostReferee
+      isHostReferee,
+      hasGlbModel: false,
+      disposed: false
     };
+
+    const shooterGlbKey: PaintballShooterGlbKey =
+      !isHostReferee && (team === 'green' || team === 'blue')
+        ? 'green_shooter'
+        : !isHostReferee && (team === 'red' || team === 'gold')
+        ? 'red_shooter'
+        : skin.glbKey;
+
+    const mountShooterGlbAsset = (asset: CachedGlbAsset) => {
+      if (root.userData?.disposed || root.userData?.hasGlbModel) return;
+      const clone = SkeletonUtils.clone(asset.scene) as THREE.Group;
+      clone.updateMatrixWorld(true);
+
+      const glbMixer = new THREE.AnimationMixer(clone);
+      const anims = asset.animations || [];
+      const findClip = (patterns: RegExp[]) => {
+        for (const pat of patterns) {
+          const found = anims.find(c => pat.test((c.name || '').trim()));
+          if (found) return found;
+        }
+        return undefined;
+      };
+      const idleClip =
+        findClip([/^agree(\.\d+)?$/i, /^greet_04(\.\d+)?$/i, /^dance_03(\.\d+)?$/i]) || anims[0];
+      const runClip = findClip([/^run(\.\d+)?$/i, /^walk(\.\d+)?$/i]) || idleClip;
+      const jumpClip = findClip([/^jump(\.\d+)?$/i, /^flip(\.\d+)?$/i]) || runClip;
+      const shootClip =
+        findClip([/^shoot(\.\d+)?$/i, /^fire(\.\d+)?$/i, /^box_02(\.\d+)?$/i]) || idleClip;
+
+      const glbActions: Record<'idle' | 'run' | 'jump' | 'shoot', THREE.AnimationAction | null> = {
+        idle: idleClip ? glbMixer.clipAction(idleClip) : null,
+        run: runClip ? glbMixer.clipAction(runClip) : null,
+        jump: jumpClip ? glbMixer.clipAction(jumpClip) : null,
+        shoot: shootClip ? glbMixer.clipAction(shootClip) : null
+      };
+      if (glbActions.idle) {
+        glbActions.idle.timeScale = 0.55;
+        glbActions.idle.play();
+      }
+      if (glbActions.run) glbActions.run.timeScale = 1.25;
+      if (glbActions.jump) glbActions.jump.timeScale = 1.15;
+      if (glbActions.shoot) glbActions.shoot.timeScale = 1.35;
+
+      glbMixer.update(0.2);
+      clone.updateMatrixWorld(true);
+
+      const rawBox = new THREE.Box3().setFromObject(clone);
+      const rawSize = new THREE.Vector3();
+      rawBox.getSize(rawSize);
+      const safeH = Math.max(rawSize.y, 0.001);
+      const safeMaxXZ = Math.max(rawSize.x, rawSize.z, 0.001);
+      const normScale = Math.min(2.38 / safeH, (2.38 * 1.05) / safeMaxXZ);
+      clone.scale.multiplyScalar(normScale);
+      clone.updateMatrixWorld(true);
+
+      const scaledBox = new THREE.Box3().setFromObject(clone);
+      const scaledCenter = new THREE.Vector3();
+      scaledBox.getCenter(scaledCenter);
+      clone.position.x -= scaledCenter.x;
+      clone.position.y -= scaledBox.min.y;
+      clone.position.z -= scaledCenter.z;
+
+      clone.traverse(obj => {
+        (obj as any).userData = { ...(obj as any).userData, sharedArenaAsset: true };
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+          mesh.frustumCulled = false;
+        }
+        mesh.castShadow = isHeroShadowCaster;
+        mesh.receiveShadow = isHeroShadowCaster;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        mats.forEach(m => {
+          if (!m) return;
+          (m as any).userData = { ...(m as any).userData, sharedArenaAsset: true };
+          const std = m as THREE.MeshStandardMaterial;
+          if (std.map) {
+            std.map.colorSpace = THREE.SRGBColorSpace;
+            (std.map as any).userData = { ...(std.map as any).userData, sharedArenaAsset: true };
+          }
+          if (typeof std.envMapIntensity === 'number') {
+            std.envMapIntensity = 0.95;
+          }
+        });
+      });
+
+      glbVisualGroup.add(clone);
+      proceduralHideList.forEach(node => {
+        node.visible = false;
+      });
+
+      root.userData.glbClone = clone;
+      root.userData.glbMixer = glbMixer;
+      root.userData.glbActions = glbActions;
+      root.userData.glbActiveState = 'idle';
+      root.userData.hasGlbModel = true;
+    };
+
+    const cachedShooterAsset = resolvedShooterGlbCache.get(shooterGlbKey);
+    if (cachedShooterAsset) {
+      mountShooterGlbAsset(cachedShooterAsset);
+    } else {
+      loadFighterGlbAsset(shooterGlbKey, { priority: 'high' })
+        .then(asset => {
+          resolvedShooterGlbCache.set(shooterGlbKey, asset);
+          mountShooterGlbAsset(asset);
+        })
+        .catch(() => {});
+    }
 
     return root;
   }
@@ -8059,7 +8120,54 @@ export default function HamsterPaintball({
     const phaseRate =
       stance === 'crawl' ? 10.2 : stance === 'crouch' ? 12.4 : 15.8;
 
-    if (isMoving && !isAirborne) {
+    if (ud.hasGlbModel && ud.glbMixer) {
+      if (isMoving && !isAirborne) {
+        nextPhase += dt * phaseRate;
+        if (playStepAudio && stance !== 'crawl') {
+          sfx.playFootstep();
+        }
+      } else {
+        nextPhase += dt * 2.8;
+      }
+
+      const activeRecoilNow = typeof ud.recoil === 'number' && ud.recoil > 0.15 ? ud.recoil : 0;
+      const desiredState: 'idle' | 'run' | 'jump' | 'shoot' = isAirborne
+        ? 'jump'
+        : activeRecoilNow > 0
+        ? 'shoot'
+        : isMoving
+        ? 'run'
+        : 'idle';
+
+      const glbActions = ud.glbActions as
+        | Record<'idle' | 'run' | 'jump' | 'shoot', THREE.AnimationAction | null>
+        | undefined;
+      const prevState = (ud.glbActiveState as 'idle' | 'run' | 'jump' | 'shoot') || 'idle';
+      if (glbActions && desiredState !== prevState) {
+        const prevAction = glbActions[prevState];
+        const nextAction = glbActions[desiredState] || glbActions.idle;
+        if (nextAction && nextAction !== prevAction) {
+          nextAction.reset();
+          nextAction.setEffectiveWeight(1);
+          nextAction.play();
+          if (prevAction) {
+            prevAction.crossFadeTo(nextAction, 0.14, false);
+          }
+        }
+        ud.glbActiveState = desiredState;
+      }
+      (ud.glbMixer as THREE.AnimationMixer).update(Math.min(dt, 0.05));
+
+      if (ud.bodyGroup) {
+        ud.bodyGroup.position.y = -cr * 0.24 - pr * 0.44;
+        ud.bodyGroup.position.z = -pr * 0.12;
+        ud.bodyGroup.rotation.z = 0;
+        ud.bodyGroup.rotation.x = pr * 0.68;
+      }
+      if (ud.glbVisualGroup) {
+        ud.glbVisualGroup.scale.set(1, 1 - cr * 0.2 - pr * 0.34, 1);
+      }
+    } else if (isMoving && !isAirborne) {
       nextPhase += dt * phaseRate;
       if (playStepAudio && stance !== 'crawl') {
         sfx.playFootstep();
@@ -8637,17 +8745,13 @@ export default function HamsterPaintball({
 
     const spawnBases: Partial<Record<TeamId, THREE.Group>> = {
       red: createTeamSpawnBase(-TEAM_SPAWN_X, 0, Math.PI / 2, 0xf20d45),
-      blue: createTeamSpawnBase(TEAM_SPAWN_X, 0, -Math.PI / 2, 0x2583f5),
-      green: createTeamSpawnBase(0, TEAM_SPAWN_Z, Math.PI, 0x00b982),
-      gold: createTeamSpawnBase(0, -TEAM_SPAWN_Z, 0, 0xffad18)
+      green: createTeamSpawnBase(TEAM_SPAWN_X, 0, -Math.PI / 2, 0x00b982)
     };
 
-    const syncSpawnBaseVisibility = (mode: 'solo' | 'teams', count: number) => {
+    const syncSpawnBaseVisibility = (mode: 'solo' | 'teams', _count?: number) => {
       const showTeams = mode === 'teams';
       if (spawnBases.red) spawnBases.red.visible = showTeams;
-      if (spawnBases.blue) spawnBases.blue.visible = showTeams;
-      if (spawnBases.green) spawnBases.green.visible = showTeams && count >= 3;
-      if (spawnBases.gold) spawnBases.gold.visible = showTeams && count >= 4;
+      if (spawnBases.green) spawnBases.green.visible = showTeams;
     };
     syncSpawnBaseVisibility(stateSnapRef.current.matchMode, stateSnapRef.current.teamCount);
 
@@ -9023,16 +9127,16 @@ export default function HamsterPaintball({
       ctx.fillStyle = '#4ade80';
       ctx.fillText(statusText, 512, 332);
 
-      // Right Card: BLUE TEAM SCORE
-      ctx.fillStyle = 'rgba(37, 99, 235, 0.28)';
+      // Right Card: GREEN TEAM SCORE
+      ctx.fillStyle = 'rgba(0, 185, 130, 0.26)';
       drawRoundedRect(ctx, 688, 122, 300, 248, 24);
       ctx.fill();
       ctx.lineWidth = 6;
-      ctx.strokeStyle = '#38bdf8';
+      ctx.strokeStyle = '#10b981';
       ctx.stroke();
       ctx.font = '900 30px "Poppins", system-ui, sans-serif';
-      ctx.fillStyle = '#bae6fd';
-      ctx.fillText('BLUE TEAM SCORE', 838, 166);
+      ctx.fillStyle = '#a7f3d0';
+      ctx.fillText('GREEN TEAM SCORE', 838, 166);
       ctx.font = '900 104px "Poppins", monospace';
       ctx.fillStyle = '#ffffff';
       ctx.fillText(String(blueScore), 838, 274);
@@ -9256,18 +9360,18 @@ export default function HamsterPaintball({
       redTeamSign.rotation.y = Math.PI / 2;
       stadiumOuter.add(redTeamSign);
 
-      const blueTeamSign = createStadiumSignBoard(
-        'BLUE TEAM BASE',
+      const greenTeamSign = createStadiumSignBoard(
+        'GREEN TEAM BASE',
         'BATTLE ZONE • EAST WING',
-        '#2563eb',
-        '#38bdf8',
+        '#059669',
+        '#4ade80',
         '#ffffff',
         18,
         3.6
       );
-      blueTeamSign.position.set(60.5, 14.8, 0);
-      blueTeamSign.rotation.y = -Math.PI / 2;
-      stadiumOuter.add(blueTeamSign);
+      greenTeamSign.position.set(60.5, 14.8, 0);
+      greenTeamSign.rotation.y = -Math.PI / 2;
+      stadiumOuter.add(greenTeamSign);
 
       const southSign = createStadiumSignBoard(
         'PAINTBALL CHALLENGE',
@@ -11399,25 +11503,12 @@ export default function HamsterPaintball({
       setArenaPreloadStage('ready');
     });
 
-    // Non-blocking lightweight outfit warm-up (warms local/team textures across idle ticks without freezing!)
+    // Non-blocking lightweight shooter GLB & thumbnail warm-up
     const runJoinScreen3DPreload = () => {
-      const teamsToWarm: TeamId[] = ['red', 'blue'];
-      let stepIdx = 0;
-      const warmNextStep = () => {
-        if (!gameRef.current) return;
-        if (stepIdx < Math.min(4, HAMSTER_SKINS.length)) {
-          const skin = HAMSTER_SKINS[stepIdx];
-          const team = teamsToWarm[stepIdx % teamsToWarm.length];
-          try {
-            createOutfitTexture(skin, team);
-          } catch {}
-          stepIdx++;
-          preloadTimerId = window.setTimeout(warmNextStep, 45);
-          return;
-        }
+      preloadShooterGlbAssets();
+      preloadTimerId = window.setTimeout(() => {
         setArenaPreloadStage('ready');
-      };
-      preloadTimerId = window.setTimeout(warmNextStep, 80);
+      }, 80);
     };
     runJoinScreen3DPreload();
 
@@ -13717,9 +13808,7 @@ export default function HamsterPaintball({
     if (g.spawnBases) {
       const showTeams = matchMode === 'teams';
       if (g.spawnBases.red) g.spawnBases.red.visible = showTeams;
-      if (g.spawnBases.blue) g.spawnBases.blue.visible = showTeams;
-      if (g.spawnBases.green) g.spawnBases.green.visible = showTeams && teamCount >= 3;
-      if (g.spawnBases.gold) g.spawnBases.gold.visible = showTeams && teamCount >= 4;
+      if (g.spawnBases.green) g.spawnBases.green.visible = showTeams;
     }
   }, [selectedSkinIdx, myTeam, matchMode, teamCount, role, screen]);
 
@@ -14067,8 +14156,11 @@ export default function HamsterPaintball({
         const slot = slotMap.get(assigned) || 0;
         slotMap.set(assigned, slot + 1);
         const sp = getTeamSpawnPosition(assigned, nextMode, slot, clampedCount);
+        const syncedSkinIdx =
+          nextMode === 'teams' ? (assigned === 'green' ? 1 : 0) : Math.abs(p.skinIdx || 0) % HAMSTER_SKINS.length;
         const updatePatch = {
           team: assigned,
+          skinIdx: syncedSkinIdx,
           x: sp.x,
           z: sp.z,
           rotY: sp.rotY,
@@ -14136,6 +14228,7 @@ export default function HamsterPaintball({
       teamAssignments[shuffled[i].id] = { team: assigned, x: sp.x, z: sp.z, rotY: sp.rotY };
       const updatePatch = {
         team: assigned,
+        skinIdx: assigned === 'green' ? 1 : 0,
         x: sp.x,
         z: sp.z,
         rotY: sp.rotY,
@@ -14150,7 +14243,7 @@ export default function HamsterPaintball({
         setDoc(getRoomDocRef(roomCode), { teamAssignments, updatedAt: nowTs }, { merge: true })
       );
     }
-    pushLiveEvent(`🔀 Host balanced players evenly across ${teamCycle.length} squads!`, '#38bdf8');
+    pushLiveEvent(`🔀 Host balanced players evenly across Red & Green teams!`, '#38bdf8');
   };
 
   // Teacher Host Action: Move a specific student to the next or selected Team
@@ -14166,6 +14259,7 @@ export default function HamsterPaintball({
     const nowTs = getServerNow();
     const updatePatch = {
       team: nextTeam,
+      skinIdx: nextTeam === 'green' ? 1 : 0,
       x: sp.x,
       z: sp.z,
       rotY: sp.rotY,
@@ -14333,7 +14427,7 @@ export default function HamsterPaintball({
     if (cleanName !== playerName) setPlayerName(cleanName);
 
     const nextMode = overrides?.mode ?? soloPracticeMode;
-    const nextTeamCount = nextMode === 'teams' ? Math.max(2, Math.min(4, overrides?.teams ?? soloPracticeTeamCount)) : 2;
+    const nextTeamCount = 2;
     const nextBotCount = Math.max(1, Math.min(MAX_AI_BOTS, Math.round(overrides?.botCount ?? soloPracticeBotCount)));
     const nextDiff = normalizeAiDifficulty(overrides?.difficulty ?? aiDifficulty);
     const activeTeams = getActiveBotTeams(nextMode, nextTeamCount);
@@ -14424,7 +14518,7 @@ export default function HamsterPaintball({
         if (assignTeammate) {
           botTeam = playerTeam as BotTeamId;
         } else {
-          botTeam = enemyTeams[i % Math.max(1, enemyTeams.length)] || 'blue';
+          botTeam = enemyTeams[i % Math.max(1, enemyTeams.length)] || 'green';
         }
       }
       const slotIdx = slotCounters.get(botTeam) || 0;
@@ -14990,7 +15084,8 @@ export default function HamsterPaintball({
       gold: { score: 0, kos: 0, count: 0, correct: 0, wrong: 0, accuracy: 0 }
     };
     finalStandings.forEach(p => {
-      const t = (p.team && totals[p.team] ? p.team : 'red') as TeamId;
+      const normalizedTeam = normalizeTeamForMatch(p.team, matchMode, teamCount);
+      const t = (normalizedTeam && totals[normalizedTeam] ? normalizedTeam : 'red') as TeamId;
       if (totals[t]) {
         const qStats = getPlayerQuestionStats(p);
         totals[t].score += p.score || 0;
@@ -15005,7 +15100,7 @@ export default function HamsterPaintball({
       totals[t].accuracy = totQ > 0 ? Math.round((totals[t].correct / totQ) * 100) : 0;
     });
     return totals;
-  }, [finalStandings]);
+  }, [finalStandings, matchMode, teamCount]);
 
   // Compute Overall Class Question Accuracy Analytics Summary
   const classAccuracySummary = React.useMemo(() => {
@@ -15872,29 +15967,41 @@ export default function HamsterPaintball({
               </div>
             </div>
 
-            {/* 2. Six Redesigned Character Selection Cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
+            {/* 2. Red Shooter & Green Shooter Character Selection Cards */}
+            <div className="grid grid-cols-2 gap-3">
               {HAMSTER_SKINS.map((skin, idx) => {
                 const isSelected = idx === selectedSkinIdx;
+                const skinTeamSpec = ERA_TEAM_PALETTE[skin.defaultTeam] || ERA_TEAM_PALETTE.red;
                 return (
                   <button
                     key={skin.id}
                     type="button"
                     onClick={() => {
                       setSelectedSkinIdx(idx);
+                      const pairedTeam: TeamId =
+                        matchMode === 'teams' ? skin.defaultTeam : resolvedMyTeam;
+                      if (matchMode === 'teams') {
+                        hasManualTeamChoiceRef.current = true;
+                        try {
+                          sessionStorage.setItem('hamster_pb_manual_team', '1');
+                        } catch {
+                          // ignore storage quota errors
+                        }
+                        setMyTeam(skin.defaultTeam);
+                      }
                       sfx.playCorrect();
-                      syncJoinedLoadoutLive(idx, resolvedMyTeam);
+                      syncJoinedLoadoutLive(idx, pairedTeam);
                     }}
                     style={
                       isSelected
                         ? {
-                            background: activeTeamSpec.cardTintBg,
-                            borderColor: activeTeamSpec.hex,
-                            boxShadow: `0 0 0 1.5px ${activeTeamSpec.hex}, 0 12px 24px -8px ${activeTeamSpec.glowRgba}`
+                            background: skinTeamSpec.cardTintBg,
+                            borderColor: skinTeamSpec.hex,
+                            boxShadow: `0 0 0 1.5px ${skinTeamSpec.hex}, 0 12px 24px -8px ${skinTeamSpec.glowRgba}`
                           }
                         : undefined
                     }
-                    className={`group relative py-3 px-2.5 rounded-2xl border flex flex-col items-center justify-center cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${
+                    className={`group relative py-3.5 px-3 rounded-2xl border flex flex-col items-center justify-center cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${
                       isSelected
                         ? 'scale-[1.01]'
                         : 'border-slate-200/90 bg-white shadow-2xs hover:-translate-y-0.5 hover:scale-[1.015] hover:border-slate-300 hover:shadow-md'
@@ -15905,13 +16012,13 @@ export default function HamsterPaintball({
                       style={
                         isSelected
                           ? {
-                              backgroundColor: activeTeamSpec.hex,
-                              color: activeTeamSpec.buttonTextHex,
-                              boxShadow: `0 4px 10px -2px ${activeTeamSpec.glowRgba}`
+                              backgroundColor: skinTeamSpec.hex,
+                              color: skinTeamSpec.buttonTextHex,
+                              boxShadow: `0 4px 10px -2px ${skinTeamSpec.glowRgba}`
                             }
                           : undefined
                       }
-                      className={`absolute top-2 right-2 w-5 h-5 rounded-full flex items-center justify-center transition-all duration-150 ${
+                      className={`absolute top-2.5 right-2.5 w-5 h-5 rounded-full flex items-center justify-center transition-all duration-150 ${
                         isSelected
                           ? 'opacity-100 scale-100'
                           : 'opacity-0 scale-75 pointer-events-none bg-slate-200 text-slate-600'
@@ -15921,23 +16028,23 @@ export default function HamsterPaintball({
                       <Check size={12} strokeWidth={3} />
                     </span>
 
-                    {/* Character Illustration With Team Glow & Hover Bounce */}
+                    {/* 3D Shooter Portrait With Team Glow & Hover Bounce */}
                     <div
                       className={`relative flex items-center justify-center transition-transform duration-150 ${
                         isSelected
-                          ? 'scale-[1.07] -translate-y-0.5'
+                          ? 'scale-[1.06] -translate-y-0.5'
                           : 'group-hover:-translate-y-1 group-hover:scale-[1.05]'
                       }`}
                     >
                       <HamsterCharacterAvatar
                         skin={skin}
-                        size={84}
-                        team={activePreviewTeam}
+                        size={108}
+                        team={skin.defaultTeam}
                         showGlow={isSelected}
                       />
                     </div>
 
-                    <span className="mt-1.5 font-['Poppins',sans-serif] font-semibold text-xs sm:text-[13px] tracking-tight text-slate-900 leading-tight text-center truncate w-full">
+                    <span className="mt-2 font-['Poppins',sans-serif] font-bold text-sm tracking-tight text-slate-900 leading-tight text-center truncate w-full">
                       {skin.name}
                     </span>
                   </button>
@@ -15945,17 +16052,9 @@ export default function HamsterPaintball({
               })}
             </div>
 
-            {/* 3. Four Attractive Team Selection Cards */}
+            {/* 3. Two Team Selection Cards (Red Team & Green Team) */}
             {matchMode === 'teams' && activeTeamIds.length > 0 && (
-              <div
-                className={`w-full grid gap-2.5 ${
-                  activeTeamIds.length === 2
-                    ? 'grid-cols-2'
-                    : activeTeamIds.length === 3
-                    ? 'grid-cols-3'
-                    : 'grid-cols-2 sm:grid-cols-4'
-                }`}
-              >
+              <div className="w-full grid grid-cols-2 gap-2.5">
                 {activeTeamIds.map(tId => {
                   const cardSpec = ERA_TEAM_PALETTE[tId] || ERA_TEAM_PALETTE.red;
                   const active = resolvedMyTeam === tId;
@@ -15967,6 +16066,7 @@ export default function HamsterPaintball({
                       key={tId}
                       type="button"
                       onClick={() => {
+                        const pairedSkinIdx = tId === 'green' ? 1 : 0;
                         hasManualTeamChoiceRef.current = true;
                         try {
                           sessionStorage.setItem('hamster_pb_manual_team', '1');
@@ -15974,8 +16074,9 @@ export default function HamsterPaintball({
                           // ignore storage quota errors
                         }
                         setMyTeam(tId);
+                        setSelectedSkinIdx(pairedSkinIdx);
                         sfx.playCorrect();
-                        syncJoinedLoadoutLive(selectedSkinIdx, tId);
+                        syncJoinedLoadoutLive(pairedSkinIdx, tId);
                       }}
                       style={
                         active
@@ -15986,7 +16087,7 @@ export default function HamsterPaintball({
                             }
                           : undefined
                       }
-                      className={`group relative p-2.5 sm:p-3 rounded-2xl border text-left cursor-pointer transition-all duration-150 flex flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${
+                      className={`group relative p-3 rounded-2xl border text-left cursor-pointer transition-all duration-150 flex flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 ${
                         active
                           ? 'scale-[1.01]'
                           : 'bg-slate-50/75 border-slate-200/90 hover:bg-white hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-sm'
@@ -15998,17 +16099,14 @@ export default function HamsterPaintball({
                           className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105"
                           style={{
                             backgroundColor: active ? cardSpec.hex : cardSpec.softGlowRgba,
-                            color: active
-                              ? cardSpec.buttonTextHex
-                              : tId === 'gold'
-                              ? '#B45309'
-                              : cardSpec.hex
+                            color: active ? cardSpec.buttonTextHex : cardSpec.hex
                           }}
                         >
-                          {tId === 'red' && <Zap size={14} strokeWidth={2.4} />}
-                          {tId === 'blue' && <Shield size={14} strokeWidth={2.4} />}
-                          {tId === 'green' && <Crosshair size={14} strokeWidth={2.4} />}
-                          {tId === 'gold' && <Trophy size={14} strokeWidth={2.4} />}
+                          {tId === 'red' ? (
+                            <Zap size={14} strokeWidth={2.4} />
+                          ) : (
+                            <Crosshair size={14} strokeWidth={2.4} />
+                          )}
                         </span>
 
                         {active ? (
@@ -16546,13 +16644,13 @@ export default function HamsterPaintball({
                 <div className="p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
                   {/* LEFT: TEAM SETUP, AMMO SLIDER & DURATION INPUT */}
                   <div className="lg:col-span-8 flex flex-col justify-between gap-2.5">
-                    {/* Teams / Solo Selector */}
+                    {/* Teams / Solo Selector (Solo vs 2 Teams: Red & Green) */}
                     <div className="space-y-1.5">
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-slate-100 rounded-xl">
+                      <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
                         <button
                           type="button"
-                          onClick={() => handleHostChangeTeamSetup('solo', teamCount)}
-                          className={`py-1.5 px-2 rounded-lg font-semibold text-xs flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap ${
+                          onClick={() => handleHostChangeTeamSetup('solo', 2)}
+                          className={`py-1.5 px-2 rounded-lg font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                             matchMode === 'solo'
                               ? 'bg-white text-slate-900 shadow-xs'
                               : 'text-slate-600 hover:text-slate-900'
@@ -16561,27 +16659,21 @@ export default function HamsterPaintball({
                           <Trophy size={12} className="text-amber-500 shrink-0" />
                           <span>Solo</span>
                         </button>
-                        {[2, 3, 4].map(cnt => {
-                          const isSelected = matchMode === 'teams' && teamCount === cnt;
-                          return (
-                            <button
-                              key={cnt}
-                              type="button"
-                              onClick={() => handleHostChangeTeamSetup('teams', cnt)}
-                              className={`py-1.5 px-2 rounded-lg font-semibold text-xs flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap tabular-nums ${
-                                isSelected
-                                  ? 'bg-white text-slate-900 shadow-xs'
-                                  : 'text-slate-600 hover:text-slate-900'
-                              }`}
-                            >
-                              <Users
-                                size={12}
-                                className={isSelected ? 'text-emerald-600 shrink-0' : 'text-slate-400 shrink-0'}
-                              />
-                              <span>{cnt} Teams</span>
-                            </button>
-                          );
-                        })}
+                        <button
+                          type="button"
+                          onClick={() => handleHostChangeTeamSetup('teams', 2)}
+                          className={`py-1.5 px-2 rounded-lg font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                            matchMode === 'teams'
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          <Users
+                            size={12}
+                            className={matchMode === 'teams' ? 'text-emerald-600 shrink-0' : 'text-slate-400 shrink-0'}
+                          />
+                          <span>2 Teams (Red vs Green)</span>
+                        </button>
                       </div>
 
                       {matchMode === 'teams' && (

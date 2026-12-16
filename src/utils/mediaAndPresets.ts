@@ -805,10 +805,45 @@ export function getFeaturedStudyCartoons(): PhotoSearchResult[] {
 const CLIENT_ARCHIVAL_BLOCK_REGEX =
   /\b(18\d{2}|19[0-6]\d|vintage|antique|retro|stereograph|stereoscopic|engraving|lithograph|etching|woodcut|blueprint|patent|catalogue|catalog|ausstellung|postcard|monochrome|sepia|manuscript|archival|coat\s+of\s+arms|flag\s+of|map\s+of|locator\s+map|signature|scanned|black\s+and\s+white|technical\s+drawing|floor\s+plan|schematic|silhouette)\b/i;
 
+const SEARCH_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'without', 'of', 'in', 'on', 'to', 'at', 'by', 'or',
+  'a', 'an', 'is', 'are', 'was', 'were', 'be', 'being', 'been', 'do', 'does', 'did',
+  'act', 'way', 'ways', 'particular', 'certain', 'something', 'someone', 'somebody',
+  'person', 'people', 'thing', 'things', 'make', 'making', 'made', 'have', 'having',
+  'use', 'used', 'using', 'very', 'really', 'like', 'kind', 'type', 'form', 'part',
+  'state', 'when', 'where', 'what', 'who', 'how', 'that', 'this', 'these', 'those',
+  'from', 'into', 'onto', 'about', 'over', 'under', 'between', 'through', 'during',
+  'before', 'after', 'one', 'some', 'any', 'much', 'many', 'more', 'most', 'can',
+]);
+
+function extractCompactSearchQuery(raw: string): string {
+  const tokens = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+  if (tokens.length < 3) return raw.trim();
+  const core = tokens.filter((t) => !SEARCH_STOP_WORDS.has(t));
+  if (core.length > 0 && core.length < tokens.length) {
+    return core.slice(0, 2).join(' ');
+  }
+  return raw.trim();
+}
+
+const studyMediaCache = new Map<
+  string,
+  { expiresAt: number; response: StudyMediaSearchResponse }
+>();
+
+const gifSearchCache = new Map<
+  string,
+  { expiresAt: number; results: GifSearchResult[] }
+>();
+
 /**
- * Paginated, accuracy-filtered Study & Presentation Media Search
- * Uses the upgraded server proxy (/api/photo-search) with crisp high-res cartoons
- * (never blurry 72x72 Twemoji icons).
+ * Paginated, fast Study & Presentation Media Search
+ * Prioritizes white-background cartoons first, then expands with natural photos & related images.
+ * Cached in-memory so switching tabs or revisiting keywords is instantaneous.
  */
 export async function searchStudyMedia(
   rawQuery: string,
@@ -830,6 +865,12 @@ export async function searchStudyMedia(
       page: 1,
       hasMore: false,
     };
+  }
+
+  const cacheKey = `${mode}|${framing}|${page}|${query.toLowerCase()}`;
+  const cached = studyMediaCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now() && cached.response.results.length > 0) {
+    return cached.response;
   }
 
   const seenUrls = new Set<string>();
@@ -870,57 +911,98 @@ export async function searchStudyMedia(
     }
   }
 
-  // Clean fallback if server endpoint returned empty on page 1
+  // Fast client fallback (ARASAAC + Wikipedia) only if server proxy returned empty on page 1
   if (combined.length === 0 && page === 1 && !options.signal?.aborted) {
-    try {
-      const ovCategory = mode === 'photo' ? 'photograph' : 'illustration';
-      const ovQuery = mode === 'cartoon_white' ? `${query} cartoon` : query;
-      const ovRes = await fetchWithTimeout(
-        `https://api.openverse.org/v1/images/?q=${encodeURIComponent(
-          ovQuery
-        )}&category=${ovCategory}&mature=false&page_size=20`,
-        4500
-      );
-      if (ovRes.ok) {
-        const data = await ovRes.json();
-        if (Array.isArray(data?.results)) {
-          data.results.forEach((item: any) => {
-            const title = item?.title || query;
-            const full = item?.url || item?.thumbnail;
-            const small = item?.thumbnail || full;
-            if (!full || CLIENT_ARCHIVAL_BLOCK_REGEX.test(title)) return;
-            pushUnique({
-              id: `ov-fb-${item.id}`,
-              alt_description: title,
-              title,
-              isCartoonPng: mode === 'cartoon_white',
-              mediaKind: mode,
-              source: mode === 'photo' ? 'Photo' : 'Illustrated Cartoon',
-              width: item.width,
-              height: item.height,
-              aspectCategory:
-                item.width && item.height
-                  ? item.width / item.height >= 1.2
-                    ? 'landscape'
-                    : item.width / item.height <= 0.82
-                      ? 'portrait'
-                      : 'square'
-                  : 'square',
-              urls: { regular: full, small },
-            });
-          });
+    const fallbackTerm = extractCompactSearchQuery(query);
+    await Promise.allSettled([
+      (async () => {
+        try {
+          const araRes = await fetchWithTimeout(
+            `https://api.arasaac.org/v1/pictograms/en/search/${encodeURIComponent(fallbackTerm)}`,
+            2200
+          );
+          if (araRes.ok) {
+            const araData = await araRes.json();
+            if (Array.isArray(araData)) {
+              araData.slice(0, 16).forEach((item: any, idx: number) => {
+                if (!item?._id) return;
+                const url = `https://static.arasaac.org/pictograms/${item._id}/${item._id}_500.png`;
+                const kw = item?.keywords?.[0]?.keyword || fallbackTerm;
+                pushUnique({
+                  id: `ara-fb-${item._id}-${idx}`,
+                  alt_description: kw,
+                  title: kw,
+                  isCartoonPng: true,
+                  mediaKind: 'cartoon_white',
+                  source: 'White BG Cartoon',
+                  width: 500,
+                  height: 500,
+                  aspectCategory: 'square',
+                  urls: { regular: url, small: url },
+                });
+              });
+            }
+          }
+        } catch {
+          // Ignore fallback errors
         }
-      }
-    } catch {
-      // Ignore fallback errors
-    }
+      })(),
+      (async () => {
+        try {
+          const wpRes = await fetchWithTimeout(
+            `https://en.wikipedia.org/w/api.php?action=query&origin=*&generator=search&gsrsearch=${encodeURIComponent(
+              fallbackTerm
+            )}&gsrlimit=12&prop=pageimages&piprop=thumbnail&pithumbsize=640&format=json`,
+            2200
+          );
+          if (wpRes.ok) {
+            const wpData = await wpRes.json();
+            const pages = wpData?.query?.pages ? Object.values(wpData.query.pages) : [];
+            (pages as any[]).forEach((p: any) => {
+              const thumb = p?.thumbnail?.source;
+              const title = p?.title || fallbackTerm;
+              if (!thumb || thumb.toLowerCase().includes('.svg') || CLIENT_ARCHIVAL_BLOCK_REGEX.test(title)) {
+                return;
+              }
+              pushUnique({
+                id: `wp-fb-${p.pageid}`,
+                alt_description: title,
+                title,
+                isCartoonPng: false,
+                mediaKind: 'photo',
+                source: 'Natural Photo',
+                width: p?.thumbnail?.width,
+                height: p?.thumbnail?.height,
+                aspectCategory: 'square',
+                urls: { regular: thumb, small: thumb },
+              });
+            });
+          }
+        } catch {
+          // Ignore fallback errors
+        }
+      })(),
+    ]);
   }
 
-  return {
+  const response: StudyMediaSearchResponse = {
     results: combined,
     page,
     hasMore,
   };
+
+  if (combined.length > 0) {
+    if (studyMediaCache.size >= 150) {
+      const oldest = studyMediaCache.keys().next().value;
+      if (oldest) studyMediaCache.delete(oldest);
+    }
+    studyMediaCache.set(cacheKey, {
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      response,
+    });
+  }
+
+  return response;
 }
 
 /**
@@ -1014,13 +1096,24 @@ const GIPHY_PUBLIC_KEYS = [
 
 /**
  * Multi-source Real GIPHY GIF & Sticker Search with Tenor animated fallback
+ * Includes caching and smart core-keyword fallback for multi-word definitions.
  */
 export async function searchGifsMultiSource(
   rawQuery: string,
   onProgress?: (partial: GifSearchResult[]) => void,
   gifMode: 'gifs' | 'stickers' = 'gifs'
 ): Promise<GifSearchResult[]> {
-  const clean = normalizeKeyword(rawQuery) || rawQuery.trim() || 'happy excited';
+  const normalized = normalizeKeyword(rawQuery) || rawQuery.trim() || 'happy excited';
+  const compact = extractCompactSearchQuery(normalized);
+  const searchTerm = compact || normalized;
+
+  const cacheKey = `${gifMode}|${searchTerm.toLowerCase()}`;
+  const cached = gifSearchCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now() && cached.results.length > 0) {
+    onProgress?.(cached.results);
+    return cached.results;
+  }
+
   const results: GifSearchResult[] = [];
   const seenUrls = new Set<string>();
 
@@ -1031,37 +1124,80 @@ export async function searchGifsMultiSource(
     results.push(item);
   };
 
-  const tasks: Promise<void>[] = [];
+  const queryGiphyAndTenor = async (term: string) => {
+    const tasks: Promise<void>[] = [];
 
-  // 1. Real GIPHY v1 API (GIFs or Stickers endpoint, G-rated for classroom safety)
-  tasks.push(
-    (async () => {
-      const endpoint = gifMode === 'stickers' ? 'stickers' : 'gifs';
-      for (const apiKey of GIPHY_PUBLIC_KEYS) {
+    // 1. Real GIPHY v1 API (GIFs or Stickers endpoint, G-rated for classroom safety)
+    tasks.push(
+      (async () => {
+        const endpoint = gifMode === 'stickers' ? 'stickers' : 'gifs';
+        for (const apiKey of GIPHY_PUBLIC_KEYS) {
+          try {
+            const giphyUrl = `https://api.giphy.com/v1/${endpoint}/search?api_key=${encodeURIComponent(
+              apiKey
+            )}&q=${encodeURIComponent(term)}&limit=24&rating=g&lang=en`;
+            const res = await fetchWithTimeout(giphyUrl, 2200);
+            if (res.ok) {
+              const data = await res.json();
+              if (Array.isArray(data?.data) && data.data.length > 0) {
+                data.data.forEach((item: any) => {
+                  const imgs = item?.images;
+                  const fullGif =
+                    imgs?.fixed_height?.url ||
+                    imgs?.downsized_medium?.url ||
+                    imgs?.original?.url;
+                  const smallGif =
+                    imgs?.fixed_height_small?.url ||
+                    imgs?.fixed_width_small?.url ||
+                    imgs?.fixed_height_downsampled?.url ||
+                    fullGif;
+                  if (fullGif) {
+                    pushUnique({
+                      id: `giphy-${endpoint}-${item.id}`,
+                      title: item.title || term,
+                      source: gifMode === 'stickers' ? 'GIPHY Sticker' : 'GIPHY',
+                      isSticker: gifMode === 'stickers',
+                      images: {
+                        fixed_height: { url: fullGif },
+                        fixed_height_small: { url: smallGif || fullGif },
+                      },
+                    });
+                  }
+                });
+                onProgress?.([...results]);
+                break;
+              }
+            }
+          } catch {
+            // Try next GIPHY key
+          }
+        }
+      })()
+    );
+
+    // 2. Tenor Animated GIFs & Stickers API (High-speed supplementary source)
+    tasks.push(
+      (async () => {
         try {
-          const giphyUrl = `https://api.giphy.com/v1/${endpoint}/search?api_key=${encodeURIComponent(
-            apiKey
-          )}&q=${encodeURIComponent(clean)}&limit=24&rating=g&lang=en`;
-          const res = await fetchWithTimeout(giphyUrl, 2400);
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data?.data) && data.data.length > 0) {
-              data.data.forEach((item: any) => {
-                const imgs = item?.images;
-                const fullGif =
-                  imgs?.fixed_height?.url ||
-                  imgs?.downsized_medium?.url ||
-                  imgs?.original?.url;
-                const smallGif =
-                  imgs?.fixed_height_small?.url ||
-                  imgs?.fixed_width_small?.url ||
-                  imgs?. fixed_height_downsampled?.url ||
-                  fullGif;
+          const tenorQuery = gifMode === 'stickers' ? `${term} sticker cartoon` : term;
+          const tenorRes = await fetchWithTimeout(
+            `https://g.tenor.com/v1/search?q=${encodeURIComponent(
+              tenorQuery
+            )}&key=LIVDSRZULELA&limit=24&contentfilter=high`,
+            2200
+          );
+          if (tenorRes.ok) {
+            const tenorData = await tenorRes.json();
+            if (Array.isArray(tenorData?.results)) {
+              tenorData.results.forEach((item: any) => {
+                const media = item.media?.[0];
+                const fullGif = media?.gif?.url || media?.mediumgif?.url || media?.tinygif?.url;
+                const smallGif = media?.tinygif?.url || media?.nanogif?.url || fullGif;
                 if (fullGif) {
                   pushUnique({
-                    id: `giphy-${endpoint}-${item.id}`,
-                    title: item.title || clean,
-                    source: gifMode === 'stickers' ? 'GIPHY Sticker' : 'GIPHY',
+                    id: `tenor-${item.id}`,
+                    title: item.content_description || item.title || term,
+                    source: gifMode === 'stickers' ? 'Animated Sticker' : 'Animated GIF',
                     isSticker: gifMode === 'stickers',
                     images: {
                       fixed_height: { url: fullGif },
@@ -1071,57 +1207,26 @@ export async function searchGifsMultiSource(
                 }
               });
               onProgress?.([...results]);
-              break; // Succeeded with this GIPHY key
             }
           }
         } catch {
-          // Try next GIPHY key
+          // Ignore
         }
-      }
-    })()
-  );
+      })()
+    );
 
-  // 2. Tenor Animated GIFs & Stickers API (High-speed supplementary source)
-  tasks.push(
-    (async () => {
-      try {
-        const tenorQuery = gifMode === 'stickers' ? `${clean} sticker cartoon` : clean;
-        const tenorRes = await fetchWithTimeout(
-          `https://g.tenor.com/v1/search?q=${encodeURIComponent(
-            tenorQuery
-          )}&key=LIVDSRZULELA&limit=24&contentfilter=high`,
-          2400
-        );
-        if (tenorRes.ok) {
-          const tenorData = await tenorRes.json();
-          if (Array.isArray(tenorData?.results)) {
-            tenorData.results.forEach((item: any) => {
-              const media = item.media?.[0];
-              const fullGif = media?.gif?.url || media?.mediumgif?.url || media?.tinygif?.url;
-              const smallGif = media?.tinygif?.url || media?.nanogif?.url || fullGif;
-              if (fullGif) {
-                pushUnique({
-                  id: `tenor-${item.id}`,
-                  title: item.content_description || item.title || clean,
-                  source: gifMode === 'stickers' ? 'Animated Sticker' : 'Animated GIF',
-                  isSticker: gifMode === 'stickers',
-                  images: {
-                    fixed_height: { url: fullGif },
-                    fixed_height_small: { url: smallGif || fullGif },
-                  },
-                });
-              }
-            });
-            onProgress?.([...results]);
-          }
-        }
-      } catch {
-        // Ignore
-      }
-    })()
-  );
+    await Promise.allSettled(tasks);
+  };
 
-  await Promise.allSettled(tasks);
+  await queryGiphyAndTenor(searchTerm);
+
+  // If multi-word compact query still returned 0, fall back to the single primary keyword
+  if (results.length === 0) {
+    const firstWord = searchTerm.split(/\s+/).find((w) => w.length >= 3);
+    if (firstWord && firstWord !== searchTerm) {
+      await queryGiphyAndTenor(firstWord);
+    }
+  }
 
   // Prioritize official GIPHY results first
   results.sort((a, b) => {
@@ -1129,6 +1234,17 @@ export async function searchGifsMultiSource(
     const bGiphy = b.source?.startsWith('GIPHY') ? 1 : 0;
     return bGiphy - aGiphy;
   });
+
+  if (results.length > 0) {
+    if (gifSearchCache.size >= 150) {
+      const oldest = gifSearchCache.keys().next().value;
+      if (oldest) gifSearchCache.delete(oldest);
+    }
+    gifSearchCache.set(cacheKey, {
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      results: [...results],
+    });
+  }
 
   return results;
 }

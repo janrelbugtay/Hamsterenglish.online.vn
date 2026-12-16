@@ -148,6 +148,15 @@ export function Footer({ onViewChange }: { onViewChange?: (view: ViewState) => v
               <li>
                 <button
                   type="button"
+                  onClick={() => handleNav('tutorials')}
+                  className="hover:text-brand-purple dark:hover:text-purple-400 transition-colors cursor-pointer text-left"
+                >
+                  {t('nav.tutorials')}
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
                   onClick={() => handleNav('homework')}
                   className="hover:text-brand-purple dark:hover:text-purple-400 transition-colors cursor-pointer text-left"
                 >
