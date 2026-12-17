@@ -4,7 +4,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ViewState } from "../types";
 import { FullscreenButton } from "../components/FullscreenButton";
-import { ArrowLeft, Edit3, Trash2, Heart, Plus, Sparkles, BookOpen, Search, Save, X, Play, Folder, Image as ImageIcon, Info, ClipboardList, Copy, Trophy, Shuffle, Volume2, VolumeX, Users, Camera, Type, Check, Clock } from "lucide-react";
+import { ArrowLeft, Edit3, Trash2, Heart, Plus, Sparkles, BookOpen, Search, Save, X, Play, Folder, Image as ImageIcon, Info, ClipboardList, Copy, Trophy, Shuffle, Volume2, VolumeX, Users, Camera, Type, Check, Clock, Lock } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 import { GameModeModal } from "../components/GameModeModal";
 import { SetupCurriculumHeader, SmartOptionInput, SmartQuestionInput, convertQuestionsContentMode } from "../components/SetupSmartControls";
@@ -1241,43 +1241,20 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       const setTeamState = isLeft ? setLeftTeam : setRightTeam;
       const attackerName = isLeft ? blueDisplayName.toUpperCase() : redDisplayName.toUpperCase();
 
+      // 1. Completely block answering until the 3-second countdown timer finishes
+      const activeCountdown =
+        questionModeRef.current === 'single'
+          ? nextQuestionCountdownRef.current.single
+          : nextQuestionCountdownRef.current[sideKey];
+      if (activeCountdown > 0) {
+        return;
+      }
+
       const now = Date.now();
       const history = pressTimestampsRef.current[sideKey].filter((ts) => now - ts <= 1300);
       const prevPressGap = history.length > 0 ? now - history[history.length - 1] : Infinity;
       history.push(now);
       pressTimestampsRef.current[sideKey] = history;
-
-      // 1. Deter pressing early while the 3-second countdown before the next question is running
-      const activeCountdown =
-        questionModeRef.current === 'single'
-          ? nextQuestionCountdownRef.current.single
-          : nextQuestionCountdownRef.current[sideKey];
-      const countdownStartedAt =
-        questionModeRef.current === 'single'
-          ? countdownStartedAtRef.current.single
-          : countdownStartedAtRef.current[sideKey];
-
-      if (activeCountdown > 0) {
-        // Brief 450ms grace right when the opponent finishes a question so a simultaneous legitimate answer isn't punished
-        if (now - countdownStartedAt < 450 && !isKeyRepeat && history.length <= 2) {
-          return;
-        }
-        if (now - lastSpamPenaltyAtRef.current[sideKey] >= 550) {
-          lastSpamPenaltyAtRef.current[sideKey] = now;
-          playSFX('stun');
-          const isSpamming = isKeyRepeat || history.length >= 3 || prevPressGap < 320;
-          applySelfHpDrain(
-            sideKey,
-            SPAM_PRESS_HP_DRAIN,
-            isSpamming ? 'FAST KEY SPAMMING!' : 'WAIT FOR NEXT QUESTION!',
-            isSpamming
-              ? 'Stop pressing keys repeatedly!'
-              : `Next question appears in ${activeCountdown}s`,
-            isSpamming ? 'spam' : 'early'
-          );
-        }
-        return;
-      }
 
       // 2. Deter mashing keys while stunned, frozen, or during attack lock
       if (teamState.stunned || teamState.frozen || teamState.pushing) {
@@ -2003,6 +1980,11 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       }
 
       if (code in leftCodeMap || key in leftFallbackKeyMap) {
+        const isLeftLocked =
+          (questionModeRef.current === 'single'
+            ? nextQuestionCountdownRef.current.single
+            : nextQuestionCountdownRef.current.left) > 0;
+        if (isLeftLocked) return;
         const idx = code in leftCodeMap ? leftCodeMap[code] : leftFallbackKeyMap[key];
         if (document.activeElement instanceof HTMLButtonElement) {
           document.activeElement.blur();
@@ -2011,6 +1993,11 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         handleAnswer('left', idx, e.repeat);
       } else if (code in rightCodeMap || key in rightFallbackKeyMap) {
         if (code.startsWith('Arrow') || key.startsWith('arrow')) e.preventDefault();
+        const isRightLocked =
+          (questionModeRef.current === 'single'
+            ? nextQuestionCountdownRef.current.single
+            : nextQuestionCountdownRef.current.right) > 0;
+        if (isRightLocked) return;
         if (document.activeElement instanceof HTMLButtonElement) {
           document.activeElement.blur();
         }
@@ -3510,14 +3497,20 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                                 tabIndex={-1}
                                 onMouseDown={(e) => e.preventDefault()}
                                 onClick={(e) => {
+                                  if (leftCountdownActive || winner) return;
                                   e.currentTarget.blur();
                                   flashTeamActiveKey('left', idx);
                                   handleAnswer('left', idx);
                                 }}
-                                disabled={Boolean(winner)}
-                                className={`relative bg-white hover:bg-blue-50 active:translate-y-1 rounded-xl sm:rounded-2xl md:rounded-3xl py-2 sm:pt-7 sm:pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer touch-manipulation ${
-                                  isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-blue-100 ring-4 ring-white' : ''
-                                } ${leftTeam.stunned || leftTeam.frozen || leftCountdownActive || winner ? 'opacity-45' : ''}`}
+                                disabled={Boolean(winner) || leftCountdownActive}
+                                aria-disabled={Boolean(winner) || leftCountdownActive}
+                                className={`relative rounded-xl sm:rounded-2xl md:rounded-3xl py-2 sm:pt-7 sm:pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] transition-all touch-manipulation ${
+                                  leftCountdownActive
+                                    ? 'bg-slate-100/90 opacity-65 cursor-not-allowed pointer-events-none'
+                                    : 'bg-white hover:bg-blue-50 active:translate-y-1 active:shadow-[0_2px_0_#94a3b8] cursor-pointer'
+                                } ${
+                                  !leftCountdownActive && isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-blue-100 ring-4 ring-white' : ''
+                                } ${leftTeam.stunned || leftTeam.frozen || winner ? 'opacity-45' : ''}`}
                               >
                                 {keyLabel && (
                                   <span className="hidden sm:flex absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#0055fe] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#0038b3] shadow-sm items-center justify-center leading-none">
@@ -3526,8 +3519,9 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                                 )}
                                 <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
                                   {leftCountdownActive ? (
-                                    <span className="text-lg sm:text-2xl font-black tabular-nums text-slate-400">
-                                      {questionMode === 'single' ? nextQuestionCountdown.single : nextQuestionCountdown.left}
+                                    <span className="inline-flex items-center gap-1.5 text-lg sm:text-2xl font-black tabular-nums text-slate-400">
+                                      <Lock size={15} className="shrink-0 text-slate-400" />
+                                      <span>{questionMode === 'single' ? nextQuestionCountdown.single : nextQuestionCountdown.left}</span>
                                     </span>
                                   ) : (
                                     (() => {
@@ -3627,14 +3621,20 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                                 tabIndex={-1}
                                 onMouseDown={(e) => e.preventDefault()}
                                 onClick={(e) => {
+                                  if (rightCountdownActive || winner) return;
                                   e.currentTarget.blur();
                                   flashTeamActiveKey('right', idx);
                                   handleAnswer('right', idx);
                                 }}
-                                disabled={Boolean(winner)}
-                                className={`relative bg-white hover:bg-red-50 active:translate-y-1 rounded-xl sm:rounded-2xl md:rounded-3xl py-2 sm:pt-7 sm:pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] active:shadow-[0_2px_0_#94a3b8] transition-all cursor-pointer touch-manipulation ${
-                                  isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-red-100 ring-4 ring-white' : ''
-                                } ${rightTeam.stunned || rightTeam.frozen || rightCountdownActive || winner ? 'opacity-45' : ''}`}
+                                disabled={Boolean(winner) || rightCountdownActive}
+                                aria-disabled={Boolean(winner) || rightCountdownActive}
+                                className={`relative rounded-xl sm:rounded-2xl md:rounded-3xl py-2 sm:pt-7 sm:pb-2 px-1.5 sm:px-2 md:px-2.5 flex flex-col items-center justify-center min-h-[48px] sm:min-h-[72px] md:min-h-[86px] lg:min-h-[98px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_5px_0_#cbd5e1] md:shadow-[0_6px_0_#94a3b8] transition-all touch-manipulation ${
+                                  rightCountdownActive
+                                    ? 'bg-slate-100/90 opacity-65 cursor-not-allowed pointer-events-none'
+                                    : 'bg-white hover:bg-red-50 active:translate-y-1 active:shadow-[0_2px_0_#94a3b8] cursor-pointer'
+                                } ${
+                                  !rightCountdownActive && isKeyActive ? 'translate-y-1.5 shadow-[0_2px_0_#94a3b8] bg-red-100 ring-4 ring-white' : ''
+                                } ${rightTeam.stunned || rightTeam.frozen || winner ? 'opacity-45' : ''}`}
                               >
                                 {keyLabel && (
                                   <span className="hidden sm:flex absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#cc0000] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#990000] shadow-sm items-center justify-center leading-none">
@@ -3643,8 +3643,9 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                                 )}
                                 <div className="flex-1 w-full flex flex-col items-center justify-center px-1 overflow-hidden gap-1">
                                   {rightCountdownActive ? (
-                                    <span className="text-lg sm:text-2xl font-black tabular-nums text-slate-400">
-                                      {questionMode === 'single' ? nextQuestionCountdown.single : nextQuestionCountdown.right}
+                                    <span className="inline-flex items-center gap-1.5 text-lg sm:text-2xl font-black tabular-nums text-slate-400">
+                                      <Lock size={15} className="shrink-0 text-slate-400" />
+                                      <span>{questionMode === 'single' ? nextQuestionCountdown.single : nextQuestionCountdown.right}</span>
                                     </span>
                                   ) : (
                                     (() => {

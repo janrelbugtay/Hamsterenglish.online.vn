@@ -55,6 +55,7 @@ export const WHATS_MISSING_THEME_OPTIONS: Array<{
 export interface WhatsMissingStageProps {
   cards: NormalizedFlashcard[];
   fullDeckCards?: NormalizedFlashcard[];
+  initialTotalRounds?: number;
   topic: string;
   teams: WhatsMissingTeam[];
   activeTeamIndex: number;

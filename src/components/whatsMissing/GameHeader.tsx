@@ -304,7 +304,7 @@ export function GameHeader({
               <div className="space-y-1.5">
                 <span className="text-xs font-bold text-[#CBD5FF]">Total Rounds</span>
                 <div className="flex flex-wrap gap-1.5">
-                  {[3, 6, 8, 10].map((r) => (
+                  {[5, 10, 15, 20].map((r) => (
                     <button
                       key={r}
                       type="button"

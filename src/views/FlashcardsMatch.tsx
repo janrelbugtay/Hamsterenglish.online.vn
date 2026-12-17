@@ -692,6 +692,9 @@ export function FlashcardsMatch({
   // Play / Dealer State
   const [screen, setScreen] = useState<'setup' | 'memory-lobby' | 'play'>('setup');
   const [playMode, setPlayMode] = useState<FlashcardPlayMode>('flip');
+  const [whatsMissingRounds, setWhatsMissingRounds] = useState<number>(10);
+  const [lobbyReturnTarget, setLobbyReturnTarget] = useState<'setup' | 'external' | 'flip'>('setup');
+  const [lobbyInitialStep, setLobbyInitialStep] = useState<'sliders' | 'teams'>('sliders');
   const [undealtDeck, setUndealtDeck] = useState<FlashcardItem[]>([]);
   const [dealtHistory, setDealtHistory] = useState<FlashcardItem[]>([]);
   const [currentCard, setCurrentCard] = useState<FlashcardItem | null>(null);
@@ -1195,6 +1198,8 @@ export function FlashcardsMatch({
         setShowClassroomPodium(false);
         setMemoryTimeUp(false);
         if (incomingPlayMode !== 'flip') {
+          setLobbyReturnTarget('external');
+          setLobbyInitialStep('sliders');
           setScreen('memory-lobby');
         } else {
           setScreen('play');
@@ -1702,6 +1707,7 @@ export function FlashcardsMatch({
     setMemoryQuestionLimit((prev) =>
       prev <= 0 || prev > valid.length ? valid.length : prev
     );
+    setLobbyInitialStep('sliders');
     setScreen('memory-lobby');
     playSoundFx('deal');
   };
@@ -1712,6 +1718,9 @@ export function FlashcardsMatch({
       window.speechSynthesis.cancel();
     }
     if (nextMode !== 'flip') {
+      if (screen === 'play' && playMode === 'flip') {
+        setLobbyReturnTarget('flip');
+      }
       openGameLobby(nextMode);
       return;
     }
@@ -1730,7 +1739,7 @@ export function FlashcardsMatch({
 
     const timer = window.setInterval(() => {
       setBoardElapsedSec((s) => s + 1);
-      if (memoryGameTimeMinutes > 0) {
+      if (playMode !== 'whats-missing' && memoryGameTimeMinutes > 0) {
         setMemoryRemainingSec((prev) => {
           if (prev === null) return null;
           if (prev <= 1) {
@@ -1895,6 +1904,8 @@ export function FlashcardsMatch({
       setMemoryQuestionLimit(valid.length);
       setShowClassroomPodium(false);
       setMemoryTimeUp(false);
+      setLobbyReturnTarget('setup');
+      setLobbyInitialStep('sliders');
       setScreen('memory-lobby');
       playSoundFx('deal');
       return;
@@ -3246,13 +3257,22 @@ export function FlashcardsMatch({
         const lobbyTitle = lobbyModeCfg?.title || 'Memory Grid';
         const lobbyTotalCards = Math.max(1, getValidDeckCards().length);
 
+        const isWhatsMissingLobby = playMode === 'whats-missing';
+
         return (
-          <div className="fixed inset-0 z-50 w-screen h-screen overflow-y-auto">
+          <div
+            className={`fixed inset-0 z-50 w-screen h-screen ${
+              isWhatsMissingLobby ? 'overflow-hidden' : 'overflow-y-auto'
+            }`}
+          >
             <MysteryBox3DLobby
+              key={`lobby_${playMode}_${lobbyInitialStep}`}
               headerBannerSrc={lobbyBanner}
               headerBannerAlt={lobbyTitle}
               headerBannerFramed={true}
               showModeAndTheme={false}
+              fitToScreen={isWhatsMissingLobby}
+              initialStep={lobbyInitialStep}
               questionCount={lobbyTotalCards}
               selectedQuestionLimit={Math.min(
                 lobbyTotalCards,
@@ -3261,6 +3281,9 @@ export function FlashcardsMatch({
               onSelectQuestionLimit={(limit) => setMemoryQuestionLimit(limit)}
               gameTimeMinutes={memoryGameTimeMinutes}
               onSelectGameTime={(mins) => setMemoryGameTimeMinutes(mins)}
+              roundOptions={isWhatsMissingLobby ? [5, 10, 15, 20] : undefined}
+              selectedRounds={isWhatsMissingLobby ? whatsMissingRounds : undefined}
+              onSelectRounds={isWhatsMissingLobby ? (r) => setWhatsMissingRounds(r) : undefined}
               numPlayers={memoryNumTeams}
               onSelectNumPlayers={(count) => setMemoryNumTeams(count)}
               playerNames={memoryTeamNames}
@@ -3302,7 +3325,11 @@ export function FlashcardsMatch({
                   setMemoryTimeUp(false);
                   setShowClassroomPodium(false);
                   setMemoryRemainingSec(
-                    memoryGameTimeMinutes > 0 ? memoryGameTimeMinutes * 60 : null
+                    isWhatsMissingLobby
+                      ? null
+                      : memoryGameTimeMinutes > 0
+                        ? memoryGameTimeMinutes * 60
+                        : null
                   );
                   setGameSessionSeed((s) => s + 1);
                   playMysterySound('select');
@@ -3310,7 +3337,16 @@ export function FlashcardsMatch({
                 setScreen('play');
               }}
               onOpenStudy={() => handleStartPlay(false, 'flip')}
-              onBack={() => setScreen('setup')}
+              onBack={() => {
+                if (lobbyReturnTarget === 'external') {
+                  onViewChange('home', { __stepBack: true });
+                } else if (lobbyReturnTarget === 'flip') {
+                  setPlayMode('flip');
+                  setScreen('play');
+                } else {
+                  setScreen('setup');
+                }
+              }}
               onOpenGameSwitcher={() => onViewChange('games')}
               onOpenQuizEditor={() => setScreen('setup')}
             />
@@ -4546,6 +4582,7 @@ export function FlashcardsMatch({
               key={`wm_${gameSessionSeed}`}
               cards={sessionGameCards.length >= 2 ? sessionGameCards : normalizedGameCards}
               fullDeckCards={normalizedGameCards}
+              initialTotalRounds={whatsMissingRounds}
               topic={topic}
               teams={classroomTeams.map((t, idx): WhatsMissingTeam => ({
                 idx,
@@ -4576,6 +4613,7 @@ export function FlashcardsMatch({
                 if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
                   window.speechSynthesis.cancel();
                 }
+                setLobbyInitialStep('teams');
                 setScreen('memory-lobby');
               }}
               onSwitchMode={switchPlayMode}

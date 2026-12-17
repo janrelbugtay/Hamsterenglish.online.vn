@@ -13,6 +13,7 @@ import {
   Layers,
   ChevronDown,
   Check,
+  Flag,
 } from 'lucide-react';
 import { WhatsMissingDisplayMode, WhatsMissingPhase } from './types';
 
@@ -48,6 +49,7 @@ interface RoundTimerBarProps {
   onSelectRememberTime: (seconds: number) => void;
   onToggleSoundMute: () => void;
   onChangeDisplayMode: (mode: WhatsMissingDisplayMode) => void;
+  onEndGame: () => void;
 }
 
 export function RoundTimerBar({
@@ -66,6 +68,7 @@ export function RoundTimerBar({
   onSelectRememberTime,
   onToggleSoundMute,
   onChangeDisplayMode,
+  onEndGame,
 }: RoundTimerBarProps) {
   const [showTimePopup, setShowTimePopup] = useState(false);
   const [showDisplayPopup, setShowDisplayPopup] = useState(false);
@@ -509,6 +512,20 @@ export function RoundTimerBar({
               )}
             </AnimatePresence>
           </div>
+
+          {/* End Game Flag Icon Button — Ends match immediately & announces the winning team */}
+          <motion.button
+            type="button"
+            whileHover={{ scale: 1.07 }}
+            whileTap={{ scale: 0.94 }}
+            onClick={onEndGame}
+            aria-label="End Game and Announce Winner"
+            title="End Game & Announce Winning Team"
+            className="h-10 sm:h-11 px-3 sm:px-3.5 rounded-full bg-gradient-to-b from-[#FF5B7F] via-[#E11D48] to-[#9F1239] hover:brightness-110 border-2 border-[#FDA4AF] text-white font-['Fredoka',sans-serif] text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 shadow-[0_0_16px_rgba(225,29,72,0.55)] cursor-pointer transition shrink-0 whitespace-nowrap"
+          >
+            <Flag className="w-4 h-4 sm:w-[18px] sm:h-[18px] fill-white/25 shrink-0" strokeWidth={2.6} />
+            <span className="hidden xl:inline">End</span>
+          </motion.button>
         </div>
       </div>
     </div>

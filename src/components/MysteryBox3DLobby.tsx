@@ -18,6 +18,7 @@ import {
   X,
   Sparkles,
   Trophy,
+  Flag,
 } from 'lucide-react';
 import { CUTE_HAMSTER_BREEDS } from '../lib/studentCharacters';
 
@@ -36,6 +37,11 @@ export interface MysteryBox3DLobbyProps {
   onSelectQuestionLimit?: (limit: number) => void;
   gameTimeMinutes?: number;
   onSelectGameTime?: (minutes: number) => void;
+  roundOptions?: number[];
+  selectedRounds?: number;
+  onSelectRounds?: (rounds: number) => void;
+  fitToScreen?: boolean;
+  initialStep?: 'sliders' | 'teams';
   numPlayers: number;
   onSelectNumPlayers: (count: number) => void;
   playerNames: string[];
@@ -677,15 +683,29 @@ export function GameLogo({
   src = '/images/mb3d/header-banner-cutout.png',
   alt = 'Mystery Box 3D - Explorer Hamster and Golden Question Chest',
   framed = false,
+  compact = false,
 }: {
   src?: string;
   alt?: string;
   framed?: boolean;
+  compact?: boolean;
 }) {
   if (framed) {
     return (
-      <div className="relative z-30 w-[92%] sm:w-[86%] max-w-[540px] mx-auto mb-2.5 sm:mb-3 select-none pointer-events-none flex items-center justify-center">
-        <div className="w-full aspect-[16/9] max-h-[215px] sm:max-h-[245px] rounded-[28px] overflow-hidden border-[4px] border-white/95 shadow-[0_14px_34px_rgba(3,105,161,0.34)] bg-sky-400">
+      <div
+        className={`relative z-30 mx-auto select-none pointer-events-none flex items-center justify-center shrink-0 ${
+          compact
+            ? 'w-auto mb-1.5 sm:mb-2'
+            : 'w-[92%] sm:w-[86%] max-w-[540px] mb-2.5 sm:mb-3'
+        }`}
+      >
+        <div
+          className={`aspect-[16/9] overflow-hidden border-[3.5px] sm:border-[4px] border-white/95 shadow-[0_12px_28px_rgba(3,105,161,0.34)] bg-sky-400 ${
+            compact
+              ? 'h-[14vh] sm:h-[17vh] min-h-[96px] max-h-[162px] rounded-[22px] sm:rounded-[26px]'
+              : 'w-full max-h-[215px] sm:max-h-[245px] rounded-[28px]'
+          }`}
+        >
           <img
             src={src}
             alt={alt}
@@ -713,16 +733,22 @@ export function TreasureDecoration() {
 export function MainGamePanel({
   children,
   fullScreen = false,
+  compact = false,
 }: {
   children: React.ReactNode;
   fullScreen?: boolean;
+  compact?: boolean;
 }) {
   return (
     <div
-      className={`relative z-20 mx-auto border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_26px_65px_rgba(7,48,94,0.46),0_10px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] flex flex-col transition-all duration-200 ${
+      className={`relative z-20 mx-auto border-[5px] sm:border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_26px_65px_rgba(7,48,94,0.46),0_10px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] flex flex-col transition-all duration-200 ${
         fullScreen
-          ? 'w-[98vw] max-w-[1720px] min-h-[85vh] rounded-[32px] sm:rounded-[42px] p-4 sm:p-6 md:p-8 justify-between gap-4'
-          : 'w-[95%] sm:w-[92%] max-w-[1080px] rounded-[38px] sm:rounded-[48px] p-5 sm:p-7 md:p-8 gap-4 sm:gap-5'
+          ? compact
+            ? 'w-[98vw] max-w-[1720px] flex-1 min-h-0 rounded-[28px] sm:rounded-[36px] p-3 sm:p-5 justify-between gap-3 overflow-hidden'
+            : 'w-[98vw] max-w-[1720px] min-h-[85vh] rounded-[32px] sm:rounded-[42px] p-4 sm:p-6 md:p-8 justify-between gap-4'
+          : compact
+            ? 'w-[95%] sm:w-[92%] max-w-[1040px] rounded-[32px] sm:rounded-[42px] px-4 py-3.5 sm:px-7 sm:py-5 gap-2.5 sm:gap-3 shrink-0'
+            : 'w-[95%] sm:w-[92%] max-w-[1080px] rounded-[38px] sm:rounded-[48px] p-5 sm:p-7 md:p-8 gap-4 sm:gap-5'
       }`}
       style={{
         background:
@@ -1288,27 +1314,37 @@ export function BaamboozleSlider({
   value,
   displayValue,
   onChange,
+  compact = false,
+  tickLabels,
 }: {
   min: number;
   max: number;
   value: number;
   displayValue: string | number;
   onChange: (newVal: number) => void;
+  compact?: boolean;
+  tickLabels?: Array<string | number>;
 }) {
   const safeMax = Math.max(min, max);
   const clamped = Math.min(safeMax, Math.max(min, value));
   const percent = safeMax === min ? 0 : ((clamped - min) / (safeMax - min)) * 100;
 
   return (
-    <div className="relative flex-1 pt-12 sm:pt-13 pb-2 px-5 sm:px-6 select-none">
+    <div
+      className={`relative flex-1 px-5 sm:px-6 select-none ${
+        compact ? 'pt-9 sm:pt-10 pb-1.5' : 'pt-12 sm:pt-13 pb-2'
+      }`}
+    >
       {/* Inner Relative Track Wrapper so 0%..100% stays strictly inside the padded area */}
       <div className="relative w-full">
         {/* Elevated 3D Floating Value Pill Directly Above the Slider Thumb (Zero Overlap) */}
         <div
-          className="pointer-events-none absolute -top-11 sm:-top-12 -translate-x-1/2 z-10 flex flex-col items-center transition-all duration-75"
+          className={`pointer-events-none absolute -translate-x-1/2 z-10 flex flex-col items-center transition-all duration-75 ${
+            compact ? '-top-9 sm:-top-10' : '-top-11 sm:-top-12'
+          }`}
           style={{ left: `${percent}%` }}
         >
-          <div className="px-3 py-0.5 rounded-xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-2 border-white shadow-[0_3px_8px_rgba(12,45,87,0.28)] text-white font-black text-base sm:text-lg leading-tight tabular-nums whitespace-nowrap">
+          <div className="px-3 py-0.5 rounded-xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-2 border-white shadow-[0_3px_8px_rgba(12,45,87,0.28)] text-white font-black text-sm sm:text-base leading-tight tabular-nums whitespace-nowrap">
             {displayValue}
           </div>
           {/* Small downward pointer triangle */}
@@ -1325,7 +1361,9 @@ export function BaamboozleSlider({
 
           {/* Custom Glossy 3D Orange-Gold Circular Thumb */}
           <div
-            className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-b from-[#ffd166] via-[#ff8c42] to-[#e04819] border-[3px] border-[#451a03] shadow-[0_4px_0_#451a03,0_6px_12px_rgba(0,0,0,0.25)] flex items-center justify-center transition-all duration-75"
+            className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full bg-gradient-to-b from-[#ffd166] via-[#ff8c42] to-[#e04819] border-[3px] border-[#451a03] shadow-[0_4px_0_#451a03,0_6px_12px_rgba(0,0,0,0.25)] flex items-center justify-center transition-all duration-75 ${
+              compact ? 'w-8 h-8 sm:w-9 sm:h-9' : 'w-9 h-9 sm:w-10 sm:h-10'
+            }`}
             style={{ left: `${percent}%` }}
           >
             <div className="w-3 h-1.5 rounded-full bg-white/80 -mt-2.5 -ml-1.5 rotate-[-20deg]" />
@@ -1345,6 +1383,32 @@ export function BaamboozleSlider({
             className="absolute -inset-x-4 -inset-y-4 w-[calc(100%+32px)] h-12 opacity-0 cursor-pointer z-20"
           />
         </div>
+
+        {/* Optional Discrete Tick Labels Underneath (e.g. 5, 10, 15, 20 Rounds) */}
+        {tickLabels && tickLabels.length > 1 && (
+          <div className="relative flex items-center justify-between mt-2.5 px-0.5">
+            {tickLabels.map((lbl, idx) => {
+              const isSelected = clamped === min + idx;
+              return (
+                <button
+                  key={String(lbl)}
+                  type="button"
+                  onClick={() => {
+                    playLobbySfx('tick');
+                    onChange(min + idx);
+                  }}
+                  className={`px-2 py-0.5 rounded-full text-xs font-black tabular-nums transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#0c2d57] text-white shadow-xs'
+                      : 'text-[#0369a1] hover:bg-white/75 hover:text-[#0c2d57]'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1359,6 +1423,11 @@ export function MysteryBox3DLobby({
   onSelectQuestionLimit,
   gameTimeMinutes = 0,
   onSelectGameTime,
+  roundOptions,
+  selectedRounds,
+  onSelectRounds,
+  fitToScreen = false,
+  initialStep = 'sliders',
   numPlayers,
   onSelectNumPlayers,
   playerNames,
@@ -1394,7 +1463,7 @@ export function MysteryBox3DLobby({
   onOpenTournament,
   customCharacterOptions,
 }: MysteryBox3DLobbyProps) {
-  const [lobbyStep, setLobbyStep] = useState<'sliders' | 'teams' | 'picker'>('sliders');
+  const [lobbyStep, setLobbyStep] = useState<'sliders' | 'teams' | 'picker'>(initialStep);
   const [editingTeamIdx, setEditingTeamIdx] = useState<number>(0);
   const [inlineEditingNameIdx, setInlineEditingNameIdx] = useState<number | null>(null);
   const [showOptionsModal, setShowOptionsModal] = useState<boolean>(false);
@@ -1412,6 +1481,17 @@ export function MysteryBox3DLobby({
     0,
     GAME_TIME_STEPS.findIndex((s) => s.minutes === gameTimeMinutes)
   );
+
+  const hasRoundSlider = Boolean(roundOptions && roundOptions.length > 0);
+  const currentRoundIdx = hasRoundSlider
+    ? Math.max(
+        0,
+        roundOptions!.findIndex((r) => r === selectedRounds)
+      )
+    : 0;
+  const activeRoundValue = hasRoundSlider
+    ? (roundOptions![currentRoundIdx] ?? roundOptions![0])
+    : 10;
 
   // Local fallback if parent does not pass teamAvatars state
   const [localAvatars, setLocalAvatars] = useState<number[]>(teamAvatars);
@@ -1489,21 +1569,34 @@ export function MysteryBox3DLobby({
     Boolean(customCharacterOptions) && (lobbyStep === 'teams' || lobbyStep === 'picker');
   const isFullScreenPicker = lobbyStep === 'picker' || isTekkenCharacterSelect;
 
+  const handleTopBack = () => {
+    if (!isMuted) playLobbySfx('select');
+    if (lobbyStep === 'picker') {
+      setLobbyStep('teams');
+    } else if (lobbyStep === 'teams') {
+      setLobbyStep('sliders');
+    } else {
+      onBack();
+    }
+  };
+
   return (
-    <GameBackground lockViewport={isTekkenCharacterSelect}>
+    <GameBackground lockViewport={isTekkenCharacterSelect || fitToScreen}>
       {/* Top Teacher Utility Controls */}
       <div
         className={`relative z-30 mx-auto shrink-0 flex items-center justify-between gap-2 ${
           isTekkenCharacterSelect
             ? 'w-[98vw] max-w-[1720px] pt-2 pb-1'
             : isFullScreenPicker
-              ? 'w-[98vw] max-w-[1720px] pt-3'
-              : 'w-[95%] sm:w-[92%] max-w-[1080px] pt-3'
+              ? 'w-[98vw] max-w-[1720px] pt-2.5'
+              : fitToScreen
+                ? 'w-[95%] sm:w-[92%] max-w-[1040px] pt-2.5 pb-1'
+                : 'w-[95%] sm:w-[92%] max-w-[1080px] pt-3'
         }`}
       >
         <button
           type="button"
-          onClick={onBack}
+          onClick={handleTopBack}
           className="relative px-4 sm:px-5 py-1.5 sm:py-2 rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:from-white hover:to-[#e0f2fe] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1,0_6px_12px_rgba(3,105,161,0.28)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5"
         >
           <ArrowLeft className="w-4 h-4 stroke-[3]" />
@@ -1534,7 +1627,11 @@ export function MysteryBox3DLobby({
       {/* Main Centered Tropical Adventure Stage */}
       <div
         className={`relative z-20 w-full flex-1 min-h-0 flex flex-col items-center justify-center ${
-          isTekkenCharacterSelect ? 'pb-2 pt-0.5 overflow-hidden' : 'pb-4 sm:pb-6 pt-1'
+          isTekkenCharacterSelect
+            ? 'pb-2 pt-0.5 overflow-hidden'
+            : fitToScreen
+              ? 'pb-2.5 sm:pb-3 pt-0.5 overflow-hidden'
+              : 'pb-4 sm:pb-6 pt-1'
         }`}
       >
         {/* Hide the large top banner during Full-Screen Character Picker so the characters fill the screen */}
@@ -1543,6 +1640,7 @@ export function MysteryBox3DLobby({
             src={headerBannerSrc}
             alt={headerBannerAlt}
             framed={headerBannerFramed}
+            compact={fitToScreen}
           />
         )}
 
@@ -2077,19 +2175,23 @@ export function MysteryBox3DLobby({
             );
           })()
         ) : (
-        <MainGamePanel fullScreen={isFullScreenPicker}>
+        <MainGamePanel fullScreen={isFullScreenPicker} compact={fitToScreen}>
           {/* ================================================================
-           * STEP 1: SLIDERS (TEAMS, QUESTIONS + EDIT, GAME TIME) + NEXT
+           * STEP 1: SLIDERS (TEAMS, QUESTIONS + EDIT, ROUNDS or GAME TIME) + NEXT
            * ================================================================ */}
           {lobbyStep === 'sliders' && (
-            <div className="w-full max-w-3xl mx-auto flex flex-col gap-3 sm:gap-4 py-2 sm:py-3">
+            <div
+              className={`w-full max-w-3xl mx-auto flex flex-col ${
+                fitToScreen ? 'gap-1.5 sm:gap-2.5 py-0.5' : 'gap-3 sm:gap-4 py-2 sm:py-3'
+              }`}
+            >
               {/* ROW 1: TEAMS (FIXED BADGE WHEN fixedTeamCount IS SET, SLIDER OTHERWISE) */}
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-6">
                 <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
-                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
-                    <Users className="w-6 h-6 stroke-[2.6]" />
+                  <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
+                    <Users className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.6]" />
                   </div>
-                  <span className="text-2xl sm:text-[28px] font-black text-[#0c2d57] tracking-tight uppercase drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                  <span className="text-xl sm:text-[26px] font-black text-[#0c2d57] tracking-tight uppercase drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
                     TEAMS
                   </span>
                 </div>
@@ -2131,6 +2233,7 @@ export function MysteryBox3DLobby({
                       value={effectiveNumPlayers}
                       displayValue={effectiveNumPlayers}
                       onChange={(val) => onSelectNumPlayers(val)}
+                      compact={fitToScreen}
                     />
                   )}
                   {!onOpenTournament && <div className="hidden sm:block w-[112px] shrink-0" />}
@@ -2138,16 +2241,16 @@ export function MysteryBox3DLobby({
               </div>
 
               {/* ROW 2: QUESTIONS SLIDER + EDIT BUTTON */}
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-6">
                 <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
-                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
-                    <HelpCircle className="w-6 h-6 stroke-[2.6]" />
+                  <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
+                    <HelpCircle className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.6]" />
                   </div>
                   <div className="flex flex-col">
-                    <span className="text-2xl sm:text-[28px] font-black text-[#0c2d57] tracking-tight uppercase leading-none drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                    <span className="text-xl sm:text-[26px] font-black text-[#0c2d57] tracking-tight uppercase leading-none drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
                       QUESTIONS
                     </span>
-                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#0284c7]/15 text-[#0369a1] border border-[#0284c7]/30 font-extrabold text-xs sm:text-[13px] tracking-wide mt-1.5 w-fit">
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#0284c7]/15 text-[#0369a1] border border-[#0284c7]/30 font-extrabold text-xs sm:text-[13px] tracking-wide mt-1 w-fit">
                       {effectiveNumPlayers > 1 ? `${perTeamCount} each` : `${activeLimit} total`}
                     </span>
                   </div>
@@ -2160,11 +2263,12 @@ export function MysteryBox3DLobby({
                     value={activeLimit}
                     displayValue={activeLimit}
                     onChange={(val) => onSelectQuestionLimit && onSelectQuestionLimit(val)}
+                    compact={fitToScreen}
                   />
 
                   <BaamboozleBlueButton
                     onClick={onOpenQuizEditor}
-                    className="!px-4 !py-2.5 !rounded-xl shrink-0 w-[112px]"
+                    className="!px-4 !py-2 !rounded-xl shrink-0 w-[112px]"
                     title="Edit Questions"
                   >
                     <Edit3 className="w-4 h-4 text-white drop-shadow-[0_1.5px_0_#035388] stroke-[2.8]" />
@@ -2175,42 +2279,74 @@ export function MysteryBox3DLobby({
                 </div>
               </div>
 
-              {/* ROW 3: GAME TIME SLIDER */}
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6">
-                <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
-                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
-                    <Clock className="w-6 h-6 stroke-[2.6]" />
+              {/* ROW 3: ROUNDS SLIDER (5, 10, 15, 20) OR GAME TIME SLIDER */}
+              {hasRoundSlider ? (
+                <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-6">
+                  <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
+                    <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
+                      <Flag className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.6]" />
+                    </div>
+                    <span className="text-xl sm:text-[26px] font-black text-[#0c2d57] tracking-tight uppercase whitespace-nowrap drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                      ROUNDS
+                    </span>
                   </div>
-                  <span className="text-2xl sm:text-[28px] font-black text-[#0c2d57] tracking-tight uppercase whitespace-nowrap drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
-                    GAME TIME
-                  </span>
-                </div>
 
-                <div className="flex-1 flex items-center gap-3">
-                  <BaamboozleSlider
-                    min={0}
-                    max={GAME_TIME_STEPS.length - 1}
-                    value={currentTimeStepIdx}
-                    displayValue={GAME_TIME_STEPS[currentTimeStepIdx]?.label || 'OFF'}
-                    onChange={(stepIdx) => {
-                      const chosen = GAME_TIME_STEPS[stepIdx];
-                      if (chosen && onSelectGameTime) {
-                        onSelectGameTime(chosen.minutes);
-                      }
-                    }}
-                  />
-                  <div className="hidden sm:block w-[112px] shrink-0" />
+                  <div className="flex-1 flex items-center gap-3">
+                    <BaamboozleSlider
+                      min={0}
+                      max={roundOptions!.length - 1}
+                      value={currentRoundIdx}
+                      displayValue={`${activeRoundValue}`}
+                      tickLabels={roundOptions}
+                      compact={fitToScreen}
+                      onChange={(idx) => {
+                        const chosen = roundOptions![idx];
+                        if (chosen !== undefined && onSelectRounds) {
+                          onSelectRounds(chosen);
+                        }
+                      }}
+                    />
+                    <div className="hidden sm:block w-[112px] shrink-0" />
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-6">
+                  <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
+                    <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
+                      <Clock className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2.6]" />
+                    </div>
+                    <span className="text-xl sm:text-[26px] font-black text-[#0c2d57] tracking-tight uppercase whitespace-nowrap drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                      GAME TIME
+                    </span>
+                  </div>
+
+                  <div className="flex-1 flex items-center gap-3">
+                    <BaamboozleSlider
+                      min={0}
+                      max={GAME_TIME_STEPS.length - 1}
+                      value={currentTimeStepIdx}
+                      displayValue={GAME_TIME_STEPS[currentTimeStepIdx]?.label || 'OFF'}
+                      compact={fitToScreen}
+                      onChange={(stepIdx) => {
+                        const chosen = GAME_TIME_STEPS[stepIdx];
+                        if (chosen && onSelectGameTime) {
+                          onSelectGameTime(chosen.minutes);
+                        }
+                      }}
+                    />
+                    <div className="hidden sm:block w-[112px] shrink-0" />
+                  </div>
+                </div>
+              )}
 
               {/* BOTTOM NEXT BUTTON */}
-              <div className="flex items-center justify-center pt-3">
+              <div className={`flex items-center justify-center ${fitToScreen ? 'pt-1.5' : 'pt-3'}`}>
                 <BaamboozleBlueButton
                   onClick={() => setLobbyStep('teams')}
-                  className="min-w-[210px] sm:min-w-[240px]"
+                  className={fitToScreen ? 'min-w-[195px] sm:min-w-[220px] !py-2.5' : 'min-w-[210px] sm:min-w-[240px]'}
                 >
                   <ArrowRight className="w-6 h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[3.2]" />
-                  <span className="text-2xl sm:text-3xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                  <span className={fitToScreen ? 'text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]' : 'text-2xl sm:text-3xl font-black text-white drop-shadow-[0_2px_0_#035388]'}>
                     Next
                   </span>
                 </BaamboozleBlueButton>
@@ -2222,13 +2358,21 @@ export function MysteryBox3DLobby({
            * STEP 2: "TEAMS" VIEW (LARGE FULL-BODY 3D HAMSTERS + BACK/RANDOM/OPTIONS/START)
            * ================================================================ */}
           {lobbyStep === 'teams' && (
-            <div className="w-full flex flex-col items-center justify-between gap-6 py-2 sm:py-3">
+            <div
+              className={`w-full flex flex-col items-center justify-between ${
+                fitToScreen ? 'gap-3 sm:gap-4 py-0.5' : 'gap-6 py-2 sm:py-3'
+              }`}
+            >
               {/* Top Title: TEAMS */}
               <div className="text-center">
-                <h2 className="text-3xl sm:text-5xl font-black text-[#0c2d57] tracking-tight uppercase drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                <h2
+                  className={`font-black text-[#0c2d57] tracking-tight uppercase drop-shadow-[0_2px_0_rgba(255,255,255,0.95)] ${
+                    fitToScreen ? 'text-2xl sm:text-4xl' : 'text-3xl sm:text-5xl'
+                  }`}
+                >
                   TEAMS
                 </h2>
-                <p className="text-xs sm:text-sm font-extrabold text-[#0369a1] mt-1">
+                <p className="text-xs sm:text-sm font-extrabold text-[#0369a1] mt-0.5">
                   {teamsSubtitle ||
                     (customCharacterOptions
                       ? `Click a character portrait to change character, or click any team name to edit it!`
@@ -2237,7 +2381,15 @@ export function MysteryBox3DLobby({
               </div>
 
               {/* Active Teams Large 3D Avatars + Golden Nameplates */}
-              <div className="w-full flex flex-wrap items-center justify-center gap-6 sm:gap-8 py-2">
+              <div
+                className={`w-full flex flex-wrap items-center justify-center ${
+                  fitToScreen
+                    ? effectiveNumPlayers > 4
+                      ? 'gap-3 sm:gap-5 py-0.5'
+                      : 'gap-5 sm:gap-8 py-1'
+                    : 'gap-6 sm:gap-8 py-2'
+                }`}
+              >
                 {Array.from({ length: effectiveNumPlayers }).map((_, idx) => {
                   const avatarId =
                     ((Math.max(1, effectiveAvatars[idx] || idx + 1) - 1) % totalCharacterCount) + 1;
@@ -2250,7 +2402,9 @@ export function MysteryBox3DLobby({
                   return (
                     <div
                       key={idx}
-                      className="flex flex-col items-center gap-3.5 select-none"
+                      className={`flex flex-col items-center select-none ${
+                        fitToScreen && effectiveNumPlayers > 4 ? 'gap-2' : 'gap-3'
+                      }`}
                     >
                       {/* Clickable 3D Character Portrait Box -> Opens Character Picker */}
                       <div
@@ -2275,7 +2429,13 @@ export function MysteryBox3DLobby({
                         ) : (
                           <CuteHamsterAvatar
                             avatarId={avatarId}
-                            className="w-28 h-28 sm:w-36 sm:h-36 md:w-40 md:h-40 group-hover:scale-105 transition-transform"
+                            className={`group-hover:scale-105 transition-transform ${
+                              fitToScreen
+                                ? effectiveNumPlayers > 4
+                                  ? 'w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28'
+                                  : 'w-24 h-24 sm:w-32 sm:h-32 md:w-36 md:h-36'
+                                : 'w-28 h-28 sm:w-36 sm:h-36 md:w-40 md:h-40'
+                            }`}
                           />
                         )}
                       </div>
@@ -2350,45 +2510,49 @@ export function MysteryBox3DLobby({
               </div>
 
               {/* Bottom 4 Blue Action Buttons: Back | Random | Options | Start */}
-              <div className="w-full flex flex-wrap items-center justify-center gap-3 sm:gap-4 pt-2">
+              <div
+                className={`w-full flex flex-wrap items-center justify-center gap-2.5 sm:gap-4 ${
+                  fitToScreen ? 'pt-0.5' : 'pt-2'
+                }`}
+              >
                 <BaamboozleBlueButton
                   onClick={() => setLobbyStep('sliders')}
-                  className="min-w-[145px] sm:min-w-[170px]"
+                  className={fitToScreen ? 'min-w-[130px] sm:min-w-[155px] !py-2.5' : 'min-w-[145px] sm:min-w-[170px]'}
                 >
                   <ArrowLeft className="w-5 h-5 sm:w-6 sm:h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[3.2]" />
-                  <span className="text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                  <span className="text-lg sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
                     Back
                   </span>
                 </BaamboozleBlueButton>
 
                 <BaamboozleBlueButton
                   onClick={handleRandomizeAllAvatars}
-                  className="min-w-[145px] sm:min-w-[170px]"
+                  className={fitToScreen ? 'min-w-[130px] sm:min-w-[155px] !py-2.5' : 'min-w-[145px] sm:min-w-[170px]'}
                   title="Randomize Team Hamsters"
                 >
                   <RefreshCw className="w-5 h-5 sm:w-6 sm:h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[3]" />
-                  <span className="text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                  <span className="text-lg sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
                     Random
                   </span>
                 </BaamboozleBlueButton>
 
                 <BaamboozleBlueButton
                   onClick={() => setShowOptionsModal(true)}
-                  className="min-w-[145px] sm:min-w-[170px]"
+                  className={fitToScreen ? 'min-w-[130px] sm:min-w-[155px] !py-2.5' : 'min-w-[145px] sm:min-w-[170px]'}
                   title="Box Mode, Arena Theme & Study Options"
                 >
                   <Settings className="w-5 h-5 sm:w-6 sm:h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[2.8]" />
-                  <span className="text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                  <span className="text-lg sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
                     Options
                   </span>
                 </BaamboozleBlueButton>
 
                 <BaamboozleBlueButton
                   onClick={onStartGame}
-                  className="min-w-[165px] sm:min-w-[195px]"
+                  className={fitToScreen ? 'min-w-[150px] sm:min-w-[180px] !py-2.5' : 'min-w-[165px] sm:min-w-[195px]'}
                 >
                   <Play className="w-5 h-5 sm:w-6 sm:h-6 text-white fill-white drop-shadow-[0_2px_0_#035388]" />
-                  <span className="text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                  <span className="text-lg sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
                     Start
                   </span>
                 </BaamboozleBlueButton>
@@ -2400,7 +2564,11 @@ export function MysteryBox3DLobby({
            * STEP 3: FULL-SCREEN 20 UNIQUE NEW 3D HAMSTER PICKER (10 x 2 LARGE GRID)
            * ================================================================ */}
           {lobbyStep === 'picker' && (
-            <div className="w-full flex-1 flex flex-col items-center justify-between gap-4 sm:gap-6 py-1">
+            <div
+              className={`w-full flex-1 min-h-0 flex flex-col items-center justify-between ${
+                fitToScreen ? 'gap-2 sm:gap-3 py-0.5 overflow-hidden' : 'gap-4 sm:gap-6 py-1'
+              }`}
+            >
               {/* Top Team Navigation Bar: [ <- ]  [ Team 1 ]  [ -> ] */}
               <div className="w-full flex items-center justify-center gap-4 sm:gap-8">
                 <button
@@ -2545,7 +2713,11 @@ export function MysteryBox3DLobby({
                   })}
                 </div>
               ) : (
-                <div className="w-full flex-1 grid grid-cols-4 sm:grid-cols-5 lg:grid-cols-10 gap-3 sm:gap-4 md:gap-5 items-center justify-items-center py-2 px-1 sm:px-3">
+                <div
+                  className={`w-full flex-1 min-h-0 grid grid-cols-4 sm:grid-cols-5 lg:grid-cols-10 items-center justify-items-center px-1 sm:px-3 ${
+                    fitToScreen ? 'gap-2 sm:gap-3 py-1' : 'gap-3 sm:gap-4 md:gap-5 py-2'
+                  }`}
+                >
                   {CUTE_HAMSTER_ICONS.map((icon) => {
                     const ownerIdx = effectiveAvatars
                       .slice(0, effectiveNumPlayers)
