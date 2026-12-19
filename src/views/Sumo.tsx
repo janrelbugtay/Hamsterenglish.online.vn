@@ -4,7 +4,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { ViewState } from "../types";
 import { FullscreenButton } from "../components/FullscreenButton";
-import { ArrowLeft, Edit3, Trash2, Heart, Plus, Sparkles, BookOpen, Search, Save, X, Play, Folder, Image as ImageIcon, Info, ClipboardList, Copy, Trophy, Shuffle, Volume2, VolumeX, Users, Camera, Type, Check, Clock, Lock } from "lucide-react";
+import { ArrowLeft, Edit3, Trash2, Heart, Plus, Sparkles, BookOpen, Search, Save, X, Play, Folder, Image as ImageIcon, Info, ClipboardList, Copy, Trophy, Shuffle, Volume2, VolumeX, Users, Camera, Type, Check, Clock, Lock, Mic } from "lucide-react";
+import { FighterVoiceStudioModal } from "../components/FighterVoiceStudioModal";
 import { useAuth } from "../contexts/AuthContext";
 import { GameModeModal } from "../components/GameModeModal";
 import { SetupCurriculumHeader, SmartOptionInput, SmartQuestionInput, convertQuestionsContentMode } from "../components/SetupSmartControls";
@@ -36,7 +37,9 @@ import { SumoRoyaleMultiplayer } from "../components/SumoRoyaleMultiplayer";
 import {
   announceTekkenVoice,
   playFighterBattleCry,
+  playFighterSignatureVoice,
   playFightingSFX,
+  preloadCustomFighterVoices,
   setFightingAudioMuted,
   setFightingAudioVolume,
   unlockFightingAudio,
@@ -186,6 +189,8 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   );
   const [showModeModal, setShowModeModal] = useState(false);
   const [showCharacterModal, setShowCharacterModal] = useState(false);
+  const [showVoiceStudioModal, setShowVoiceStudioModal] = useState(false);
+  const [voiceStudioFighter, setVoiceStudioFighter] = useState<SumoCharacterType>('ronaldo');
   const [tournamentBracket, setTournamentBracket] = useState<TournamentBracketState | null>(null);
   const [savedClassTournaments, setSavedClassTournaments] = useState<
     Record<string, SavedTournamentEntry>
@@ -2367,8 +2372,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               if (teamIndex === 1) setRightCharacter(mappedEntry.id);
               if (!soundMuted) {
                 playFightingSFX('kick');
-                playFighterBattleCry(mappedEntry.id as SumoCharacterType, 'kick');
-                announceTekkenVoice(mappedEntry.name, 'combo');
+                if (mappedEntry.id === 'ronaldo' || mappedEntry.id === 'messi') {
+                  playFighterSignatureVoice(mappedEntry.id, 'super', { withCrowdRoar: false });
+                } else {
+                  playFighterBattleCry(mappedEntry.id as SumoCharacterType, 'kick');
+                  announceTekkenVoice(mappedEntry.name, 'combo');
+                }
               }
             }
           }}
@@ -2522,6 +2531,15 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
           onResumeSavedTournament={handleResumeSavedTournament}
           onDeleteSavedTournament={handleDeleteSavedTournament}
           onGoToClassRecord={() => onViewChange('class-record')}
+        />
+
+        <FighterVoiceStudioModal
+          isOpen={showVoiceStudioModal}
+          initialFighter={voiceStudioFighter}
+          onClose={() => {
+            setShowVoiceStudioModal(false);
+            preloadCustomFighterVoices([leftCharacter, rightCharacter]);
+          }}
         />
       </div>
     );
@@ -3006,6 +3024,18 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 >
                   <Users size={14} />
                   <span className="hidden sm:inline">Fighters</span>
+                </button>
+
+                <button
+                  onClick={() => {
+                    setVoiceStudioFighter(rightCharacter || 'ronaldo');
+                    setShowVoiceStudioModal(true);
+                  }}
+                  className="px-2 sm:px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-white font-black text-[11px] flex items-center gap-1 transition-all cursor-pointer touch-manipulation"
+                  title="Customize Fighter Voices & Shouts"
+                >
+                  <Mic size={14} className="text-amber-300" />
+                  <span className="hidden md:inline">Voices</span>
                 </button>
 
                 {/* FONT SIZE SELECTOR */}
@@ -3698,7 +3728,21 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
           onChangeRightTeamName={(name) =>
             setPlayerNames((prev) => [prev[0] ?? 'Team 1', name])
           }
+          onOpenVoiceStudio={(fighterId) => {
+            setVoiceStudioFighter(fighterId || rightCharacter || 'ronaldo');
+            setShowVoiceStudioModal(true);
+          }}
           onClose={() => setShowCharacterModal(false)}
+        />
+
+        {/* Custom Fighter Voice Upload / Mic Studio Modal */}
+        <FighterVoiceStudioModal
+          isOpen={showVoiceStudioModal}
+          initialFighter={voiceStudioFighter}
+          onClose={() => {
+            setShowVoiceStudioModal(false);
+            preloadCustomFighterVoices([leftCharacter, rightCharacter]);
+          }}
         />
 
         {/* 3-Mode Selection Modal */}

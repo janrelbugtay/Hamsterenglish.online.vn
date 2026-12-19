@@ -1,5 +1,15 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, FacebookAuthProvider } from 'firebase/auth';
+import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
+import {
+  getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  browserSessionPersistence,
+  browserPopupRedirectResolver,
+  GoogleAuthProvider,
+  FacebookAuthProvider,
+  Auth
+} from 'firebase/auth';
 import {
   getFirestore,
   initializeFirestore,
@@ -120,8 +130,25 @@ const firebaseConfig = {
 
 const DATABASE_ID = "ai-studio-eslgamestudioai-3eb6c438-fab4-4cca-9a82-b91a4aede8f0";
 
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
+const app: FirebaseApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+
+let auth: Auth;
+try {
+  auth = getAuth(app);
+} catch {
+  try {
+    auth = initializeAuth(app, {
+      persistence: [
+        indexedDBLocalPersistence,
+        browserLocalPersistence,
+        browserSessionPersistence,
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    auth = getAuth(app);
+  }
+}
 
 let db: Firestore;
 try {

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   ArrowLeft,
@@ -2196,8 +2197,17 @@ export default function HamsterPaintball({
     subtitle: string;
     colorClass: string;
   } | null>(null);
-  const [isEnemyTargeted, setIsEnemyTargeted] = useState<boolean>(false);
   const isEnemyTargetedRef = useRef<boolean>(false);
+  const crosshairTopRef = useRef<HTMLSpanElement | null>(null);
+  const crosshairBottomRef = useRef<HTMLSpanElement | null>(null);
+  const crosshairLeftRef = useRef<HTMLSpanElement | null>(null);
+  const crosshairRightRef = useRef<HTMLSpanElement | null>(null);
+  const crosshairDotRef = useRef<HTMLSpanElement | null>(null);
+  const scopeRingRef = useRef<HTMLDivElement | null>(null);
+  const scopeDotRef = useRef<HTMLDivElement | null>(null);
+  const targetBadgeRef = useRef<HTMLDivElement | null>(null);
+  const clickAimBadgeRef = useRef<HTMLDivElement | null>(null);
+  const nearbyArenaCanRef = useRef<{ id: string; type: 'health' | 'shield' } | null>(null);
   const _projVecRef = useRef<THREE.Vector3 | null>(null);
   const _muzzleWorldVecRef = useRef<THREE.Vector3 | null>(null);
 
@@ -2328,6 +2338,7 @@ export default function HamsterPaintball({
   const soloPracticeBrainsRef = useRef<Map<string, BotRuntimeBrain>>(new Map());
   const lastSoloBotTickAtRef = useRef<number>(0);
   const lastSoloUiSyncAtRef = useRef<number>(0);
+  const lastSoloRosterSigRef = useRef<string>('');
   const processRoomDataRef = useRef<((data: Record<string, any> | undefined | null) => void) | null>(null);
   const processPlayersListRef = useRef<
     ((rawList: Array<Record<string, any>>, source?: 'api' | 'bc' | 'firestore', replaceBotsFromSnapshot?: boolean) => void) | null
@@ -2342,7 +2353,13 @@ export default function HamsterPaintball({
   const [questionTimeLeft, setQuestionTimeLeft] = useState<number>(QUESTION_TIME_LIMIT_SEC);
 
   // Mobile Touch Virtual Joystick + Separate Camera & Aim Settings + Camera View Presets
-  const [joystickVec, setJoystickVec] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const joystickKnobRef = useRef<HTMLDivElement | null>(null);
+  const updateJoystickKnobDom = (nx: number, ny: number) => {
+    const el = joystickKnobRef.current;
+    if (el) {
+      el.style.transform = `translate(${(nx * 26).toFixed(1)}px, ${(ny * 26).toFixed(1)}px)`;
+    }
+  };
   const joystickTouchIdRef = useRef<number | null>(null);
   const joystickOriginRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
@@ -2627,8 +2644,54 @@ export default function HamsterPaintball({
   const [isAdsScoped, setIsAdsScoped] = useState<boolean>(false);
   const isAdsScopedRef = useRef<boolean>(false);
   const [isAimLocked, setIsAimLocked] = useState<boolean>(false);
-  const [crosshairSpreadPx, setCrosshairSpreadPx] = useState<number>(8);
   const crosshairSpreadRef = useRef<number>(8);
+  const updateCrosshairSpreadDom = (spread: number) => {
+    const offset = spread + 6;
+    if (crosshairTopRef.current) crosshairTopRef.current.style.transform = `translateY(-${offset}px)`;
+    if (crosshairBottomRef.current) crosshairBottomRef.current.style.transform = `translateY(${offset}px)`;
+    if (crosshairLeftRef.current) crosshairLeftRef.current.style.transform = `translateX(-${offset}px)`;
+    if (crosshairRightRef.current) crosshairRightRef.current.style.transform = `translateX(${offset}px)`;
+  };
+  const updateCrosshairTargetDom = (targeted: boolean) => {
+    const ticks = [
+      crosshairTopRef.current,
+      crosshairBottomRef.current,
+      crosshairLeftRef.current,
+      crosshairRightRef.current
+    ];
+    for (let i = 0; i < ticks.length; i++) {
+      const el = ticks[i];
+      if (!el) continue;
+      el.classList.toggle('bg-emerald-400', targeted);
+      el.classList.toggle('bg-white', !targeted);
+    }
+    if (crosshairDotRef.current) {
+      if (stateSnapRef.current && Date.now() + serverTimeOffsetRef.current < stateSnapRef.current.immuneUntil) {
+        // Shield immunity gold dot remains handled cleanly by immunity state, still ensure scale resets
+        crosshairDotRef.current.classList.toggle('scale-125', targeted);
+      } else {
+        crosshairDotRef.current.classList.toggle('bg-emerald-400', targeted);
+        crosshairDotRef.current.classList.toggle('scale-125', targeted);
+        crosshairDotRef.current.classList.toggle('bg-white', !targeted);
+      }
+    }
+    if (scopeRingRef.current) {
+      scopeRingRef.current.classList.toggle('border-emerald-400', targeted);
+      scopeRingRef.current.classList.toggle('scale-95', targeted);
+      scopeRingRef.current.classList.toggle('border-rose-500/90', !targeted);
+    }
+    if (scopeDotRef.current) {
+      scopeDotRef.current.classList.toggle('bg-emerald-400', targeted);
+      scopeDotRef.current.classList.toggle('scale-125', targeted);
+      scopeDotRef.current.classList.toggle('bg-rose-500', !targeted);
+    }
+    if (targetBadgeRef.current) {
+      targetBadgeRef.current.style.display = targeted ? '' : 'none';
+    }
+    if (clickAimBadgeRef.current) {
+      clickAimBadgeRef.current.style.display = targeted ? 'none' : '';
+    }
+  };
 
   const [controlLayoutMode, setControlLayoutMode] = useState<'auto' | 'laptop' | 'touch'>(() => {
     if (typeof window === 'undefined') return 'auto';
@@ -3075,6 +3138,7 @@ export default function HamsterPaintball({
     }>;
     speedBoostUntil?: number;
     lastScoreboardSyncAt?: number;
+    groundBotObstacles?: Array<{ x: number; z: number; r: number }>;
     vfxPool?: PaintballVfxPool;
     instancedCrowd?: InstancedStadiumCrowd;
     stadiumBuilt?: boolean;
@@ -3138,8 +3202,8 @@ export default function HamsterPaintball({
     // Preset: Medium (balanced resolution + crisp FPS across mobile, tablet, and laptop)
     return {
       tier: 'medium' as const,
-      pixelRatio: isSoftwareGl ? 0.86 : Math.min(deviceDpr, 1.08) * crowdDprScale,
-      shadowsEnabled: !isSoftwareGl && activePlayerCount < 22,
+      pixelRatio: isSoftwareGl ? 0.86 : Math.min(deviceDpr, 1.0) * crowdDprScale,
+      shadowsEnabled: !isSoftwareGl && activePlayerCount < 16,
       shadowMapSize: 1024,
       maxParticles: isLargeClass ? 64 : 84,
       trailChance: isLargeClass ? 0.1 : 0.16,
@@ -3282,7 +3346,7 @@ export default function HamsterPaintball({
   // Reset all movement, mouse, and touch inputs whenever any modal opens, screen changes, or focus blurs
   const resetAllActiveInputs = () => {
     joystickTouchIdRef.current = null;
-    setJoystickVec({ x: 0, y: 0 });
+    updateJoystickKnobDom(0, 0);
     isAdsScopedRef.current = false;
     setIsAdsScoped(false);
     setIsAimLocked(false);
@@ -6893,7 +6957,11 @@ export default function HamsterPaintball({
       tex,
       skin,
       isHostReferee,
-      lastPlateKey: `${name}|${team}|${Math.round(hp / 2)}|${Math.round(shield / 2)}|0`
+      lastName: name.replace(/^\[(RED|BLUE|GREEN|GOLD|PURPLE|ORANGE)\]\s*/i, ''),
+      lastTeam: team,
+      lastHpB: Math.round(hp / 2),
+      lastShieldB: Math.round(shield / 2),
+      lastImmune: false
     };
     return sprite;
   }
@@ -6906,21 +6974,37 @@ export default function HamsterPaintball({
     shield: number,
     isImmune: boolean = false
   ) {
-    if (!sprite || !sprite.userData?.canvas || !sprite.userData?.tex) return;
-    const nextKey = `${name}|${team}|${Math.round(hp / 2)}|${Math.round(shield / 2)}|${isImmune ? 1 : 0}`;
-    if (sprite.userData.lastPlateKey === nextKey) return;
-    sprite.userData.lastPlateKey = nextKey;
+    const ud = sprite?.userData;
+    if (!ud || !ud.canvas || !ud.tex) return;
+    const hpB = Math.round(hp / 2);
+    const shieldB = Math.round(shield / 2);
+    if (
+      ud.lastName === name &&
+      ud.lastTeam === team &&
+      ud.lastHpB === hpB &&
+      ud.lastShieldB === shieldB &&
+      ud.lastImmune === isImmune
+    ) {
+      return;
+    }
+    ud.lastName = name;
+    ud.lastTeam = team;
+    ud.lastHpB = hpB;
+    ud.lastShieldB = shieldB;
+    ud.lastImmune = isImmune;
+    const plateLabel =
+      team && team !== 'solo' ? `[${team.toUpperCase()}] ${name}` : name;
     drawOverheadPlateCanvas(
-      sprite.userData.canvas as HTMLCanvasElement,
-      name,
-      (sprite.userData.skin as HamsterSkin) || HAMSTER_SKINS[0],
-      Boolean(sprite.userData.isHostReferee),
+      ud.canvas as HTMLCanvasElement,
+      plateLabel,
+      (ud.skin as HamsterSkin) || HAMSTER_SKINS[0],
+      Boolean(ud.isHostReferee),
       team,
       hp,
       shield,
       isImmune
     );
-    (sprite.userData.tex as THREE.CanvasTexture).needsUpdate = true;
+    (ud.tex as THREE.CanvasTexture).needsUpdate = true;
   }
 
   function createOutfitTexture(
@@ -7012,9 +7096,54 @@ export default function HamsterPaintball({
       ? teamSpec.colorNum
       : skin.paintColor;
 
+    const shooterGlbKey: PaintballShooterGlbKey =
+      !isHostReferee && (team === 'green' || team === 'blue')
+        ? 'green_shooter'
+        : !isHostReferee && (team === 'red' || team === 'gold')
+        ? 'red_shooter'
+        : skin.glbKey;
+    const cachedShooterAsset = resolvedShooterGlbCache.get(shooterGlbKey);
+    const hasCachedGlb = Boolean(cachedShooterAsset);
+
     const root = new THREE.Group();
     root.scale.setScalar(HAMSTER_HERO_SCALE);
 
+    // Grounded soft contact-shadow disc (anchors every hamster with 0 shadow-pass draw calls!)
+    const contactShadow = new THREE.Mesh(G.contactShadow, lib.contactShadowMat);
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.y = 0.025;
+    root.add(contactShadow);
+
+    const bodyGroup = new THREE.Group();
+    let leftLeg: THREE.Group | undefined;
+    let rightLeg: THREE.Group | undefined;
+    let headGroup: THREE.Group | undefined;
+    let leftEar: THREE.Group | undefined;
+    let rightEar: THREE.Group | undefined;
+    let tail: THREE.Mesh | undefined;
+    let rightArmGroup: THREE.Group | undefined;
+    let leftArm: THREE.Mesh | undefined;
+    let leftPaw: THREE.Mesh | undefined;
+    let rightArm: THREE.Mesh | undefined;
+    let rightPaw: THREE.Mesh | undefined;
+
+    const heldCanMat = lib.getStdMat('heldcan:green', {
+      color: 0x22c55e,
+      emissive: 0x22c55e,
+      emissiveIntensity: 0.45,
+      roughness: 0.2
+    });
+    const leftArmGroup = new THREE.Group();
+    leftArmGroup.position.set(-0.52, 1.16, 0.56);
+    const heldCanMesh = new THREE.Mesh(G.heldCan, heldCanMat);
+    heldCanMesh.position.set(0.32, 0.18, 0.42);
+    heldCanMesh.visible = false;
+    leftArmGroup.add(heldCanMesh);
+    bodyGroup.add(leftArmGroup);
+
+    const proceduralHideList: THREE.Object3D[] = [];
+
+    if (!hasCachedGlb) {
     // Subtle team-themed fur harmony accent while preserving each breed's natural fur texture & identity
     const resolvedFurColor = teamSpec
       ? new THREE.Color(skin.furColor).lerp(new THREE.Color(teamSpec.colorNum), 0.14)
@@ -7070,16 +7199,10 @@ export default function HamsterPaintball({
       metalness: 0.14
     });
 
-    // Grounded soft contact-shadow disc (anchors every hamster with 0 shadow-pass draw calls!)
-    const contactShadow = new THREE.Mesh(G.contactShadow, lib.contactShadowMat);
-    contactShadow.rotation.x = -Math.PI / 2;
-    contactShadow.position.y = 0.025;
-    root.add(contactShadow);
-
     // 1. Cute Plush Hamster Legs & Team-Accented Sneakers / Paws
-    const leftLeg = new THREE.Group();
+    leftLeg = new THREE.Group();
     leftLeg.position.set(-0.4, 0.38, 0);
-    const rightLeg = new THREE.Group();
+    rightLeg = new THREE.Group();
     rightLeg.position.set(0.4, 0.38, 0);
 
     const shoeColorVal = teamSpec ? teamSpec.outfitPrimaryNum : 0xf5b7b1;
@@ -7112,7 +7235,6 @@ export default function HamsterPaintball({
     root.add(leftLeg, rightLeg);
 
     // 2. Chubby Hamster Torso, Plush Cream Belly & Fluffy Tail
-    const bodyGroup = new THREE.Group();
     const torso = new THREE.Mesh(G.torso, furMat);
     torso.scale.set(1.06, 1.02, 0.98);
     torso.position.y = 0.92;
@@ -7125,7 +7247,7 @@ export default function HamsterPaintball({
     belly.position.set(0, 0.88, 0.65);
     bodyGroup.add(belly);
 
-    const tail = new THREE.Mesh(G.tail, furMat);
+    tail = new THREE.Mesh(G.tail, furMat);
     tail.position.set(0, 0.62, -0.94);
     bodyGroup.add(tail);
 
@@ -7265,7 +7387,7 @@ export default function HamsterPaintball({
     bodyGroup.add(podPackGroup);
 
     // 4. Sculpted Cute 3D Head Matching Profile Portrait (Open Glossy Eyes, Chubby Cheeks)
-    const headGroup = new THREE.Group();
+    headGroup = new THREE.Group();
     headGroup.position.set(0, 1.72, 0.04);
 
     const headSphere = new THREE.Mesh(G.head, furMat);
@@ -7294,7 +7416,7 @@ export default function HamsterPaintball({
         blush.scale.set(1.3, 0.65, 0.35);
         blush.position.set(bx, -0.11, 0.68);
         blush.rotation.y = bx > 0 ? 0.45 : -0.45;
-        headGroup.add(blush);
+        headGroup!.add(blush);
       });
     }
 
@@ -7318,8 +7440,8 @@ export default function HamsterPaintball({
       earG.add(innerEar);
       return earG;
     };
-    const leftEar = buildEar(-1);
-    const rightEar = buildEar(1);
+    leftEar = buildEar(-1);
+    rightEar = buildEar(1);
     headGroup.add(leftEar, rightEar);
 
     const eyeMat = lib.getStdMat('eye:glossy', {
@@ -7440,46 +7562,32 @@ export default function HamsterPaintball({
         ? lib.getStdMat(`shirt:${overallsShirtColor}`, { color: overallsShirtColor, roughness: 0.72 })
         : furMat;
     const pawMat = lib.getStdMat('paw:pink', { color: 0xf5b7b1, roughness: 0.55 });
-    const heldCanMat = lib.getStdMat('heldcan:green', {
-      color: 0x22c55e,
-      emissive: 0x22c55e,
-      emissiveIntensity: 0.45,
-      roughness: 0.2
-    });
 
-    const leftArmGroup = new THREE.Group();
-    leftArmGroup.position.set(-0.52, 1.16, 0.56);
-    const leftArm = new THREE.Mesh(G.leftArm, armMat);
+    leftArm = new THREE.Mesh(G.leftArm, armMat);
     leftArm.rotation.x = Math.PI / 2.05;
     leftArm.rotation.z = -0.52;
     leftArm.position.set(0.24, -0.04, 0.18);
     leftArmGroup.add(leftArm);
 
-    const leftPaw = new THREE.Mesh(G.paw, pawMat);
+    leftPaw = new THREE.Mesh(G.paw, pawMat);
     leftPaw.position.set(0.48, -0.1, 0.42);
     leftArmGroup.add(leftPaw);
 
-    const heldCanMesh = new THREE.Mesh(G.heldCan, heldCanMat);
-    heldCanMesh.position.set(0.32, 0.18, 0.42);
-    heldCanMesh.visible = false;
-    leftArmGroup.add(heldCanMesh);
-    bodyGroup.add(leftArmGroup);
-
-    const rightArmGroup = new THREE.Group();
+    rightArmGroup = new THREE.Group();
     rightArmGroup.position.set(0.58, 1.16, 0.48);
-    const rightArm = new THREE.Mesh(G.rightArm, armMat);
+    rightArm = new THREE.Mesh(G.rightArm, armMat);
     rightArm.rotation.x = Math.PI / 2.15;
     rightArm.rotation.z = 0.18;
     rightArm.position.set(-0.05, -0.04, 0.12);
     rightArmGroup.add(rightArm);
 
-    const rightPaw = new THREE.Mesh(G.paw, pawMat);
+    rightPaw = new THREE.Mesh(G.paw, pawMat);
     rightPaw.position.set(-0.08, -0.14, 0.32);
     rightArmGroup.add(rightPaw);
     bodyGroup.add(rightArmGroup);
 
     // 5b. Mount Authentic 3D Red Shooter / Green Shooter GLB Character Model
-    const proceduralHideList: THREE.Object3D[] = [
+    proceduralHideList.push(
       leftLeg,
       rightLeg,
       ...bodyGroup.children.filter(c => c !== leftArmGroup && c !== rightArmGroup),
@@ -7487,7 +7595,8 @@ export default function HamsterPaintball({
       leftPaw,
       rightArm,
       rightPaw
-    ];
+    );
+    }
     const glbVisualGroup = new THREE.Group();
     bodyGroup.add(glbVisualGroup);
 
@@ -7832,13 +7941,6 @@ export default function HamsterPaintball({
       disposed: false
     };
 
-    const shooterGlbKey: PaintballShooterGlbKey =
-      !isHostReferee && (team === 'green' || team === 'blue')
-        ? 'green_shooter'
-        : !isHostReferee && (team === 'red' || team === 'gold')
-        ? 'red_shooter'
-        : skin.glbKey;
-
     const mountShooterGlbAsset = (asset: CachedGlbAsset) => {
       if (root.userData?.disposed || root.userData?.hasGlbModel) return;
       const clone = SkeletonUtils.clone(asset.scene) as THREE.Group;
@@ -7929,7 +8031,6 @@ export default function HamsterPaintball({
       root.userData.hasGlbModel = true;
     };
 
-    const cachedShooterAsset = resolvedShooterGlbCache.get(shooterGlbKey);
     if (cachedShooterAsset) {
       mountShooterGlbAsset(cachedShooterAsset);
     } else {
@@ -8397,7 +8498,15 @@ export default function HamsterPaintball({
     camera.position.set(0, 38, 42);
     camera.lookAt(0, 0, 0);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    const useHardwareAA =
+      typeof window === 'undefined' ||
+      !((window.devicePixelRatio || 1) >= 2 &&
+        (window.innerWidth <= 1024 ||
+          (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0)));
+    const renderer = new THREE.WebGLRenderer({
+      antialias: useHardwareAA,
+      powerPreference: 'high-performance'
+    });
     renderer.setSize(initW, initH);
 
     const gl = renderer.getContext();
@@ -8418,7 +8527,7 @@ export default function HamsterPaintball({
     );
     renderer.setPixelRatio(initialQualityCfg.pixelRatio);
     renderer.shadowMap.enabled = initialQualityCfg.shadowsEnabled;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.85;
 
@@ -8470,8 +8579,8 @@ export default function HamsterPaintball({
     sunLight.shadow.mapSize.width = initialQualityCfg.shadowMapSize;
     sunLight.shadow.mapSize.height = initialQualityCfg.shadowMapSize;
     sunLight.shadow.camera.near = 10;
-    sunLight.shadow.camera.far = 240;
-    const d = 72;
+    sunLight.shadow.camera.far = 200;
+    const d = 56;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
@@ -8755,6 +8864,104 @@ export default function HamsterPaintball({
     };
     syncSpawnBaseVisibility(stateSnapRef.current.matchMode, stateSnapRef.current.teamCount);
 
+    // Merge static non-animated meshes by (material, shadow flags, geometry signature) to slash draw calls
+    const _tmpInvRootMat = new THREE.Matrix4();
+    const _tmpMeshRelMat = new THREE.Matrix4();
+    const _keepStdAttrs = new Set(['position', 'normal', 'uv']);
+    const mergeStaticMeshesInGroup = (
+      rootGroup: THREE.Group,
+      excludedObjects?: Set<THREE.Object3D>
+    ) => {
+      rootGroup.updateMatrixWorld(true);
+      _tmpInvRootMat.copy(rootGroup.matrixWorld).invert();
+
+      const buckets = new Map<
+        string,
+        {
+          mat: THREE.Material;
+          castShadow: boolean;
+          receiveShadow: boolean;
+          meshes: THREE.Mesh[];
+        }
+      >();
+
+      const collectMeshes = (obj: THREE.Object3D) => {
+        if (excludedObjects?.has(obj)) return;
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          if (
+            !(m as THREE.SkinnedMesh).isSkinnedMesh &&
+            !(m as THREE.InstancedMesh).isInstancedMesh &&
+            m.geometry &&
+            m.material &&
+            !Array.isArray(m.material)
+          ) {
+            const geom = m.geometry;
+            if (geom.getAttribute('position')) {
+              const hasNormal = Boolean(geom.getAttribute('normal'));
+              const hasUv = Boolean(geom.getAttribute('uv'));
+              const hasIndex = Boolean(geom.index);
+              const key = `${m.material.uuid}|${m.castShadow ? 1 : 0}|${m.receiveShadow ? 1 : 0}|${
+                hasNormal ? 1 : 0
+              }|${hasUv ? 1 : 0}|${hasIndex ? 1 : 0}`;
+              let bucket = buckets.get(key);
+              if (!bucket) {
+                bucket = {
+                  mat: m.material,
+                  castShadow: m.castShadow,
+                  receiveShadow: m.receiveShadow,
+                  meshes: []
+                };
+                buckets.set(key, bucket);
+              }
+              bucket.meshes.push(m);
+            }
+          }
+        }
+        const children = obj.children;
+        for (let i = 0; i < children.length; i++) {
+          collectMeshes(children[i]);
+        }
+      };
+      collectMeshes(rootGroup);
+
+      buckets.forEach(bucket => {
+        if (bucket.meshes.length < 2) return;
+        const bakedGeoms: THREE.BufferGeometry[] = [];
+        for (let i = 0; i < bucket.meshes.length; i++) {
+          const mesh = bucket.meshes[i];
+          const cloned = mesh.geometry.clone();
+          const attrNames = Object.keys(cloned.attributes);
+          for (let a = 0; a < attrNames.length; a++) {
+            if (!_keepStdAttrs.has(attrNames[a])) {
+              cloned.deleteAttribute(attrNames[a]);
+            }
+          }
+          _tmpMeshRelMat.multiplyMatrices(_tmpInvRootMat, mesh.matrixWorld);
+          cloned.applyMatrix4(_tmpMeshRelMat);
+          bakedGeoms.push(cloned);
+        }
+
+        const mergedGeom = mergeGeometries(bakedGeoms, false);
+        for (let i = 0; i < bakedGeoms.length; i++) {
+          bakedGeoms[i].dispose();
+        }
+        if (!mergedGeom) return;
+
+        mergedGeom.computeBoundingSphere();
+        const mergedMesh = new THREE.Mesh(mergedGeom, bucket.mat);
+        mergedMesh.castShadow = bucket.castShadow;
+        mergedMesh.receiveShadow = bucket.receiveShadow;
+        rootGroup.add(mergedMesh);
+
+        for (let i = 0; i < bucket.meshes.length; i++) {
+          const srcMesh = bucket.meshes[i];
+          srcMesh.parent?.remove(srcMesh);
+          srcMesh.geometry.dispose();
+        }
+      });
+    };
+
     // =========================================================
     // 3D COMPACT STADIUM PERIMETER DASHER WALLS (x = ±40, z = ±34 — 80m x 68m)
     // =========================================================
@@ -8782,7 +8989,6 @@ export default function HamsterPaintball({
       [-perimZ, perimZ].forEach(wz => {
         const wall = new THREE.Mesh(new THREE.BoxGeometry(perimX * 2, 1.12, 0.72), wallBaseMat);
         wall.position.set(0, 0.56, wz);
-        wall.castShadow = true;
         wall.receiveShadow = true;
         perimGroup.add(wall);
 
@@ -8794,7 +9000,6 @@ export default function HamsterPaintball({
       [-perimX, perimX].forEach(wx => {
         const wall = new THREE.Mesh(new THREE.BoxGeometry(0.72, 1.12, perimZ * 2), wallBaseMat);
         wall.position.set(wx, 0.56, 0);
-        wall.castShadow = true;
         wall.receiveShadow = true;
         perimGroup.add(wall);
 
@@ -8807,6 +9012,7 @@ export default function HamsterPaintball({
         perimGroup.add(midPillar);
       });
 
+      mergeStaticMeshesInGroup(perimGroup);
       scene.add(perimGroup);
     };
     buildStadiumPerimeter();
@@ -8901,13 +9107,16 @@ export default function HamsterPaintball({
       return tex;
     };
 
+    const enableBunkerBump =
+      !isSoftwareGl &&
+      (effectiveGraphicsTierRef.current === 'high' || effectiveGraphicsTierRef.current === 'ultra');
     const makeInflatableMat = (tex: THREE.CanvasTexture) => {
       const cached = inflatableMatCache.get(tex);
       if (cached) return cached;
       const mat = new THREE.MeshStandardMaterial({
         map: tex,
-        bumpMap: bunkerBumpTex,
-        bumpScale: 0.035,
+        bumpMap: enableBunkerBump ? bunkerBumpTex : null,
+        bumpScale: enableBunkerBump ? 0.032 : 0,
         roughness: 0.22,
         metalness: 0.08
       });
@@ -8929,15 +9138,13 @@ export default function HamsterPaintball({
     }> = [];
     const crowdMeshes: THREE.Object3D[] = [];
 
-    // Cached glossy inflatable MeshStandardMaterial (zero clearcoat double-pass, shared across identical colors)
+    // Cached glossy inflatable MeshStandardMaterial (smooth PVC sheen without fragment bump derivative cost)
     const makeGlossyInflatableMat = (colorHex: number | string, roughness = 0.22) => {
       const key = `${String(colorHex)}_${roughness.toFixed(2)}`;
       const cached = glossyMatCache.get(key);
       if (cached) return cached;
       const mat = new THREE.MeshStandardMaterial({
         color: colorHex,
-        bumpMap: bunkerBumpTex,
-        bumpScale: 0.022,
         roughness,
         metalness: 0.07
       });
@@ -9286,7 +9493,6 @@ export default function HamsterPaintball({
           makeGlossyInflatableMat(idx === 0 ? 0xec4899 : 0x2563eb)
         );
         gateCol.position.set(gx, 12.75, 0);
-        gateCol.castShadow = true;
         gateGroup.add(gateCol);
 
         [8.5, 16.5, 22.5].forEach((ry, rIdx) => {
@@ -9386,11 +9592,9 @@ export default function HamsterPaintball({
       southSign.rotation.y = Math.PI;
       stadiumOuter.add(southSign);
 
-      // 4. Puffy 3D White Cartoon Clouds in the Sky
-      const cloudMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        roughness: 0.9,
-        metalness: 0.0
+      // 4. Puffy 3D White Cartoon Clouds in the Sky (lightweight MeshLambertMaterial)
+      const cloudMat = new THREE.MeshLambertMaterial({
+        color: 0xffffff
       });
       [
         [-88, 64, -92, 1.35],
@@ -9574,6 +9778,11 @@ export default function HamsterPaintball({
 
       const instancedCrowd = new InstancedStadiumCrowd(crowdSpecs);
       stadiumOuter.add(instancedCrowd.mesh);
+      const excludedStadium = new Set<THREE.Object3D>([heli, blimp, instancedCrowd.mesh, jumbotronScreen]);
+      for (let bi = 0; bi < hotAirBalloons.length; bi++) {
+        excludedStadium.add(hotAirBalloons[bi].group);
+      }
+      mergeStaticMeshesInGroup(stadiumOuter, excludedStadium);
       scene.add(stadiumOuter);
       return { heli, blimp, instancedCrowd };
     };
@@ -10033,7 +10242,6 @@ export default function HamsterPaintball({
       );
       cushionRing.rotation.x = Math.PI / 2;
       cushionRing.position.y = 0.56;
-      cushionRing.castShadow = true;
       tg.add(cushionRing);
 
       // Taut Elastic Jump Bed Mat + Neon Bullseye Target Rings
@@ -10250,7 +10458,6 @@ export default function HamsterPaintball({
         );
         tubeRail.position.set(rx, topY / 2 + 0.35, runLen / 2);
         tubeRail.rotation.x = Math.PI / 2 + slopeAng;
-        tubeRail.castShadow = true;
         slG.add(tubeRail);
       });
 
@@ -10427,7 +10634,6 @@ export default function HamsterPaintball({
           makeGlossyInflatableMat(bCol, 0.2)
         );
         uBarrier.position.set(bx, 1.1, bz);
-        uBarrier.castShadow = true;
         castleGroup.add(uBarrier);
         addObstacleCollider(bx, bz, 1.55, 2.25, 0);
       });
@@ -10536,7 +10742,6 @@ export default function HamsterPaintball({
           makeGlossyInflatableMat(wallColor, 0.2)
         );
         lowWall.position.y = 0.725;
-        lowWall.castShadow = true;
         sg.add(lowWall);
 
         const topTube = new THREE.Mesh(
@@ -10591,7 +10796,6 @@ export default function HamsterPaintball({
             yellowStepMat
           );
           stepBlock.position.set(centerX, curH / 2, sz);
-          stepBlock.castShadow = true;
           stepBlock.receiveShadow = true;
           stG.add(stepBlock);
 
@@ -10611,7 +10815,6 @@ export default function HamsterPaintball({
           );
           rail.position.set(centerX + rx, deckY * 0.56 + 0.65, (zStart + zEnd) / 2);
           rail.rotation.x = Math.PI / 2 - Math.atan2(deckY, zStart - zEnd);
-          rail.castShadow = true;
           stG.add(rail);
         });
 
@@ -11210,8 +11413,39 @@ export default function HamsterPaintball({
       } else {
         buildInflatableBattleStadiumMap();
       }
+
+      const excludedArena = new Set<THREE.Object3D>();
+      for (let i = 0; i < animatedFlags.length; i++) {
+        excludedArena.add(animatedFlags[i].mesh);
+      }
+      for (let i = 0; i < trampolines.length; i++) {
+        if (trampolines[i].matMesh) excludedArena.add(trampolines[i].matMesh!);
+        if (trampolines[i].pulseRing) excludedArena.add(trampolines[i].pulseRing!);
+      }
+      for (let i = 0; i < spinningHazards.length; i++) {
+        excludedArena.add(spinningHazards[i].pivot);
+      }
+      mergeStaticMeshesInGroup(dynamicArenaGroup, excludedArena);
+
+      const nextBotObs: Array<{ x: number; z: number; r: number }> = [];
+      for (let i = 0; i < obstacles.length; i++) {
+        const o = obstacles[i];
+        if ((o.baseY || 0) < 1.5) {
+          nextBotObs.push({ x: o.x, z: o.z, r: o.r });
+        }
+      }
+      if (gameRef.current) {
+        gameRef.current.groundBotObstacles = nextBotObs;
+      }
     };
     rebuildArenaPreset(stateSnapRef.current.arenaPreset || 'stadium');
+    const initialBotObs: Array<{ x: number; z: number; r: number }> = [];
+    for (let i = 0; i < obstacles.length; i++) {
+      const o = obstacles[i];
+      if ((o.baseY || 0) < 1.5) {
+        initialBotObs.push({ x: o.x, z: o.z, r: o.r });
+      }
+    }
 
     // =========================================================
     // 4 COLLECTIBLE HEALTH & DEFENCE CANS ACROSS THE EXPANDED ARENA (RESPAWNS EVERY 2 MINUTES = 120,000ms)
@@ -11264,13 +11498,11 @@ export default function HamsterPaintball({
 
       const base = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.45, 1.5, 16), pedestalMat);
       base.position.y = 0.75;
-      base.castShadow = true;
       tg.add(base);
 
       [-0.42, 0.42].forEach(ox => {
         const col = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 21.5, 12), steelMat);
         col.position.set(ox, 11.2, 0);
-        col.castShadow = true;
         tg.add(col);
       });
 
@@ -11299,9 +11531,10 @@ export default function HamsterPaintball({
       hoodGroup.add(ledPanel);
 
       tg.add(hoodGroup);
-      scene.add(tg);
+      return tg;
     };
 
+    const floodlightsGroup = new THREE.Group();
     const bannerColors = [0xec4899, 0x38bdf8, 0x9333ea, 0xfacc15];
     [
       [-63.5, -53.0],
@@ -11315,8 +11548,12 @@ export default function HamsterPaintball({
       [-63.5, 0],
       [63.5, 0]
     ].forEach(([px, pz], idx) => {
-      buildStadiumFloodlightTower(px, pz, bannerColors[idx % bannerColors.length]);
+      floodlightsGroup.add(
+        buildStadiumFloodlightTower(px, pz, bannerColors[idx % bannerColors.length])
+      );
     });
+    mergeStaticMeshesInGroup(floodlightsGroup);
+    scene.add(floodlightsGroup);
 
     // =========================================================
     // 1 CHARACTER "TEACHER JAN" IN THE PARK DURING LOBBY ONLY!
@@ -11486,7 +11723,8 @@ export default function HamsterPaintball({
       trampolines,
       boostPads,
       spinningHazards,
-      speedBoostUntil: 0
+      speedBoostUntil: 0,
+      groundBotObstacles: initialBotObs
     };
 
     // Progressive Stadium Mount: Renders playable turf + bunkers + local hamster on Frame 1 with zero pre-match freeze,
@@ -11500,6 +11738,11 @@ export default function HamsterPaintball({
       gNow.blimpGroup = blimp;
       gNow.instancedCrowd = instancedCrowd;
       gNow.stadiumBuilt = true;
+      if (!isSoftwareGl) {
+        try {
+          renderer.compile(scene, camera);
+        } catch {}
+      }
       setArenaPreloadStage('ready');
     });
 
@@ -12011,7 +12254,7 @@ export default function HamsterPaintball({
       }
       if (!joyStillActive && joystickTouchIdRef.current !== null) {
         joystickTouchIdRef.current = null;
-        setJoystickVec({ x: 0, y: 0 });
+        updateJoystickKnobDom(0, 0);
         if (g) {
           g.joyX = 0;
           g.joyZ = 0;
@@ -12072,11 +12315,15 @@ export default function HamsterPaintball({
     // =========================================================
     let lastTime = performance.now();
     let lastRadarSyncAt = 0;
-    // Pre-allocated math objects for zero-GC 60fps raycasting
+    // Pre-allocated math objects & scratch buffers for zero-GC 60fps loop
     const _aimRaycaster = new THREE.Raycaster();
     const _aimReticleNdc = new THREE.Vector2(0, 0.08);
     const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.1);
     const _aimPlaneHit = new THREE.Vector3();
+    const _soloParticipantsBuf: BotPlayerLike[] = [];
+    const _radarCansBuf: Array<{ type: 'health' | 'shield'; x: number; z: number }> = [];
+    const _radarTeammatesBuf: Array<{ id: string; x: number; z: number; colorHex: string }> = [];
+    const _radarPingsBuf: Array<{ x: number; z: number; colorHex: string }> = [];
 
     const getStanceHitHeight = (st?: 'stand' | 'crouch' | 'crawl') =>
       st === 'crawl' ? 1.42 : st === 'crouch' ? 2.35 : 3.45;
@@ -12264,16 +12511,22 @@ export default function HamsterPaintball({
         let redScoreVal = 0;
         let blueScoreVal = 0;
         let aliveCount = 0;
-        const allParticipants = snapState.roomPlayers.filter(rp => rp.role === 'player' && !rp.kicked);
-        allParticipants.forEach(rp => {
+        let participantCount = 0;
+        let localIncluded = false;
+        const myId = clientIdRef.current;
+        for (let pi = 0; pi < snapState.roomPlayers.length; pi++) {
+          const rp = snapState.roomPlayers[pi];
+          if (rp.role !== 'player' || rp.kicked) continue;
+          participantCount += 1;
+          if (rp.id === myId) localIncluded = true;
           const normT = normalizeTeamForMatch(rp.team, snapState.matchMode, snapState.teamCount);
           const pScore = Number(rp.score) || 0;
           if (normT === 'red' || normT === 'gold') redScoreVal += pScore;
           else if (normT === 'blue' || normT === 'green') blueScoreVal += pScore;
           else redScoreVal += pScore;
           if ((rp.hp ?? 100) > 0) aliveCount += 1;
-        });
-        if (snapState.role === 'player' && !allParticipants.some(rp => rp.id === clientIdRef.current)) {
+        }
+        if (snapState.role === 'player' && !localIncluded) {
           const myNorm = normalizeTeamForMatch(snapState.myTeam, snapState.matchMode, snapState.teamCount);
           if (myNorm === 'blue' || myNorm === 'green') blueScoreVal += snapState.score;
           else redScoreVal += snapState.score;
@@ -12289,13 +12542,14 @@ export default function HamsterPaintball({
           blueScoreVal,
           redScoreVal,
           Math.max(0, snapState.matchSeconds),
-          Math.max(1, aliveCount || allParticipants.length || 1),
+          Math.max(1, aliveCount || participantCount || 1),
           roundLabel
         );
       }
 
       // Animate 3D Health Cans & Defence Cans Around the Arena
-      g.powerups.forEach(pu => {
+      for (let pui = 0; pui < g.powerups.length; pui++) {
+        const pu = g.powerups[pui];
         if (!pu.active && now >= pu.respawnAt) {
           pu.active = true;
           pu.mesh.visible = true;
@@ -12307,7 +12561,7 @@ export default function HamsterPaintball({
             pu.mesh.userData.haloRing.rotation.z += dt * 3.2;
           }
         }
-      });
+      }
 
       // Keyboard WASD / Arrow Keys + Deadzone-Filtered Mobile Virtual Touch Joystick (Muted whenever any modal is open!)
       let rawX = 0;
@@ -12478,19 +12732,21 @@ export default function HamsterPaintball({
         }
 
         // Accessible Smooth Obstacle Collisions (Respects obs.baseY so underground players pass beneath top-deck obstacles!)
-        g.obstacles.forEach(obs => {
+        for (let oi = 0; oi < g.obstacles.length; oi++) {
+          const obs = g.obstacles[oi];
           const obsBaseY = obs.baseY || 0;
-          if (g.y + 2.2 < obsBaseY || g.y > obs.h + 0.1) return;
+          if (g.y + 2.2 < obsBaseY || g.y > obs.h + 0.1) continue;
           const dx = g.x - obs.x;
           const dz = g.z - obs.z;
-          const d = Math.hypot(dx, dz);
           const minDist = obs.r + 0.95;
-          if (d < minDist && d > 0.001) {
+          const distSq = dx * dx + dz * dz;
+          if (distSq < minDist * minDist && distSq > 0.000001) {
+            const d = Math.sqrt(distSq);
             const push = minDist - d;
             g.x += (dx / d) * push;
             g.z += (dz / d) * push;
           }
-        });
+        }
 
         // Rotating Wipeout Sweeper Arm Collisions (Pushes & Bounces Unprepared Players!)
         if (g.spinningHazards && g.spinningHazards.length > 0) {
@@ -12641,15 +12897,18 @@ export default function HamsterPaintball({
 
         // Collectible Health Cans & Defence Cans Around the Arena (Level-Aware!)
         let closestCan: { id: string; type: 'health' | 'shield' } | null = null;
-        g.powerups.forEach(pu => {
-          if (!pu.active) return;
+        for (let pui = 0; pui < g.powerups.length; pui++) {
+          const pu = g.powerups[pui];
+          if (!pu.active) continue;
           const puY = pu.mesh.position.y || 0;
-          if (Math.abs(g.y - puY) > 2.2) return;
-          const dist = Math.hypot(g.x - pu.x, g.z - pu.z);
-          if (dist < 2.8 && !closestCan) {
+          if (Math.abs(g.y - puY) > 2.2) continue;
+          const pdx = g.x - pu.x;
+          const pdz = g.z - pu.z;
+          const distSq = pdx * pdx + pdz * pdz;
+          if (distSq < 7.84 && !closestCan) {
             closestCan = { id: pu.id, type: pu.type };
           }
-          if (dist < 2.1) {
+          if (distSq < 4.41) {
             if (pu.type === 'health' && snapState.healthCans < 1) {
               pu.active = false;
               pu.mesh.visible = false;
@@ -12666,10 +12925,14 @@ export default function HamsterPaintball({
               showPickupBanner('🛡️ COLLECTED DEFENCE CAN (+50 SHIELD • RESPAWNS IN 2 MIN)!', 2200);
             }
           }
-        });
-        setNearbyArenaCan(prev =>
-          prev?.id === closestCan?.id && prev?.type === closestCan?.type ? prev : closestCan
-        );
+        }
+        if (
+          nearbyArenaCanRef.current?.id !== closestCan?.id ||
+          nearbyArenaCanRef.current?.type !== closestCan?.type
+        ) {
+          nearbyArenaCanRef.current = closestCan;
+          setNearbyArenaCan(closestCan);
+        }
 
         // ---------------------------------------------------
         // PUBG TPS OVER-SHOULDER CAMERA + 2X ADS SCOPE ZOOM + MULTILEVEL STANCE EYE HEIGHT
@@ -12786,7 +13049,7 @@ export default function HamsterPaintball({
           Math.abs(nextSpreadRounded - crosshairSpreadRef.current) >= 2
         ) {
           crosshairSpreadRef.current = nextSpreadRounded;
-          setCrosshairSpreadPx(nextSpreadRounded);
+          updateCrosshairSpreadDom(nextSpreadRounded);
         }
 
         // Compute Reticle NDC: PUBG Center-Screen Sight (`x: 50%, y: 46%` => `(0, +0.015)`) OR Separate Free-Aim!
@@ -12835,48 +13098,50 @@ export default function HamsterPaintball({
         let lockedAimX = 0;
         let lockedAimY = 1.28;
         let lockedAimZ = 0;
-        g.remotePlayers.forEach(entry => {
-          const myNormTeam = normalizeTeamForMatch(
-            snapState.myTeam,
-            snapState.matchMode,
-            snapState.teamCount
-          );
-          const entryNormTeam = normalizeTeamForMatch(
-            entry.data.team,
-            snapState.matchMode,
-            snapState.teamCount
-          );
-          if (snapState.matchMode === 'teams' && entryNormTeam === myNormTeam) {
-            return;
-          }
-          const rx = entry.mesh.position.x;
-          const ry = entry.mesh.position.y || 0;
-          const rz = entry.mesh.position.z;
-          const enemyH = getStanceHitHeight(entry.data.stance);
-          const toEnemyX = rx - rayOrigin.x;
-          const toEnemyZ = rz - rayOrigin.z;
-          const horizLenSq = rayDir.x * rayDir.x + rayDir.z * rayDir.z;
-          if (horizLenSq < 0.0001) return;
-          const projT = (toEnemyX * rayDir.x + toEnemyZ * rayDir.z) / horizLenSq;
-          if (projT <= 1.8 || projT >= nearestObsRayT || projT >= 125) return;
-          const rayYAtT = rayOrigin.y + rayDir.y * projT;
-          // Allow generous vertical lock tolerance at long range so aiming horizontally at a distant player locks onto their chest
-          const verticalTolerance = Math.min(1.6, 0.35 + projT * 0.022);
-          if (rayYAtT < ry - verticalTolerance || rayYAtT > ry + enemyH + verticalTolerance) return;
-          const perpX = rayOrigin.x + rayDir.x * projT - rx;
-          const perpZ = rayOrigin.z + rayDir.z * projT - rz;
-          if (perpX * perpX + perpZ * perpZ <= aimAssistRadius * aimAssistRadius && projT < lockedEnemyT) {
-            lockedEnemyT = projT;
-            lockedAimX = rx;
-            lockedAimY = THREE.MathUtils.clamp(rayYAtT, ry + 0.55, ry + enemyH * 0.68);
-            lockedAimZ = rz;
-          }
-        });
+        const aimMyNormTeam = normalizeTeamForMatch(
+          snapState.myTeam,
+          snapState.matchMode,
+          snapState.teamCount
+        );
+        const aimHorizLenSq = rayDir.x * rayDir.x + rayDir.z * rayDir.z;
+        const aimAssistRadiusSq = aimAssistRadius * aimAssistRadius;
+        if (aimHorizLenSq >= 0.0001) {
+          g.remotePlayers.forEach(entry => {
+            if (snapState.matchMode === 'teams') {
+              const entryNormTeam = normalizeTeamForMatch(
+                entry.data.team,
+                snapState.matchMode,
+                snapState.teamCount
+              );
+              if (entryNormTeam === aimMyNormTeam) return;
+            }
+            const rx = entry.mesh.position.x;
+            const ry = entry.mesh.position.y || 0;
+            const rz = entry.mesh.position.z;
+            const enemyH = getStanceHitHeight(entry.data.stance);
+            const toEnemyX = rx - rayOrigin.x;
+            const toEnemyZ = rz - rayOrigin.z;
+            const projT = (toEnemyX * rayDir.x + toEnemyZ * rayDir.z) / aimHorizLenSq;
+            if (projT <= 1.8 || projT >= nearestObsRayT || projT >= 125) return;
+            const rayYAtT = rayOrigin.y + rayDir.y * projT;
+            // Allow generous vertical lock tolerance at long range so aiming horizontally at a distant player locks onto their chest
+            const verticalTolerance = Math.min(1.6, 0.35 + projT * 0.022);
+            if (rayYAtT < ry - verticalTolerance || rayYAtT > ry + enemyH + verticalTolerance) return;
+            const perpX = rayOrigin.x + rayDir.x * projT - rx;
+            const perpZ = rayOrigin.z + rayDir.z * projT - rz;
+            if (perpX * perpX + perpZ * perpZ <= aimAssistRadiusSq && projT < lockedEnemyT) {
+              lockedEnemyT = projT;
+              lockedAimX = rx;
+              lockedAimY = THREE.MathUtils.clamp(rayYAtT, ry + 0.55, ry + enemyH * 0.68);
+              lockedAimZ = rz;
+            }
+          });
+        }
 
         const hasTargetLock = lockedEnemyT < Infinity;
         if (!snapState.isAnyModalOpen && hasTargetLock !== isEnemyTargetedRef.current) {
           isEnemyTargetedRef.current = hasTargetLock;
-          setIsEnemyTargeted(hasTargetLock);
+          updateCrosshairTargetDom(hasTargetLock);
           if (hasTargetLock && snapState.role === 'player' && snapState.screen === 'game') {
             sfx.playTargetLock();
           }
@@ -13011,7 +13276,8 @@ export default function HamsterPaintball({
         let hit = false;
 
         // Swept Obstacle / Bunker Collisions (Respects obs.baseY!)
-        for (const obs of g.obstacles) {
+        for (let oi = 0; oi < g.obstacles.length; oi++) {
+          const obs = g.obstacles[oi];
           const tObs =
             segHorizSq > 0.0001
               ? Math.max(0, Math.min(1, ((obs.x - prevX) * segDx + (obs.z - prevZ) * segDz) / segHorizSq))
@@ -13020,10 +13286,13 @@ export default function HamsterPaintball({
           const closestY = prevY + segDy * tObs;
           const closestZ = prevZ + segDz * tObs;
           const obsBaseY = obs.baseY || 0;
+          const dxObs = closestX - obs.x;
+          const dzObs = closestZ - obs.z;
+          const hitRad = obs.r + 0.25;
           if (
             closestY >= obsBaseY - 0.12 &&
             closestY <= obs.h &&
-            Math.hypot(closestX - obs.x, closestZ - obs.z) < obs.r + 0.25
+            dxObs * dxObs + dzObs * dzObs < hitRad * hitRad
           ) {
             hit = true;
             sfx.playSplat();
@@ -13042,20 +13311,20 @@ export default function HamsterPaintball({
 
         // Check Swept Hits on Remote Players (Stance- & Jump-Aware 3D Hitbox!)
         if (!hit && p.ownerId === clientIdRef.current) {
+          const projMyNormTeam = normalizeTeamForMatch(
+            snapState.myTeam,
+            snapState.matchMode,
+            snapState.teamCount
+          );
           g.remotePlayers.forEach(entry => {
             if (hit) return;
-            const myNormTeam = normalizeTeamForMatch(
-              snapState.myTeam,
-              snapState.matchMode,
-              snapState.teamCount
-            );
-            const entryNormTeam = normalizeTeamForMatch(
-              entry.data.team,
-              snapState.matchMode,
-              snapState.teamCount
-            );
-            if (snapState.matchMode === 'teams' && entryNormTeam === myNormTeam) {
-              return;
+            if (snapState.matchMode === 'teams') {
+              const entryNormTeam = normalizeTeamForMatch(
+                entry.data.team,
+                snapState.matchMode,
+                snapState.teamCount
+              );
+              if (entryNormTeam === projMyNormTeam) return;
             }
             const rx = entry.mesh.position.x;
             const ry = entry.mesh.position.y || 0;
@@ -13068,10 +13337,12 @@ export default function HamsterPaintball({
             const hitX = prevX + segDx * tHit;
             const hitY = prevY + segDy * tHit;
             const hitZ = prevZ + segDz * tHit;
+            const dxHit = hitX - rx;
+            const dzHit = hitZ - rz;
             if (
               hitY >= ry - 0.2 &&
               hitY <= ry + hitMaxH &&
-              Math.hypot(hitX - rx, hitZ - rz) < 1.98
+              dxHit * dxHit + dzHit * dzHit < 3.9204
             ) {
               hit = true;
               if (
@@ -13409,15 +13680,14 @@ export default function HamsterPaintball({
               : snapState.immuneUntil,
             updatedAt: serverNowMs
           };
-          const allLocalParticipants: BotPlayerLike[] = [
-            localPlayerBotView,
-            ...Array.from(soloPracticeBotsRef.current.values())
-          ];
-          const botObs = g.obstacles
-            .filter(o => (o.baseY || 0) < 1.5)
-            .map(o => ({ x: o.x, z: o.z, r: o.r }));
+          _soloParticipantsBuf.length = 0;
+          _soloParticipantsBuf.push(localPlayerBotView);
+          soloPracticeBotsRef.current.forEach(bot => {
+            _soloParticipantsBuf.push(bot);
+          });
+          const botObs = g.groundBotObstacles || [];
           const stepRes = stepPaintballBots({
-            players: allLocalParticipants,
+            players: _soloParticipantsBuf,
             brainMap: soloPracticeBrainsRef.current,
             matchStatus: 'playing',
             matchMode: snapState.matchMode,
@@ -13511,11 +13781,18 @@ export default function HamsterPaintball({
           }
           if (localNowWall - lastSoloUiSyncAtRef.current >= 750 && !snapState.isQuestionModalOpen) {
             lastSoloUiSyncAtRef.current = localNowWall;
-            const syncedList: PlayerNetworkState[] = Array.from(
-              mergedPlayersMapRef.current.values()
-            ).map(v => v.state);
+            const syncedList: PlayerNetworkState[] = [];
+            let rosterSig = '';
+            mergedPlayersMapRef.current.forEach(v => {
+              const s = v.state;
+              syncedList.push(s);
+              rosterSig += `${s.id}:${s.team}:${s.score || 0}:${s.kos || 0}:${Math.round((s.hp ?? 100) / 5)}:${Math.round((s.shield ?? 0) / 5)}|`;
+            });
             stateSnapRef.current.roomPlayers = syncedList;
-            setRoomPlayers(syncedList);
+            if (rosterSig !== lastSoloRosterSigRef.current) {
+              lastSoloRosterSigRef.current = rosterSig;
+              setRoomPlayers(syncedList);
+            }
           }
         }
       }
@@ -13535,10 +13812,14 @@ export default function HamsterPaintball({
         }
       }
 
-      // Smooth Dead-Reckoned Frame-Rate-Independent Interpolation + Distance Animation LOD for Remote Hamsters
+      // Smooth Dead-Reckoned Frame-Rate-Independent Interpolation + Frustum & Distance Animation LOD for Remote Hamsters
       const localRecvClock = Date.now();
       const camX = camera.position.x;
       const camZ = camera.position.z;
+      const camLookFwdX =
+        snapState.role === 'host' && snapState.screen === 'game' ? 0 : Math.sin(g.camYaw);
+      const camLookFwdZ =
+        snapState.role === 'host' && snapState.screen === 'game' ? -1 : Math.cos(g.camYaw);
       let remoteIdx = 0;
       g.remotePlayers.forEach(entry => {
         const idx = remoteIdx++;
@@ -13583,11 +13864,21 @@ export default function HamsterPaintball({
         const deltaYaw = shortestAngleDelta(entry.mesh.rotation.y, entry.data.rotY || 0);
         entry.mesh.rotation.y += deltaYaw * (1 - Math.exp(-15 * dt));
 
-        // Distance-based LOD: Full 60Hz rig & plate updates within 40m; throttled cadence for distant players
+        // Frustum- & Distance-based LOD: 60Hz near/in-front; throttled cadence for distant or behind-camera players
         const camDx = entry.mesh.position.x - camX;
         const camDz = entry.mesh.position.z - camZ;
         const camDistSq = camDx * camDx + camDz * camDz;
-        const lodStride = camDistSq > 2500 ? 3 : camDistSq > 1444 ? 2 : 1;
+        const camDot = camDx * camLookFwdX + camDz * camLookFwdZ;
+        const lodStride =
+          camDot < -3.0 && camDistSq > 16
+            ? 6
+            : camDistSq > 2025
+            ? 4
+            : camDistSq > 900
+            ? 3
+            : camDistSq > 324
+            ? 2
+            : 1;
         const shouldAnimateRig = lodStride === 1 || (animFrameCounter + idx) % lodStride === 0;
 
         if (shouldAnimateRig) {
@@ -13607,13 +13898,9 @@ export default function HamsterPaintball({
               }
             }
             if (rUd.nameSprite) {
-              const plateLabel =
-                entry.data.team && entry.data.team !== 'solo'
-                  ? `[${entry.data.team.toUpperCase()}] ${entry.data.name}`
-                  : entry.data.name;
               updatePlayerOverheadPlate(
                 rUd.nameSprite as THREE.Sprite,
-                plateLabel,
+                entry.data.name,
                 entry.data.team || 'solo',
                 typeof entry.data.hp === 'number' ? entry.data.hp : 100,
                 typeof entry.data.shield === 'number' ? entry.data.shield : 100,
@@ -13644,13 +13931,20 @@ export default function HamsterPaintball({
         now - lastRadarSyncAt >= 160
       ) {
         lastRadarSyncAt = now;
-        g.radarPings = g.radarPings.filter(ping => ping.expiresAt > now);
+        let pingWrite = 0;
+        for (let pi = 0; pi < g.radarPings.length; pi++) {
+          if (g.radarPings[pi].expiresAt > now) {
+            g.radarPings[pingWrite++] = g.radarPings[pi];
+          }
+        }
+        g.radarPings.length = pingWrite;
+
         const myNormTeam = normalizeTeamForMatch(
           snapState.myTeam,
           snapState.matchMode,
           snapState.teamCount
         );
-        const teammates: Array<{ id: string; x: number; z: number; colorHex: string }> = [];
+        _radarTeammatesBuf.length = 0;
         if (snapState.matchMode === 'teams') {
           g.remotePlayers.forEach((entry, pid) => {
             const eNorm = normalizeTeamForMatch(
@@ -13659,7 +13953,7 @@ export default function HamsterPaintball({
               snapState.teamCount
             );
             if (eNorm === myNormTeam) {
-              teammates.push({
+              _radarTeammatesBuf.push({
                 id: pid,
                 x: entry.mesh.position.x,
                 z: entry.mesh.position.z,
@@ -13668,17 +13962,36 @@ export default function HamsterPaintball({
             }
           });
         }
-        const activeCans = g.powerups
-          .filter(pu => pu.active)
-          .map(pu => ({ type: pu.type, x: pu.x, z: pu.z }));
-        radarFrameRef.current = {
-          meX: g.x,
-          meZ: g.z,
-          headingDeg: 180 - (g.camYaw * 180) / Math.PI,
-          cans: activeCans,
-          teammates,
-          pings: g.radarPings.map(p => ({ x: p.x, z: p.z, colorHex: p.colorHex }))
-        };
+        _radarCansBuf.length = 0;
+        for (let pui = 0; pui < g.powerups.length; pui++) {
+          const pu = g.powerups[pui];
+          if (pu.active) {
+            _radarCansBuf.push({ type: pu.type, x: pu.x, z: pu.z });
+          }
+        }
+        _radarPingsBuf.length = 0;
+        for (let pi = 0; pi < g.radarPings.length; pi++) {
+          const p = g.radarPings[pi];
+          _radarPingsBuf.push({ x: p.x, z: p.z, colorHex: p.colorHex });
+        }
+        const headingDeg = 180 - (g.camYaw * 180) / Math.PI;
+        if (radarFrameRef.current) {
+          radarFrameRef.current.meX = g.x;
+          radarFrameRef.current.meZ = g.z;
+          radarFrameRef.current.headingDeg = headingDeg;
+          radarFrameRef.current.cans = _radarCansBuf;
+          radarFrameRef.current.teammates = _radarTeammatesBuf;
+          radarFrameRef.current.pings = _radarPingsBuf;
+        } else {
+          radarFrameRef.current = {
+            meX: g.x,
+            meZ: g.z,
+            headingDeg,
+            cans: _radarCansBuf,
+            teammates: _radarTeammatesBuf,
+            pings: _radarPingsBuf
+          };
+        }
       }
 
       if (!isSceneRenderPaused) {
@@ -15192,7 +15505,7 @@ export default function HamsterPaintball({
     for (let i = 0; i < e.changedTouches.length; i++) {
       if (e.changedTouches[i].identifier === joystickTouchIdRef.current) {
         joystickTouchIdRef.current = null;
-        setJoystickVec({ x: 0, y: 0 });
+        updateJoystickKnobDom(0, 0);
         if (gameRef.current) {
           gameRef.current.joyX = 0;
           gameRef.current.joyZ = 0;
@@ -15209,7 +15522,7 @@ export default function HamsterPaintball({
     const dy = clientY - joystickOriginRef.current.y;
     const rawDist = Math.hypot(dx, dy);
     if (rawDist < deadzonePx) {
-      setJoystickVec({ x: 0, y: 0 });
+      updateJoystickKnobDom(0, 0);
       if (gameRef.current) {
         gameRef.current.joyX = 0;
         gameRef.current.joyZ = 0;
@@ -15221,7 +15534,7 @@ export default function HamsterPaintball({
     const angle = Math.atan2(dy, dx);
     const nx = Math.cos(angle) * normMag;
     const ny = Math.sin(angle) * normMag;
-    setJoystickVec({ x: nx, y: ny });
+    updateJoystickKnobDom(nx, ny);
     if (gameRef.current) {
       gameRef.current.joyX = nx;
       gameRef.current.joyZ = ny;
@@ -17700,16 +18013,18 @@ export default function HamsterPaintball({
                   <div className="absolute inset-x-3 h-px bg-slate-900/45" />
                   <div className="absolute inset-y-3 w-px bg-slate-900/45" />
                   <div
+                    ref={scopeRingRef}
                     className={`w-12 h-12 rounded-full border-[1.5px] transition-transform duration-75 ${
-                      isEnemyTargeted
+                      isEnemyTargetedRef.current
                         ? 'border-emerald-400 scale-95'
                         : 'border-rose-500/90'
                     }`}
                   />
                   {/* Illuminated Red/Emerald Center Optic Chevron Dot */}
                   <div
+                    ref={scopeDotRef}
                     className={`absolute w-2 h-2 rounded-full border border-slate-950/70 shadow-xs ${
-                      isEnemyTargeted ? 'bg-emerald-400 scale-125' : 'bg-rose-500'
+                      isEnemyTargetedRef.current ? 'bg-emerald-400 scale-125' : 'bg-rose-500'
                     }`}
                   />
                   <span className="absolute bottom-2.5 px-1.5 py-0.5 rounded bg-slate-900/85 text-amber-300 font-mono tabular-nums font-extrabold text-[9px] tracking-wider">
@@ -17721,47 +18036,52 @@ export default function HamsterPaintball({
                 <div className="relative w-20 h-20 flex items-center justify-center">
                   {/* Top Hairline Tick */}
                   <span
+                    ref={crosshairTopRef}
                     className={`absolute w-[3px] h-3 rounded-full border border-slate-950/80 shadow-xs ${
-                      isEnemyTargeted ? 'bg-emerald-400' : 'bg-white'
+                      isEnemyTargetedRef.current ? 'bg-emerald-400' : 'bg-white'
                     }`}
                     style={{
-                      transform: `translateY(-${crosshairSpreadPx + 6}px)`
+                      transform: `translateY(-${crosshairSpreadRef.current + 6}px)`
                     }}
                   />
                   {/* Bottom Hairline Tick */}
                   <span
+                    ref={crosshairBottomRef}
                     className={`absolute w-[3px] h-3 rounded-full border border-slate-950/80 shadow-xs ${
-                      isEnemyTargeted ? 'bg-emerald-400' : 'bg-white'
+                      isEnemyTargetedRef.current ? 'bg-emerald-400' : 'bg-white'
                     }`}
                     style={{
-                      transform: `translateY(${crosshairSpreadPx + 6}px)`
+                      transform: `translateY(${crosshairSpreadRef.current + 6}px)`
                     }}
                   />
                   {/* Left Hairline Tick */}
                   <span
+                    ref={crosshairLeftRef}
                     className={`absolute h-[3px] w-3 rounded-full border border-slate-950/80 shadow-xs ${
-                      isEnemyTargeted ? 'bg-emerald-400' : 'bg-white'
+                      isEnemyTargetedRef.current ? 'bg-emerald-400' : 'bg-white'
                     }`}
                     style={{
-                      transform: `translateX(-${crosshairSpreadPx + 6}px)`
+                      transform: `translateX(-${crosshairSpreadRef.current + 6}px)`
                     }}
                   />
                   {/* Right Hairline Tick */}
                   <span
+                    ref={crosshairRightRef}
                     className={`absolute h-[3px] w-3 rounded-full border border-slate-950/80 shadow-xs ${
-                      isEnemyTargeted ? 'bg-emerald-400' : 'bg-white'
+                      isEnemyTargetedRef.current ? 'bg-emerald-400' : 'bg-white'
                     }`}
                     style={{
-                      transform: `translateX(${crosshairSpreadPx + 6}px)`
+                      transform: `translateX(${crosshairSpreadRef.current + 6}px)`
                     }}
                   />
 
                   {/* Center Precision Dot */}
                   <span
+                    ref={crosshairDotRef}
                     className={`w-2 h-2 rounded-full border border-slate-950/85 shadow-xs ${
                       immunitySecondsLeft > 0
                         ? 'bg-amber-300'
-                        : isEnemyTargeted
+                        : isEnemyTargetedRef.current
                         ? 'bg-emerald-400 scale-125'
                         : 'bg-white'
                     }`}
@@ -17769,20 +18089,31 @@ export default function HamsterPaintball({
                 </div>
               )}
 
-              {/* Compact Status Under Reticle */}
+              {/* Compact Status Under Reticle (Zero React Re-render Target Badge) */}
               {immunitySecondsLeft > 0 ? (
                 <div className="mt-1 px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 font-mono tabular-nums font-bold text-[10px] shadow-sm whitespace-nowrap">
                   SHIELD {immunitySecondsLeft}s
                 </div>
-              ) : isEnemyTargeted ? (
-                <div className="mt-1 px-1.5 py-0.5 rounded-md bg-emerald-500 text-white font-bold text-[9px] tracking-wider shadow-sm whitespace-nowrap">
-                  TARGET
-                </div>
-              ) : !isTouchHudVisible && !isAimLocked && aimControlMode === 'shoulder' ? (
-                <div className="mt-1 px-2 py-0.5 rounded-md bg-slate-900/75 text-white font-medium text-[10px] shadow-sm whitespace-nowrap">
-                  Click to Aim
-                </div>
-              ) : null}
+              ) : (
+                <>
+                  <div
+                    ref={targetBadgeRef}
+                    style={{ display: isEnemyTargetedRef.current ? '' : 'none' }}
+                    className="mt-1 px-1.5 py-0.5 rounded-md bg-emerald-500 text-white font-bold text-[9px] tracking-wider shadow-sm whitespace-nowrap"
+                  >
+                    TARGET
+                  </div>
+                  {!isTouchHudVisible && !isAimLocked && aimControlMode === 'shoulder' && (
+                    <div
+                      ref={clickAimBadgeRef}
+                      style={{ display: isEnemyTargetedRef.current ? 'none' : '' }}
+                      className="mt-1 px-2 py-0.5 rounded-md bg-slate-900/75 text-white font-medium text-[10px] shadow-sm whitespace-nowrap"
+                    >
+                      Click to Aim
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
 
@@ -17913,10 +18244,8 @@ export default function HamsterPaintball({
                       </span>
                       <div className="w-13 h-13 sm:w-16 sm:h-16 rounded-full border border-white/25 flex items-center justify-center">
                         <div
-                          className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-gradient-to-b from-sky-400 to-sky-600 border-2 border-white shadow-lg flex items-center justify-center transition-transform duration-75"
-                          style={{
-                            transform: `translate(${joystickVec.x * 26}px, ${joystickVec.y * 26}px)`
-                          }}
+                          ref={joystickKnobRef}
+                          className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-gradient-to-b from-sky-400 to-sky-600 border-2 border-white shadow-lg flex items-center justify-center will-change-transform"
                         >
                           <div className="w-4 h-4 rounded-full border border-white/60 bg-white/25" />
                         </div>

@@ -11,7 +11,12 @@ import {
   playNormalizedFighterClip,
   detectSoftwareWebGL,
 } from './Sumo3DCharacter';
-import { playFighterBattleCry, playFightingSFX } from '../utils/fightingAudio';
+import {
+  playFighterBattleCry,
+  playFighterSignatureVoice,
+  playFightingSFX,
+  preloadCustomFighterVoices,
+} from '../utils/fightingAudio';
 import {
   ClassroomPropKind,
   CLASSROOM_PROP_KINDS,
@@ -21,6 +26,12 @@ import {
   createShrimpkenFlightRig,
   createLaserEyesRig,
 } from './FightingArenaProps3D';
+import {
+  AlphaSafeBloomPipeline,
+  createAlphaSafeBloomPipeline,
+  createLimbMotionTrailRig,
+  createCharacterCinematicVfxRig,
+} from './FightingArenaVFX3D';
 
 export type FightingStrikeStyle = 'punch' | 'kick' | 'jump_kick' | 'super_combo';
 export type FightingProjectileType =
@@ -297,6 +308,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const [popups, setPopups] = useState<FloatingHitPopup[]>([]);
   const [koSlowMoActive, setKoSlowMoActive] = useState(false);
+  const [cinematicSpotlightActive, setCinematicSpotlightActive] = useState(false);
   const [impactBurst, setImpactBurst] = useState<{
     tier: 2 | 3 | 4;
     label: string;
@@ -383,6 +395,8 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     const leftKeysForScene = leftSquadSig.split(',').filter(Boolean) as SumoFighterKey[];
     const rightKeysForScene = rightSquadSig.split(',').filter(Boolean) as SumoFighterKey[];
     const uniqueKeys = Array.from(new Set([...leftKeysForScene, ...rightKeysForScene]));
+    // Preload any custom user-uploaded / recorded voice clips for active fighters
+    preloadCustomFighterVoices(uniqueKeys);
     // Start downloading active arena fighters immediately BEFORE WebGL/PMREM initialization
     const arenaAssetsPromise = Promise.all(
       uniqueKeys.map((k) =>
@@ -434,6 +448,18 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     renderer.toneMappingExposure = 1.14;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    // Alpha-preserving GPU Selective Bloom Pipeline (skipped cleanly on software WebGL)
+    const bloomPipeline: AlphaSafeBloomPipeline | null = isSoftwareGl
+      ? null
+      : createAlphaSafeBloomPipeline(
+          renderer,
+          scene,
+          camera,
+          w,
+          h,
+          renderer.getPixelRatio()
+        );
 
     let frameId = 0;
     let disposed = false;
@@ -981,11 +1007,14 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     const kamehamehaRig = createKamehamehaRig();
     const shrimpkenFlightRig = createShrimpkenFlightRig();
     const laserEyesRig = createLaserEyesRig();
+    const limbTrailRig = createLimbMotionTrailRig();
+    const cinematicVfxRig = createCharacterCinematicVfxRig(scene);
     vfxGroup.add(
       classroomPropRig.group,
       kamehamehaRig.group,
       shrimpkenFlightRig.group,
-      laserEyesRig.group
+      laserEyesRig.group,
+      limbTrailRig.group
     );
 
     disposables.geometries.push(
@@ -1125,6 +1154,12 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     let parryBarrierTimer = 0;
     let koSlowMoTimer = 0;
     let rageStageDimTimer = 0;
+    let rageSpotlightX = 0;
+    let rageSpotlightColor = '#fde047';
+    let bloomBoostPulse = 0;
+    let victoryCelebratedSide: 'left' | 'right' | null = null;
+    let victoryOrbitElapsed = 0;
+    let lastSpotlightUiState = false;
     let cameraRollZ = 0;
     let seismicTimer = 0;
     let seismicDuration = 0.72;
@@ -1452,9 +1487,32 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       zoomPulse = isKO ? 1.55 : isMega ? 1.38 : isDouble ? 0.94 : 0.54;
       zoomFocusX = impactX * 0.48;
       cameraRollZ = dir * (isKO ? 0.065 : isMega ? 0.05 : isDouble ? 0.028 : 0.015);
+      bloomBoostPulse = Math.max(bloomBoostPulse, isKO ? 1.35 : isMega ? 1.05 : isDouble ? 0.65 : 0.38);
+
+      // Character-specific signature 3D burst particles (stars/petals/plasma shards + camera flashes)
+      cinematicVfxRig.triggerCharacterImpactBurst(
+        attackerKey,
+        impactX,
+        impactY,
+        dir,
+        isKO || isMega || isDouble
+      );
+
+      // Trigger signature voice catchphrase (e.g. Ronaldo "SIUUU!") + stadium crowd roar on big moments
+      if (isKO) {
+        playFighterSignatureVoice(attackerKey, 'victory', { withCrowdRoar: true });
+      } else if (isMega) {
+        playFighterSignatureVoice(attackerKey, 'super', { withCrowdRoar: true });
+        rageStageDimTimer = Math.max(rageStageDimTimer, 0.95);
+        rageSpotlightX = impactX * 0.65;
+        rageSpotlightColor = primaryColor;
+      }
 
       if (isKO) {
         koSlowMoTimer = 1.15;
+        rageStageDimTimer = Math.max(rageStageDimTimer, 2.2);
+        rageSpotlightX = dir === 1 ? -1.05 : 1.05;
+        rageSpotlightColor = primaryColor;
         setKoSlowMoActive(true);
         window.setTimeout(() => setKoSlowMoActive(false), 1150);
       }
@@ -1499,6 +1557,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       camera.aspect = nextAspect;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh, false);
+      bloomPipeline?.setSize(nw, nh, renderer.getPixelRatio());
     });
     resizeObserver.observe(container);
 
@@ -1552,16 +1611,6 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         dt = rawDt * slowFactor;
       }
 
-      if (rageStageDimTimer > 0) {
-        rageStageDimTimer = Math.max(0, rageStageDimTimer - rawDt);
-        const dimFactor = rageStageDimTimer / 1.65;
-        sunLight.intensity = 2.5 - dimFactor * 1.35;
-        rimLight.intensity = 1.25 + dimFactor * 0.85;
-      } else {
-        sunLight.intensity = 2.5;
-        rimLight.intensity = 1.25;
-      }
-
       const p = propsRef.current;
       const leftWon = Boolean(
         p.roundWinnerSide === 'left' ||
@@ -1571,6 +1620,62 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         p.roundWinnerSide === 'right' ||
           (p.winner && (p.winner === 'Red Team' || p.winner === p.rightName))
       );
+
+      // Trigger one-shot Victory 3D Confetti, Stadium Camera Flashes & Signature Shout when a round winner locks in
+      const curWinSide: 'left' | 'right' | null = leftWon ? 'left' : rightWon ? 'right' : null;
+      if (curWinSide && victoryCelebratedSide !== curWinSide) {
+        victoryCelebratedSide = curWinSide;
+        victoryOrbitElapsed = 0;
+        const winKey = curWinSide === 'left' ? leftKey : rightKey;
+        const winCenterX = curWinSide === 'left' ? -1.05 : 1.05;
+        cinematicVfxRig.triggerVictoryCelebration(winKey, winCenterX);
+        rageSpotlightX = winCenterX;
+        rageSpotlightColor =
+          winKey === 'ronaldo'
+            ? '#facc15'
+            : winKey === 'messi'
+              ? '#38bdf8'
+              : curWinSide === 'left'
+                ? '#38bdf8'
+                : '#fbbf24';
+        if (koSlowMoTimer <= 0.01) {
+          // Time-out or non-KO win still plays victory celebration shout & stadium crowd roar!
+          playFighterSignatureVoice(winKey, 'victory', { withCrowdRoar: true });
+        }
+      } else if (!curWinSide && victoryCelebratedSide !== null) {
+        victoryCelebratedSide = null;
+        victoryOrbitElapsed = 0;
+      }
+
+      if (curWinSide) {
+        victoryOrbitElapsed += rawDt;
+      }
+
+      // Dynamic Theatrical Lighting & Spotlight Focus (Rage Art / Super Finisher / Round Victory)
+      const isSpotlightMode = rageStageDimTimer > 0 || Boolean(curWinSide);
+      if (isSpotlightMode !== lastSpotlightUiState) {
+        lastSpotlightUiState = isSpotlightMode;
+        setCinematicSpotlightActive(isSpotlightMode);
+      }
+      if (rageStageDimTimer > 0) {
+        rageStageDimTimer = Math.max(0, rageStageDimTimer - rawDt);
+        const dimFactor = Math.min(1, rageStageDimTimer / 1.25);
+        sunLight.intensity = 2.25 - dimFactor * 1.45;
+        hemiLight.intensity = 1.1 - dimFactor * 0.55;
+        rimLight.intensity = 0.92 + dimFactor * 1.2;
+        cinematicVfxRig.setSpotlightFocus(true, rageSpotlightX, rageSpotlightColor, 0.55 + dimFactor * 0.65);
+      } else if (curWinSide) {
+        sunLight.intensity = THREE.MathUtils.damp(sunLight.intensity, 1.35, 5, rawDt);
+        hemiLight.intensity = THREE.MathUtils.damp(hemiLight.intensity, 0.72, 5, rawDt);
+        rimLight.intensity = THREE.MathUtils.damp(rimLight.intensity, 1.65, 5, rawDt);
+        const winFocusX = curWinSide === 'left' ? -1.05 : 1.05;
+        cinematicVfxRig.setSpotlightFocus(true, winFocusX, rageSpotlightColor, 1.0);
+      } else {
+        sunLight.intensity = THREE.MathUtils.damp(sunLight.intensity, 2.25, 6, rawDt);
+        hemiLight.intensity = THREE.MathUtils.damp(hemiLight.intensity, 1.1, 6, rawDt);
+        rimLight.intensity = THREE.MathUtils.damp(rimLight.intensity, 0.92, 6, rawDt);
+        cinematicVfxRig.setSpotlightFocus(false, 0, '#fde68a', 0);
+      }
 
       if (p.leftHp > 0 && !rightWon) leftDefeated = false;
       if (p.rightHp > 0 && !leftWon) rightDefeated = false;
@@ -1830,11 +1935,22 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         };
 
         if (nextEv.isRageArt) {
-          rageStageDimTimer = 1.65;
+          rageStageDimTimer = 1.85;
+          rageSpotlightX = attackerHomeX * 0.55;
+          rageSpotlightColor =
+            attackerKey === 'ronaldo'
+              ? '#10b981'
+              : attackerKey === 'messi'
+                ? '#38bdf8'
+                : '#ef4444';
+          bloomBoostPulse = Math.max(bloomBoostPulse, 1.25);
           playFightingSFX('rage_art');
-          zoomPulse = 1.25;
-          zoomFocusX = attackerHomeX * 0.45;
+          playFighterSignatureVoice(attackerKey, 'rage', { withCrowdRoar: true });
+          zoomPulse = 1.45;
+          zoomFocusX = attackerHomeX * 0.52;
         }
+        limbTrailRig.clearChannel(0);
+        limbTrailRig.clearChannel(1);
 
         if (!isProjectileAttack) {
           soccerBallGroup.visible = false;
@@ -3567,6 +3683,55 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         rightInst.root.rotation.z +=
           (rightTargetRotZ - rightInst.root.rotation.z) * (defenderGrappleSide === 'right' ? 0.72 : smoothMed);
 
+        // Emit Glowing 3D Limb & Weapon Motion Ribbon Trails during active strikes & jumps!
+        if (activeAttack && activeAttack.elapsed < activeAttack.strikeEnd) {
+          const isLeftAtk = activeAttack.event.attacker === 'left';
+          const atkInst = isLeftAtk ? leftInst : rightInst;
+          const atkKey = isLeftAtk ? leftKey : rightKey;
+          const atkDir: 1 | -1 = isLeftAtk ? 1 : -1;
+          const trailColor =
+            activeAttack.event.isRageArt
+              ? '#ef4444'
+              : atkKey === 'ronaldo'
+                ? '#22c55e'
+                : atkKey === 'messi' || atkKey === 'finn' || atkKey === 'cyber_bot'
+                  ? '#38bdf8'
+                  : atkKey === 'mia' || atkKey === 'shadow_ninja'
+                    ? '#f472b6'
+                    : atkKey === 'annie'
+                      ? '#a855f7'
+                      : '#facc15';
+          const ax = atkInst.root.position.x;
+          const ay = atkInst.root.position.y;
+          const swingPhase = activeAttack.elapsed * 18;
+          // Channel 0: Primary striking fist / weapon sweeping arc
+          const armX = ax + atkDir * (0.62 + Math.sin(swingPhase) * 0.45);
+          const armY = ay + 1.52 + Math.cos(swingPhase) * 0.48;
+          limbTrailRig.emitSample(0, armX, armY, 0.36, activeAttack.comboTier >= 2 ? 0.32 : 0.22, trailColor);
+          // Channel 1: Secondary kick / aerial foot arc during kicks, jump kicks, or combos
+          if (
+            activeAttack.strikeStyle === 'kick' ||
+            activeAttack.strikeStyle === 'jump_kick' ||
+            activeAttack.comboTier >= 2 ||
+            activeAttack.projectileType === 'soccer_ball'
+          ) {
+            const footX = ax + atkDir * (0.55 + Math.cos(swingPhase * 0.9) * 0.58);
+            const footY = ay + 0.85 + Math.abs(Math.sin(swingPhase * 0.9)) * 0.95;
+            limbTrailRig.emitSample(1, footX, footY, 0.3, 0.28, '#fde047');
+          }
+        }
+        // Also emit blazing neon wake ribbon behind flying projectiles (soccer ball, shuriken, etc.)
+        if (soccerShotTimer > 0 && activeProjectileKind === 'soccer_ball') {
+          limbTrailRig.emitSample(
+            1,
+            soccerBallGroup.position.x,
+            soccerBallGroup.position.y,
+            soccerBallGroup.position.z,
+            0.38,
+            '#facc15'
+          );
+        }
+
         // Update embedded 3D Frozen (ground ice spikes + frost aura) & Dizzy (tilted 5-star halo + groggy sway)
         leftInst.updateStatusVFX(
           p.leftFrozen && !leftDefeated,
@@ -3946,21 +4111,39 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         (d.mesh.material as THREE.MeshStandardMaterial).opacity = (1 - progress) * 0.62;
       }
 
+      limbTrailRig.update(rawDt);
+      cinematicVfxRig.update(rawDt, elapsed);
+      bloomBoostPulse *= Math.exp(-3.4 * rawDt);
+
       // =======================================================================
-      // DYNAMIC FIGHTING CAMERA (Heroic Zoom Punch + Roll Tilt + Damped Shake)
+      // DYNAMIC FIGHTING CAMERA (Heroic Zoom Punch + Victory Close-Up Orbit + Roll Tilt + Damped Shake)
       // =======================================================================
       zoomPulse *= Math.exp(-5.2 * rawDt);
       cameraRollZ *= Math.exp(-6.5 * rawDt);
-      const cappedZoom = Math.min(0.62, zoomPulse * 0.36);
-      targetCamPos.set(
-        zoomFocusX * cappedZoom * 0.28,
-        baseCamPos.y - cappedZoom * 0.06,
-        baseCamPos.z - cappedZoom
-      );
-      targetLookAt.set(zoomFocusX * cappedZoom * 0.32, baseLookAt.y, 0);
 
-      curCamPos.lerp(targetCamPos, 1 - Math.exp(-10 * rawDt));
-      curLookAt.lerp(targetLookAt, 1 - Math.exp(-10 * rawDt));
+      if (curWinSide && !isSquadBattle) {
+        // Dramatic close-up victory showcase orbiting subtly around the winning fighter!
+        const winX = curWinSide === 'left' ? -1.05 : 1.05;
+        const orbitAngle = Math.sin(victoryOrbitElapsed * 0.85) * 0.24;
+        const zoomInDist = Math.min(1.85, victoryOrbitElapsed * 1.45);
+        targetCamPos.set(
+          winX * 0.62 + Math.sin(orbitAngle) * 1.35,
+          baseCamPos.y - 0.14,
+          baseCamPos.z - zoomInDist
+        );
+        targetLookAt.set(winX * 0.82, baseLookAt.y + 0.08, 0);
+      } else {
+        const cappedZoom = Math.min(0.92, zoomPulse * 0.48);
+        targetCamPos.set(
+          zoomFocusX * cappedZoom * 0.36,
+          baseCamPos.y - cappedZoom * 0.12,
+          baseCamPos.z - cappedZoom
+        );
+        targetLookAt.set(zoomFocusX * cappedZoom * 0.42, baseLookAt.y, 0);
+      }
+
+      curCamPos.lerp(targetCamPos, 1 - Math.exp(-8.5 * rawDt));
+      curLookAt.lerp(targetLookAt, 1 - Math.exp(-9.5 * rawDt));
 
       let sx = 0;
       let sy = 0;
@@ -3975,7 +4158,12 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       camera.lookAt(curLookAt.x + sx * 0.3, curLookAt.y + sy * 0.3, curLookAt.z);
       camera.rotation.z += cameraRollZ;
 
-      renderer.render(scene, camera);
+      if (bloomPipeline && !isSoftwareGl) {
+        const activeBloomBoost = 0.62 + bloomBoostPulse * 0.78 + (isSpotlightMode ? 0.28 : 0);
+        bloomPipeline.render(activeBloomBoost);
+      } else {
+        renderer.render(scene, camera);
+      }
 
       if (isSoftwareGl) {
         afterDraw(tick);
@@ -4095,6 +4283,9 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       kamehamehaRig.dispose();
       shrimpkenFlightRig.dispose();
       laserEyesRig.dispose();
+      limbTrailRig.dispose();
+      cinematicVfxRig.dispose();
+      bloomPipeline?.dispose();
       disposables.geometries.forEach((g) => g.dispose());
       disposables.materials.forEach((m) => m.dispose());
       disposables.textures.forEach((t) => t.dispose());
@@ -4115,6 +4306,17 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     >
       {/* Unified 3D Fighting Arena Canvas */}
       <div ref={mountRef} className="w-full h-full relative z-10 overflow-hidden" />
+
+      {/* Dramatic Rage Art / Victory Theatrical Spotlight Vignette (Zero backdrop-filter) */}
+      <div
+        className={`absolute inset-0 z-[15] pointer-events-none transition-opacity duration-300 ${
+          cinematicSpotlightActive ? 'opacity-100' : 'opacity-0'
+        }`}
+        style={{
+          background:
+            'radial-gradient(ellipse at 50% 48%, rgba(0,0,0,0) 34%, rgba(2,6,23,0.48) 76%, rgba(2,6,23,0.78) 100%)',
+        }}
+      />
 
       {/* Dramatic K.O. Slow-Motion Vignette Banner */}
       {koSlowMoActive && (

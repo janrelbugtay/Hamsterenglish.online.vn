@@ -11,6 +11,8 @@ interface ResultsScreenProps {
   roundsPlayed?: number;
   totalRounds: number;
   endedEarly?: boolean;
+  summaryVerb?: string;
+  summaryLabel?: string;
   onPlayAgain: () => void;
   onBackToLobby: () => void;
   onAnnounceWinner?: () => void;
@@ -22,6 +24,8 @@ export function ResultsScreen({
   roundsPlayed,
   totalRounds,
   endedEarly = false,
+  summaryVerb = 'Spotted',
+  summaryLabel = 'missing cards',
   onPlayAgain,
   onBackToLobby,
   onAnnounceWinner,
@@ -120,8 +124,8 @@ export function ResultsScreen({
                   {topScore === 1 ? 'point' : 'points'} &middot;{' '}
                 </>
               ) : null}
-              Spotted <span className="text-white tabular-nums">{roundsWon}</span> of{' '}
-              <span className="text-white tabular-nums">{displayedTotal}</span> missing cards!
+              {summaryVerb} <span className="text-white tabular-nums">{roundsWon}</span> of{' '}
+              <span className="text-white tabular-nums">{displayedTotal}</span> {summaryLabel}!
             </p>
           </div>
 

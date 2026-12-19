@@ -1137,6 +1137,7 @@ interface CombatAnimState {
   hasLost: boolean;
   isWinner: boolean;
   previewAnim: SumoAnimPreset;
+  faceSide?: boolean;
   pushLatchUntil: number;
   kickLatchUntil: number;
   recoilLatchUntil: number;
@@ -1263,8 +1264,9 @@ function updateFighterPreviewPose(
 
   const dir = team === 'left' ? 1 : -1;
   const smooth = 1 - Math.exp(-10 * dt);
-  const baseYaw =
-    viewMode === 'tekken_hero'
+  const baseYaw = state.faceSide
+    ? dir * (Math.PI * 0.42)
+    : viewMode === 'tekken_hero'
       ? dir * 0.24
       : viewMode === 'mascot'
         ? dir * 0.2
@@ -1569,6 +1571,7 @@ export interface Sumo3DCharacterProps {
   compact?: boolean;
   size?: 'icon' | 'card' | 'library' | 'compact' | 'normal' | 'hero';
   viewMode?: 'library' | 'side' | 'tekken_hero' | 'mascot';
+  faceSide?: boolean;
   previewAnim?: SumoAnimPreset;
   actionTrigger?: number;
   className?: string;
@@ -1586,6 +1589,7 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
   compact = false,
   size,
   viewMode,
+  faceSide = false,
   previewAnim = 'auto',
   actionTrigger = 0,
   className = '',
@@ -1618,6 +1622,7 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     hasLost,
     isWinner,
     previewAnim,
+    faceSide,
     // When mounted in tekken_hero mode, immediately perform Punch (0..820ms) -> Kick (820..1680ms)!
     pushLatchUntil: resolvedViewMode === 'tekken_hero' ? initialNow + 820 : 0,
     kickLatchUntil: resolvedViewMode === 'tekken_hero' ? initialNow + 1680 : 0,
@@ -1636,7 +1641,8 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     s.hasLost = hasLost;
     s.isWinner = isWinner;
     s.previewAnim = previewAnim;
-  }, [isPushing, isOpponentPushing, isStunned, isFrozen, hasLost, isWinner, previewAnim]);
+    s.faceSide = faceSide;
+  }, [isPushing, isOpponentPushing, isStunned, isFrozen, hasLost, isWinner, previewAnim, faceSide]);
 
   // Whenever fighterKey or actionTrigger changes on the character select stage, unleash a Punch + Kick combo!
   useEffect(() => {

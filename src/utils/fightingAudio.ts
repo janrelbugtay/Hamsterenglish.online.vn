@@ -1,7 +1,17 @@
 // ============================================================================
 // TEKKEN-STYLE FIGHTING ARENA AUDIO ENGINE
 // Deep Stadium Echo Convolver + Tournament Announcer Voice + Per-Move Battle Cries + Layered Combat SFX
+// + Custom & Built-In Fighter Signature Voices (e.g. Ronaldo "SIUUU!") + Stadium Crowd Roar
 // ============================================================================
+
+import {
+  FighterVoiceEvent,
+  getDecodedCustomFighterVoiceBuffer,
+  hydrateFighterVoiceStore,
+  preloadFighterVoiceBuffers,
+} from './fighterVoiceStore';
+
+export type { FighterVoiceEvent };
 
 export type FightingSfxType =
   | 'dash'
@@ -98,6 +108,10 @@ export function unlockFightingAudio(): void {
         }
       }
     }
+  } catch {}
+
+  try {
+    hydrateFighterVoiceStore().catch(() => {});
   } catch {}
 
   try {
@@ -1437,3 +1451,499 @@ export function playFightingSFX(type: FightingSfxType): void {
     console.error('Fighting SFX playback failed:', e);
   }
 }
+
+// ============================================================================
+// SIGNATURE FIGHTER VOICES (CUSTOM MP3/WAV/MIC CLIPS + BUILT-IN SHOUTS)
+// + PACKED STADIUM CROWD ROAR SYNTHESIZER
+// ============================================================================
+
+export interface FighterSignatureVoicePreset {
+  superLabel: string;
+  rageLabel: string;
+  victoryLabel: string;
+  superSpeech: string;
+  rageSpeech: string;
+  victorySpeech: string;
+  pitch: number;
+  rate: number;
+}
+
+export const FIGHTER_SIGNATURE_SHOUTS: Record<string, FighterSignatureVoicePreset> = {
+  ronaldo: {
+    superLabel: 'SIUUU!',
+    rageLabel: 'CR7 SIUUUU!',
+    victoryLabel: 'SIUUUUUUU!',
+    superSpeech: 'Siuuu!',
+    rageSpeech: 'Siuuuuu!',
+    victorySpeech: 'Siuuuuuuu!',
+    pitch: 0.68,
+    rate: 0.78,
+  },
+  messi: {
+    superLabel: 'VAMOS!',
+    rageLabel: 'GOLAZO!',
+    victoryLabel: 'CAMPEON! VAMOS!',
+    superSpeech: 'Vamos!',
+    rageSpeech: 'Golazo!',
+    victorySpeech: 'Vamos! Champion!',
+    pitch: 0.85,
+    rate: 0.94,
+  },
+  warrior_mouse: {
+    superLabel: 'HIYAAH!',
+    rageLabel: 'THUNDER STRIKE!',
+    victoryLabel: 'VICTORY!',
+    superSpeech: 'Hi-yah!',
+    rageSpeech: 'Thunder strike!',
+    victorySpeech: 'Warrior victory!',
+    pitch: 1.25,
+    rate: 1.08,
+  },
+  fighter: {
+    superLabel: 'SHORYUU!',
+    rageLabel: 'BLADE FURY!',
+    victoryLabel: 'UNDEFEATED!',
+    superSpeech: 'Shor-yuu!',
+    rageSpeech: 'Blade fury!',
+    victorySpeech: 'Undefeated!',
+    pitch: 0.62,
+    rate: 0.88,
+  },
+  finn: {
+    superLabel: 'KAMEHAMEHA!',
+    rageLabel: 'SUPER KAMEHAMEHA!',
+    victoryLabel: 'ADVENTURE TIME!',
+    superSpeech: 'Ka-me-ha-me-haa!',
+    rageSpeech: 'Super Ka-me-ha-me-haa!',
+    victorySpeech: 'Yeah! Adventure win!',
+    pitch: 1.15,
+    rate: 1.0,
+  },
+  shrimpken: {
+    superLabel: 'SKY STRIKE!',
+    rageLabel: 'METEOR DIVE!',
+    victoryLabel: 'FLYING CHAMP!',
+    superSpeech: 'Sky strike!',
+    rageSpeech: 'Meteor dive!',
+    victorySpeech: 'Sky champion!',
+    pitch: 1.32,
+    rate: 1.08,
+  },
+  hamster_english: {
+    superLabel: 'SUPER HAMSTER!',
+    rageLabel: 'MEGA SLAM!',
+    victoryLabel: 'HAMSTER POWER!',
+    superSpeech: 'Super Hamster!',
+    rageSpeech: 'Mega slam!',
+    victorySpeech: 'Hamster power!',
+    pitch: 1.36,
+    rate: 1.06,
+  },
+  mia: {
+    superLabel: 'STAR POWER!',
+    rageLabel: 'ULTIMATE SMASH!',
+    victoryLabel: 'YES! WE WON!',
+    superSpeech: 'Star power!',
+    rageSpeech: 'Ultimate smash!',
+    victorySpeech: 'Yes! Superstar win!',
+    pitch: 1.32,
+    rate: 1.04,
+  },
+  mike: {
+    superLabel: 'BOOM! BOOM!',
+    rageLabel: 'MEGA CRUSH!',
+    victoryLabel: 'TOO EASY!',
+    superSpeech: 'Boom! Let us go!',
+    rageSpeech: 'Mega crush!',
+    victorySpeech: 'Too easy!',
+    pitch: 0.78,
+    rate: 0.96,
+  },
+  annie: {
+    superLabel: 'WATCH THIS!',
+    rageLabel: 'NOVA BLAST!',
+    victoryLabel: 'AWESOME WIN!',
+    superSpeech: 'Watch this!',
+    rageSpeech: 'Nova blast!',
+    victorySpeech: 'Awesome win!',
+    pitch: 1.28,
+    rate: 1.02,
+  },
+  cyber_bot: {
+    superLabel: 'LASER LOCK!',
+    rageLabel: 'OVERDRIVE BEAM!',
+    victoryLabel: 'MISSION COMPLETE!',
+    superSpeech: 'Laser lock!',
+    rageSpeech: 'Overdrive beam!',
+    victorySpeech: 'Mission complete!',
+    pitch: 0.48,
+    rate: 0.85,
+  },
+  shadow_ninja: {
+    superLabel: 'SHADOW SLASH!',
+    rageLabel: 'PHANTOM BLADE!',
+    victoryLabel: 'SILENT VICTORY!',
+    superSpeech: 'Shadow slash!',
+    rageSpeech: 'Phantom blade!',
+    victorySpeech: 'Shadow victory!',
+    pitch: 0.72,
+    rate: 0.92,
+  },
+  dragon_knight: {
+    superLabel: 'DRAGON ROAR!',
+    rageLabel: 'INFERNO SLAM!',
+    victoryLabel: 'BOW TO THE KING!',
+    superSpeech: 'Dragon roar!',
+    rageSpeech: 'Inferno slam!',
+    victorySpeech: 'Dragon victory!',
+    pitch: 0.45,
+    rate: 0.82,
+  },
+};
+
+export function preloadCustomFighterVoices(fighterIds: string[]): void {
+  const ctx = getAudioContext();
+  if (!ctx) {
+    hydrateFighterVoiceStore().catch(() => {});
+    return;
+  }
+  preloadFighterVoiceBuffers(ctx, fighterIds).catch(() => {});
+}
+
+/**
+ * Multi-layered packed stadium crowd roar + arena cheer swell routed into the stadium reverb bus.
+ */
+export function playStadiumCrowdRoar(intensity: 'cheer' | 'mega' | 'victory' = 'cheer'): void {
+  if (mutedState || masterVolume <= 0.01) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+
+  try {
+    const now = ctx.currentTime;
+    const vol = masterVolume;
+    const echoBus = getStadiumEchoInput(ctx);
+    const dur = intensity === 'victory' ? 2.3 : intensity === 'mega' ? 1.75 : 1.15;
+
+    // Generate lush stereo-like pink-filtered crowd murmur noise buffer
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.950 * b2 + white * 0.048;
+      // Add organic crowd wave modulation
+      const swell = 0.84 + 0.16 * Math.sin((i / ctx.sampleRate) * 7.5);
+      ch[i] = (b0 + b1 + b2 + white * 0.035) * swell;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+
+    // Two vocal-crowd formant bands ("AAAAH / OOOOH" stadium roar)
+    const crowdBandLow = ctx.createBiquadFilter();
+    crowdBandLow.type = 'bandpass';
+    crowdBandLow.Q.value = 1.3;
+    crowdBandLow.frequency.setValueAtTime(520, now);
+    crowdBandLow.frequency.linearRampToValueAtTime(
+      intensity === 'victory' ? 880 : 760,
+      now + dur * 0.32
+    );
+    crowdBandLow.frequency.linearRampToValueAtTime(480, now + dur);
+
+    const crowdBandHigh = ctx.createBiquadFilter();
+    crowdBandHigh.type = 'bandpass';
+    crowdBandHigh.Q.value = 1.6;
+    crowdBandHigh.frequency.setValueAtTime(1450, now);
+    crowdBandHigh.frequency.linearRampToValueAtTime(2200, now + dur * 0.28);
+    crowdBandHigh.frequency.linearRampToValueAtTime(1180, now + dur);
+
+    const lowGain = ctx.createGain();
+    const highGain = ctx.createGain();
+    const peakLow = (intensity === 'victory' ? 0.42 : intensity === 'mega' ? 0.34 : 0.22) * vol;
+    const peakHigh = (intensity === 'victory' ? 0.26 : intensity === 'mega' ? 0.2 : 0.13) * vol;
+
+    lowGain.gain.setValueAtTime(0.001, now);
+    lowGain.gain.linearRampToValueAtTime(peakLow, now + 0.18);
+    lowGain.gain.setValueAtTime(peakLow * 0.92, now + dur * 0.52);
+    lowGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    highGain.gain.setValueAtTime(0.001, now);
+    highGain.gain.linearRampToValueAtTime(peakHigh, now + 0.14);
+    highGain.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.95);
+
+    src.connect(crowdBandLow);
+    src.connect(crowdBandHigh);
+    crowdBandLow.connect(lowGain);
+    crowdBandHigh.connect(highGain);
+    lowGain.connect(echoBus);
+    highGain.connect(echoBus);
+    src.start(now);
+
+    // Add stadium airhorn / celebration fanfare shimmer on Victory or Mega Rage
+    if (intensity === 'victory' || intensity === 'mega') {
+      const fanfareFreqs = intensity === 'victory' ? [261.63, 329.63, 392.0, 523.25] : [220, 329.63, 440];
+      fanfareFreqs.forEach((f, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(f, now + 0.05 + idx * 0.03);
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1500, now);
+        lp.frequency.exponentialRampToValueAtTime(520, now + 0.9);
+        g.gain.setValueAtTime(0.001, now + 0.05 + idx * 0.03);
+        g.gain.linearRampToValueAtTime(0.065 * vol, now + 0.14 + idx * 0.03);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(echoBus);
+        osc.start(now + 0.05 + idx * 0.03);
+        osc.stop(now + 0.98);
+      });
+    }
+  } catch {}
+}
+
+/**
+ * Specialized multi-formant stadium shout for Ronaldo's iconic "SIUUUUU!"
+ * Synthesizes S-sibilant -> explosive EE vowel -> prolonged deep reverberating UUUUU chest roar
+ * layered with stadium crowd joining in unison.
+ */
+function playRonaldoSiuuuFormantShout(
+  ctx: AudioContext,
+  event: FighterVoiceEvent
+): void {
+  const now = ctx.currentTime;
+  const vol = masterVolume;
+  const echoBus = getStadiumEchoInput(ctx);
+  const totalDur = event === 'victory' ? 1.38 : event === 'rage' ? 1.18 : 0.96;
+
+  // 1. Sharp "S" sibilant attack ("Sss-")
+  const sib = ctx.createBufferSource();
+  sib.buffer = createNoiseBuffer(ctx, 0.16, 0.075);
+  const sibBp = ctx.createBiquadFilter();
+  sibBp.type = 'bandpass';
+  sibBp.Q.value = 3.2;
+  sibBp.frequency.setValueAtTime(5800, now);
+  sibBp.frequency.linearRampToValueAtTime(4200, now + 0.14);
+  const sibGain = ctx.createGain();
+  sibGain.gain.setValueAtTime(0.001, now);
+  sibGain.gain.linearRampToValueAtTime(0.32 * vol, now + 0.025);
+  sibGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+  sib.connect(sibBp);
+  sibBp.connect(sibGain);
+  sibGain.connect(echoBus);
+  sib.start(now);
+
+  // 2. Dual glottal vocal cord source (chest voice + slight stadium vocal grit)
+  const vStart = now + 0.075;
+  const vDur = totalDur - 0.075;
+  const vocalA = ctx.createOscillator();
+  const vocalB = ctx.createOscillator();
+  const subChest = ctx.createOscillator();
+  vocalA.type = 'sawtooth';
+  vocalB.type = 'sawtooth';
+  subChest.type = 'triangle';
+
+  // Pitch contour: explosive lift on "EE" (185 -> 252Hz), then heroic booming drop on "UUUUU!" (246 -> 124Hz)
+  const eePeakAt = vStart + 0.14;
+  vocalA.frequency.setValueAtTime(178, vStart);
+  vocalA.frequency.exponentialRampToValueAtTime(248, eePeakAt);
+  vocalA.frequency.setValueAtTime(242, eePeakAt + 0.05);
+  vocalA.frequency.exponentialRampToValueAtTime(126, vStart + vDur);
+
+  // Slight detuned vocal double for stadium power & natural vocal chorus
+  vocalB.frequency.setValueAtTime(181, vStart);
+  vocalB.frequency.exponentialRampToValueAtTime(252, eePeakAt);
+  vocalB.frequency.setValueAtTime(245, eePeakAt + 0.05);
+  vocalB.frequency.exponentialRampToValueAtTime(129, vStart + vDur);
+
+  subChest.frequency.setValueAtTime(92, vStart);
+  subChest.frequency.exponentialRampToValueAtTime(122, eePeakAt);
+  subChest.frequency.exponentialRampToValueAtTime(64, vStart + vDur);
+
+  // Subtle natural human vibrato on the prolonged "UUUU!"
+  const vibOsc = ctx.createOscillator();
+  const vibGain = ctx.createGain();
+  vibOsc.frequency.value = 5.8;
+  vibGain.gain.setValueAtTime(0, vStart);
+  vibGain.gain.linearRampToValueAtTime(4.5, eePeakAt + 0.16);
+  vibOsc.connect(vibGain);
+  vibGain.connect(vocalA.frequency);
+  vibGain.connect(vocalB.frequency);
+
+  // Parallel Vocal Tract Formants transitioning cleanly from "EE" (/i/) -> "UUU" (/u/)!
+  // F1: /i/ ~ 300Hz -> /u/ ~ 330Hz -> deep open /u/ ~ 275Hz
+  const f1 = ctx.createBiquadFilter();
+  f1.type = 'bandpass';
+  f1.Q.value = 5.2;
+  f1.frequency.setValueAtTime(310, vStart);
+  f1.frequency.linearRampToValueAtTime(350, eePeakAt + 0.06);
+  f1.frequency.exponentialRampToValueAtTime(265, vStart + vDur);
+
+  // F2: /i/ ~ 2250Hz -> drops sharply to /u/ ~ 690Hz -> 560Hz (this creates the unmistakable "EE-UUUU!" vowel!)
+  const f2 = ctx.createBiquadFilter();
+  f2.type = 'bandpass';
+  f2.Q.value = 6.0;
+  f2.frequency.setValueAtTime(2280, vStart);
+  f2.frequency.exponentialRampToValueAtTime(720, eePeakAt + 0.12);
+  f2.frequency.exponentialRampToValueAtTime(540, vStart + vDur);
+
+  // F3: /i/ ~ 2950Hz -> /u/ ~ 2250Hz (singer's projection formant so it cuts through the mix)
+  const f3 = ctx.createBiquadFilter();
+  f3.type = 'bandpass';
+  f3.Q.value = 7.5;
+  f3.frequency.setValueAtTime(2950, vStart);
+  f3.frequency.exponentialRampToValueAtTime(2200, eePeakAt + 0.18);
+
+  const vocalSum = ctx.createGain();
+  const f1Gain = ctx.createGain();
+  const f2Gain = ctx.createGain();
+  const f3Gain = ctx.createGain();
+  f1Gain.gain.value = 1.05;
+  f2Gain.gain.value = 0.82;
+  f3Gain.gain.value = 0.32;
+
+  const masterVoiceGain = ctx.createGain();
+  const peak = (event === 'victory' ? 0.56 : 0.48) * vol;
+  masterVoiceGain.gain.setValueAtTime(0.001, vStart);
+  masterVoiceGain.gain.linearRampToValueAtTime(peak, vStart + 0.045);
+  masterVoiceGain.gain.setValueAtTime(peak * 0.94, vStart + vDur * 0.58);
+  masterVoiceGain.gain.exponentialRampToValueAtTime(0.001, vStart + vDur);
+
+  const warmthShaper = ctx.createWaveShaper();
+  warmthShaper.curve = createDistortionCurve(14);
+
+  vocalA.connect(vocalSum);
+  vocalB.connect(vocalSum);
+  subChest.connect(f1);
+  vocalSum.connect(warmthShaper);
+  warmthShaper.connect(f1);
+  warmthShaper.connect(f2);
+  warmthShaper.connect(f3);
+
+  f1.connect(f1Gain);
+  f2.connect(f2Gain);
+  f3.connect(f3Gain);
+  f1Gain.connect(masterVoiceGain);
+  f2Gain.connect(masterVoiceGain);
+  f3Gain.connect(masterVoiceGain);
+  masterVoiceGain.connect(echoBus);
+
+  vocalA.start(vStart);
+  vocalB.start(vStart);
+  subChest.start(vStart);
+  vibOsc.start(vStart);
+  vocalA.stop(vStart + vDur + 0.04);
+  vocalB.stop(vStart + vDur + 0.04);
+  subChest.stop(vStart + vDur + 0.04);
+  vibOsc.stop(vStart + vDur + 0.04);
+}
+
+/**
+ * Plays a character's signature shout for big moments (Super Combos, Rage Arts, K.O. / Victory):
+ * 1. If the user uploaded or mic-recorded a custom clip for this fighter/event, plays it through the
+ *    stadium echo bus with zero latency.
+ * 2. Otherwise plays the fighter's upgraded built-in signature voice (such as Ronaldo's "SIUUUU!")
+ *    layered with packed stadium crowd roar!
+ */
+export function playFighterSignatureVoice(
+  fighter: string,
+  event: FighterVoiceEvent,
+  options?: { withCrowdRoar?: boolean; skipSpeechFallback?: boolean }
+): void {
+  if (mutedState || masterVolume <= 0.01) return;
+  const ctx = getAudioContext();
+  const withCrowd = options?.withCrowdRoar ?? true;
+
+  if (withCrowd) {
+    playStadiumCrowdRoar(
+      event === 'victory' ? 'victory' : event === 'rage' ? 'mega' : 'cheer'
+    );
+  }
+
+  const playBuiltInFallback = () => {
+    if (ctx) {
+      if (fighter === 'ronaldo') {
+        playRonaldoSiuuuFormantShout(ctx, event);
+      } else {
+        playFighterBattleCry(
+          fighter,
+          event === 'victory' ? 'heavy' : event === 'rage' ? 'heavy' : 'jump_kick'
+        );
+      }
+    }
+
+    // Layer expressive spoken catchphrase for non-custom shouts
+    if (
+      !options?.skipSpeechFallback &&
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window
+    ) {
+      try {
+        const preset = FIGHTER_SIGNATURE_SHOUTS[fighter];
+        if (preset) {
+          const text =
+            event === 'victory'
+              ? preset.victorySpeech
+              : event === 'rage'
+                ? preset.rageSpeech
+                : preset.superSpeech;
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+          }
+          // Cancel older announcer speech only for dramatic K.O./victory or Ronaldo shout so it hits cleanly
+          if (event === 'victory' || event === 'rage' || fighter === 'ronaldo') {
+            window.speechSynthesis.cancel();
+          }
+          const voice = pickAnnouncerVoice();
+          const utter = new SpeechSynthesisUtterance(text);
+          if (voice) utter.voice = voice;
+          utter.lang = voice?.lang || 'en-US';
+          utter.volume = Math.min(1, masterVolume * 1.15);
+          utter.pitch = preset.pitch;
+          utter.rate = preset.rate;
+          window.speechSynthesis.speak(utter);
+        }
+      } catch {}
+    }
+  };
+
+  if (!ctx) {
+    playBuiltInFallback();
+    return;
+  }
+
+  // Try custom user-uploaded / recorded clip for exact event, or fall back to victory/super clip for that fighter
+  (async () => {
+    try {
+      let buffer = await getDecodedCustomFighterVoiceBuffer(ctx, fighter, event);
+      if (!buffer && event !== 'victory') {
+        buffer = await getDecodedCustomFighterVoiceBuffer(ctx, fighter, 'victory');
+      }
+      if (!buffer && event !== 'super') {
+        buffer = await getDecodedCustomFighterVoiceBuffer(ctx, fighter, 'super');
+      }
+
+      if (buffer && !mutedState && masterVolume > 0.01) {
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        const gain = ctx.createGain();
+        gain.gain.value = Math.min(1.4, masterVolume * 1.18);
+        const echoBus = getStadiumEchoInput(ctx);
+        src.connect(gain);
+        gain.connect(echoBus);
+        src.start(ctx.currentTime);
+        return;
+      }
+    } catch {}
+
+    playBuiltInFallback();
+  })();
+}
+

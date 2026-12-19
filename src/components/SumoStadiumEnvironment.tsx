@@ -412,6 +412,7 @@ export interface SumoCharacterPickerModalProps {
   rightTeamName?: string;
   onChangeLeftTeamName?: (name: string) => void;
   onChangeRightTeamName?: (name: string) => void;
+  onOpenVoiceStudio?: (initialFighter?: SumoCharacterType) => void;
   onClose: () => void;
 }
 
@@ -425,6 +426,7 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
   rightTeamName = 'Team 2',
   onChangeLeftTeamName,
   onChangeRightTeamName,
+  onOpenVoiceStudio,
   onClose,
 }) => {
   const [previewAnim, setPreviewAnim] = useState<SumoAnimPreset>('auto');
@@ -986,7 +988,7 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
 
       {/* BOTTOM BAR: RANDOM ON LEFT, START IN MIDDLE, SWITCH ON RIGHT */}
       <div className="relative z-20 w-full bg-black/80 border-t border-white/15 px-4 sm:px-8 py-3 grid grid-cols-3 items-center gap-3 backdrop-blur-md">
-        <div className="flex items-center justify-start">
+        <div className="flex items-center justify-start gap-2">
           <button
             type="button"
             onClick={handleRandomizeBoth}
@@ -994,6 +996,17 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
           >
             Random
           </button>
+          {onOpenVoiceStudio && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenVoiceStudio(activeCursor === 'left' ? leftCharacter : rightCharacter)
+              }
+              className="px-4 py-2.5 rounded-lg bg-amber-400/90 hover:bg-amber-300 border border-white/30 text-slate-950 font-black text-xs sm:text-sm uppercase tracking-wider cursor-pointer transition-all active:translate-y-0.5"
+            >
+              Voices
+            </button>
+          )}
         </div>
 
         <div className="flex items-center justify-center">

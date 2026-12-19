@@ -62,7 +62,12 @@ import { Loader2, QrCode, LogIn } from "lucide-react";
 import { AuthSliderModal } from "./components/AuthSliderModal";
 import { GoogleAuthModal } from "./components/GoogleAuthModal";
 import { verifyMultiplayerRoomCode } from "./utils/roomCodeValidator";
-import { hasTabLaunchUrlParams, resolveLaunchedGameFromUrl, prepareGameForPlay } from "./utils/gameTabLauncher";
+import {
+  hasTabLaunchUrlParams,
+  resolveLaunchedGameFromUrl,
+  prepareGameForPlay,
+  isInterchangeableGame,
+} from "./utils/gameTabLauncher";
 import { GameModeModal } from "./components/GameModeModal";
 import { CharacterLibrary3D } from "./components/CharacterLibrary3D";
 
@@ -219,8 +224,15 @@ export default function App() {
       : null
   );
   const [isTabLaunchPending, setIsTabLaunchPending] = useState<boolean>(() => hasTabLaunchUrlParams());
+  const [isLockedGameTab, setIsLockedGameTab] = useState<boolean>(() => hasTabLaunchUrlParams());
+  const isLockedGameTabRef = useRef<boolean>(isLockedGameTab);
+  isLockedGameTabRef.current = isLockedGameTab;
   const [newTabPickerGame, setNewTabPickerGame] = useState<any | null>(null);
+  const newTabPickerGameRef = useRef<any | null>(null);
+  newTabPickerGameRef.current = newTabPickerGame;
+  const [newTabPickerFlashcardsSub, setNewTabPickerFlashcardsSub] = useState<boolean>(false);
   const newTabRootGameRef = useRef<any | null>(null);
+  const lockedTabSingleGameRef = useRef<{ view: ViewState; game: any } | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isGoogleAuthModalOpen, setIsGoogleAuthModalOpen] = useState(false);
@@ -299,7 +311,7 @@ export default function App() {
         }
 
         setCurrentView((prev) => {
-          if (hasTabLaunchUrlParams()) return prev;
+          if (hasTabLaunchUrlParams() || isLockedGameTabRef.current) return prev;
           if (prev === 'homework' || hasHwInUrl) return 'homework';
           if (prev === 'hamster-paintball' || activePb) return 'hamster-paintball';
           if (prev === 'sumo' && activeSumo) return 'sumo';
@@ -469,6 +481,18 @@ export default function App() {
         }
       }
 
+      // In a locked single-game tab (opened from My Games / Community), Browser Back must NEVER leave this specific game to Home
+      if (e && isLockedGameTabRef.current) {
+        if (!newTabPickerGameRef.current && newTabRootGameRef.current) {
+          setNewTabPickerGame(newTabRootGameRef.current);
+          setSelectedGame(null);
+        }
+        try {
+          window.history.pushState({ appStep: true, view: currentViewRef.current, lockedGameTab: true }, '', window.location.href);
+        } catch {}
+        return;
+      }
+
       // If user clicked Browser Back and we have previous views in our history stack, go 1 step back:
       if (e && viewHistoryRef.current.length > 0) {
         const prev = viewHistoryRef.current.pop()!;
@@ -528,17 +552,38 @@ export default function App() {
       }
       if (params.get('playGame') || params.get('launchKey')) {
         setIsTabLaunchPending(true);
+        setIsLockedGameTab(true);
+        isLockedGameTabRef.current = true;
         resolveLaunchedGameFromUrl()
           .then((launched) => {
             if (launched && launched.game) {
+              viewHistoryRef.current = [];
+              setIsLockedGameTab(true);
+              isLockedGameTabRef.current = true;
               if (launched.isMultiMode) {
                 newTabRootGameRef.current = launched.game;
+                lockedTabSingleGameRef.current = null;
+                setNewTabPickerFlashcardsSub(false);
                 setNewTabPickerGame(launched.game);
               } else {
-                newTabRootGameRef.current = null;
+                lockedTabSingleGameRef.current = {
+                  view: launched.mode as ViewState,
+                  game: launched.game,
+                };
+                newTabRootGameRef.current = isInterchangeableGame(launched.game)
+                  ? launched.game
+                  : null;
+                setNewTabPickerFlashcardsSub(
+                  launched.mode === 'flashcards-match' &&
+                    Boolean(launched.game?.initialPlayMode)
+                );
+                setNewTabPickerGame(null);
                 setSelectedGame(launched.game);
                 setCurrentView(launched.mode as ViewState);
               }
+            } else {
+              setIsLockedGameTab(false);
+              isLockedGameTabRef.current = false;
             }
           })
           .finally(() => {
@@ -570,7 +615,7 @@ export default function App() {
 
   // Proactively redirect to home if visitor has no session and is on an action view
   useEffect(() => {
-    if (isTabLaunchPending || newTabPickerGame) return;
+    if (isTabLaunchPending || newTabPickerGame || isLockedGameTab) return;
     const hasUrlScanRoom =
       typeof window !== "undefined" &&
       Boolean(new URLSearchParams(window.location.search).get("scanRoom"));
@@ -583,11 +628,28 @@ export default function App() {
       setCurrentView("home");
       setIsAuthModalOpen(true);
     }
-  }, [loading, user, currentView, selectedGame, isTabLaunchPending, newTabPickerGame]);
+  }, [loading, user, currentView, selectedGame, isTabLaunchPending, newTabPickerGame, isLockedGameTab]);
 
   const [inlineRoomCode, setInlineRoomCode] = useState("");
   const [isInlineCheckingRoom, setIsInlineCheckingRoom] = useState(false);
   const [inlineRoomError, setInlineRoomError] = useState<string | null>(null);
+
+  const PLAYABLE_LOCKED_TAB_VIEWS = new Set<ViewState>([
+    "mystery-box",
+    "bubble-pop",
+    "roller-coaster-quiz",
+    "hamster-paintball",
+    "slap-and-chop",
+    "shark-attack",
+    "yoga-quiz",
+    "bubble-sentence-pro",
+    "family-feud",
+    "sumo",
+    "hamster-pop-quiz",
+    "tic-tac-toe",
+    "flashcards-match",
+    "hamscan",
+  ]);
 
   const handleViewChange = (view: ViewState, data?: any) => {
     // Players on a shared homework link can ONLY access the homework window given within the link
@@ -595,6 +657,49 @@ export default function App() {
       setCurrentView("homework");
       return;
     }
+
+    // Tabs opened via Play from My Games or Community are strictly locked to that specific game
+    if (isLockedGameTabRef.current) {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+      const isSwitchingModeForThisGame =
+        PLAYABLE_LOCKED_TAB_VIEWS.has(view) &&
+        Boolean(data) &&
+        !data.__stepBack &&
+        !data.__forceHome &&
+        !data.editMode;
+      if (isSwitchingModeForThisGame) {
+        setNewTabPickerFlashcardsSub(
+          view === "flashcards-match" && Boolean(data?.initialPlayMode)
+        );
+        setNewTabPickerGame(null);
+        setSelectedGame(data);
+        setCurrentView(view);
+        try {
+          window.history.pushState({ appStep: true, view, lockedGameTab: true }, "", window.location.href);
+        } catch {}
+        scrollMainToTop();
+        requestAnimationFrame(() => scrollMainToTop());
+        return;
+      }
+
+      // Any Back / Home / My Games / exit action returns to this specific game's mode hub (or keeps this single-mode game active)
+      if (newTabRootGameRef.current) {
+        setNewTabPickerGame(newTabRootGameRef.current);
+        setSelectedGame(null);
+        scrollMainToTop();
+        return;
+      }
+      if (lockedTabSingleGameRef.current) {
+        setCurrentView(lockedTabSingleGameRef.current.view);
+        setSelectedGame({ ...lockedTabSingleGameRef.current.game });
+        scrollMainToTop();
+        return;
+      }
+      return;
+    }
+
     if ((view === "admin-dashboard" || view === "ai-3d-character-studio") && !isAdmin) {
       setCurrentView("home");
       return;
@@ -1031,7 +1136,7 @@ export default function App() {
     "flashcards-match", "phonemic-master", "sleeping-hamster", "hamscan"
   ].includes(currentView);
   const isClass = currentView === "class-record" || currentView === "class-rewards";
-  const isAutoFullscreenView = isGame || isClass || isTabLaunchPending || Boolean(newTabPickerGame);
+  const isAutoFullscreenView = isGame || isClass || isTabLaunchPending || Boolean(newTabPickerGame) || isLockedGameTab;
   const isAdminView = (currentView === "admin-dashboard" || currentView === "ai-3d-character-studio") && isAdmin;
 
   return (
@@ -1129,19 +1234,34 @@ export default function App() {
             <GameModeModal
               isOpen={true}
               fullTabPage={true}
+              initialShowFlashcardsPicker={newTabPickerFlashcardsSub}
               gameData={newTabPickerGame}
               publishedGames={publishedGames}
               onClose={() => {
+                if (isLockedGameTabRef.current) {
+                  return;
+                }
                 newTabRootGameRef.current = null;
+                setNewTabPickerFlashcardsSub(false);
                 setNewTabPickerGame(null);
               }}
               onSelectMode={(mode, adaptedData) => {
-                if (currentViewRef.current !== mode) {
+                setNewTabPickerFlashcardsSub(
+                  mode === 'flashcards-match' && Boolean(adaptedData?.initialPlayMode)
+                );
+                if (!isLockedGameTabRef.current && currentViewRef.current !== mode) {
                   viewHistoryRef.current.push({
                     view: currentViewRef.current,
                     game: selectedGameRef.current,
                   });
                 }
+                try {
+                  window.history.pushState(
+                    { appStep: true, view: mode, lockedGameTab: isLockedGameTabRef.current },
+                    '',
+                    window.location.href
+                  );
+                } catch {}
                 setNewTabPickerGame(null);
                 setSelectedGame(adaptedData);
                 setCurrentView(mode as ViewState);

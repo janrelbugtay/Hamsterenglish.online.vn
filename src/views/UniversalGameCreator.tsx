@@ -16,17 +16,12 @@ import {
   Layers,
   MessageSquare,
   ArrowLeftRight,
-  FileText,
+  ClipboardList,
+  Play,
   Globe,
   Lock,
   X,
   RefreshCw,
-  SlidersHorizontal,
-  ChevronDown,
-  ChevronUp,
-  ChevronLeft,
-  ChevronRight,
-  PanelLeft,
 } from 'lucide-react';
 import { ViewState } from '../types';
 import { db } from '../lib/firebase';
@@ -38,6 +33,7 @@ import {
   SmartOptionInput,
 } from '../components/SetupSmartControls';
 import { MediaPickerModal } from '../components/MediaPickerModal';
+import { BulkPasteVideoModal } from '../components/BulkPasteVideoModal';
 import { FullscreenButton } from '../components/FullscreenButton';
 import {
   AnswerContentMode,
@@ -92,45 +88,72 @@ const FORMAT_ICON_STYLES: Record<UniversalQuestionType, string> = {
   'single-answer': 'bg-orange-50 dark:bg-orange-950/60 text-orange-600 dark:text-orange-400',
 };
 
-function getItemPreviewText(item: UniversalGameItem): string {
-  if (item.type === 'anagram') {
-    const word = (item.anagramWord || '').trim();
-    const clue = parseOptionContent(item.prompt || '').text.trim();
-    if (word && clue) return `${word} — ${clue}`;
-    return word || clue || '';
-  }
-  if (item.type === 'arrange-words') {
-    return (item.targetSentence || '').trim() || parseOptionContent(item.prompt || '').text.trim();
-  }
-  if (item.type === 'fill-blank') {
-    return (
-      (item.fullSentence || '').trim() ||
-      parseOptionContent(item.prompt || '').text.trim() ||
-      (item.blankWord || '').trim()
-    );
-  }
-  if (item.type === 'flashcard') {
-    const front = parseOptionContent(item.frontText ?? item.prompt ?? '').text.trim();
-    const back = parseOptionContent(item.backText ?? '').text.trim();
-    if (front && back) return `${front} / ${back}`;
-    return front || back || '';
-  }
-  if (item.type === 'single-answer') {
-    return (
-      parseOptionContent(item.prompt || '').text.trim() ||
-      (item.singleAnswer || '').trim()
-    );
-  }
-  return parseOptionContent(item.prompt || '').text.trim();
-}
+function parseStructuredMultipleChoiceBlocks(
+  rawText: string,
+  startIndex: number
+): UniversalGameItem[] | null {
+  const blocks = rawText
+    .split(/\n\s*\n+/)
+    .map((b) => b.trim())
+    .filter(Boolean);
 
-function getItemThumbnail(item: UniversalGameItem): string | null {
-  if (item.type === 'flashcard') {
-    return item.frontMedia || item.image || item.backMedia || null;
+  const parsed: UniversalGameItem[] = [];
+
+  for (const block of blocks) {
+    const lines = block
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length < 3) continue;
+
+    const optionLines: { letter: string; text: string }[] = [];
+    let answerLine = '';
+    const promptLines: string[] = [];
+
+    for (const line of lines) {
+      const optMatch = line.match(/^([A-F])[.)]\s+(.+)$/i);
+      const ansMatch = line.match(/^(?:Answer|Correct(?:\s+Answer)?)\s*:\s*(.+)$/i);
+      if (ansMatch) {
+        answerLine = ansMatch[1].trim();
+      } else if (optMatch) {
+        optionLines.push({
+          letter: optMatch[1].toUpperCase(),
+          text: optMatch[2].trim(),
+        });
+      } else if (optionLines.length === 0) {
+        promptLines.push(line.replace(/^\d+[.)]\s*/, '').trim());
+      }
+    }
+
+    if (promptLines.length > 0 && optionLines.length >= 2) {
+      const opts = optionLines.map((o) => o.text);
+      let answerIndex = 0;
+
+      if (answerLine) {
+        const letterMatch = answerLine.match(/^([A-F])(?:[.)]|\b)/i);
+        if (letterMatch) {
+          const foundIdx = optionLines.findIndex(
+            (o) => o.letter === letterMatch[1].toUpperCase()
+          );
+          if (foundIdx >= 0) answerIndex = foundIdx;
+        } else {
+          const cleanAns = answerLine.toLowerCase();
+          const foundByText = opts.findIndex((o) => o.toLowerCase() === cleanAns);
+          if (foundByText >= 0) answerIndex = foundByText;
+        }
+      }
+
+      const base = createBlankUniversalItem('multiple-choice', startIndex + parsed.length);
+      parsed.push({
+        ...base,
+        prompt: promptLines.join(' '),
+        options: opts,
+        answerIndex,
+      });
+    }
   }
-  if (item.image) return item.image;
-  const parsedPrompt = parseOptionContent(item.prompt || '');
-  return parsedPrompt.imageUrl || null;
+
+  return parsed.length > 0 ? parsed : null;
 }
 
 export function UniversalGameCreator({
@@ -174,17 +197,8 @@ export function UniversalGameCreator({
     ) {
       return hydrateUniversalItemsFromGame(initialGame);
     }
-    return [
-      createBlankUniversalItem(preferredInitialType, 0),
-      createBlankUniversalItem(preferredInitialType, 1),
-      createBlankUniversalItem(preferredInitialType, 2),
-    ];
+    return [createBlankUniversalItem(preferredInitialType, 0)];
   });
-
-  // Focused Studio UI State
-  const [activeItemId, setActiveItemId] = useState<string>(() => items[0]?.id || '');
-  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
-  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -198,52 +212,12 @@ export function UniversalGameCreator({
   const [mediaTarget, setMediaTarget] = useState<MediaTarget | null>(null);
   const [showPublishModal, setShowPublishModal] = useState(false);
   const [showBulkModal, setShowBulkModal] = useState(false);
+  const [showVideoGuide, setShowVideoGuide] = useState(false);
   const [bulkText, setBulkText] = useState('');
   const [bulkFormat, setBulkFormat] = useState<UniversalQuestionType>('multiple-choice');
   const [reshuffleSeeds, setReshuffleSeeds] = useState<Record<string, number>>({});
 
-  const sidebarRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
-
-  // Keep activeItemId valid whenever items change
-  useEffect(() => {
-    if (items.length === 0) return;
-    if (!items.some((it) => it.id === activeItemId)) {
-      setActiveItemId(items[0].id);
-    }
-  }, [items, activeItemId]);
-
-  const activeIndex = useMemo(() => {
-    const idx = items.findIndex((it) => it.id === activeItemId);
-    return idx >= 0 ? idx : 0;
-  }, [items, activeItemId]);
-
-  const activeItem = items[activeIndex] || items[0];
-  const activeFormatMeta = getFormatMeta(activeItem?.type);
-
-  // Keyboard navigation between questions (Alt + ArrowUp / ArrowDown)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!e.altKey) return;
-      if (e.key === 'ArrowUp' && activeIndex > 0) {
-        e.preventDefault();
-        setActiveItemId(items[activeIndex - 1].id);
-      } else if (e.key === 'ArrowDown' && activeIndex < items.length - 1) {
-        e.preventDefault();
-        setActiveItemId(items[activeIndex + 1].id);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeIndex, items]);
-
-  // Keep newly focused item visible in sidebar list
-  useEffect(() => {
-    if (!activeItemId) return;
-    const node = sidebarRowRefs.current[activeItemId];
-    if (node) {
-      node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    }
-  }, [activeItemId]);
+  const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -255,17 +229,23 @@ export function UniversalGameCreator({
     return () => clearTimeout(t);
   }, [toastMsg]);
 
+  const scrollToCard = (itemId: string) => {
+    requestAnimationFrame(() => {
+      const el = cardRefs.current[itemId];
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+  };
+
   const updateItem = (itemId: string, updater: (prev: UniversalGameItem) => UniversalGameItem) => {
-    setItems((prev) =>
-      prev.map((item) => (item.id === itemId ? updater(item) : item))
-    );
+    setItems((prev) => prev.map((item) => (item.id === itemId ? updater(item) : item)));
   };
 
   const handleAddItem = (type: UniversalQuestionType) => {
     const newItem = createBlankUniversalItem(type, items.length);
     setItems((prev) => [...prev, newItem]);
-    setActiveItemId(newItem.id);
-    setIsMobileSidebarOpen(false);
+    scrollToCard(newItem.id);
   };
 
   const handleChangeItemFormat = (itemId: string, targetType: UniversalQuestionType) => {
@@ -287,7 +267,7 @@ export function UniversalGameCreator({
       copy.splice(currentIdx + 1, 0, clone);
       return copy;
     });
-    setActiveItemId(clone.id);
+    scrollToCard(clone.id);
   };
 
   const handleDeleteItem = (itemId: string) => {
@@ -295,13 +275,7 @@ export function UniversalGameCreator({
       showToast('Keep at least 1 question.');
       return;
     }
-    const idx = items.findIndex((i) => i.id === itemId);
-    const remaining = items.filter((i) => i.id !== itemId);
-    setItems(remaining);
-    if (activeItemId === itemId && remaining.length > 0) {
-      const nextIndex = Math.min(Math.max(0, idx), remaining.length - 1);
-      setActiveItemId(remaining[nextIndex].id);
-    }
+    setItems((prev) => prev.filter((i) => i.id !== itemId));
   };
 
   const handleMoveItem = (itemId: string, direction: -1 | 1) => {
@@ -436,7 +410,8 @@ export function UniversalGameCreator({
   const hasValidItems = useMemo(() => {
     return items.some((item) => {
       if (item.type === 'anagram') return Boolean(item.anagramWord?.trim() || item.prompt?.trim());
-      if (item.type === 'arrange-words') return Boolean(item.targetSentence?.trim() || item.prompt?.trim());
+      if (item.type === 'arrange-words')
+        return Boolean(item.targetSentence?.trim() || item.prompt?.trim());
       if (item.type === 'fill-blank')
         return Boolean(
           item.fullSentence?.trim() || item.prompt?.trim() || item.blankWord?.trim()
@@ -449,7 +424,9 @@ export function UniversalGameCreator({
             item.backMedia?.trim()
         );
       }
-      return Boolean(item.prompt?.trim() || item.image || (item.options || []).some((o) => o.trim()));
+      return Boolean(
+        item.prompt?.trim() || item.image || (item.options || []).some((o) => o.trim())
+      );
     });
   }, [items]);
 
@@ -482,15 +459,36 @@ export function UniversalGameCreator({
   };
 
   const handleBulkImport = () => {
-    const lines = bulkText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-
-    if (lines.length === 0) {
+    const trimmed = bulkText.trim();
+    if (!trimmed) {
       showToast('Paste at least one line.');
       return;
     }
+
+    // Support AI-generated A/B/C/D + Answer blocks automatically when importing multiple choice
+    if (bulkFormat === 'multiple-choice') {
+      const structured = parseStructuredMultipleChoiceBlocks(trimmed, items.length);
+      if (structured && structured.length > 0) {
+        setItems((prev) => {
+          const isSingleEmpty =
+            prev.length === 1 &&
+            !prev[0].prompt?.trim() &&
+            !prev[0].image &&
+            !(prev[0].options || []).some((o) => o.trim());
+          return isSingleEmpty ? structured : [...prev, ...structured];
+        });
+        setBulkText('');
+        setShowBulkModal(false);
+        showToast(`Imported ${structured.length} questions!`);
+        scrollToCard(structured[0].id);
+        return;
+      }
+    }
+
+    const lines = trimmed
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
 
     const imported: UniversalGameItem[] = lines.map((line, idx) => {
       const parts = line
@@ -597,228 +595,33 @@ export function UniversalGameCreator({
       };
     });
 
-    setItems((prev) => [...prev, ...imported]);
-    if (imported[0]?.id) {
-      setActiveItemId(imported[0].id);
-    }
+    setItems((prev) => {
+      const isSingleEmpty =
+        prev.length === 1 &&
+        !prev[0].prompt?.trim() &&
+        !prev[0].image &&
+        !prev[0].anagramWord?.trim() &&
+        !prev[0].targetSentence?.trim() &&
+        !prev[0].fullSentence?.trim() &&
+        !prev[0].frontText?.trim() &&
+        !(prev[0].options || []).some((o) => o.trim());
+      return isSingleEmpty ? imported : [...prev, ...imported];
+    });
     setBulkText('');
     setShowBulkModal(false);
     showToast(`Imported ${imported.length} items!`);
+    if (imported[0]?.id) {
+      scrollToCard(imported[0].id);
+    }
   };
 
-  const hasConfiguredSettings = Boolean(
-    classLevel.trim() || folderId || contentMode !== 'words'
-  );
-
-  const activeSeed = activeItem ? reshuffleSeeds[activeItem.id] || 1 : 1;
-
-  const sidebarContent = (
-    <div className="flex flex-col h-full min-h-0 bg-white dark:bg-slate-900">
-      {/* Mobile Drawer Header */}
-      <div className="lg:hidden px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
-        <span className="text-sm font-bold text-slate-900 dark:text-white">
-          Question Types &amp; List
-        </span>
-        <button
-          type="button"
-          onClick={() => setIsMobileSidebarOpen(false)}
-          className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-          aria-label="Close sidebar"
-        >
-          <X size={18} />
-        </button>
-      </div>
-
-      {/* Section 1: Add Question Type */}
-      <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 shrink-0">
-        <div className="flex items-center justify-between px-1 mb-2">
-          <h2 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Add Question Type
-          </h2>
-        </div>
-
-        <div className="space-y-1">
-          {UNIVERSAL_FORMAT_LIST.map((fmt) => (
-            <button
-              key={fmt.type}
-              type="button"
-              onClick={() => handleAddItem(fmt.type)}
-              className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl border border-transparent hover:bg-slate-50 dark:hover:bg-slate-800/70 hover:border-slate-200 dark:hover:border-slate-700 transition-colors cursor-pointer group text-left"
-            >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <span
-                  className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${FORMAT_ICON_STYLES[fmt.type]}`}
-                >
-                  {FORMAT_ICONS[fmt.type]}
-                </span>
-                <span className="text-[13px] font-semibold text-slate-700 dark:text-slate-200 group-hover:text-slate-950 dark:group-hover:text-white truncate">
-                  {fmt.shortLabel}
-                </span>
-              </span>
-              <Plus
-                size={14}
-                className="text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 shrink-0 transition-colors"
-              />
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Section 2: Questions List Navigator */}
-      <div className="flex-1 min-h-0 flex flex-col">
-        <div className="px-4 pt-3 pb-2 flex items-center justify-between shrink-0">
-          <h2 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Questions
-          </h2>
-          <span className="text-xs font-semibold text-slate-400 dark:text-slate-500 tabular-nums">
-            {items.length}
-          </span>
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto px-2.5 pb-4 space-y-1.5 custom-scrollbar">
-          {items.map((item, idx) => {
-            const isSelected = item.id === activeItem?.id;
-            const preview = getItemPreviewText(item);
-            const thumb = getItemThumbnail(item);
-            const meta = getFormatMeta(item.type);
-
-            return (
-              <div
-                key={item.id}
-                ref={(el) => {
-                  sidebarRowRefs.current[item.id] = el;
-                }}
-                onClick={() => {
-                  setActiveItemId(item.id);
-                  setIsMobileSidebarOpen(false);
-                }}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setActiveItemId(item.id);
-                    setIsMobileSidebarOpen(false);
-                  }
-                }}
-                className={`group rounded-xl border p-2.5 transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-                  isSelected
-                    ? 'bg-indigo-50/90 dark:bg-indigo-950/45 border-indigo-300 dark:border-indigo-700'
-                    : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
-                }`}
-              >
-                <div className="flex items-start gap-2">
-                  <span
-                    className={`text-[11px] font-bold tabular-nums pt-0.5 shrink-0 ${
-                      isSelected
-                        ? 'text-indigo-600 dark:text-indigo-400'
-                        : 'text-slate-400 dark:text-slate-500'
-                    }`}
-                  >
-                    {String(idx + 1).padStart(2, '0')}
-                  </span>
-
-                  <div className="flex-1 min-w-0">
-                    <p
-                      className={`text-[13px] leading-snug truncate ${
-                        preview
-                          ? isSelected
-                            ? 'font-semibold text-slate-900 dark:text-white'
-                            : 'font-medium text-slate-800 dark:text-slate-200'
-                          : 'italic text-slate-400 dark:text-slate-500'
-                      }`}
-                    >
-                      {preview || 'Untitled question'}
-                    </p>
-
-                    <div className="mt-1.5 flex items-center justify-between gap-1">
-                      <span className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        <span className="opacity-80 shrink-0">{FORMAT_ICONS[item.type]}</span>
-                        <span className="truncate">{meta.shortLabel}</span>
-                      </span>
-
-                      <div
-                        className={`flex items-center gap-0.5 shrink-0 transition-opacity ${
-                          isSelected
-                            ? 'opacity-100'
-                            : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleMoveItem(item.id, -1);
-                          }}
-                          disabled={idx === 0}
-                          className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800 disabled:opacity-30 cursor-pointer"
-                          title="Move up"
-                          aria-label="Move question up"
-                        >
-                          <ArrowUp size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleMoveItem(item.id, 1);
-                          }}
-                          disabled={idx === items.length - 1}
-                          className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white/80 dark:hover:bg-slate-800 disabled:opacity-30 cursor-pointer"
-                          title="Move down"
-                          aria-label="Move question down"
-                        >
-                          <ArrowDown size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDuplicateItem(item.id);
-                          }}
-                          className="p-1 rounded-md text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-white/80 dark:hover:bg-slate-800 cursor-pointer"
-                          title="Duplicate"
-                          aria-label="Duplicate question"
-                        >
-                          <Copy size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteItem(item.id);
-                          }}
-                          className="p-1 rounded-md text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer"
-                          title="Delete"
-                          aria-label="Delete question"
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {thumb && (
-                    <img
-                      src={thumb}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      className="w-7 h-7 rounded-lg object-cover border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 shrink-0"
-                    />
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
+  const lastItemType: UniversalQuestionType =
+    items[items.length - 1]?.type || preferredInitialType;
 
   return (
     <div
       id="universal-game-creator-container"
-      className="w-full h-full flex-1 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 flex flex-col font-['Plus_Jakarta_Sans','DM_Sans',sans-serif] overflow-hidden relative"
+      className="w-full h-full flex-1 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 overflow-y-auto custom-scrollbar font-['Plus_Jakarta_Sans','DM_Sans',sans-serif] relative"
     >
       {/* Floating Toast */}
       {toastMsg && (
@@ -829,107 +632,44 @@ export function UniversalGameCreator({
       )}
 
       {/* ========================================================= */}
-      {/* COMPACT TOP STUDIO BAR                                    */}
+      {/* CENTERED HOME-STYLE GAME SETUP CARD                       */}
       {/* ========================================================= */}
-      <header className="h-15 sm:h-16 px-3 sm:px-5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2.5 sm:gap-4 shrink-0 z-30">
-        {/* Left: Back, Mobile Sidebar Toggle, Inline Topic Input & Quiet Metadata */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-          <button
-            type="button"
-            onClick={() => onViewChange('games')}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-100 font-semibold text-xs sm:text-sm transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-          >
-            <ArrowLeft size={16} />
-            <span className="hidden sm:inline">Back</span>
-          </button>
+      <div className="w-full min-h-full flex flex-col items-center py-6 px-4">
+        <div className="w-full max-w-4xl bg-white dark:bg-slate-900 rounded-3xl overflow-hidden flex flex-col shadow-2xl border border-slate-200 dark:border-slate-800 mb-8">
+          {/* Header: Back, Title, Save + Topic / Class Level / Folder */}
+          <div className="bg-white dark:bg-slate-900 p-6 sm:p-8 flex flex-col gap-6 border-b-2 border-blue-500/50">
+            <div className="flex flex-wrap justify-between items-center gap-3">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => onViewChange('games')}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-white font-black text-sm transition-colors cursor-pointer border border-slate-300 dark:border-slate-700 whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft size={18} />
+                  <span>Back</span>
+                </button>
+                <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-800 dark:text-white tracking-wide">
+                  GAME SETUP
+                </h2>
+              </div>
 
-          <button
-            type="button"
-            onClick={() => setIsMobileSidebarOpen(true)}
-            className="lg:hidden flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap"
-            aria-label="Open question types and list"
-          >
-            <PanelLeft size={16} />
-            <span className="tabular-nums">{items.length}</span>
-          </button>
+              <div className="flex flex-wrap gap-2.5 items-center">
+                <button
+                  type="button"
+                  onClick={handleSaveButtonClick}
+                  disabled={isSaving}
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold transition-colors shadow-lg shadow-blue-500/30 cursor-pointer disabled:opacity-60 text-sm sm:text-base whitespace-nowrap shrink-0"
+                >
+                  <Save size={18} />
+                  <span>{isSaving ? 'Saving...' : 'Save Game'}</span>
+                </button>
+                <FullscreenButton
+                  targetId="universal-game-creator-container"
+                  className="bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-white border border-slate-300 dark:border-slate-700 shrink-0"
+                />
+              </div>
+            </div>
 
-          <div className="h-5 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block shrink-0" />
-
-          <input
-            type="text"
-            data-no-translate="true"
-            data-game-topic="true"
-            value={topic}
-            onChange={(e) => setTopic(e.target.value)}
-            placeholder="Untitled Game — enter topic..."
-            aria-label="Game topic"
-            className="flex-1 min-w-[120px] max-w-md bg-transparent hover:bg-slate-50 dark:hover:bg-slate-800/60 focus:bg-slate-50 dark:focus:bg-slate-800/80 border border-transparent hover:border-slate-200 dark:hover:border-slate-700 focus:border-indigo-500 rounded-xl px-3 py-1.5 text-sm sm:text-base font-bold text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none transition-colors truncate"
-          />
-
-          <div className="hidden xl:flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap tabular-nums">
-            <span>
-              {items.length} {items.length === 1 ? 'question' : 'questions'}
-            </span>
-            {classLevel.trim() && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="max-w-[120px] truncate">{classLevel.trim()}</span>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Right: Settings Toggle, Bulk Paste, Save Game & Fullscreen */}
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setIsSettingsOpen((prev) => !prev)}
-            aria-expanded={isSettingsOpen}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-              isSettingsOpen
-                ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300'
-                : 'bg-white dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-            }`}
-          >
-            <SlidersHorizontal size={15} />
-            <span className="hidden md:inline">
-              Game Settings{hasConfiguredSettings ? ' · On' : ''}
-            </span>
-            {isSettingsOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowBulkModal(true)}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <FileText size={15} />
-            <span className="hidden sm:inline">Bulk Paste</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleSaveButtonClick}
-            disabled={isSaving}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs sm:text-sm transition-colors shadow-xs cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
-          >
-            <Save size={15} />
-            <span>{isSaving ? 'Saving...' : 'Save Game'}</span>
-          </button>
-
-          <FullscreenButton
-            targetId="universal-game-creator-container"
-            className="bg-white dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shrink-0"
-          />
-        </div>
-      </header>
-
-      {/* ========================================================= */}
-      {/* COLLAPSIBLE GAME SETTINGS PANEL                           */}
-      {/* ========================================================= */}
-      {isSettingsOpen && (
-        <div className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-4 shrink-0 z-20 animate-in fade-in slide-in-from-top-2 duration-150">
-          <div className="max-w-5xl mx-auto">
             <SetupCurriculumHeader
               topic={topic}
               setTopic={setTopic}
@@ -942,167 +682,168 @@ export function UniversalGameCreator({
               setContentMode={setContentMode}
               autoPhotosEnabled={contentMode !== 'words'}
               onApplyModeToAll={handleApplyModeToAll}
-              hideTopic
             />
           </div>
-        </div>
-      )}
 
-      {/* ========================================================= */}
-      {/* SPLIT-PANE STUDIO BODY                                    */}
-      {/* ========================================================= */}
-      <div className="flex-1 min-h-0 flex relative overflow-hidden">
-        {/* Desktop Left Sidebar */}
-        <aside className="hidden lg:flex w-[284px] shrink-0 border-r border-slate-200 dark:border-slate-800 flex-col min-h-0">
-          {sidebarContent}
-        </aside>
+          {/* ========================================================= */}
+          {/* CENTERED QUESTIONS STACK                                  */}
+          {/* ========================================================= */}
+          <div className="p-6 flex flex-col gap-6 bg-sky-50/50 dark:bg-slate-950/60">
+            {/* Questions Banner + Bulk Paste Controls */}
+            <div className="bg-sky-100/80 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/70 rounded-2xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <span className="font-bold text-sm text-sky-900 dark:text-sky-200 uppercase tracking-wider tabular-nums">
+                QUESTIONS ({items.length})
+              </span>
 
-        {/* Mobile / Tablet Slide-Over Sidebar Drawer */}
-        {isMobileSidebarOpen && (
-          <div className="lg:hidden fixed inset-0 z-50 flex">
-            <div
-              className="fixed inset-0 bg-slate-950/50 backdrop-blur-[1px]"
-              onClick={() => setIsMobileSidebarOpen(false)}
-            />
-            <aside className="relative z-10 w-[292px] max-w-[85vw] h-full shadow-2xl border-r border-slate-200 dark:border-slate-800 flex flex-col min-h-0">
-              {sidebarContent}
-            </aside>
-          </div>
-        )}
-
-        {/* ========================================================= */}
-        {/* MAIN FOCUSED QUESTION EDITOR STAGE                        */}
-        {/* ========================================================= */}
-        <main className="flex-1 min-w-0 overflow-y-auto custom-scrollbar">
-          {activeItem && (
-            <div className="w-full max-w-3xl mx-auto px-4 sm:px-8 py-6 sm:py-8 flex flex-col gap-4">
-              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
-                {/* Active Question Header Bar */}
-                <div className="px-5 sm:px-6 py-3.5 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <span className="text-sm font-bold text-slate-900 dark:text-white tabular-nums">
-                      Question {activeIndex + 1} of {items.length}
-                    </span>
-
-                    <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
-                      ·
-                    </span>
-
-                    {/* Direct Format Switcher */}
-                    <div className="relative flex items-center">
-                      <span className="pointer-events-none absolute left-2.5 text-slate-500 dark:text-slate-400">
-                        {FORMAT_ICONS[activeItem.type]}
-                      </span>
-                      <select
-                        value={activeItem.type}
-                        onChange={(e) =>
-                          handleChangeItemFormat(
-                            activeItem.id,
-                            e.target.value as UniversalQuestionType
-                          )
-                        }
-                        aria-label="Question format"
-                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl pl-8 pr-3 py-1.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 outline-none focus:border-indigo-500 cursor-pointer"
-                      >
-                        {UNIVERSAL_FORMAT_LIST.map((f) => (
-                          <option key={f.type} value={f.type}>
-                            {f.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+              <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkModal(true)}
+                  className="px-5 py-2.5 bg-sky-500 hover:bg-sky-600 active:scale-95 text-white rounded-xl text-sm sm:text-base font-bold transition-all shadow-md shadow-sky-500/25 flex items-center gap-2.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <ClipboardList size={20} className="stroke-[2.5]" />
+                  <span>Bulk Paste</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowVideoGuide(true)}
+                  className="px-4 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 active:scale-95 text-white rounded-xl text-sm sm:text-base font-bold transition-all shadow-md shadow-purple-500/25 flex items-center gap-2 cursor-pointer border border-purple-400/30 whitespace-nowrap shrink-0"
+                  title="Watch Video Tutorial: How to Bulk Paste with AI"
+                >
+                  <div className="w-5 h-5 rounded-full bg-white text-purple-700 flex items-center justify-center shrink-0">
+                    <Play size={11} className="ml-0.5 fill-current" />
                   </div>
+                  <span>How to Bulk Paste</span>
+                </button>
+              </div>
+            </div>
 
-                  {/* Active Question Actions */}
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleDuplicateItem(activeItem.id)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <Copy size={14} />
-                      <span className="hidden sm:inline">Duplicate</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteItem(activeItem.id)}
-                      disabled={items.length <= 1}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-rose-600 dark:text-rose-400 border border-slate-200 dark:border-slate-700 hover:border-rose-300 dark:hover:border-rose-800 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
-                    >
-                      <Trash2 size={14} />
-                      <span className="hidden sm:inline">Delete</span>
-                    </button>
-                  </div>
-                </div>
+            {/* All Questions Directly in the Middle */}
+            <div className="flex flex-col gap-5">
+              {items.map((item, idx) => {
+                const seed = reshuffleSeeds[item.id] || 1;
+                const mcOptions = item.options && item.options.length > 0 ? item.options : ['', '', '', ''];
 
-                {/* ========================================================= */}
-                {/* FORMAT 1: MULTIPLE CHOICE                                 */}
-                {/* ========================================================= */}
-                {activeItem.type === 'multiple-choice' && (
-                  <div className="p-5 sm:p-6 flex flex-col gap-5">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
-                        Question
-                      </label>
-                      <SmartQuestionInput
-                        value={activeItem.prompt}
-                        imageUrl={activeItem.image}
-                        onChange={(val) =>
-                          updateItem(activeItem.id, (prev) => ({ ...prev, prompt: val }))
-                        }
-                        onChangeImage={(img) =>
-                          updateItem(activeItem.id, (prev) => ({ ...prev, image: img }))
-                        }
-                        onOpenMediaPicker={(q) =>
-                          setMediaTarget({
-                            itemId: activeItem.id,
-                            field: 'image',
-                            initialQuery: q || activeItem.prompt || topic,
-                          })
-                        }
-                        placeholder="Type question..."
-                      />
-                    </div>
+                return (
+                  <div
+                    key={item.id}
+                    ref={(el) => {
+                      cardRefs.current[item.id] = el;
+                    }}
+                    className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 shadow-sm relative group"
+                  >
+                    {/* Card Top Row: Number, Question Type Selector & Actions */}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
+                      <div className="flex items-center gap-3 flex-wrap">
+                        <div className="w-8 h-8 rounded-full bg-sky-100 dark:bg-sky-950 text-sky-600 dark:text-sky-300 font-bold flex items-center justify-center shrink-0 border border-sky-200 dark:border-sky-800 tabular-nums">
+                          {idx + 1}
+                        </div>
 
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-                          Answers (select the correct option)
-                        </label>
-                        {(activeItem.options || []).length < 4 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateItem(activeItem.id, (prev) => ({
-                                ...prev,
-                                options: [
-                                  ...(prev.options || []),
-                                  `Option ${(prev.options || []).length + 1}`,
-                                ],
-                              }))
+                        <div className="relative flex items-center">
+                          <span className="pointer-events-none absolute left-2.5 text-slate-500 dark:text-slate-400">
+                            {FORMAT_ICONS[item.type]}
+                          </span>
+                          <select
+                            value={item.type}
+                            onChange={(e) =>
+                              handleChangeItemFormat(
+                                item.id,
+                                e.target.value as UniversalQuestionType
+                              )
                             }
-                            className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
+                            aria-label={`Question ${idx + 1} type`}
+                            className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl pl-8 pr-3 py-1.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 outline-none focus:border-blue-500 cursor-pointer"
                           >
-                            <Plus size={13} />
-                            <span>Add Option</span>
-                          </button>
-                        )}
+                            {UNIVERSAL_FORMAT_LIST.map((f) => (
+                              <option key={f.type} value={f.type}>
+                                {f.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {(activeItem.options || ['', '', '', '']).map((opt, optIdx) => (
-                          <div key={optIdx} className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleMoveItem(item.id, -1)}
+                          disabled={idx === 0}
+                          title="Move up"
+                          aria-label="Move question up"
+                          className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center hover:bg-sky-500 hover:text-white disabled:opacity-30 transition-colors cursor-pointer"
+                        >
+                          <ArrowUp size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveItem(item.id, 1)}
+                          disabled={idx === items.length - 1}
+                          title="Move down"
+                          aria-label="Move question down"
+                          className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center hover:bg-sky-500 hover:text-white disabled:opacity-30 transition-colors cursor-pointer"
+                        >
+                          <ArrowDown size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicateItem(item.id)}
+                          title="Duplicate Question"
+                          aria-label="Duplicate question"
+                          className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center hover:bg-sky-500 hover:text-white transition-colors cursor-pointer"
+                        >
+                          <Copy size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteItem(item.id)}
+                          disabled={items.length <= 1}
+                          title="Delete Question"
+                          aria-label="Delete question"
+                          className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center hover:bg-red-500 hover:text-white disabled:opacity-30 transition-colors cursor-pointer"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* ========================================================= */}
+                    {/* FORMAT 1: MULTIPLE CHOICE                                 */}
+                    {/* ========================================================= */}
+                    {item.type === 'multiple-choice' && (
+                      <div className="flex flex-col gap-4">
+                        <SmartQuestionInput
+                          value={item.prompt}
+                          imageUrl={item.image}
+                          onChange={(val) =>
+                            updateItem(item.id, (prev) => ({ ...prev, prompt: val }))
+                          }
+                          onChangeImage={(img) =>
+                            updateItem(item.id, (prev) => ({ ...prev, image: img }))
+                          }
+                          onOpenMediaPicker={(q) =>
+                            setMediaTarget({
+                              itemId: item.id,
+                              field: 'image',
+                              initialQuery: q || item.prompt || topic,
+                            })
+                          }
+                          placeholder="Type your question here..."
+                        />
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {mcOptions.map((opt, optIdx) => (
                             <SmartOptionInput
+                              key={optIdx}
                               value={opt}
-                              isCorrect={(activeItem.answerIndex ?? 0) === optIdx}
+                              isCorrect={(item.answerIndex ?? 0) === optIdx}
                               onSelectCorrect={() =>
-                                updateItem(activeItem.id, (prev) => ({
+                                updateItem(item.id, (prev) => ({
                                   ...prev,
                                   answerIndex: optIdx,
                                 }))
                               }
                               onChange={(newVal) =>
-                                updateItem(activeItem.id, (prev) => {
+                                updateItem(item.id, (prev) => {
                                   const nextOpts = [...(prev.options || [])];
                                   nextOpts[optIdx] = newVal;
                                   return { ...prev, options: nextOpts };
@@ -1110,635 +851,618 @@ export function UniversalGameCreator({
                               }
                               onOpenMediaPicker={(q) =>
                                 setMediaTarget({
-                                  itemId: activeItem.id,
+                                  itemId: item.id,
                                   field: 'option',
                                   optionIndex: optIdx,
                                   initialQuery: q || parseOptionContent(opt).text || topic,
                                 })
                               }
-                              placeholder={`Option ${String.fromCharCode(65 + optIdx)}`}
-                              radioName={`mc_correct_${activeItem.id}`}
+                              placeholder={`Option ${optIdx + 1}`}
+                              radioName={`mc_correct_${item.id}`}
                               contentMode={contentMode}
                             />
-                            {(activeItem.options || []).length > 2 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateItem(activeItem.id, (prev) => {
-                                    const nextOpts = (prev.options || []).filter(
-                                      (_, idx) => idx !== optIdx
-                                    );
-                                    const nextAns =
-                                      prev.answerIndex >= nextOpts.length
-                                        ? 0
-                                        : prev.answerIndex;
-                                    return {
-                                      ...prev,
-                                      options: nextOpts,
-                                      answerIndex: nextAns,
-                                    };
-                                  })
-                                }
-                                className="p-1.5 text-slate-400 hover:text-rose-500 cursor-pointer"
-                                title="Remove option"
-                              >
-                                <X size={14} />
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
+                          ))}
+                        </div>
 
-                {/* ========================================================= */}
-                {/* FORMAT 2: TRUE OR FALSE                                   */}
-                {/* ========================================================= */}
-                {activeItem.type === 'true-false' && (
-                  <div className="p-5 sm:p-6 flex flex-col gap-5">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
-                        Statement
-                      </label>
-                      <SmartQuestionInput
-                        value={activeItem.prompt}
-                        imageUrl={activeItem.image}
-                        onChange={(val) =>
-                          updateItem(activeItem.id, (prev) => ({ ...prev, prompt: val }))
-                        }
-                        onChangeImage={(img) =>
-                          updateItem(activeItem.id, (prev) => ({ ...prev, image: img }))
-                        }
-                        onOpenMediaPicker={(q) =>
-                          setMediaTarget({
-                            itemId: activeItem.id,
-                            field: 'image',
-                            initialQuery: q || activeItem.prompt || topic,
-                          })
-                        }
-                        placeholder="Type statement..."
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-2">
-                        Correct Answer
-                      </label>
-                      <div className="grid grid-cols-2 gap-3 max-w-md">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateItem(activeItem.id, (prev) => ({
-                              ...prev,
-                              isTrue: true,
-                              options: ['True', 'False'],
-                              answerIndex: 0,
-                            }))
-                          }
-                          className={`py-2.5 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 border transition-colors cursor-pointer ${
-                            activeItem.isTrue !== false
-                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                              : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
-                          }`}
-                        >
-                          <CheckCircle2 size={16} />
-                          <span>True</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateItem(activeItem.id, (prev) => ({
-                              ...prev,
-                              isTrue: false,
-                              options: ['True', 'False'],
-                              answerIndex: 1,
-                            }))
-                          }
-                          className={`py-2.5 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 border transition-colors cursor-pointer ${
-                            activeItem.isTrue === false
-                              ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
-                              : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-rose-400'
-                          }`}
-                        >
-                          <X size={16} />
-                          <span>False</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* ========================================================= */}
-                {/* FORMAT 3: FILL IN THE BLANKS                              */}
-                {/* ========================================================= */}
-                {activeItem.type === 'fill-blank' && (
-                  <div className="p-5 sm:p-6 flex flex-col gap-5">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
-                        Sentence
-                      </label>
-                      <SmartQuestionInput
-                        value={activeItem.fullSentence ?? activeItem.prompt}
-                        imageUrl={activeItem.image}
-                        onChange={(val) =>
-                          updateItem(activeItem.id, (prev) => {
-                            const blank = prev.blankWord || '';
-                            const promptWithBlank =
-                              blank && val.toLowerCase().includes(blank.toLowerCase())
-                                ? val.replace(new RegExp(`\\b${blank}\\b`, 'i'), '____')
-                                : val;
-                            return {
-                              ...prev,
-                              fullSentence: val,
-                              prompt: promptWithBlank,
-                            };
-                          })
-                        }
-                        onChangeImage={(img) =>
-                          updateItem(activeItem.id, (prev) => ({ ...prev, image: img }))
-                        }
-                        onOpenMediaPicker={(q) =>
-                          setMediaTarget({
-                            itemId: activeItem.id,
-                            field: 'image',
-                            initialQuery:
-                              q || activeItem.blankWord || activeItem.fullSentence || topic,
-                          })
-                        }
-                        placeholder="Type full sentence..."
-                      />
-                    </div>
-
-                    {Boolean((activeItem.fullSentence || activeItem.prompt || '').trim()) && (
-                      <div className="bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/80 rounded-xl p-3.5 flex flex-col gap-2">
-                        <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">
-                          Click a word to make it the blank
-                        </span>
-                        <div className="flex flex-wrap gap-1.5">
-                          {(activeItem.fullSentence || activeItem.prompt || '')
-                            .split(/\s+/)
-                            .filter(Boolean)
-                            .map((rawToken, wIdx) => {
-                              const cleanToken = rawToken.replace(
-                                /^[.,!?"'()]+|[.,!?"'()]+$/g,
-                                ''
-                              );
-                              const isSelectedBlank =
-                                cleanToken &&
-                                (activeItem.blankWord || '').toLowerCase() ===
-                                  cleanToken.toLowerCase();
-                              return (
-                                <button
-                                  key={`${rawToken}_${wIdx}`}
-                                  type="button"
-                                  onClick={() => {
-                                    if (!cleanToken) return;
-                                    updateItem(activeItem.id, (prev) => {
-                                      const baseSent = prev.fullSentence || prev.prompt || '';
-                                      const promptBlanked = baseSent.replace(
-                                        new RegExp(`\\b${cleanToken}\\b`, 'i'),
-                                        '____'
-                                      );
-                                      return {
-                                        ...prev,
-                                        blankWord: cleanToken,
-                                        prompt: promptBlanked,
-                                        options: [
-                                          cleanToken,
-                                          ...(
-                                            prev.distractors || [
-                                              'Option 2',
-                                              'Option 3',
-                                              'Option 4',
-                                            ]
-                                          ).slice(0, 3),
-                                        ],
-                                        answerIndex: 0,
-                                      };
-                                    });
-                                  }}
-                                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer border ${
-                                    isSelectedBlank
-                                      ? 'bg-amber-500 text-white border-amber-600'
-                                      : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-amber-500'
-                                  }`}
-                                >
-                                  {isSelectedBlank ? `[ ${cleanToken} ]` : rawToken}
-                                </button>
-                              );
-                            })}
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateItem(item.id, (prev) => {
+                                const current = prev.options || [];
+                                if (current.length >= 6) return prev;
+                                return {
+                                  ...prev,
+                                  options: [...current, ''],
+                                };
+                              })
+                            }
+                            disabled={mcOptions.length >= 6}
+                            className="text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 px-3 py-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 cursor-pointer font-bold"
+                          >
+                            + Option
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateItem(item.id, (prev) => {
+                                const current = prev.options || [];
+                                if (current.length <= 2) return prev;
+                                const nextOpts = current.slice(0, -1);
+                                const nextAns =
+                                  prev.answerIndex >= nextOpts.length ? 0 : prev.answerIndex;
+                                return {
+                                  ...prev,
+                                  options: nextOpts,
+                                  answerIndex: nextAns,
+                                };
+                              })
+                            }
+                            disabled={mcOptions.length <= 2}
+                            className="text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 px-3 py-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 cursor-pointer font-bold"
+                          >
+                            - Option
+                          </button>
                         </div>
                       </div>
                     )}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-1">
-                          Missing Word
-                        </label>
-                        <input
-                          type="text"
-                          value={activeItem.blankWord || ''}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            updateItem(activeItem.id, (prev) => ({
-                              ...prev,
-                              blankWord: val,
-                              options: [
-                                val,
-                                ...(prev.distractors || ['Option 2', 'Option 3', 'Option 4']).slice(
-                                  0,
-                                  3
-                                ),
-                              ],
-                              answerIndex: 0,
-                            }));
-                          }}
-                          placeholder="Answer..."
-                          className="w-full bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm font-bold text-emerald-900 dark:text-emerald-200 outline-none"
+                    {/* ========================================================= */}
+                    {/* FORMAT 2: TRUE OR FALSE                                   */}
+                    {/* ========================================================= */}
+                    {item.type === 'true-false' && (
+                      <div className="flex flex-col gap-4">
+                        <SmartQuestionInput
+                          value={item.prompt}
+                          imageUrl={item.image}
+                          onChange={(val) =>
+                            updateItem(item.id, (prev) => ({ ...prev, prompt: val }))
+                          }
+                          onChangeImage={(img) =>
+                            updateItem(item.id, (prev) => ({ ...prev, image: img }))
+                          }
+                          onOpenMediaPicker={(q) =>
+                            setMediaTarget({
+                              itemId: item.id,
+                              field: 'image',
+                              initialQuery: q || item.prompt || topic,
+                            })
+                          }
+                          placeholder="Type statement..."
                         />
-                      </div>
 
-                      {[0, 1, 2].map((dIdx) => (
-                        <div key={dIdx}>
-                          <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                            Choice {dIdx + 2}
+                        <div className="grid grid-cols-2 gap-3 max-w-md">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateItem(item.id, (prev) => ({
+                                ...prev,
+                                isTrue: true,
+                                options: ['True', 'False'],
+                                answerIndex: 0,
+                              }))
+                            }
+                            className={`py-2.5 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 border transition-colors cursor-pointer ${
+                              item.isTrue !== false
+                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                                : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
+                            }`}
+                          >
+                            <CheckCircle2 size={16} />
+                            <span>True</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateItem(item.id, (prev) => ({
+                                ...prev,
+                                isTrue: false,
+                                options: ['True', 'False'],
+                                answerIndex: 1,
+                              }))
+                            }
+                            className={`py-2.5 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 border transition-colors cursor-pointer ${
+                              item.isTrue === false
+                                ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                                : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-rose-400'
+                            }`}
+                          >
+                            <X size={16} />
+                            <span>False</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* ========================================================= */}
+                    {/* FORMAT 3: FILL IN THE BLANKS                              */}
+                    {/* ========================================================= */}
+                    {item.type === 'fill-blank' && (
+                      <div className="flex flex-col gap-4">
+                        <SmartQuestionInput
+                          value={item.fullSentence ?? item.prompt}
+                          imageUrl={item.image}
+                          onChange={(val) =>
+                            updateItem(item.id, (prev) => {
+                              const blank = prev.blankWord || '';
+                              const promptWithBlank =
+                                blank && val.toLowerCase().includes(blank.toLowerCase())
+                                  ? val.replace(new RegExp(`\\b${blank}\\b`, 'i'), '____')
+                                  : val;
+                              return {
+                                ...prev,
+                                fullSentence: val,
+                                prompt: promptWithBlank,
+                              };
+                            })
+                          }
+                          onChangeImage={(img) =>
+                            updateItem(item.id, (prev) => ({ ...prev, image: img }))
+                          }
+                          onOpenMediaPicker={(q) =>
+                            setMediaTarget({
+                              itemId: item.id,
+                              field: 'image',
+                              initialQuery: q || item.blankWord || item.fullSentence || topic,
+                            })
+                          }
+                          placeholder="Type full sentence..."
+                        />
+
+                        {Boolean((item.fullSentence || item.prompt || '').trim()) && (
+                          <div className="bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/80 rounded-xl p-3.5 flex flex-col gap-2">
+                            <span className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                              Click a word to make it the blank
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {(item.fullSentence || item.prompt || '')
+                                .split(/\s+/)
+                                .filter(Boolean)
+                                .map((rawToken, wIdx) => {
+                                  const cleanToken = rawToken.replace(
+                                    /^[.,!?"'()]+|[.,!?"'()]+$/g,
+                                    ''
+                                  );
+                                  const isSelectedBlank =
+                                    cleanToken &&
+                                    (item.blankWord || '').toLowerCase() ===
+                                      cleanToken.toLowerCase();
+                                  return (
+                                    <button
+                                      key={`${rawToken}_${wIdx}`}
+                                      type="button"
+                                      onClick={() => {
+                                        if (!cleanToken) return;
+                                        updateItem(item.id, (prev) => {
+                                          const baseSent = prev.fullSentence || prev.prompt || '';
+                                          const promptBlanked = baseSent.replace(
+                                            new RegExp(`\\b${cleanToken}\\b`, 'i'),
+                                            '____'
+                                          );
+                                          return {
+                                            ...prev,
+                                            blankWord: cleanToken,
+                                            prompt: promptBlanked,
+                                            options: [
+                                              cleanToken,
+                                              ...(
+                                                prev.distractors || [
+                                                  'Option 2',
+                                                  'Option 3',
+                                                  'Option 4',
+                                                ]
+                                              ).slice(0, 3),
+                                            ],
+                                            answerIndex: 0,
+                                          };
+                                        });
+                                      }}
+                                      className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer border ${
+                                        isSelectedBlank
+                                          ? 'bg-amber-500 text-white border-amber-600'
+                                          : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-amber-500'
+                                      }`}
+                                    >
+                                      {isSelectedBlank ? `[ ${cleanToken} ]` : rawToken}
+                                    </button>
+                                  );
+                                })}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                          <div>
+                            <label className="block text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-1">
+                              Missing Word
+                            </label>
+                            <input
+                              type="text"
+                              value={item.blankWord || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                updateItem(item.id, (prev) => ({
+                                  ...prev,
+                                  blankWord: val,
+                                  options: [
+                                    val,
+                                    ...(prev.distractors || ['Option 2', 'Option 3', 'Option 4']).slice(
+                                      0,
+                                      3
+                                    ),
+                                  ],
+                                  answerIndex: 0,
+                                }));
+                              }}
+                              placeholder="Answer..."
+                              className="w-full bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm font-bold text-emerald-900 dark:text-emerald-200 outline-none"
+                            />
+                          </div>
+
+                          {[0, 1, 2].map((dIdx) => (
+                            <div key={dIdx}>
+                              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                                Choice {dIdx + 2}
+                              </label>
+                              <input
+                                type="text"
+                                value={(item.distractors || [])[dIdx] || ''}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  updateItem(item.id, (prev) => {
+                                    const nextDist = [...(prev.distractors || ['', '', ''])];
+                                    nextDist[dIdx] = val;
+                                    return {
+                                      ...prev,
+                                      distractors: nextDist,
+                                      options: [
+                                        prev.blankWord || 'Answer',
+                                        ...nextDist.filter(Boolean),
+                                      ],
+                                    };
+                                  });
+                                }}
+                                placeholder={`Choice ${dIdx + 2}...`}
+                                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 outline-none focus:border-blue-500"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* ========================================================= */}
+                    {/* FORMAT 4: ANAGRAM                                         */}
+                    {/* ========================================================= */}
+                    {item.type === 'anagram' && (
+                      <div className="flex flex-col gap-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <div>
+                            <label className="block text-xs font-semibold text-purple-700 dark:text-purple-400 mb-1.5">
+                              Target Word
+                            </label>
+                            <input
+                              type="text"
+                              value={item.anagramWord || ''}
+                              onChange={(e) => {
+                                const val = e.target.value.toUpperCase();
+                                updateItem(item.id, (prev) => ({
+                                  ...prev,
+                                  anagramWord: val,
+                                  image: prev.image || getInstantCartoonPng(val),
+                                  options: [val],
+                                  answerIndex: 0,
+                                }));
+                              }}
+                              placeholder="WORD"
+                              className="w-full bg-purple-50/60 dark:bg-purple-950/30 border border-purple-400/70 rounded-xl px-4 py-3 text-base font-bold tracking-widest uppercase text-purple-900 dark:text-purple-200 outline-none focus:border-purple-500"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
+                              Clue or Image
+                            </label>
+                            <SmartQuestionInput
+                              value={item.prompt}
+                              imageUrl={item.image}
+                              onChange={(val) =>
+                                updateItem(item.id, (prev) => ({ ...prev, prompt: val }))
+                              }
+                              onChangeImage={(img) =>
+                                updateItem(item.id, (prev) => ({ ...prev, image: img }))
+                              }
+                              onOpenMediaPicker={(q) =>
+                                setMediaTarget({
+                                  itemId: item.id,
+                                  field: 'image',
+                                  initialQuery: q || item.anagramWord || item.prompt || topic,
+                                })
+                              }
+                              placeholder="Clue or image..."
+                            />
+                          </div>
+                        </div>
+
+                        {Boolean((item.anagramWord || '').trim()) && (
+                          <div className="bg-purple-50/60 dark:bg-purple-950/25 border border-purple-200 dark:border-purple-800/80 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex flex-wrap gap-1.5">
+                              {scrambleWordLetters(item.anagramWord || '', idx + seed).map(
+                                (letter, lIdx) => (
+                                  <span
+                                    key={`${letter}_${lIdx}`}
+                                    className="w-9 h-10 rounded-xl bg-white dark:bg-slate-800 border border-b-2 border-purple-400/70 text-purple-900 dark:text-purple-200 font-bold text-base flex items-center justify-center"
+                                  >
+                                    {letter}
+                                  </span>
+                                )
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReshuffleSeeds((prev) => ({
+                                  ...prev,
+                                  [item.id]: (prev[item.id] || 1) + 1,
+                                }))
+                              }
+                              className="px-3 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <RefreshCw size={13} />
+                              <span>Reshuffle</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* ========================================================= */}
+                    {/* FORMAT 5: ARRANGE THE WORDS                               */}
+                    {/* ========================================================= */}
+                    {item.type === 'arrange-words' && (
+                      <div className="flex flex-col gap-4">
+                        <SmartQuestionInput
+                          value={item.targetSentence || ''}
+                          imageUrl={item.image}
+                          onChange={(val) =>
+                            updateItem(item.id, (prev) => ({
+                              ...prev,
+                              targetSentence: val,
+                              options: val.split(/\s+/).filter(Boolean),
+                            }))
+                          }
+                          onChangeImage={(img) =>
+                            updateItem(item.id, (prev) => ({ ...prev, image: img }))
+                          }
+                          onOpenMediaPicker={(q) =>
+                            setMediaTarget({
+                              itemId: item.id,
+                              field: 'image',
+                              initialQuery: q || item.targetSentence || topic,
+                            })
+                          }
+                          placeholder="Type sentence to scramble..."
+                        />
+
+                        {Boolean((item.targetSentence || '').trim()) && (
+                          <div className="bg-cyan-50/60 dark:bg-cyan-950/25 border border-cyan-200 dark:border-cyan-800/80 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex flex-wrap gap-2">
+                              {scrambleSentenceTokens(item.targetSentence || '', idx + seed).map(
+                                (word, wIdx) => (
+                                  <span
+                                    key={`${word}_${wIdx}`}
+                                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-b-2 border-cyan-400/70 text-cyan-950 dark:text-cyan-100 font-semibold text-sm"
+                                  >
+                                    {word}
+                                  </span>
+                                )
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReshuffleSeeds((prev) => ({
+                                  ...prev,
+                                  [item.id]: (prev[item.id] || 1) + 1,
+                                }))
+                              }
+                              className="px-3 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <RefreshCw size={13} />
+                              <span>Reshuffle</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* ========================================================= */}
+                    {/* FORMAT 6: FLASHCARD                                       */}
+                    {/* ========================================================= */}
+                    {item.type === 'flashcard' && (
+                      <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] items-center gap-3">
+                        <div className="bg-pink-50/50 dark:bg-pink-950/20 border border-pink-200/80 dark:border-pink-800/60 rounded-xl p-4 flex flex-col gap-2">
+                          <label className="text-xs font-semibold text-pink-700 dark:text-pink-400">
+                            Front
+                          </label>
+                          <SmartQuestionInput
+                            value={item.frontText ?? item.prompt}
+                            imageUrl={item.frontMedia || item.image}
+                            onChange={(val) =>
+                              updateItem(item.id, (prev) => ({
+                                ...prev,
+                                frontText: val,
+                                prompt: val,
+                              }))
+                            }
+                            onChangeImage={(img) =>
+                              updateItem(item.id, (prev) => ({
+                                ...prev,
+                                frontMedia: img || '',
+                                image: img,
+                              }))
+                            }
+                            onOpenMediaPicker={(q) =>
+                              setMediaTarget({
+                                itemId: item.id,
+                                field: 'frontMedia',
+                                initialQuery: q || item.frontText || topic,
+                              })
+                            }
+                            placeholder="Front word or prompt..."
+                          />
+                        </div>
+
+                        <div className="flex justify-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateItem(item.id, (prev) => ({
+                                ...prev,
+                                frontText: prev.backText || '',
+                                backText: prev.frontText || '',
+                                frontMedia: prev.backMedia || '',
+                                backMedia: prev.frontMedia || '',
+                                prompt: prev.backText || prev.prompt,
+                              }))
+                            }
+                            className="p-2.5 rounded-xl bg-slate-100 hover:bg-pink-500 hover:text-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                            title="Swap Front & Back"
+                            aria-label="Swap Front and Back"
+                          >
+                            <ArrowLeftRight size={16} />
+                          </button>
+                        </div>
+
+                        <div className="bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200/80 dark:border-indigo-800/60 rounded-xl p-4 flex flex-col gap-2">
+                          <label className="text-xs font-semibold text-indigo-700 dark:text-indigo-400">
+                            Back
+                          </label>
+                          <SmartQuestionInput
+                            value={item.backText || ''}
+                            imageUrl={item.backMedia || null}
+                            onChange={(val) =>
+                              updateItem(item.id, (prev) => ({
+                                ...prev,
+                                backText: val,
+                                options: [val],
+                                answerIndex: 0,
+                              }))
+                            }
+                            onChangeImage={(img) =>
+                              updateItem(item.id, (prev) => ({
+                                ...prev,
+                                backMedia: img || '',
+                              }))
+                            }
+                            onOpenMediaPicker={(q) =>
+                              setMediaTarget({
+                                itemId: item.id,
+                                field: 'backMedia',
+                                initialQuery: q || item.backText || item.frontText || topic,
+                              })
+                            }
+                            placeholder="Back answer or match..."
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* ========================================================= */}
+                    {/* FORMAT 7: SINGLE ANSWER                                   */}
+                    {/* ========================================================= */}
+                    {item.type === 'single-answer' && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
+                            Question
+                          </label>
+                          <SmartQuestionInput
+                            value={item.prompt}
+                            imageUrl={item.image}
+                            onChange={(val) =>
+                              updateItem(item.id, (prev) => ({ ...prev, prompt: val }))
+                            }
+                            onChangeImage={(img) =>
+                              updateItem(item.id, (prev) => ({ ...prev, image: img }))
+                            }
+                            onOpenMediaPicker={(q) =>
+                              setMediaTarget({
+                                itemId: item.id,
+                                field: 'image',
+                                initialQuery: q || item.prompt || topic,
+                              })
+                            }
+                            placeholder="Type question..."
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-orange-700 dark:text-orange-400 mb-1.5">
+                            Answer
                           </label>
                           <input
                             type="text"
-                            value={(activeItem.distractors || [])[dIdx] || ''}
+                            value={item.singleAnswer ?? item.options?.[0] ?? ''}
                             onChange={(e) => {
                               const val = e.target.value;
-                              updateItem(activeItem.id, (prev) => {
-                                const nextDist = [...(prev.distractors || ['', '', ''])];
-                                nextDist[dIdx] = val;
-                                return {
-                                  ...prev,
-                                  distractors: nextDist,
-                                  options: [
-                                    prev.blankWord || 'Answer',
-                                    ...nextDist.filter(Boolean),
-                                  ],
-                                };
-                              });
+                              updateItem(item.id, (prev) => ({
+                                ...prev,
+                                singleAnswer: val,
+                                options: [val],
+                                answerIndex: 0,
+                              }));
                             }}
-                            placeholder={`Choice ${dIdx + 2}...`}
-                            className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 outline-none focus:border-indigo-500"
+                            placeholder="Type answer..."
+                            className="w-full bg-orange-50/60 dark:bg-orange-950/30 border border-orange-400/70 rounded-xl px-4 py-3 text-sm font-bold text-orange-950 dark:text-orange-200 outline-none focus:border-orange-500"
                           />
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* ========================================================= */}
-                {/* FORMAT 4: ANAGRAM                                         */}
-                {/* ========================================================= */}
-                {activeItem.type === 'anagram' && (
-                  <div className="p-5 sm:p-6 flex flex-col gap-5">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-purple-700 dark:text-purple-400 mb-1.5">
-                          Target Word
-                        </label>
-                        <input
-                          type="text"
-                          value={activeItem.anagramWord || ''}
-                          onChange={(e) => {
-                            const val = e.target.value.toUpperCase();
-                            updateItem(activeItem.id, (prev) => ({
-                              ...prev,
-                              anagramWord: val,
-                              image: prev.image || getInstantCartoonPng(val),
-                              options: [val],
-                              answerIndex: 0,
-                            }));
-                          }}
-                          placeholder="WORD"
-                          className="w-full bg-purple-50/60 dark:bg-purple-950/30 border border-purple-400/70 rounded-xl px-4 py-3 text-base font-bold tracking-widest uppercase text-purple-900 dark:text-purple-200 outline-none focus:border-purple-500"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
-                          Clue or Image
-                        </label>
-                        <SmartQuestionInput
-                          value={activeItem.prompt}
-                          imageUrl={activeItem.image}
-                          onChange={(val) =>
-                            updateItem(activeItem.id, (prev) => ({ ...prev, prompt: val }))
-                          }
-                          onChangeImage={(img) =>
-                            updateItem(activeItem.id, (prev) => ({ ...prev, image: img }))
-                          }
-                          onOpenMediaPicker={(q) =>
-                            setMediaTarget({
-                              itemId: activeItem.id,
-                              field: 'image',
-                              initialQuery:
-                                q || activeItem.anagramWord || activeItem.prompt || topic,
-                            })
-                          }
-                          placeholder="Clue or image..."
-                        />
-                      </div>
-                    </div>
-
-                    {Boolean((activeItem.anagramWord || '').trim()) && (
-                      <div className="bg-purple-50/60 dark:bg-purple-950/25 border border-purple-200 dark:border-purple-800/80 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap gap-1.5">
-                          {scrambleWordLetters(
-                            activeItem.anagramWord || '',
-                            activeIndex + activeSeed
-                          ).map((letter, lIdx) => (
-                            <span
-                              key={`${letter}_${lIdx}`}
-                              className="w-9 h-10 rounded-xl bg-white dark:bg-slate-800 border border-b-2 border-purple-400/70 text-purple-900 dark:text-purple-200 font-bold text-base flex items-center justify-center"
-                            >
-                              {letter}
-                            </span>
-                          ))}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setReshuffleSeeds((prev) => ({
-                              ...prev,
-                              [activeItem.id]: (prev[activeItem.id] || 1) + 1,
-                            }))
-                          }
-                          className="px-3 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <RefreshCw size={13} />
-                          <span>Reshuffle</span>
-                        </button>
                       </div>
                     )}
                   </div>
-                )}
+                );
+              })}
+            </div>
 
-                {/* ========================================================= */}
-                {/* FORMAT 5: ARRANGE THE WORDS                               */}
-                {/* ========================================================= */}
-                {activeItem.type === 'arrange-words' && (
-                  <div className="p-5 sm:p-6 flex flex-col gap-5">
-                    <div>
-                      <label className="block text-xs font-semibold text-cyan-700 dark:text-cyan-400 mb-1.5">
-                        Sentence to Scramble
-                      </label>
-                      <SmartQuestionInput
-                        value={activeItem.targetSentence || ''}
-                        imageUrl={activeItem.image}
-                        onChange={(val) =>
-                          updateItem(activeItem.id, (prev) => ({
-                            ...prev,
-                            targetSentence: val,
-                            options: val.split(/\s+/).filter(Boolean),
-                          }))
-                        }
-                        onChangeImage={(img) =>
-                          updateItem(activeItem.id, (prev) => ({ ...prev, image: img }))
-                        }
-                        onOpenMediaPicker={(q) =>
-                          setMediaTarget({
-                            itemId: activeItem.id,
-                            field: 'image',
-                            initialQuery: q || activeItem.targetSentence || topic,
-                          })
-                        }
-                        placeholder="Type sentence to scramble..."
-                      />
-                    </div>
+            {/* Primary Dashed Add Another Question Button (matching Home Setup style) */}
+            <button
+              type="button"
+              onClick={() => handleAddItem(lastItemType)}
+              className="w-full py-4 border-2 border-dashed border-sky-300 dark:border-sky-700 rounded-2xl text-sky-700 dark:text-sky-300 font-bold hover:bg-sky-50 dark:hover:bg-sky-950/40 hover:border-sky-400 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Plus size={20} />
+              <span>Add Another Question ({getFormatMeta(lastItemType).shortLabel})</span>
+            </button>
 
-                    {Boolean((activeItem.targetSentence || '').trim()) && (
-                      <div className="bg-cyan-50/60 dark:bg-cyan-950/25 border border-cyan-200 dark:border-cyan-800/80 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap gap-2">
-                          {scrambleSentenceTokens(
-                            activeItem.targetSentence || '',
-                            activeIndex + activeSeed
-                          ).map((word, wIdx) => (
-                            <span
-                              key={`${word}_${wIdx}`}
-                              className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-b-2 border-cyan-400/70 text-cyan-950 dark:text-cyan-100 font-semibold text-sm"
-                            >
-                              {word}
-                            </span>
-                          ))}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setReshuffleSeeds((prev) => ({
-                              ...prev,
-                              [activeItem.id]: (prev[activeItem.id] || 1) + 1,
-                            }))
-                          }
-                          className="px-3 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <RefreshCw size={13} />
-                          <span>Reshuffle</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* ========================================================= */}
-                {/* FORMAT 6: FLASHCARD                                       */}
-                {/* ========================================================= */}
-                {activeItem.type === 'flashcard' && (
-                  <div className="p-5 sm:p-6 flex flex-col gap-4">
-                    <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] items-center gap-3">
-                      {/* Front */}
-                      <div className="bg-pink-50/50 dark:bg-pink-950/20 border border-pink-200/80 dark:border-pink-800/60 rounded-xl p-4 flex flex-col gap-2">
-                        <label className="text-xs font-semibold text-pink-700 dark:text-pink-400">
-                          Front
-                        </label>
-                        <SmartQuestionInput
-                          value={activeItem.frontText ?? activeItem.prompt}
-                          imageUrl={activeItem.frontMedia || activeItem.image}
-                          onChange={(val) =>
-                            updateItem(activeItem.id, (prev) => ({
-                              ...prev,
-                              frontText: val,
-                              prompt: val,
-                            }))
-                          }
-                          onChangeImage={(img) =>
-                            updateItem(activeItem.id, (prev) => ({
-                              ...prev,
-                              frontMedia: img || '',
-                              image: img,
-                            }))
-                          }
-                          onOpenMediaPicker={(q) =>
-                            setMediaTarget({
-                              itemId: activeItem.id,
-                              field: 'frontMedia',
-                              initialQuery: q || activeItem.frontText || topic,
-                            })
-                          }
-                          placeholder="Front word or prompt..."
-                        />
-                      </div>
-
-                      {/* Swap */}
-                      <div className="flex justify-center">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateItem(activeItem.id, (prev) => ({
-                              ...prev,
-                              frontText: prev.backText || '',
-                              backText: prev.frontText || '',
-                              frontMedia: prev.backMedia || '',
-                              backMedia: prev.frontMedia || '',
-                              prompt: prev.backText || prev.prompt,
-                            }))
-                          }
-                          className="p-2.5 rounded-xl bg-slate-100 hover:bg-pink-500 hover:text-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
-                          title="Swap Front & Back"
-                          aria-label="Swap Front and Back"
-                        >
-                          <ArrowLeftRight size={16} />
-                        </button>
-                      </div>
-
-                      {/* Back */}
-                      <div className="bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200/80 dark:border-indigo-800/60 rounded-xl p-4 flex flex-col gap-2">
-                        <label className="text-xs font-semibold text-indigo-700 dark:text-indigo-400">
-                          Back
-                        </label>
-                        <SmartQuestionInput
-                          value={activeItem.backText || ''}
-                          imageUrl={activeItem.backMedia || null}
-                          onChange={(val) =>
-                            updateItem(activeItem.id, (prev) => ({
-                              ...prev,
-                              backText: val,
-                              options: [val],
-                              answerIndex: 0,
-                            }))
-                          }
-                          onChangeImage={(img) =>
-                            updateItem(activeItem.id, (prev) => ({
-                              ...prev,
-                              backMedia: img || '',
-                            }))
-                          }
-                          onOpenMediaPicker={(q) =>
-                            setMediaTarget({
-                              itemId: activeItem.id,
-                              field: 'backMedia',
-                              initialQuery:
-                                q || activeItem.backText || activeItem.frontText || topic,
-                            })
-                          }
-                          placeholder="Back answer or match..."
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* ========================================================= */}
-                {/* FORMAT 7: SINGLE ANSWER                                   */}
-                {/* ========================================================= */}
-                {activeItem.type === 'single-answer' && (
-                  <div className="p-5 sm:p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
-                        Question
-                      </label>
-                      <SmartQuestionInput
-                        value={activeItem.prompt}
-                        imageUrl={activeItem.image}
-                        onChange={(val) =>
-                          updateItem(activeItem.id, (prev) => ({ ...prev, prompt: val }))
-                        }
-                        onChangeImage={(img) =>
-                          updateItem(activeItem.id, (prev) => ({ ...prev, image: img }))
-                        }
-                        onOpenMediaPicker={(q) =>
-                          setMediaTarget({
-                            itemId: activeItem.id,
-                            field: 'image',
-                            initialQuery: q || activeItem.prompt || topic,
-                          })
-                        }
-                        placeholder="Type question..."
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-orange-700 dark:text-orange-400 mb-1.5">
-                        Answer
-                      </label>
-                      <input
-                        type="text"
-                        value={activeItem.singleAnswer ?? activeItem.options?.[0] ?? ''}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          updateItem(activeItem.id, (prev) => ({
-                            ...prev,
-                            singleAnswer: val,
-                            options: [val],
-                            answerIndex: 0,
-                          }));
-                        }}
-                        placeholder="Type answer..."
-                        className="w-full bg-orange-50/60 dark:bg-orange-950/30 border border-orange-400/70 rounded-xl px-4 py-3 text-sm font-bold text-orange-950 dark:text-orange-200 outline-none focus:border-orange-500"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Active Question Stage Footer Navigation */}
-                <div className="px-5 sm:px-6 py-3.5 bg-slate-50/70 dark:bg-slate-800/35 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+            {/* Compact Quick-Add Question Type Bar */}
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col gap-3">
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Or add a different question type
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {UNIVERSAL_FORMAT_LIST.map((fmt) => (
                   <button
+                    key={fmt.type}
                     type="button"
-                    onClick={() => {
-                      if (activeIndex > 0) setActiveItemId(items[activeIndex - 1].id);
-                    }}
-                    disabled={activeIndex === 0}
-                    className="flex items-center gap-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                    onClick={() => handleAddItem(fmt.type)}
+                    className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:bg-sky-50 dark:hover:bg-slate-800 hover:border-sky-300 dark:hover:border-sky-700 transition-colors cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap"
                   >
-                    <ChevronLeft size={15} />
-                    <span>Previous</span>
+                    <span
+                      className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${FORMAT_ICON_STYLES[fmt.type]}`}
+                    >
+                      {FORMAT_ICONS[fmt.type]}
+                    </span>
+                    <span>{fmt.shortLabel}</span>
+                    <Plus size={13} className="text-slate-400" />
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleAddItem(activeItem.type)}
-                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <Plus size={14} />
-                    <span>Add {activeFormatMeta.shortLabel}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (activeIndex < items.length - 1) {
-                        setActiveItemId(items[activeIndex + 1].id);
-                      }
-                    }}
-                    disabled={activeIndex >= items.length - 1}
-                    className="flex items-center gap-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 whitespace-nowrap"
-                  >
-                    <span>Next</span>
-                    <ChevronRight size={15} />
-                  </button>
-                </div>
+                ))}
               </div>
             </div>
-          )}
-        </main>
+          </div>
+        </div>
       </div>
 
       {/* ========================================================= */}
@@ -1792,9 +1516,7 @@ export function UniversalGameCreator({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-xl font-black text-slate-900 dark:text-white">
-                Save Game
-              </h3>
+              <h3 className="text-xl font-black text-slate-900 dark:text-white">Save Game</h3>
               <button
                 type="button"
                 onClick={() => setShowPublishModal(false)}
@@ -1808,7 +1530,7 @@ export function UniversalGameCreator({
               <button
                 type="button"
                 onClick={() => confirmSaveGame(true)}
-                className="flex items-center gap-3.5 p-4 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-left transition-all shadow-lg shadow-indigo-600/25 cursor-pointer"
+                className="flex items-center gap-3.5 p-4 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white text-left transition-all shadow-lg shadow-blue-600/25 cursor-pointer"
               >
                 <div className="p-2.5 rounded-xl bg-white/15">
                   <Globe size={22} />
@@ -1844,9 +1566,7 @@ export function UniversalGameCreator({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-xl font-black text-slate-900 dark:text-white">
-                Bulk Paste
-              </h3>
+              <h3 className="text-xl font-black text-slate-900 dark:text-white">Bulk Paste</h3>
               <button
                 type="button"
                 onClick={() => setShowBulkModal(false)}
@@ -1881,7 +1601,7 @@ export function UniversalGameCreator({
                   ? 'Front | Back\nApple | Red fruit'
                   : 'Question | Correct Answer | Option 2 | Option 3 | Option 4'
               }
-              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-2xl p-4 text-sm font-medium text-slate-800 dark:text-white outline-none focus:border-indigo-500"
+              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-2xl p-4 text-sm font-medium text-slate-800 dark:text-white outline-none focus:border-blue-500"
             />
 
             <div className="flex justify-end gap-2.5">
@@ -1895,7 +1615,7 @@ export function UniversalGameCreator({
               <button
                 type="button"
                 onClick={handleBulkImport}
-                className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs cursor-pointer shadow-md"
+                className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs cursor-pointer shadow-md"
               >
                 Import
               </button>
@@ -1903,6 +1623,20 @@ export function UniversalGameCreator({
           </div>
         </div>
       )}
+
+      {/* ========================================================= */}
+      {/* MODAL 4: HOW TO BULK PASTE VIDEO GUIDE                    */}
+      {/* ========================================================= */}
+      <BulkPasteVideoModal
+        isOpen={showVideoGuide}
+        onClose={() => setShowVideoGuide(false)}
+        onOpenBulkPasteWithSample={(sampleText) => {
+          setShowVideoGuide(false);
+          setBulkFormat('multiple-choice');
+          setBulkText(sampleText);
+          setShowBulkModal(true);
+        }}
+      />
     </div>
   );
 }

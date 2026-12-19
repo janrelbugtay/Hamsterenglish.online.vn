@@ -67,6 +67,7 @@ export interface GameModeSelectionModalProps {
   onSelectMode: (mode: PlayableGameMode, adaptedGameData: any) => void;
   publishedGames?: Record<string, boolean>;
   fullTabPage?: boolean;
+  initialShowFlashcardsPicker?: boolean;
 }
 
 interface GameOptionConfig {
@@ -681,6 +682,7 @@ export function GameModeModal({
   onSelectMode,
   publishedGames: propPublishedGames,
   fullTabPage = false,
+  initialShowFlashcardsPicker = false,
 }: GameModeSelectionModalProps) {
   const { t } = useLanguage();
   const [selectedCategory, setSelectedCategory] = useState<'all' | GameCategoryId>('all');
@@ -702,8 +704,10 @@ export function GameModeModal({
   const [studyPlacedIndices, setStudyPlacedIndices] = useState<number[]>([]);
   const [studyHistory, setStudyHistory] = useState<Record<number, { selected: number; isCorrect: boolean }>>({});
   const [isStudyMuted, setIsStudyMuted] = useState<boolean>(false);
-  // Flashcards 2-Mode Chooser (Classic Flip · Memory Grid)
-  const [showFlashcardsModePicker, setShowFlashcardsModePicker] = useState<boolean>(false);
+  // Flashcards 8-Mode Chooser (Classic Flip · Memory Grid · What's Missing · etc.)
+  const [showFlashcardsModePicker, setShowFlashcardsModePicker] = useState<boolean>(
+    Boolean(initialShowFlashcardsPicker)
+  );
 
   useEffect(() => {
     if (isOpen) {
@@ -718,9 +722,43 @@ export function GameModeModal({
       setStudySelectedOption(null);
       setStudyPlacedIndices([]);
       setStudyHistory({});
-      setShowFlashcardsModePicker(false);
+      setShowFlashcardsModePicker(Boolean(initialShowFlashcardsPicker));
     }
-  }, [isOpen, gameData]);
+  }, [isOpen, gameData, initialShowFlashcardsPicker]);
+
+  // Register 1-step-back handler for Browser Back when rendered as a full-tab locked game page
+  useEffect(() => {
+    if (!fullTabPage || !isOpen) return;
+    const stepBack = () => {
+      if (slideshowIndex !== null) {
+        setSlideshowIndex(null);
+        return true;
+      }
+      if (isStudyModeOpen) {
+        setIsStudyModeOpen(false);
+        return true;
+      }
+      if (isHomeworkModalOpen) {
+        setIsHomeworkModalOpen(false);
+        return true;
+      }
+      if (activeHubView === 'questions') {
+        setActiveHubView('modes');
+        return true;
+      }
+      if (showFlashcardsModePicker) {
+        setShowFlashcardsModePicker(false);
+        return true;
+      }
+      return false;
+    };
+    (window as any).__activeViewStepBack = stepBack;
+    return () => {
+      if ((window as any).__activeViewStepBack === stepBack) {
+        delete (window as any).__activeViewStepBack;
+      }
+    };
+  }, [fullTabPage, isOpen, slideshowIndex, isStudyModeOpen, isHomeworkModalOpen, activeHubView, showFlashcardsModePicker]);
 
   const [livePublishedGames, setLivePublishedGames] = useState<Record<string, boolean>>(() => {
     if (propPublishedGames && Object.keys(propPublishedGames).length > 0) {
@@ -1176,6 +1214,11 @@ export function GameModeModal({
     // Clicking Flashcards opens the 8-mode Smart Board classroom games chooser
     if (effectiveTarget === 'flashcards-match' && !flashcardSubMode) {
       setShowFlashcardsModePicker(true);
+      if (fullTabPage) {
+        try {
+          window.history.pushState({ appStep: true, pickerSub: 'flashcards' }, '', window.location.href);
+        } catch {}
+      }
       return;
     }
     const supportsSingleAnswer =
@@ -1338,7 +1381,9 @@ export function GameModeModal({
     };
 
     onSelectMode(effectiveTarget, adaptedGame);
-    onClose();
+    if (!fullTabPage) {
+      onClose();
+    }
   };
 
   const filteredQuestions = normalizedQuestions.filter((q) => {
