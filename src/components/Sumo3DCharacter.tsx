@@ -8,6 +8,11 @@ import {
   createHamsterBodyClips,
   ProceduralFighterKey,
 } from './ProceduralFighters3D';
+import {
+  getGraphicsPerfProfile,
+  subscribeGraphicsPerfProfile,
+  reportWebGLContextLost,
+} from '../utils/mobileGraphicsPerf';
 
 export type SumoCharacterType =
   | 'warrior_mouse'
@@ -228,7 +233,24 @@ export type FighterLoadPriority = 'high' | 'low';
 
 const gltfLoader = new GLTFLoader();
 const modelCachePromises = new Map<SumoFighterKey, Promise<CachedGlbAsset>>();
+const modelCacheAccessOrder: SumoFighterKey[] = [];
 const GLB_CACHE_STORAGE_NAME = 'sumo-glb-assets-v2';
+
+function touchModelCacheKey(key: SumoFighterKey) {
+  const idx = modelCacheAccessOrder.indexOf(key);
+  if (idx !== -1) modelCacheAccessOrder.splice(idx, 1);
+  modelCacheAccessOrder.push(key);
+
+  const perf = getGraphicsPerfProfile();
+  if (!perf.isMobile) return;
+  const maxCached = Math.max(2, perf.maxCachedModels);
+  while (modelCacheAccessOrder.length > maxCached) {
+    const evictKey = modelCacheAccessOrder.shift();
+    if (!evictKey || evictKey === key) continue;
+    if (PROCEDURAL_FIGHTER_KEYS.has(evictKey as ProceduralFighterKey)) continue;
+    modelCachePromises.delete(evictKey);
+  }
+}
 
 function isValidGlbOrGltfBuffer(buffer: ArrayBuffer): boolean {
   if (!buffer || buffer.byteLength < 12) return false;
@@ -401,7 +423,10 @@ export function loadFighterGlbAsset(
   options?: { priority?: FighterLoadPriority }
 ): Promise<CachedGlbAsset> {
   const existing = modelCachePromises.get(fighterKey);
-  if (existing) return existing;
+  if (existing) {
+    touchModelCacheKey(fighterKey);
+    return existing;
+  }
 
   // Articulated composite procedural 3D fighters (instant, zero network wait)
   if (PROCEDURAL_FIGHTER_KEYS.has(fighterKey as ProceduralFighterKey)) {
@@ -409,6 +434,7 @@ export function loadFighterGlbAsset(
       buildProceduralFighterAsset(fighterKey as ProceduralFighterKey)
     );
     modelCachePromises.set(fighterKey, procPromise);
+    touchModelCacheKey(fighterKey);
     return procPromise;
   }
 
@@ -444,11 +470,12 @@ export function loadFighterGlbAsset(
   }
 
   modelCachePromises.set(fighterKey, promise);
+  touchModelCacheKey(fighterKey);
   return promise;
 }
 
 /**
- * Preload priority rigged animated 3D fighter models first without saturating bandwidth for inactive roster cards.
+ * Preload priority rigged animated 3D fighter models first without saturating bandwidth or RAM on mobile phones.
  */
 export function preloadSumoModels(
   priorityCharacters?: SumoCharacterType[],
@@ -457,13 +484,21 @@ export function preloadSumoModels(
   if (typeof window === 'undefined') return;
   warmSnapshotCacheFromIDB().catch(() => {});
 
+  const perf = getGraphicsPerfProfile();
+  if (perf.use2DArena) return;
+
   if (Array.isArray(priorityCharacters) && priorityCharacters.length > 0) {
     const uniquePriorityKeys = Array.from(
       new Set(priorityCharacters.map((c) => resolveSumoFighterKey(c, team)))
-    );
+    ).slice(0, perf.isMobile ? 2 : 6);
     uniquePriorityKeys.forEach((k) => {
       loadFighterGlbAsset(k, { priority: 'high' }).catch(() => {});
     });
+    return;
+  }
+
+  // On phones, NEVER blanket-download all 13 GLBs into RAM (prevents iOS Jetsam / Android OOM tab reloads)
+  if (!perf.preloadAllModels) {
     return;
   }
 
@@ -1105,7 +1140,7 @@ export function buildNormalizedFighterInstance(
 // STUDIO PBR LIGHTING RIG (HemisphereLight + DirectionalLight + RoomEnvironment)
 // ============================================================================
 interface StudioPbrStage {
-  envRenderTarget: THREE.WebGLRenderTarget;
+  envRenderTarget: THREE.WebGLRenderTarget | null;
   contactShadowTexture: THREE.CanvasTexture;
   contactShadowMesh: THREE.Mesh;
 }
@@ -1114,26 +1149,31 @@ function setupStudioPbrLighting(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
   isSoftwareGl: boolean,
-  includeContactShadow: boolean
+  includeContactShadow: boolean,
+  useEnvMap = true,
+  enableShadows = !isSoftwareGl
 ): StudioPbrStage {
-  const pmremGenerator = new THREE.PMREMGenerator(renderer);
-  pmremGenerator.compileEquirectangularShader();
-  const roomEnv = new RoomEnvironment();
-  const envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
-  roomEnv.dispose();
-  pmremGenerator.dispose();
+  let envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  if (useEnvMap) {
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    pmremGenerator.compileEquirectangularShader();
+    const roomEnv = new RoomEnvironment();
+    envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+    roomEnv.dispose();
+    pmremGenerator.dispose();
 
-  scene.environment = envRenderTarget.texture;
-  scene.environmentIntensity = 0.88;
+    scene.environment = envRenderTarget.texture;
+    scene.environmentIntensity = 0.88;
+  }
 
-  const hemiLight = new THREE.HemisphereLight('#fffaf2', '#7d5f47', 1.0);
+  const hemiLight = new THREE.HemisphereLight('#fffaf2', '#7d5f47', useEnvMap ? 1.0 : 1.35);
   hemiLight.position.set(0, 8, 0);
   scene.add(hemiLight);
 
-  const keyLight = new THREE.DirectionalLight('#fff8ef', 1.85);
+  const keyLight = new THREE.DirectionalLight('#fff8ef', useEnvMap ? 1.85 : 2.15);
   keyLight.position.set(3.2, 5.4, 4.8);
-  keyLight.castShadow = !isSoftwareGl;
-  if (!isSoftwareGl) {
+  keyLight.castShadow = enableShadows;
+  if (enableShadows) {
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 0.5;
     keyLight.shadow.camera.far = 16;
@@ -1146,7 +1186,7 @@ function setupStudioPbrLighting(
   }
   scene.add(keyLight);
 
-  const rimLight = new THREE.DirectionalLight('#dbeeff', 0.68);
+  const rimLight = new THREE.DirectionalLight('#dbeeff', useEnvMap ? 0.68 : 0.9);
   rimLight.position.set(-3.4, 2.8, -2.2);
   scene.add(rimLight);
 
@@ -1516,6 +1556,19 @@ function hasVisibleRenderedPixels(renderer: THREE.WebGLRenderer): boolean {
   }
 }
 
+export function getCachedFighterSnapshot(
+  character: SumoCharacterType,
+  team: 'left' | 'right' = 'left'
+): string {
+  const fighterKey = resolveSumoFighterKey(character, team);
+  return (
+    snapshotCache.get(`${fighterKey}__${team}__library__${SNAPSHOT_VERSION}`) ||
+    snapshotCache.get(`${fighterKey}__left__library__${SNAPSHOT_VERSION}`) ||
+    snapshotCache.get(`${fighterKey}__right__library__${SNAPSHOT_VERSION}`) ||
+    ''
+  );
+}
+
 export async function renderSumo3DSnapshotAsync(
   character: SumoCharacterType,
   team: 'left' | 'right',
@@ -1855,15 +1908,21 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     };
   }, [fighterKey, team, resolvedViewMode, resolvedSize, wantsLiveWebGL, useStaticSnapshot]);
 
+  const [perfTierSnapshot, setPerfTierSnapshot] = useState(() => getGraphicsPerfProfile());
   useEffect(() => {
-    if (!wantsLiveWebGL) {
+    return subscribeGraphicsPerfProfile((next) => setPerfTierSnapshot(next));
+  }, []);
+
+  useEffect(() => {
+    const maxContexts = Math.min(MAX_LIVE_WEBGL_CANVASES, perfTierSnapshot.maxLiveWebGLContexts);
+    if (!wantsLiveWebGL || perfTierSnapshot.use2DArena || maxContexts <= 0) {
       setUseStaticSnapshot(true);
       return;
     }
     const container = mountRef.current;
     if (!container) return;
 
-    if (activeLiveWebGLCount >= MAX_LIVE_WEBGL_CANVASES) {
+    if (activeLiveWebGLCount >= maxContexts) {
       setUseStaticSnapshot(true);
       return;
     }
@@ -1875,11 +1934,11 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     // Start GLB fetch immediately BEFORE synchronous WebGL/PMREM compilation so network & GPU work overlap
     const glbAssetPromise = loadFighterGlbAsset(fighterKey, { priority: 'high' });
 
-    const isSoftwareGl = detectSoftwareWebGL();
+    const isSoftwareGl = detectSoftwareWebGL() || perfTierSnapshot.isSoftwareGl;
     const isTekkenHero = resolvedViewMode === 'tekken_hero';
     const isMascot = resolvedViewMode === 'mascot';
-    const w = Math.max(240, container.clientWidth || (isTekkenHero || isMascot ? 360 : 280));
-    const h = Math.max(240, container.clientHeight || (isTekkenHero || isMascot ? 400 : 280));
+    const w = Math.max(180, container.clientWidth || (isTekkenHero || isMascot ? 360 : 260));
+    const h = Math.max(180, container.clientHeight || (isTekkenHero || isMascot ? 400 : 260));
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(isMascot ? 38 : 36, w / h, 0.1, 40);
@@ -1899,31 +1958,39 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: perfTierSnapshot.antialias && !isSoftwareGl,
         alpha: true,
-        powerPreference: 'high-performance',
+        powerPreference: perfTierSnapshot.isMobile ? 'default' : 'high-performance',
       });
     } catch {
       activeLiveWebGLCount = Math.max(0, activeLiveWebGLCount - 1);
+      reportWebGLContextLost();
       setUseStaticSnapshot(true);
       return;
     }
 
     renderer.setSize(w, h);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, perfTierSnapshot.pixelRatioCap)
+    );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const enablePreviewShadows = perfTierSnapshot.shadowsEnabled && !isSoftwareGl;
+    renderer.shadowMap.enabled = enablePreviewShadows;
+    if (enablePreviewShadows) {
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      reportWebGLContextLost();
+      if (!disposed) setUseStaticSnapshot(true);
     };
     const onContextRestored = () => {
-      if (!disposed && fighterInstance) {
+      if (!disposed && fighterInstance && !document.hidden) {
         clock.getDelta();
         tick();
       }
@@ -1934,12 +2001,19 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    const stage = setupStudioPbrLighting(scene, renderer, isSoftwareGl, true);
+    const stage = setupStudioPbrLighting(
+      scene,
+      renderer,
+      isSoftwareGl,
+      true,
+      perfTierSnapshot.envMapEnabled,
+      enablePreviewShadows
+    );
 
     const resizeObserver = new ResizeObserver(() => {
       if (!container) return;
-      const nw = Math.max(180, container.clientWidth || (isTekkenHero || isMascot ? 360 : 260));
-      const nh = Math.max(180, container.clientHeight || (isTekkenHero || isMascot ? 380 : 260));
+      const nw = Math.max(160, container.clientWidth || (isTekkenHero || isMascot ? 360 : 240));
+      const nh = Math.max(160, container.clientHeight || (isTekkenHero || isMascot ? 380 : 240));
       camera.aspect = nw / nh;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
@@ -1972,8 +2046,24 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
       frameId = window.setTimeout(poll, 6);
     };
 
-    const tick = () => {
+    const onVisibilityChange = () => {
       if (disposed) return;
+      if (document.hidden) {
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+        frameId = 0;
+      } else if (fighterInstance && frameId === 0) {
+        clock.getDelta();
+        tick();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const tick = () => {
+      if (disposed || document.hidden) {
+        frameId = 0;
+        return;
+      }
       const dt = Math.min(0.05, clock.getDelta());
       const elapsed = clock.getElapsedTime();
 
@@ -1998,7 +2088,10 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
       }
     };
 
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = Math.min(
+      renderer.capabilities.getMaxAnisotropy(),
+      perfTierSnapshot.maxAnisotropy
+    );
     const mountLoadedAsset = (asset: CachedGlbAsset) => {
       if (disposed) return;
       const built = buildNormalizedFighterInstance(asset, maxAniso, isSoftwareGl);
@@ -2037,6 +2130,7 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
@@ -2048,13 +2142,13 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
         fighterInstance.disposables.materials.forEach((m) => m.dispose());
       }
 
-      stage.envRenderTarget.dispose();
+      stage.envRenderTarget?.dispose();
       stage.contactShadowTexture.dispose();
       stage.contactShadowMesh.geometry.dispose();
       (stage.contactShadowMesh.material as THREE.Material).dispose();
       renderer.dispose();
     };
-  }, [fighterKey, team, resolvedViewMode, wantsLiveWebGL]);
+  }, [fighterKey, team, resolvedViewMode, wantsLiveWebGL, perfTierSnapshot.use2DArena]);
 
   const sizeClasses =
     resolvedSize === 'icon'

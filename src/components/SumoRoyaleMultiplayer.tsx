@@ -42,6 +42,13 @@ import {
   ArenaTeamMember
 } from './SumoStadiumEnvironment';
 import { preloadSumoModels, resolveSumoFighterKey } from './Sumo3DCharacter';
+import {
+  detectIsMobileDevice,
+  setActiveMatchAuthShield,
+  saveActiveSumoStudentSession,
+  touchActiveSumoStudentSession,
+  clearActiveSumoStudentSession
+} from '../utils/mobileGraphicsPerf';
 import { FullscreenButton } from './FullscreenButton';
 import {
   announceTekkenVoice,
@@ -1163,15 +1170,73 @@ export function SumoRoyaleMultiplayer({
   );
   const studentCharUpdatedAtRef = useRef<number>(0);
 
-  useEffect(() => {
-    preloadSumoModels();
-  }, []);
+  const isMobileClient = useRef<boolean>(detectIsMobileDevice()).current;
+
+  const handleSafeStudentExit = useCallback(() => {
+    try { localStorage.removeItem('sumo_royale_active_session'); } catch {}
+    try { sessionStorage.removeItem('sumo_royale_active_session'); } catch {}
+    clearActiveSumoStudentSession();
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('game') === 'sumo') {
+        url.searchParams.delete('game');
+        url.searchParams.delete('room');
+        window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+      }
+    } catch {}
+    onExit();
+  }, [onExit]);
+
   const [studentRoomInput, setStudentRoomInput] = useState<string>(
     initialRoomCode ? initialRoomCode.toUpperCase() : ''
   );
   const [hasJoinedRoom, setHasJoinedRoom] = useState<boolean>(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isJoining, setIsJoining] = useState<boolean>(false);
+
+  // Shield active multiplayer matches against transient mobile auth hiccups / token refreshes
+  useEffect(() => {
+    const isMatchActive =
+      (role === 'student' && hasJoinedRoom) ||
+      (role === 'host' &&
+        (phase === 'LOBBY' ||
+          phase === 'VS_INTRO' ||
+          phase === 'QUESTION' ||
+          phase === 'CLASH_RESULT'));
+    if (!isMatchActive) return;
+    setActiveMatchAuthShield(true);
+    return () => {
+      setActiveMatchAuthShield(false);
+    };
+  }, [role, hasJoinedRoom, phase]);
+
+  // Avoid downloading all 13 GLB models into phone RAM on mount; only warm the player's own fighter on mobile
+  useEffect(() => {
+    if (isMobileClient) {
+      preloadSumoModels([studentCharacter]);
+    } else {
+      preloadSumoModels();
+    }
+  }, [isMobileClient]);
+
+  // On mobile, lazily warm only the active matchup's fighters so arenas load fast without memory bloat
+  useEffect(() => {
+    if (!isMobileClient || role !== 'student' || !hasJoinedRoom || matchups.length === 0) return;
+    const me = players.find((p) => p.id === studentId);
+    const myContenderId = matchType === 'solo' ? studentId : me?.teamId || null;
+    const mine = matchups.find((m) => m.leftId === myContenderId || m.rightId === myContenderId);
+    const activeChars = new Set<string>([studentCharacter]);
+    if (mine) {
+      const addContenderChar = (cid?: string | null) => {
+        if (!cid) return;
+        const p = players.find((pl) => pl.id === cid || pl.teamId === cid);
+        if (p?.character) activeChars.add(p.character);
+      };
+      addContenderChar(mine.leftId);
+      addContenderChar(mine.rightId);
+    }
+    preloadSumoModels(Array.from(activeChars));
+  }, [isMobileClient, role, hasJoinedRoom, matchups, studentId, matchType, studentCharacter]);
 
   useEffect(() => {
     if (initialRoomCode && !hasJoinedRoom) {
@@ -1473,6 +1538,7 @@ export function SumoRoyaleMultiplayer({
           if (!isStaleKick) {
             try { localStorage.removeItem('sumo_royale_active_session'); } catch {}
             try { sessionStorage.removeItem('sumo_royale_active_session'); } catch {}
+            clearActiveSumoStudentSession();
             setHasJoinedRoom(false);
             setJoinError('You were removed from the room by the host.');
             return;
@@ -2663,6 +2729,7 @@ export function SumoRoyaleMultiplayer({
         } catch {}
       }
 
+      touchActiveSumoStudentSession();
       if (isSelfHealRejoin || now - lastStudentFirestoreHeartbeatAtRef.current >= 24000) {
         lastStudentFirestoreHeartbeatAtRef.current = now;
         mirrorStudentActionToFirestore(targetCode, presencePayload).catch(() => {});
@@ -4099,6 +4166,7 @@ export function SumoRoyaleMultiplayer({
           if (apiRes.status === 404) {
             try { localStorage.removeItem('sumo_royale_active_session'); } catch {}
             try { sessionStorage.removeItem('sumo_royale_active_session'); } catch {}
+            clearActiveSumoStudentSession();
           }
         } else {
           setJoinError(
@@ -4136,6 +4204,31 @@ export function SumoRoyaleMultiplayer({
       });
       try { localStorage.setItem('sumo_royale_active_session', serializedSession); } catch {}
       try { sessionStorage.setItem('sumo_royale_active_session', serializedSession); } catch {}
+      saveActiveSumoStudentSession({
+        roomCode: cleanCode,
+        studentId,
+        studentName: cleanName,
+        studentCharacter: cleanChar,
+        joinedAt: joinTs
+      });
+      // Non-destructively pin ?game=sumo&room=CODE so an OS-forced mobile tab reload drops straight back into the live match
+      try {
+        const url = new URL(window.location.href);
+        if (!url.searchParams.has('launchView') && !url.searchParams.has('hwPin')) {
+          if (
+            url.searchParams.get('game') !== 'sumo' ||
+            (url.searchParams.get('room') || '').toUpperCase() !== cleanCode
+          ) {
+            url.searchParams.set('game', 'sumo');
+            url.searchParams.set('room', cleanCode);
+            window.history.replaceState(
+              window.history.state,
+              '',
+              url.pathname + url.search + url.hash
+            );
+          }
+        }
+      } catch {}
 
       setRoomCode(cleanCode);
       setHasJoinedRoom(true);
@@ -4174,6 +4267,7 @@ export function SumoRoyaleMultiplayer({
       if (Date.now() - Number(saved.joinedAt || 0) > 2 * 60 * 60 * 1000) {
         try { localStorage.removeItem('sumo_royale_active_session'); } catch {}
         try { sessionStorage.removeItem('sumo_royale_active_session'); } catch {}
+        clearActiveSumoStudentSession();
         return;
       }
       const targetUrlCode = (initialRoomCode || '').trim().toUpperCase();
@@ -4225,6 +4319,13 @@ export function SumoRoyaleMultiplayer({
         try { localStorage.setItem('sumo_royale_active_session', updated); } catch {}
         try { sessionStorage.setItem('sumo_royale_active_session', updated); } catch {}
       }
+      saveActiveSumoStudentSession({
+        roomCode,
+        studentId,
+        studentName: studentName.trim(),
+        studentCharacter: cleanChar,
+        joinedAt: studentJoinedAtRef.current || now
+      });
     } catch {}
     const playerPayload = {
       id: studentId,
@@ -4278,6 +4379,7 @@ export function SumoRoyaleMultiplayer({
 
     const isCorrect = optIndex === activeQ.answerIndex;
     const now = Date.now();
+    touchActiveSumoStudentSession();
     const answerRecord: SumoRoyaleAnswerRecord = {
       id: `${studentId}_${roundNumber}_${now}_${Math.random().toString(36).slice(2, 6)}`,
       round: roundNumber,
@@ -4618,7 +4720,7 @@ export function SumoRoyaleMultiplayer({
           <div className="relative z-30 w-full sm:w-[92%] max-w-[920px] mx-auto px-2 sm:px-0 pt-2 sm:pt-2.5 flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={onExit}
+              onClick={handleSafeStudentExit}
               className="relative px-3.5 sm:px-4 py-1.5 min-h-[40px] rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:from-white hover:to-[#e0f2fe] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1,0_6px_12px_rgba(3,105,161,0.28)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5 touch-manipulation"
             >
               <ArrowLeft className="w-4 h-4 stroke-[3]" />
@@ -4771,7 +4873,7 @@ export function SumoRoyaleMultiplayer({
                 />
               </div>
               <button
-                onClick={onExit}
+                onClick={handleSafeStudentExit}
                 className="px-3.5 sm:px-4 py-1.5 min-h-[40px] rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1] flex items-center gap-1 cursor-pointer touch-manipulation"
               >
                 <X className="w-4 h-4 stroke-[3]" />
@@ -4802,7 +4904,12 @@ export function SumoRoyaleMultiplayer({
               )}
 
               <div className="my-1 p-2.5 sm:p-3 rounded-2xl sm:rounded-3xl bg-white/90 border-[3px] border-[#7dd3fc] shadow-inner">
-                <SumoCharacter team="left" character={studentCharacter} compact />
+                <SumoCharacter
+                  team="left"
+                  character={studentCharacter}
+                  compact={!isMobileClient}
+                  size={isMobileClient ? 'card' : undefined}
+                />
               </div>
 
               <div className="my-1.5 sm:my-2">
@@ -4916,7 +5023,8 @@ export function SumoRoyaleMultiplayer({
                   <SumoCharacter
                     team="left"
                     character={myContender?.character || studentCharacter}
-                    compact
+                    compact={!isMobileClient}
+                    size={isMobileClient ? 'card' : undefined}
                   />
                 </div>
                 <h2 className="text-xl sm:text-2xl font-black uppercase text-emerald-900 mb-1">
@@ -5012,7 +5120,8 @@ export function SumoRoyaleMultiplayer({
                     <SumoCharacter
                       team="left"
                       character={leftFighter?.character || studentCharacter}
-                      compact
+                      compact={!isMobileClient}
+                      size={isMobileClient ? 'card' : undefined}
                     />
                   </div>
                   <div className="mt-2 sm:mt-3 scale-[0.82] sm:scale-100">
@@ -5051,7 +5160,8 @@ export function SumoRoyaleMultiplayer({
                     <SumoCharacter
                       team="right"
                       character={rightFighter?.character || 'fighter'}
-                      compact
+                      compact={!isMobileClient}
+                      size={isMobileClient ? 'card' : undefined}
                     />
                   </div>
                   <div className="mt-2 sm:mt-3 scale-[0.82] sm:scale-100">
@@ -5189,7 +5299,7 @@ export function SumoRoyaleMultiplayer({
               <div className="w-full flex items-center justify-between gap-1.5">
                 <button
                   type="button"
-                  onClick={onExit}
+                  onClick={handleSafeStudentExit}
                   className="p-1.5 sm:p-2 min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg bg-slate-950/80 hover:bg-slate-900 text-white shadow-md border border-white/20 transition-all cursor-pointer touch-manipulation"
                   title="Leave Game"
                 >
@@ -5285,7 +5395,7 @@ export function SumoRoyaleMultiplayer({
                     return (
                       <div
                         key={m.id}
-                        className="bg-slate-950/35 backdrop-blur-xs rounded-2xl border-2 border-amber-400/70 px-2 pt-1.5 pb-1 shadow-lg flex flex-col items-center"
+                        className="bg-slate-950/80 rounded-2xl border-2 border-amber-400/70 px-2 pt-1.5 pb-1 shadow-lg flex flex-col items-center"
                       >
                         <div className="w-full flex items-center justify-between gap-1 px-1 mb-0.5">
                           <div className="bg-[#0055fe] text-white px-2 py-0.5 rounded-lg font-black text-[10px] sm:text-xs uppercase truncate max-w-[42%]">
@@ -5381,7 +5491,7 @@ export function SumoRoyaleMultiplayer({
 
             {/* GUARANTEED VISIBLE QUESTION CARD (Pinned right above Player's 4 Answer Buttons on Player Device Only) */}
             <div className="w-full max-w-4xl mx-auto pt-0.5 pb-1 sm:pt-1 sm:pb-1.5 px-0.5 sm:px-3 text-center z-30 shrink-0">
-              <div className="bg-white/95 backdrop-blur-md rounded-xl sm:rounded-3xl py-1.5 sm:py-2.5 px-2.5 sm:px-8 shadow-xl border-2 border-amber-400/80 flex flex-row items-center justify-center gap-2 sm:gap-3">
+              <div className="bg-white/95 rounded-xl sm:rounded-3xl py-1.5 sm:py-2.5 px-2.5 sm:px-8 shadow-xl border-2 border-amber-400/80 flex flex-row items-center justify-center gap-2 sm:gap-3">
                 {qImg && (
                   <img
                     src={qImg}
@@ -5639,7 +5749,7 @@ export function SumoRoyaleMultiplayer({
                     return (
                       <div
                         key={m.id}
-                        className="bg-slate-950/45 backdrop-blur-xs rounded-2xl border-2 border-amber-400 p-2 flex flex-col items-center"
+                        className="bg-slate-950/85 rounded-2xl border-2 border-amber-400 p-2 flex flex-col items-center"
                       >
                         <div className="text-xs font-black uppercase text-amber-300 mb-1">
                           Arena {idx + 1} •{' '}
@@ -5704,7 +5814,7 @@ export function SumoRoyaleMultiplayer({
               )}
 
               {/* Winner Announcement + Next Match Pair + Auto-Start Countdown Card */}
-              <div className="max-w-2xl w-full shrink-0 max-h-[54vh] overflow-y-auto bg-white/95 backdrop-blur-md text-slate-900 rounded-2xl sm:rounded-[2rem] p-3 sm:p-5 text-center shadow-2xl border-2 sm:border-4 border-amber-400 mt-1 sm:mt-2">
+              <div className="max-w-2xl w-full shrink-0 max-h-[54vh] overflow-y-auto bg-white/95 text-slate-900 rounded-2xl sm:rounded-[2rem] p-3 sm:p-5 text-center shadow-2xl border-2 sm:border-4 border-amber-400 mt-1 sm:mt-2">
                 <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-amber-100 text-amber-900 font-black text-xs uppercase tracking-widest mb-1.5">
                   <Trophy className="w-4 h-4 text-amber-600" />
                   <span>
@@ -5929,7 +6039,8 @@ export function SumoRoyaleMultiplayer({
                   <SumoCharacter
                     team="left"
                     character={myContender?.character || studentCharacter}
-                    compact
+                    compact={!isMobileClient}
+                    size={isMobileClient ? 'card' : undefined}
                   />
                   <div className="mt-2">
                     <EnergyBar
@@ -6725,7 +6836,7 @@ export function SumoRoyaleMultiplayer({
 
           {showLargeQR && (
             <div
-              className="fixed inset-0 z-50 bg-[#072647]/70 backdrop-blur-xs flex items-center justify-center p-4"
+              className="fixed inset-0 z-50 bg-[#072647]/85 flex items-center justify-center p-4"
               onClick={() => setShowLargeQR(false)}
             >
               <div
@@ -7087,7 +7198,7 @@ export function SumoRoyaleMultiplayer({
               {/* BOTTOM SINGLE-PLAYER-STYLED LIVE ARENA STATUS / CONTINUE BAR */}
               <div className="w-full max-w-5xl mx-auto pb-1.5 px-2 sm:px-4 z-30 shrink-0">
                 {phase === 'CLASH_RESULT' ? (
-                  <div className="bg-slate-950/90 backdrop-blur-md border-2 border-amber-400 rounded-2xl sm:rounded-3xl px-4 py-2.5 shadow-2xl flex flex-col gap-2">
+                  <div className="bg-slate-950/95 border-2 border-amber-400 rounded-2xl sm:rounded-3xl px-4 py-2.5 shadow-2xl flex flex-col gap-2">
                     <div className="flex flex-wrap items-center justify-between gap-2.5">
                       <div className="flex flex-wrap items-center gap-2">
                         {primaryBout.isDraw ? (
@@ -7265,11 +7376,11 @@ export function SumoRoyaleMultiplayer({
                     <div
                       key={m.id}
                       onClick={() => setFocusedArenaId(m.id)}
-                      className="group relative rounded-3xl overflow-hidden border-2 border-white/40 hover:border-amber-300 bg-slate-950/25 backdrop-blur-[2px] shadow-2xl flex flex-col justify-between transition-all cursor-pointer"
+                      className="group relative rounded-3xl overflow-hidden border-2 border-white/40 hover:border-amber-300 bg-slate-950/60 shadow-2xl flex flex-col justify-between transition-all cursor-pointer"
                       title="Click to expand this arena to full screen"
                     >
                       {/* Single-Player Tekken Dual Slanted Health Bar HUD for This Arena */}
-                      <div className="bg-slate-950/65 backdrop-blur-xs border-b border-white/15 pt-1">
+                      <div className="bg-slate-950/85 border-b border-white/15 pt-1">
                         <SinglePlayerTekkenHud
                           leftName={left.name}
                           rightName={right.name}
@@ -7363,7 +7474,7 @@ export function SumoRoyaleMultiplayer({
               </div>
 
               {phase === 'CLASH_RESULT' && (
-                <div className="mt-2 bg-slate-950/90 backdrop-blur-md border-2 border-amber-400 rounded-2xl sm:rounded-3xl p-3 sm:p-4 shadow-2xl flex flex-col gap-2.5 shrink-0">
+                <div className="mt-2 bg-slate-950/95 border-2 border-amber-400 rounded-2xl sm:rounded-3xl p-3 sm:p-4 shadow-2xl flex flex-col gap-2.5 shrink-0">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="px-3 py-1 rounded-xl bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider">

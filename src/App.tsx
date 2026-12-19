@@ -70,6 +70,10 @@ import {
 } from "./utils/gameTabLauncher";
 import { GameModeModal } from "./components/GameModeModal";
 import { CharacterLibrary3D } from "./components/CharacterLibrary3D";
+import {
+  readActiveSumoStudentSession,
+  isActiveMatchAuthShieldActive,
+} from "./utils/mobileGraphicsPerf";
 
 export default function App() {
   // Synchronously detect direct student homework links (?hwPin=... or #homework-...)
@@ -199,6 +203,10 @@ export default function App() {
   const initialPaintball = !initialHwPin ? getUrlPaintballParams() : null;
   const initialSumo = !initialHwPin && !initialPaintball ? getUrlSumoParams() : null;
   const initialHamScan = !initialHwPin && !initialPaintball && !initialSumo ? getUrlHamScanParams() : null;
+  const recoveredSumoSession =
+    !initialHwPin && !initialPaintball && !initialSumo && !initialHamScan && !hasTabLaunchUrlParams()
+      ? readActiveSumoStudentSession()
+      : null;
   const [isLockedHomeworkLink, setIsLockedHomeworkLink] = useState<boolean>(Boolean(initialHwPin));
 
   const [currentView, setCurrentView] = useState<ViewState>(
@@ -206,7 +214,7 @@ export default function App() {
       ? "homework"
       : initialPaintball
       ? "hamster-paintball"
-      : initialSumo
+      : initialSumo || recoveredSumoSession
       ? "sumo"
       : initialHamScan
       ? "hamscan"
@@ -219,6 +227,8 @@ export default function App() {
       ? { roomCode: initialPaintball.roomCode }
       : initialSumo
       ? { roomCode: initialSumo.roomCode, isStudentJoin: true }
+      : recoveredSumoSession
+      ? { roomCode: recoveredSumoSession.roomCode, isStudentJoin: true }
       : initialHamScan
       ? { scanRoom: initialHamScan.roomCode, isPhoneScanner: Boolean(initialHamScan.roomCode) }
       : null
@@ -252,9 +262,18 @@ export default function App() {
   
   const isAdmin = Boolean(user && !user.isAnonymous && user.email?.toLowerCase().trim() === "janrelbugtay03@gmail.com");
 
-  // Listen to publishedGamesV2 from settings/general (skip while student is directly inside Hamster Paintball to avoid extra Firestore listener overhead)
+  // Listen to publishedGamesV2 from settings/general (skip while student is directly inside Hamster Paintball or Hamster Combat to avoid extra Firestore listener overhead on phones)
   useEffect(() => {
-    if (currentView === "hamster-paintball" && Boolean(initialPaintball)) {
+    if (
+      (currentView === "hamster-paintball" && Boolean(initialPaintball)) ||
+      (currentView === "sumo" &&
+        Boolean(
+          selectedGame?.isStudentJoin ||
+            selectedGame?.roomCode ||
+            initialSumo ||
+            recoveredSumoSession
+        ))
+    ) {
       return;
     }
     const unsub = onSnapshot(
@@ -314,7 +333,7 @@ export default function App() {
           if (hasTabLaunchUrlParams() || isLockedGameTabRef.current) return prev;
           if (prev === 'homework' || hasHwInUrl) return 'homework';
           if (prev === 'hamster-paintball' || activePb) return 'hamster-paintball';
-          if (prev === 'sumo' && activeSumo) return 'sumo';
+          if (prev === 'sumo') return 'sumo';
           if (prev === 'hamscan' || activeHamScan) return 'hamscan';
           if (prev === 'my-slides' || hasSlideInUrl) return 'my-slides';
           if (prev !== 'home') return prev;
@@ -616,12 +635,16 @@ export default function App() {
   // Proactively redirect to home if visitor has no session and is on an action view
   useEffect(() => {
     if (isTabLaunchPending || newTabPickerGame || isLockedGameTab) return;
+    if (isActiveMatchAuthShieldActive()) return;
     const hasUrlScanRoom =
       typeof window !== "undefined" &&
       Boolean(new URLSearchParams(window.location.search).get("scanRoom"));
+    const hasSavedSumoRoom =
+      currentView === "sumo" && Boolean(readActiveSumoStudentSession());
     const isJoiningStudentRoom =
       ((currentView === "tic-tac-toe" || currentView === "sumo" || currentView === "hamscan") &&
         Boolean(selectedGame?.isStudentJoin || selectedGame?.roomCode || selectedGame?.scanRoom)) ||
+      hasSavedSumoRoom ||
       (currentView === "hamscan" && hasUrlScanRoom);
     if (!loading && !user && currentView !== "home" && !isPublicStudentView(currentView) && !isJoiningStudentRoom && !selectedGame) {
       setPendingAction({ view: currentView, data: selectedGame });

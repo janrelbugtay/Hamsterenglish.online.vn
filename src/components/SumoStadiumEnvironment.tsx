@@ -888,7 +888,7 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
       </div>
 
       {/* BOTTOM BAR: RANDOM ON LEFT, START IN MIDDLE, SWITCH ON RIGHT */}
-      <div className="relative z-20 w-full bg-black/80 border-t border-white/15 px-4 sm:px-8 py-3 grid grid-cols-3 items-center gap-3 backdrop-blur-md">
+      <div className="relative z-20 w-full bg-black/90 border-t border-white/15 px-4 sm:px-8 py-3 grid grid-cols-3 items-center gap-3">
         <div className="flex items-center justify-start gap-2">
           <button
             type="button"

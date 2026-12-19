@@ -18,6 +18,7 @@ import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db, googleProvider, facebookProvider, safeFirestoreWrite, ensurePersistentAuth } from '../lib/firebase';
 import { logUserActivity } from '../utils/activityTracker';
 import { syncLocalComputerGamesForUser } from '../utils/platformCache';
+import { isActiveMatchAuthShieldActive } from '../utils/mobileGraphicsPerf';
 
 interface AuthContextType {
   user: User | null;
@@ -123,10 +124,15 @@ function hasCachedFirebaseAuthToken(): boolean {
 
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<User | null>(() => auth.currentUser || readStoredLocalGuest());
-  const [loading, setLoading] = useState<boolean>(() => !auth.currentUser);
+  const [loading, setLoading] = useState<boolean>(() => !auth.currentUser && !readStoredLocalGuest());
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const isAuthenticatingRef = useRef(false);
+  const explicitLogoutRef = useRef(false);
+  const lastSignedInUserRef = useRef<User | null>(user);
+  if (user) {
+    lastSignedInUserRef.current = user;
+  }
 
   const syncUserSessionRecord = async (currentUser: User, explicitMethod?: string, forceHeartbeat = false) => {
     const isGuest = Boolean(currentUser.isAnonymous);
@@ -233,7 +239,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       }
 
       if (currentUser) {
-        clearStoredLocalGuest();
+        explicitLogoutRef.current = false;
+        if (!currentUser.isAnonymous) {
+          clearStoredLocalGuest();
+        }
+        lastSignedInUserRef.current = currentUser;
         setUser(currentUser);
         setLoading(false);
         setAuthError(null);
@@ -243,8 +253,16 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           syncUserSessionRecord(currentUser).catch(() => {});
         }, 120);
       } else {
+        if (explicitLogoutRef.current) {
+          lastSignedInUserRef.current = null;
+          setUser(null);
+          setLoading(false);
+          return;
+        }
+
         const localGuest = readStoredLocalGuest();
         if (localGuest) {
+          lastSignedInUserRef.current = localGuest;
           setUser(localGuest);
           setLoading(false);
           window.setTimeout(() => {
@@ -253,34 +271,60 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           return;
         }
 
-        // On iOS/iPadOS Safari, returning from background or waking storage can briefly fire null
-        // while Firebase is still rehydrating the cached localStorage token. Wait for authStateReady
-        // before confirming logout so players are never falsely kicked to the login screen.
-        if (hasCachedFirebaseAuthToken()) {
+        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+        const isBackgrounded =
+          typeof document !== 'undefined' && document.visibilityState === 'hidden';
+        const isMatchProtected = isActiveMatchAuthShieldActive();
+        const hadSignedInUser = Boolean(lastSignedInUserRef.current);
+
+        // On mobile browsers (iOS/iPadOS Safari & Android Chrome), network switches, screen wake,
+        // or backgrounding can briefly emit null while Firebase rehydrates/refreshes tokens.
+        // Wait for authStateReady + grace window and preserve the session during active matches or offline blips.
+        if (hasCachedFirebaseAuthToken() || isMatchProtected || isOffline || isBackgrounded || hadSignedInUser) {
           const settle = async () => {
             try {
               if (typeof (auth as any).authStateReady === 'function') {
                 await (auth as any).authStateReady();
               }
             } catch {}
-            if (!active) return;
+            if (!active || explicitLogoutRef.current) return;
             if (auth.currentUser) {
-              clearStoredLocalGuest();
+              if (!auth.currentUser.isAnonymous) {
+                clearStoredLocalGuest();
+              }
+              lastSignedInUserRef.current = auth.currentUser;
               setUser(auth.currentUser);
               setLoading(false);
               return;
             }
             nullDebounceTimer = window.setTimeout(() => {
-              if (!active) return;
+              if (!active || explicitLogoutRef.current) return;
               const settledUser = auth.currentUser || readStoredLocalGuest();
-              setUser(settledUser);
+              if (settledUser) {
+                lastSignedInUserRef.current = settledUser;
+                setUser(settledUser);
+                setLoading(false);
+                return;
+              }
+              const stillProtected =
+                isActiveMatchAuthShieldActive() ||
+                (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+                (typeof document !== 'undefined' && document.visibilityState === 'hidden');
+              if (stillProtected && lastSignedInUserRef.current) {
+                setUser(lastSignedInUserRef.current);
+                setLoading(false);
+                return;
+              }
+              lastSignedInUserRef.current = null;
+              setUser(null);
               setLoading(false);
-            }, 600);
+            }, 2000);
           };
           settle();
           return;
         }
 
+        lastSignedInUserRef.current = null;
         setUser(null);
         setLoading(false);
       }
@@ -301,13 +345,25 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
         if (auth.currentUser) {
+          lastSignedInUserRef.current = auth.currentUser;
           auth.currentUser.getIdToken(false).catch(() => {});
+        } else if (typeof (auth as any).authStateReady === 'function') {
+          (auth as any)
+            .authStateReady()
+            .then(() => {
+              if (auth.currentUser && !explicitLogoutRef.current) {
+                lastSignedInUserRef.current = auth.currentUser;
+                setUser(auth.currentUser);
+              }
+            })
+            .catch(() => {});
         }
         syncUserSessionRecord(user).catch(() => {});
       }
     };
     const handlePageShow = () => {
       if (auth.currentUser) {
+        lastSignedInUserRef.current = auth.currentUser;
         setUser(auth.currentUser);
         auth.currentUser.getIdToken(false).catch(() => {});
       }
@@ -402,6 +458,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     try {
       const res = await signInWithPopup(auth, facebookProvider);
       if (res?.user) {
+        explicitLogoutRef.current = false;
+        clearStoredLocalGuest();
+        lastSignedInUserRef.current = res.user;
         setUser(res.user);
         setLoading(false);
       }
@@ -451,7 +510,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       // Direct single-roundtrip popup sign-in (avoids slow failed anonymous linkWithPopup roundtrips)
       const result = await signInWithPopup(auth, googleProvider);
       if (result?.user) {
+        explicitLogoutRef.current = false;
         clearStoredLocalGuest();
+        lastSignedInUserRef.current = result.user;
         setUser(result.user);
         setLoading(false);
         setAuthError(null);
@@ -513,7 +574,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     try {
       await ensurePersistentAuth();
       const cred = await signInWithEmailAndPassword(auth, email.trim(), pass);
+      explicitLogoutRef.current = false;
       clearStoredLocalGuest();
+      lastSignedInUserRef.current = cred.user;
       setUser(cred.user);
       return cred.user;
     } catch (error: any) {
@@ -597,11 +660,25 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
             `hamster_session_auth_synced_${currentUser.uid}_${getSignInMillis(currentUser)}`
           );
         } catch {}
-        await syncUserSessionRecord(
-          { ...currentUser, displayName, isAnonymous: true } as User,
-          'guest'
-        );
-        setUser({ ...currentUser, displayName, isAnonymous: true } as User);
+        explicitLogoutRef.current = false;
+        const guestBackup = {
+          uid: currentUser.uid,
+          displayName,
+          email: 'Guest',
+          photoURL: null,
+          isAnonymous: true,
+          isLocalGuestSession: true,
+          providerData: [],
+          metadata: {
+            creationTime: currentUser.metadata?.creationTime || new Date(nowMs).toUTCString(),
+            lastSignInTime: new Date(nowMs).toUTCString(),
+          },
+        } as unknown as User;
+        writeStoredLocalGuest(guestBackup);
+        const activeGuestUser = { ...currentUser, displayName, isAnonymous: true } as User;
+        lastSignedInUserRef.current = activeGuestUser;
+        await syncUserSessionRecord(activeGuestUser, 'guest');
+        setUser(activeGuestUser);
       }
       return currentUser;
     } catch (error: any) {
@@ -634,6 +711,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   };
 
   const logout = async () => {
+    explicitLogoutRef.current = true;
+    lastSignedInUserRef.current = null;
     try {
       clearStoredLocalGuest();
       if (auth.currentUser) {

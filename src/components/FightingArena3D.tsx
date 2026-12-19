@@ -31,6 +31,15 @@ import {
   createCharacterCinematicVfxRig,
 } from './FightingArenaVFX3D';
 import { buildProceduralFighterAsset } from './ProceduralFighters3D';
+import {
+  getGraphicsPerfProfile,
+  subscribeGraphicsPerfProfile,
+  reportArenaFrameDeltaMs,
+  reportWebGLContextLost,
+  pauseFpsSamplingFor,
+  GraphicsPerfProfile,
+} from '../utils/mobileGraphicsPerf';
+import { FightingArena2DFallback } from './FightingArena2DFallback';
 
 export type FightingStrikeStyle = 'punch' | 'kick' | 'jump_kick' | 'super_combo';
 export type FightingProjectileType =
@@ -285,16 +294,30 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
   compact = false,
   mini = false,
 }) => {
+  const [perfProfile, setPerfProfile] = useState<GraphicsPerfProfile>(() =>
+    getGraphicsPerfProfile()
+  );
+  const perfProfileRef = useRef<GraphicsPerfProfile>(perfProfile);
+  perfProfileRef.current = perfProfile;
+
+  useEffect(() => {
+    return subscribeGraphicsPerfProfile((next) => {
+      perfProfileRef.current = next;
+      setPerfProfile(next);
+    });
+  }, []);
+
+  const effectiveMaxSquad = Math.min(MAX_RENDERED_SQUAD_PER_SIDE, perfProfile.maxSquadPerSide);
   const leftSquadKeys: SumoFighterKey[] =
     Array.isArray(leftTeamMembers) && leftTeamMembers.length > 0
       ? leftTeamMembers
-          .slice(0, MAX_RENDERED_SQUAD_PER_SIDE)
+          .slice(0, effectiveMaxSquad)
           .map((m) => resolveSumoFighterKey(m.character, 'left'))
       : [resolveSumoFighterKey(leftCharacter, 'left')];
   const rightSquadKeys: SumoFighterKey[] =
     Array.isArray(rightTeamMembers) && rightTeamMembers.length > 0
       ? rightTeamMembers
-          .slice(0, MAX_RENDERED_SQUAD_PER_SIDE)
+          .slice(0, effectiveMaxSquad)
           .map((m) => resolveSumoFighterKey(m.character, 'right'))
       : [resolveSumoFighterKey(rightCharacter, 'right')];
 
@@ -381,12 +404,17 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     }
   }, [attackEvent]);
 
+  const use2DFallback = perfProfile.use2DArena;
+
   useEffect(() => {
+    if (use2DFallback) return;
     const container = mountRef.current;
     if (!container) return;
 
+    const initialPerf = perfProfileRef.current;
+    pauseFpsSamplingFor(2400);
     setModelsLoaded(false);
-    const isSoftwareGl = detectSoftwareWebGL();
+    const isSoftwareGl = detectSoftwareWebGL() || initialPerf.isSoftwareGl;
     const w = Math.max(200, container.clientWidth || 640);
     const h = Math.max(100, container.clientHeight || 240);
 
@@ -432,11 +460,12 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: initialPerf.antialias && !isSoftwareGl,
         alpha: true,
-        powerPreference: 'high-performance',
+        powerPreference: initialPerf.isMobile ? 'default' : 'high-performance',
       });
     } catch {
+      reportWebGLContextLost();
       setModelsLoaded(true);
       return;
     }
@@ -447,12 +476,18 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    let appliedPixelRatioCap = initialPerf.pixelRatioCap;
+    renderer.setPixelRatio(
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, appliedPixelRatioCap)
+    );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.04;
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const enableShadows = initialPerf.shadowsEnabled && !isSoftwareGl;
+    renderer.shadowMap.enabled = enableShadows;
+    if (enableShadows) {
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
 
     let frameId = 0;
     let disposed = false;
@@ -461,10 +496,13 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       e.preventDefault();
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      reportWebGLContextLost();
     };
     const onContextRestored = () => {
-      if (!disposed && leftInst && rightInst) {
+      if (!disposed && leftInst && rightInst && !document.hidden) {
+        pauseFpsSamplingFor(1800);
         clock.getDelta();
+        lastPerfFrameMs = performance.now();
         tick();
       }
     };
@@ -475,26 +513,37 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     container.appendChild(renderer.domElement);
 
     // =========================================================================
-    // LIGHTING + ROOM ENVIRONMENT IBL (Tropical Sunlight + Crisp Ocean Rim)
+    // LIGHTING + ADAPTIVE ROOM ENVIRONMENT IBL (Tropical Sunlight + Crisp Ocean Rim)
     // =========================================================================
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    pmrem.compileEquirectangularShader();
-    const roomEnv = new RoomEnvironment();
-    const envRT = pmrem.fromScene(roomEnv, 0.04);
-    roomEnv.dispose();
-    pmrem.dispose();
-    scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.94;
+    let envRT: THREE.WebGLRenderTarget | null = null;
+    if (initialPerf.envMapEnabled) {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      pmrem.compileEquirectangularShader();
+      const roomEnv = new RoomEnvironment();
+      envRT = pmrem.fromScene(roomEnv, 0.04);
+      roomEnv.dispose();
+      pmrem.dispose();
+      scene.environment = envRT.texture;
+      scene.environmentIntensity = 0.94;
+    }
 
-    const hemiLight = new THREE.HemisphereLight('#f0f8ff', '#d4a373', 1.05);
+    const hemiLight = new THREE.HemisphereLight(
+      '#f0f8ff',
+      '#d4a373',
+      initialPerf.envMapEnabled ? 1.05 : 1.38
+    );
     hemiLight.position.set(0, 10, 0);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight('#fffaf0', 1.85);
+    const sunLight = new THREE.DirectionalLight(
+      '#fffaf0',
+      initialPerf.envMapEnabled ? 1.85 : 2.15
+    );
     sunLight.position.set(4.5, 9.6, 6.2);
-    sunLight.castShadow = !isSoftwareGl;
-    if (!isSoftwareGl) {
-      sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.castShadow = enableShadows;
+    if (enableShadows) {
+      const sSize = initialPerf.shadowMapSize || 1024;
+      sunLight.shadow.mapSize.set(sSize, sSize);
       sunLight.shadow.camera.near = 1;
       sunLight.shadow.camera.far = 28;
       sunLight.shadow.camera.left = isSquadBattle ? -7.6 : -6.0;
@@ -506,7 +555,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     }
     scene.add(sunLight);
 
-    const rimLight = new THREE.DirectionalLight('#cbd5e1', 0.42);
+    const rimLight = new THREE.DirectionalLight('#cbd5e1', initialPerf.envMapEnabled ? 0.42 : 0.65);
     rimLight.position.set(-5.2, 4.2, -4.5);
     scene.add(rimLight);
 
@@ -1595,8 +1644,43 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       frameId = window.setTimeout(poll, 6);
     };
 
-    const tick = () => {
+    let lastPerfFrameMs = performance.now();
+
+    const onVisibilityChange = () => {
       if (disposed) return;
+      if (document.hidden) {
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+        frameId = 0;
+      } else if (leftInst && rightInst && frameId === 0) {
+        pauseFpsSamplingFor(1500);
+        clock.getDelta();
+        lastPerfFrameMs = performance.now();
+        tick();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const tick = () => {
+      if (disposed || document.hidden) {
+        frameId = 0;
+        return;
+      }
+      const nowFrameMs = performance.now();
+      const measuredDtMs = nowFrameMs - lastPerfFrameMs;
+      lastPerfFrameMs = nowFrameMs;
+      reportArenaFrameDeltaMs(measuredDtMs);
+
+      const livePerf = perfProfileRef.current;
+      if (!isSoftwareGl && livePerf.pixelRatioCap !== appliedPixelRatioCap) {
+        appliedPixelRatioCap = livePerf.pixelRatioCap;
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, appliedPixelRatioCap));
+        if (renderer.shadowMap.enabled && !livePerf.shadowsEnabled) {
+          renderer.shadowMap.enabled = false;
+          sunLight.castShadow = false;
+        }
+      }
+
       const rawDt = Math.min(0.05, clock.getDelta());
       const elapsed = clock.getElapsedTime();
 
@@ -4093,8 +4177,10 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         (d.mesh.material as THREE.MeshStandardMaterial).opacity = (1 - progress) * 0.62;
       }
 
-      limbTrailRig.update(rawDt);
-      cinematicVfxRig.update(rawDt, elapsed);
+      if (perfProfileRef.current.vfxDensity > 0.25) {
+        limbTrailRig.update(rawDt);
+        cinematicVfxRig.update(rawDt, elapsed);
+      }
       bloomBoostPulse *= Math.exp(-3.4 * rawDt);
 
       // =======================================================================
@@ -4149,7 +4235,10 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       }
     };
 
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = Math.min(
+      renderer.capabilities.getMaxAnisotropy(),
+      initialPerf.maxAnisotropy
+    );
 
     arenaAssetsPromise
       .then((entries) => {
@@ -4260,6 +4349,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         inst.disposables.materials.forEach((m) => m.dispose());
       });
 
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       classroomPropRig.dispose();
       kamehamehaRig.dispose();
       shrimpkenFlightRig.dispose();
@@ -4269,10 +4359,34 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       disposables.geometries.forEach((g) => g.dispose());
       disposables.materials.forEach((m) => m.dispose());
       disposables.textures.forEach((t) => t.dispose());
-      envRT.dispose();
+      envRT?.dispose();
       renderer.dispose();
     };
-  }, [leftSquadSig, rightSquadSig]);
+  }, [leftSquadSig, rightSquadSig, use2DFallback]);
+
+  if (use2DFallback) {
+    return (
+      <FightingArena2DFallback
+        leftKey={leftKey}
+        rightKey={rightKey}
+        leftName={leftName}
+        rightName={rightName}
+        leftTeamMembers={leftTeamMembers}
+        rightTeamMembers={rightTeamMembers}
+        attackEvent={attackEvent}
+        leftStunned={leftStunned}
+        rightStunned={rightStunned}
+        leftFrozen={leftFrozen}
+        rightFrozen={rightFrozen}
+        leftShield={leftShield}
+        rightShield={rightShield}
+        roundWinnerSide={roundWinnerSide}
+        winner={winner}
+        compact={compact}
+        mini={mini}
+      />
+    );
+  }
 
   return (
     <div
