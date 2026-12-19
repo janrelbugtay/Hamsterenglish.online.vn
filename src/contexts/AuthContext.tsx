@@ -3,6 +3,8 @@ import {
   User, 
   onAuthStateChanged, 
   signInWithPopup, 
+  signInWithRedirect,
+  getRedirectResult,
   signOut, 
   linkWithPopup, 
   GoogleAuthProvider, 
@@ -13,7 +15,7 @@ import {
   signInWithCredential 
 } from 'firebase/auth';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { auth, db, googleProvider, facebookProvider, safeFirestoreWrite } from '../lib/firebase';
+import { auth, db, googleProvider, facebookProvider, safeFirestoreWrite, ensurePersistentAuth } from '../lib/firebase';
 import { logUserActivity } from '../utils/activityTracker';
 import { syncLocalComputerGamesForUser } from '../utils/platformCache';
 
@@ -57,16 +59,66 @@ function getSignInMillis(u: User | null): number {
   return Date.now();
 }
 
+function isIOSWebKit(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1)
+  );
+}
+
+function writeStoredLocalGuest(guest: User): void {
+  const serialized = JSON.stringify(guest);
+  try {
+    localStorage.setItem(GUEST_SESSION_STORAGE_KEY, serialized);
+  } catch {}
+  try {
+    sessionStorage.setItem(GUEST_SESSION_STORAGE_KEY, serialized);
+  } catch {}
+}
+
+function clearStoredLocalGuest(): void {
+  try {
+    localStorage.removeItem(GUEST_SESSION_STORAGE_KEY);
+  } catch {}
+  try {
+    sessionStorage.removeItem(GUEST_SESSION_STORAGE_KEY);
+  } catch {}
+}
+
 function readStoredLocalGuest(): User | null {
   try {
-    const raw = sessionStorage.getItem(GUEST_SESSION_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(GUEST_SESSION_STORAGE_KEY) ||
+      sessionStorage.getItem(GUEST_SESSION_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed && parsed.uid && parsed.isAnonymous) {
+      // Migrate older sessionStorage-only guest sessions into localStorage so iOS Safari reloads keep them
+      try {
+        if (!localStorage.getItem(GUEST_SESSION_STORAGE_KEY)) {
+          localStorage.setItem(GUEST_SESSION_STORAGE_KEY, raw);
+        }
+      } catch {}
       return parsed as User;
     }
   } catch {}
   return null;
+}
+
+function hasCachedFirebaseAuthToken(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith('firebase:authUser:')) {
+        const v = window.localStorage.getItem(k);
+        if (v && v.length > 20 && v !== 'null') return true;
+      }
+    }
+  } catch {}
+  return false;
 }
 
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
@@ -157,12 +209,31 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   };
 
   useEffect(() => {
+    let active = true;
+    let nullDebounceTimer: number | null = null;
+
+    // Complete any pending iOS Safari redirect sign-in seamlessly on return
+    getRedirectResult(auth)
+      .then((res) => {
+        if (active && res?.user) {
+          clearStoredLocalGuest();
+          setUser(res.user);
+          setLoading(false);
+          setAuthError(null);
+        }
+      })
+      .catch(() => {});
+
     // Listen for auth state changes immediately from local cache / network
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      if (!active) return;
+      if (nullDebounceTimer !== null) {
+        window.clearTimeout(nullDebounceTimer);
+        nullDebounceTimer = null;
+      }
+
       if (currentUser) {
-        try {
-          sessionStorage.removeItem(GUEST_SESSION_STORAGE_KEY);
-        } catch {}
+        clearStoredLocalGuest();
         setUser(currentUser);
         setLoading(false);
         setAuthError(null);
@@ -173,28 +244,78 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         }, 120);
       } else {
         const localGuest = readStoredLocalGuest();
-        setUser(localGuest);
-        setLoading(false);
         if (localGuest) {
+          setUser(localGuest);
+          setLoading(false);
           window.setTimeout(() => {
             syncUserSessionRecord(localGuest, 'guest').catch(() => {});
           }, 120);
+          return;
         }
+
+        // On iOS/iPadOS Safari, returning from background or waking storage can briefly fire null
+        // while Firebase is still rehydrating the cached localStorage token. Wait for authStateReady
+        // before confirming logout so players are never falsely kicked to the login screen.
+        if (hasCachedFirebaseAuthToken()) {
+          const settle = async () => {
+            try {
+              if (typeof (auth as any).authStateReady === 'function') {
+                await (auth as any).authStateReady();
+              }
+            } catch {}
+            if (!active) return;
+            if (auth.currentUser) {
+              clearStoredLocalGuest();
+              setUser(auth.currentUser);
+              setLoading(false);
+              return;
+            }
+            nullDebounceTimer = window.setTimeout(() => {
+              if (!active) return;
+              const settledUser = auth.currentUser || readStoredLocalGuest();
+              setUser(settledUser);
+              setLoading(false);
+            }, 600);
+          };
+          settle();
+          return;
+        }
+
+        setUser(null);
+        setLoading(false);
       }
     });
 
-    return () => unsubscribe();
+    return () => {
+      active = false;
+      if (nullDebounceTimer !== null) {
+        window.clearTimeout(nullDebounceTimer);
+      }
+      unsubscribe();
+    };
   }, []);
 
-  // Keep active user presence fresh when returning to tab or interacting after idle
+  // Keep active user presence & Firebase ID token fresh when returning to tab, BFCache restore (iOS pageshow), or after idle
   useEffect(() => {
     if (!user) return;
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
+        if (auth.currentUser) {
+          auth.currentUser.getIdToken(false).catch(() => {});
+        }
         syncUserSessionRecord(user).catch(() => {});
       }
     };
+    const handlePageShow = () => {
+      if (auth.currentUser) {
+        setUser(auth.currentUser);
+        auth.currentUser.getIdToken(false).catch(() => {});
+      }
+      syncUserSessionRecord(user).catch(() => {});
+    };
     window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('online', handlePageShow);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
@@ -203,6 +324,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     }, 5 * 60 * 1000);
     return () => {
       window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('online', handlePageShow);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.clearInterval(interval);
     };
@@ -324,12 +447,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     }, 25000);
 
     try {
+      await ensurePersistentAuth();
       // Direct single-roundtrip popup sign-in (avoids slow failed anonymous linkWithPopup roundtrips)
       const result = await signInWithPopup(auth, googleProvider);
       if (result?.user) {
-        try {
-          sessionStorage.removeItem(GUEST_SESSION_STORAGE_KEY);
-        } catch {}
+        clearStoredLocalGuest();
         setUser(result.user);
         setLoading(false);
         setAuthError(null);
@@ -343,12 +465,24 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         if (cred) {
           const credResult = await signInWithCredential(auth, cred);
           if (credResult?.user) {
+            clearStoredLocalGuest();
             setUser(credResult.user);
             setLoading(false);
             setAuthError(null);
           }
           return;
         }
+      }
+
+      if (
+        isIOSWebKit() &&
+        (error?.code === 'auth/popup-blocked' ||
+          error?.code === 'auth/operation-not-supported-in-this-environment')
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch {}
       }
 
       if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') {
@@ -377,7 +511,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     setIsAuthenticating(true);
     setAuthError(null);
     try {
+      await ensurePersistentAuth();
       const cred = await signInWithEmailAndPassword(auth, email.trim(), pass);
+      clearStoredLocalGuest();
       setUser(cred.user);
       return cred.user;
     } catch (error: any) {
@@ -398,6 +534,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     setIsAuthenticating(true);
     setAuthError(null);
     try {
+      await ensurePersistentAuth();
       const userCredential = await createUserWithEmailAndPassword(auth, email.trim(), pass);
       if (userCredential.user) {
         const displayName = name.trim() || email.split('@')[0];
@@ -442,6 +579,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     const displayName = guestName?.trim() || 'Guest Player';
     const nowMs = Date.now();
     try {
+      await ensurePersistentAuth();
       let currentUser = auth.currentUser;
       if (!currentUser || !currentUser.isAnonymous) {
         const cred = await signInAnonymously(auth);
@@ -468,8 +606,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       return currentUser;
     } catch (error: any) {
       console.warn('Firebase anonymous auth unavailable, activating guest session:', error?.code || error?.message);
-      // Graceful fallback guest session when Anonymous provider is disabled in Firebase Console or offline
-      const guestUid = `guest-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      // Graceful fallback guest session persisted in localStorage so iOS Safari tab reloads keep the player signed in
+      const existingGuest = readStoredLocalGuest();
+      const guestUid =
+        existingGuest?.uid || `guest-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
       const fallbackGuest = {
         uid: guestUid,
         displayName,
@@ -479,13 +619,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         isLocalGuestSession: true,
         providerData: [],
         metadata: {
-          creationTime: new Date(nowMs).toUTCString(),
+          creationTime: existingGuest?.metadata?.creationTime || new Date(nowMs).toUTCString(),
           lastSignInTime: new Date(nowMs).toUTCString(),
         },
       } as unknown as User;
-      try {
-        sessionStorage.setItem(GUEST_SESSION_STORAGE_KEY, JSON.stringify(fallbackGuest));
-      } catch {}
+      writeStoredLocalGuest(fallbackGuest);
       setUser(fallbackGuest);
       await syncUserSessionRecord(fallbackGuest, 'guest');
       setAuthError(null);
@@ -497,9 +635,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
   const logout = async () => {
     try {
-      try {
-        sessionStorage.removeItem(GUEST_SESSION_STORAGE_KEY);
-      } catch {}
+      clearStoredLocalGuest();
       if (auth.currentUser) {
         await signOut(auth);
       }

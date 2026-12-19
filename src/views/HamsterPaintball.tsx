@@ -1888,7 +1888,9 @@ export default function HamsterPaintball({
     if (initialSetup.current.isJoiningStudent) {
       if (initialGame?.playerName) return String(initialGame.playerName).slice(0, 16);
       if (typeof window !== 'undefined') {
-        const savedName = sessionStorage.getItem('hamster_pb_student_name');
+        const savedName =
+          localStorage.getItem('hamster_pb_student_name') ||
+          sessionStorage.getItem('hamster_pb_student_name');
         if (savedName && savedName.trim() && savedName !== 'Teacher Jan') {
           return savedName.slice(0, 16);
         }
@@ -1900,7 +1902,9 @@ export default function HamsterPaintball({
 
   const [selectedSkinIdx, setSelectedSkinIdx] = useState<number>(() => {
     if (typeof window !== 'undefined') {
-      const raw = Number(sessionStorage.getItem('hamster_pb_skin_idx'));
+      const raw = Number(
+        localStorage.getItem('hamster_pb_skin_idx') ?? sessionStorage.getItem('hamster_pb_skin_idx')
+      );
       if (Number.isFinite(raw) && raw >= 0 && raw < HAMSTER_SKINS.length) {
         return Math.floor(raw);
       }
@@ -1910,7 +1914,8 @@ export default function HamsterPaintball({
 
   const [myTeam, setMyTeam] = useState<TeamId>(() => {
     if (typeof window !== 'undefined') {
-      const savedTeam = sessionStorage.getItem('hamster_pb_my_team');
+      const savedTeam =
+        localStorage.getItem('hamster_pb_my_team') || sessionStorage.getItem('hamster_pb_my_team');
       if (savedTeam === 'green' || savedTeam === 'blue') {
         return 'green';
       }
@@ -2602,20 +2607,18 @@ export default function HamsterPaintball({
     typeof window !== 'undefined' && sessionStorage.getItem('hamster_pb_manual_team') === '1'
   );
 
-  // Persist selected character, team color, and student nickname across modal reopens
+  // Persist selected character, team color, and student nickname in localStorage + sessionStorage so iOS Safari reloads keep them
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    try {
-      sessionStorage.setItem('hamster_pb_skin_idx', String(selectedSkinIdx));
-    } catch {}
+    try { localStorage.setItem('hamster_pb_skin_idx', String(selectedSkinIdx)); } catch {}
+    try { sessionStorage.setItem('hamster_pb_skin_idx', String(selectedSkinIdx)); } catch {}
   }, [selectedSkinIdx]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (myTeam === 'red' || myTeam === 'blue' || myTeam === 'green' || myTeam === 'gold') {
-      try {
-        sessionStorage.setItem('hamster_pb_my_team', myTeam);
-      } catch {}
+      try { localStorage.setItem('hamster_pb_my_team', myTeam); } catch {}
+      try { sessionStorage.setItem('hamster_pb_my_team', myTeam); } catch {}
     }
   }, [myTeam]);
 
@@ -2623,9 +2626,9 @@ export default function HamsterPaintball({
     if (typeof window === 'undefined' || role !== 'player') return;
     const trimmed = playerName.trim();
     if (trimmed && trimmed !== 'Teacher Jan') {
-      try {
-        sessionStorage.setItem('hamster_pb_student_name', trimmed.slice(0, 16));
-      } catch {}
+      const safeName = trimmed.slice(0, 16);
+      try { localStorage.setItem('hamster_pb_student_name', safeName); } catch {}
+      try { sessionStorage.setItem('hamster_pb_student_name', safeName); } catch {}
     }
   }, [playerName, role]);
 
@@ -2830,16 +2833,21 @@ export default function HamsterPaintball({
     handleHostChangeCameraPreset(next);
   };
 
-  // Persistent Client Session ID in sessionStorage so page refreshes reclaim the same hamster instead of spawning ghosts!
+  // Persistent Client Session ID in localStorage + sessionStorage so iOS Safari reloads reclaim the same hamster instead of logging out!
   const clientIdRef = useRef<string>(
     (() => {
       if (typeof window !== 'undefined') {
-        const savedId = sessionStorage.getItem('hamster_pb_client_id');
+        const savedId =
+          localStorage.getItem('hamster_pb_client_id') ||
+          sessionStorage.getItem('hamster_pb_client_id');
         if (savedId && /^pb_[a-z0-9]{6,14}$/i.test(savedId)) {
+          try { localStorage.setItem('hamster_pb_client_id', savedId); } catch {}
+          try { sessionStorage.setItem('hamster_pb_client_id', savedId); } catch {}
           return savedId;
         }
         const fresh = `pb_${Math.random().toString(36).slice(2, 10)}`;
-        sessionStorage.setItem('hamster_pb_client_id', fresh);
+        try { localStorage.setItem('hamster_pb_client_id', fresh); } catch {}
+        try { sessionStorage.setItem('hamster_pb_client_id', fresh); } catch {}
         return fresh;
       }
       return `pb_${Math.random().toString(36).slice(2, 10)}`;

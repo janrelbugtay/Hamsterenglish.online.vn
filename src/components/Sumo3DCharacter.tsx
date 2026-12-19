@@ -544,10 +544,20 @@ export function playNormalizedFighterClip(
     return;
   }
 
-  // Fade out every other action so rapid transitions (Idle -> Run -> Attack -> Kick -> Run) never leave stale weights fighting over bones
-  inst.actions.forEach((action, name) => {
-    if (name !== targetName && action.isRunning()) {
+  // Fade out / stop every other unique action (including clamped finished LoopOnce clips like Fall!)
+  // Deduplicate by action instance because inst.actions stores aliases pointing to the same AnimationAction.
+  const visitedActions = new Set<THREE.AnimationAction>();
+  visitedActions.add(nextAction);
+  inst.actions.forEach((action) => {
+    if (visitedActions.has(action)) return;
+    visitedActions.add(action);
+    if (action.isRunning()) {
+      action.clampWhenFinished = false;
       action.fadeOut(fade);
+    } else if (action.enabled || action.getEffectiveWeight() > 0) {
+      // Clamped LoopOnce actions (e.g. finished 'Fall') have isRunning() === false yet keep weight === 1!
+      action.clampWhenFinished = false;
+      action.stop();
     }
   });
 
@@ -1351,7 +1361,7 @@ function updateFighterPreviewPose(
 // ============================================================================
 // OFFSCREEN 3D SNAPSHOT CACHE (Memory + Persistent IndexedDB for 0ms Reloads)
 // ============================================================================
-const SNAPSHOT_VERSION = 'v8';
+const SNAPSHOT_VERSION = 'v9';
 const SNAPSHOT_IDB_NAME = 'sumo-fighter-snapshots-db';
 const SNAPSHOT_IDB_STORE = 'portraits';
 const snapshotCache = new Map<string, string>();
@@ -1430,13 +1440,30 @@ let sharedSnapRenderer: THREE.WebGLRenderer | null = null;
 let sharedSnapEnvRT: THREE.WebGLRenderTarget | null = null;
 let snapRenderQueue: Promise<void> = Promise.resolve();
 
+function resetSharedSnapshotRenderer(): void {
+  try {
+    sharedSnapEnvRT?.dispose();
+  } catch {}
+  try {
+    sharedSnapRenderer?.dispose();
+  } catch {}
+  sharedSnapEnvRT = null;
+  sharedSnapRenderer = null;
+}
+
 function getSharedSnapshotRenderer(): {
   renderer: THREE.WebGLRenderer;
   envTexture: THREE.Texture;
 } | null {
   if (typeof document === 'undefined') return null;
   if (sharedSnapRenderer && sharedSnapEnvRT) {
-    return { renderer: sharedSnapRenderer, envTexture: sharedSnapEnvRT.texture };
+    try {
+      const gl = sharedSnapRenderer.getContext();
+      if (gl && !gl.isContextLost()) {
+        return { renderer: sharedSnapRenderer, envTexture: sharedSnapEnvRT.texture };
+      }
+    } catch {}
+    resetSharedSnapshotRenderer();
   }
   try {
     const renderer = new THREE.WebGLRenderer({
@@ -1462,7 +1489,30 @@ function getSharedSnapshotRenderer(): {
     sharedSnapEnvRT = envRT;
     return { renderer, envTexture: envRT.texture };
   } catch {
+    resetSharedSnapshotRenderer();
     return null;
+  }
+}
+
+function hasVisibleRenderedPixels(renderer: THREE.WebGLRenderer): boolean {
+  try {
+    const gl = renderer.getContext();
+    if (!gl || gl.isContextLost()) return false;
+    const width = renderer.domElement.width || 224;
+    const height = renderer.domElement.height || 224;
+    const pixels = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    // Sample every 16th pixel across the frame; a valid fighter portrait has hundreds of opaque pixels
+    let opaqueSamples = 0;
+    for (let i = 3; i < pixels.length; i += 64) {
+      if (pixels[i] > 28) {
+        opaqueSamples++;
+        if (opaqueSamples >= 12) return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
   }
 }
 
@@ -1492,76 +1542,95 @@ export async function renderSumo3DSnapshotAsync(
 
       return await new Promise<string>((resolve) => {
         snapRenderQueue = snapRenderQueue.then(async () => {
-          const alreadyRendered = snapshotCache.get(cacheKey);
-          if (alreadyRendered) {
-            resolve(alreadyRendered);
-            return;
-          }
-          const ctx = getSharedSnapshotRenderer();
-          if (!ctx) {
+          let inst: NormalizedFighterInstance | null = null;
+          try {
+            const alreadyRendered = snapshotCache.get(cacheKey);
+            if (alreadyRendered) {
+              resolve(alreadyRendered);
+              return;
+            }
+            const ctx = getSharedSnapshotRenderer();
+            if (!ctx) {
+              resolve('');
+              return;
+            }
+
+            const scene = new THREE.Scene();
+            scene.environment = ctx.envTexture;
+            scene.environmentIntensity = 0.92;
+
+            const hemiLight = new THREE.HemisphereLight('#fffaf2', '#7d5f47', 1.02);
+            hemiLight.position.set(0, 8, 0);
+            scene.add(hemiLight);
+
+            const keyLight = new THREE.DirectionalLight('#fff8ef', 1.9);
+            keyLight.position.set(3.0, 5.2, 4.8);
+            scene.add(keyLight);
+
+            const rimLight = new THREE.DirectionalLight('#dbeeff', 0.72);
+            rimLight.position.set(-3.2, 2.8, -2.0);
+            scene.add(rimLight);
+
+            inst = buildNormalizedFighterInstance(asset, 4, true, NORMALIZED_TARGET_HEIGHT, {
+              skipVfx: true,
+            });
+            if (inst.mixer) {
+              inst.mixer.update(0.25);
+              inst.model.updateMatrixWorld(true);
+            }
+            const dir = team === 'left' ? 1 : -1;
+            inst.root.rotation.y =
+              viewMode === 'side'
+                ? dir * (Math.PI * 0.42)
+                : viewMode === 'tekken_hero'
+                  ? dir * 0.24
+                  : dir * 0.16;
+            scene.add(inst.root);
+
+            const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 40);
+            if (viewMode === 'tekken_hero') {
+              camera.position.set(0, 1.24, 4.65);
+              camera.lookAt(0, 1.18, 0);
+            } else {
+              camera.position.set(0, 1.24, 5.05);
+              camera.lookAt(0, 1.18, 0);
+            }
+
+            ctx.renderer.clear();
+            ctx.renderer.render(scene, camera);
+
+            // Guard against WebGL context eviction (e.g., when 4 live 3D arenas mount simultaneously):
+            // NEVER cache a completely blank/transparent frame into memory or IndexedDB!
+            const hasPixels = hasVisibleRenderedPixels(ctx.renderer);
+            let dataUrl = '';
+            if (hasPixels) {
+              dataUrl = ctx.renderer.domElement.toDataURL('image/webp', 0.88);
+              if (!dataUrl || !dataUrl.startsWith('data:image/webp')) {
+                dataUrl = ctx.renderer.domElement.toDataURL('image/png');
+              }
+              if (dataUrl && dataUrl.length > 100) {
+                snapshotCache.set(cacheKey, dataUrl);
+                saveSnapshotToIDB(cacheKey, dataUrl);
+              }
+            } else {
+              // Context was likely evicted or not ready — reset shared renderer so next call recreates cleanly
+              resetSharedSnapshotRenderer();
+            }
+
+            resolve(dataUrl);
+          } catch (innerErr) {
+            console.warn('Fighter 3D snapshot queue step failed:', innerErr);
+            resetSharedSnapshotRenderer();
             resolve('');
-            return;
+          } finally {
+            if (inst) {
+              inst.mixer?.stopAllAction();
+              inst.disposables.geometries.forEach((g) => g.dispose());
+              inst.disposables.materials.forEach((m) => m.dispose());
+            }
+            // Yield briefly so the UI stays 60fps responsive while populating roster portraits
+            await new Promise((r) => window.setTimeout(r, 12));
           }
-
-          const scene = new THREE.Scene();
-          scene.environment = ctx.envTexture;
-          scene.environmentIntensity = 0.92;
-
-          const hemiLight = new THREE.HemisphereLight('#fffaf2', '#7d5f47', 1.02);
-          hemiLight.position.set(0, 8, 0);
-          scene.add(hemiLight);
-
-          const keyLight = new THREE.DirectionalLight('#fff8ef', 1.9);
-          keyLight.position.set(3.0, 5.2, 4.8);
-          scene.add(keyLight);
-
-          const rimLight = new THREE.DirectionalLight('#dbeeff', 0.72);
-          rimLight.position.set(-3.2, 2.8, -2.0);
-          scene.add(rimLight);
-
-          const inst = buildNormalizedFighterInstance(asset, 4, true, NORMALIZED_TARGET_HEIGHT, {
-            skipVfx: true,
-          });
-          if (inst.mixer) {
-            inst.mixer.update(0.25);
-            inst.model.updateMatrixWorld(true);
-          }
-          const dir = team === 'left' ? 1 : -1;
-          inst.root.rotation.y =
-            viewMode === 'side'
-              ? dir * (Math.PI * 0.42)
-              : viewMode === 'tekken_hero'
-                ? dir * 0.24
-                : dir * 0.16;
-          scene.add(inst.root);
-
-          const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 40);
-          if (viewMode === 'tekken_hero') {
-            camera.position.set(0, 1.24, 4.65);
-            camera.lookAt(0, 1.18, 0);
-          } else {
-            camera.position.set(0, 1.24, 5.05);
-            camera.lookAt(0, 1.18, 0);
-          }
-
-          ctx.renderer.clear();
-          ctx.renderer.render(scene, camera);
-          let dataUrl = ctx.renderer.domElement.toDataURL('image/webp', 0.88);
-          if (!dataUrl || !dataUrl.startsWith('data:image/webp')) {
-            dataUrl = ctx.renderer.domElement.toDataURL('image/png');
-          }
-
-          inst.mixer?.stopAllAction();
-          inst.disposables.geometries.forEach((g) => g.dispose());
-          inst.disposables.materials.forEach((m) => m.dispose());
-
-          if (dataUrl && dataUrl.length > 100) {
-            snapshotCache.set(cacheKey, dataUrl);
-            saveSnapshotToIDB(cacheKey, dataUrl);
-          }
-          resolve(dataUrl);
-          // Yield briefly so the UI stays 60fps responsive while populating roster portraits
-          await new Promise((r) => window.setTimeout(r, 12));
         });
       });
     } catch (err) {
@@ -1657,7 +1726,17 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
   const [useStaticSnapshot, setUseStaticSnapshot] = useState<boolean>(!wantsLiveWebGL);
   const [snapshotUrl, setSnapshotUrl] = useState<string>(() => {
     const key = `${fighterKey}__${team}__${resolvedViewMode}__${SNAPSHOT_VERSION}`;
-    return snapshotCache.get(key) || snapshotCache.get(`${fighterKey}__left__library__${SNAPSHOT_VERSION}`) || '';
+    return (
+      snapshotCache.get(key) ||
+      snapshotCache.get(`${fighterKey}__left__library__${SNAPSHOT_VERSION}`) ||
+      snapshotCache.get(`${fighterKey}__right__library__${SNAPSHOT_VERSION}`) ||
+      ''
+    );
+  });
+  const [snapshotMirrored, setSnapshotMirrored] = useState<boolean>(() => {
+    const key = `${fighterKey}__${team}__${resolvedViewMode}__${SNAPSHOT_VERSION}`;
+    if (snapshotCache.get(key)) return false;
+    return team === 'right' && Boolean(snapshotCache.get(`${fighterKey}__left__library__${SNAPSHOT_VERSION}`));
   });
   const [modelReady, setModelReady] = useState<boolean>(false);
 
@@ -1711,31 +1790,70 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
   useEffect(() => {
     let cancelled = false;
     const cacheKey = `${fighterKey}__${team}__${resolvedViewMode}__${SNAPSHOT_VERSION}`;
+    const oppositeTeam: 'left' | 'right' = team === 'left' ? 'right' : 'left';
+    const oppositeLibKey = `${fighterKey}__${oppositeTeam}__library__${SNAPSHOT_VERSION}`;
     const fallbackLibKey = `${fighterKey}__left__library__${SNAPSHOT_VERSION}`;
-    const cached = snapshotCache.get(cacheKey) || snapshotCache.get(fallbackLibKey);
-    if (cached) {
-      setSnapshotUrl(cached);
+
+    const exactCached = snapshotCache.get(cacheKey);
+    if (exactCached) {
+      setSnapshotUrl(exactCached);
+      setSnapshotMirrored(false);
     } else {
-      setSnapshotUrl('');
+      const fallbackCached = snapshotCache.get(fallbackLibKey) || snapshotCache.get(oppositeLibKey);
+      if (fallbackCached) {
+        setSnapshotUrl(fallbackCached);
+        setSnapshotMirrored(team === 'right' && fallbackCached === snapshotCache.get(fallbackLibKey));
+      } else {
+        setSnapshotUrl('');
+        setSnapshotMirrored(false);
+      }
     }
 
     if (!wantsLiveWebGL || useStaticSnapshot) {
-      renderSumo3DSnapshotAsync(fighterKey, team, resolvedViewMode, {
-        priority: resolvedViewMode === 'library' ? 'low' : 'high',
-      }).then((url) => {
-        if (!cancelled && url) setSnapshotUrl(url);
-      });
+      // For compact HUD icons (size === 'icon'), if the opposite-side library snapshot is already cached,
+      // mirroring it is instant and avoids creating extra WebGL renders while 4 live arenas are running!
+      const instantLeftLib = snapshotCache.get(fallbackLibKey);
+      if (resolvedSize === 'icon' && team === 'right' && instantLeftLib) {
+        setSnapshotUrl(instantLeftLib);
+        setSnapshotMirrored(true);
+      } else {
+        renderSumo3DSnapshotAsync(fighterKey, team, resolvedViewMode, {
+          priority: resolvedViewMode === 'library' ? 'low' : 'high',
+        }).then((url) => {
+          if (cancelled) return;
+          if (url) {
+            setSnapshotUrl(url);
+            setSnapshotMirrored(false);
+          } else {
+            // If direct render failed (e.g. WebGL context pressure), try left-side library cache or render left-side fallback
+            const fb = snapshotCache.get(fallbackLibKey) || snapshotCache.get(oppositeLibKey);
+            if (fb) {
+              setSnapshotUrl(fb);
+              setSnapshotMirrored(team === 'right' && fb === snapshotCache.get(fallbackLibKey));
+            }
+          }
+        });
+      }
     } else {
       warmSnapshotCacheFromIDB().then(() => {
         if (cancelled) return;
-        const warmed = snapshotCache.get(cacheKey) || snapshotCache.get(fallbackLibKey);
-        if (warmed) setSnapshotUrl(warmed);
+        const exactWarmed = snapshotCache.get(cacheKey);
+        if (exactWarmed) {
+          setSnapshotUrl(exactWarmed);
+          setSnapshotMirrored(false);
+          return;
+        }
+        const warmed = snapshotCache.get(fallbackLibKey) || snapshotCache.get(oppositeLibKey);
+        if (warmed) {
+          setSnapshotUrl(warmed);
+          setSnapshotMirrored(team === 'right' && warmed === snapshotCache.get(fallbackLibKey));
+        }
       });
     }
     return () => {
       cancelled = true;
     };
-  }, [fighterKey, team, resolvedViewMode, wantsLiveWebGL, useStaticSnapshot]);
+  }, [fighterKey, team, resolvedViewMode, resolvedSize, wantsLiveWebGL, useStaticSnapshot]);
 
   useEffect(() => {
     if (!wantsLiveWebGL) {
@@ -1987,7 +2105,9 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
               src={snapshotUrl}
               alt={`${FIGHTER_DISPLAY_NAMES[fighterKey]} 3D`}
               referrerPolicy="no-referrer"
-              className="w-full h-full object-contain pointer-events-none select-none transition-transform duration-200 group-hover:scale-105"
+              className={`w-full h-full object-contain pointer-events-none select-none transition-transform duration-200 ${
+                snapshotMirrored ? '-scale-x-100 group-hover:scale-y-105' : 'group-hover:scale-105'
+              }`}
             />
           ) : (
             <div

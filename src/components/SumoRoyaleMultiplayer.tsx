@@ -24,7 +24,13 @@ import {
   ArrowRight,
   Plus,
   Trash2,
-  ArrowLeftRight
+  ArrowLeftRight,
+  ChevronDown,
+  ChevronUp,
+  CheckCircle2,
+  XCircle,
+  BarChart3,
+  ListChecks
 } from 'lucide-react';
 import {
   SumoCharacter,
@@ -71,6 +77,17 @@ export interface SumoRoyaleQuestion {
   answerIndex: number;
 }
 
+export interface SumoRoyaleAnswerRecord {
+  id: string;
+  round: number;
+  questionId: string | number;
+  questionText: string;
+  selectedAnswer: string;
+  correctAnswer: string;
+  isCorrect: boolean;
+  timestamp: number;
+}
+
 export interface SumoRoyalePlayer {
   id: string;
   name: string;
@@ -82,6 +99,8 @@ export interface SumoRoyalePlayer {
   eliminatedRound?: number;
   wins: number;
   correctCount: number;
+  wrongCount?: number;
+  answerHistory?: SumoRoyaleAnswerRecord[];
   totalTimeMs: number;
   isBot?: boolean;
   kicked?: boolean;
@@ -98,6 +117,46 @@ export interface SumoRoyalePlayer {
   isCorrect?: boolean | null;
   characterUpdatedAt?: number;
   updatedAt?: number;
+}
+
+function mergePlayerAnswerHistory(
+  existing?: SumoRoyaleAnswerRecord[],
+  incoming?: SumoRoyaleAnswerRecord[]
+): SumoRoyaleAnswerRecord[] {
+  const byId = new Map<string, SumoRoyaleAnswerRecord>();
+  if (Array.isArray(existing)) {
+    existing.forEach((rec) => {
+      if (rec && rec.id) byId.set(String(rec.id), rec);
+    });
+  }
+  if (Array.isArray(incoming)) {
+    incoming.forEach((rec) => {
+      if (rec && rec.id) byId.set(String(rec.id), rec);
+    });
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => Number(a.timestamp || 0) - Number(b.timestamp || 0))
+    .slice(-100);
+}
+
+function computePlayerAnswerStats(
+  p: SumoRoyalePlayer,
+  fallbackHistory?: SumoRoyaleAnswerRecord[]
+): {
+  correct: number;
+  wrong: number;
+  total: number;
+  accuracy: number;
+  history: SumoRoyaleAnswerRecord[];
+} {
+  const history = mergePlayerAnswerHistory(p.answerHistory, fallbackHistory);
+  const histCorrect = history.reduce((sum, r) => sum + (r.isCorrect ? 1 : 0), 0);
+  const histWrong = history.reduce((sum, r) => sum + (r.isCorrect ? 0 : 1), 0);
+  const correct = Math.max(Number(p.correctCount || 0), histCorrect);
+  const wrong = Math.max(Number(p.wrongCount || 0), histWrong);
+  const total = correct + wrong;
+  const accuracy = total > 0 ? Math.round((correct / total) * 100) : 0;
+  return { correct, wrong, total, accuracy, history };
 }
 
 export interface SumoRoyaleTeam {
@@ -1071,10 +1130,17 @@ export function SumoRoyaleMultiplayer({
   // ============================================================================
   const [studentId] = useState<string>(() => {
     try {
-      const existing = sessionStorage.getItem('sumo_royale_student_id');
-      if (existing) return existing;
+      const existing =
+        localStorage.getItem('sumo_royale_student_id') ||
+        sessionStorage.getItem('sumo_royale_student_id');
+      if (existing) {
+        try { localStorage.setItem('sumo_royale_student_id', existing); } catch {}
+        try { sessionStorage.setItem('sumo_royale_student_id', existing); } catch {}
+        return existing;
+      }
       const created = 'sr_' + Math.random().toString(36).slice(2, 10);
-      sessionStorage.setItem('sumo_royale_student_id', created);
+      try { localStorage.setItem('sumo_royale_student_id', created); } catch {}
+      try { sessionStorage.setItem('sumo_royale_student_id', created); } catch {}
       return created;
     } catch {
       return 'sr_' + Math.random().toString(36).slice(2, 10);
@@ -1127,6 +1193,9 @@ export function SumoRoyaleMultiplayer({
     null
   );
   const [studentActiveRoundTracker, setStudentActiveRoundTracker] = useState<number>(0);
+  const [studentAnswerHistory, setStudentAnswerHistory] = useState<SumoRoyaleAnswerRecord[]>([]);
+  const [resultTab, setResultTab] = useState<'leaderboard' | 'questions'>('leaderboard');
+  const [expandedResultId, setExpandedResultId] = useState<string | null>(null);
 
   // Refs for host loop, race-free sync sequencing, & question deck
   const playersRef = useRef<SumoRoyalePlayer[]>(players);
@@ -1161,6 +1230,8 @@ export function SumoRoyaleMultiplayer({
   studentStreakRef.current = studentStreak;
   const studentShieldRef = useRef<boolean>(studentShield);
   studentShieldRef.current = studentShield;
+  const studentAnswerHistoryRef = useRef<SumoRoyaleAnswerRecord[]>(studentAnswerHistory);
+  studentAnswerHistoryRef.current = studentAnswerHistory;
   const hasJoinedRoomRef = useRef<boolean>(hasJoinedRoom);
   hasJoinedRoomRef.current = hasJoinedRoom;
   const roomCodeRef = useRef<string>(roomCode);
@@ -1400,9 +1471,8 @@ export function SumoRoyaleMultiplayer({
             studentJoinedAtRef.current > 0 &&
             kickedAt <= studentJoinedAtRef.current + 250;
           if (!isStaleKick) {
-            try {
-              sessionStorage.removeItem('sumo_royale_active_session');
-            } catch {}
+            try { localStorage.removeItem('sumo_royale_active_session'); } catch {}
+            try { sessionStorage.removeItem('sumo_royale_active_session'); } catch {}
             setHasJoinedRoom(false);
             setJoinError('You were removed from the room by the host.');
             return;
@@ -2111,6 +2181,7 @@ export function SumoRoyaleMultiplayer({
                     name: rp.name || p.name,
                     character: cleanChar,
                     characterUpdatedAt: Math.max(Number(p.characterUpdatedAt || 0), charTs),
+                    answerHistory: mergePlayerAnswerHistory(p.answerHistory, rp.answerHistory),
                     ...(phaseRef.current === 'QUESTION' &&
                     rp.answeredRound === roundNumberRef.current
                       ? {
@@ -2138,6 +2209,8 @@ export function SumoRoyaleMultiplayer({
                 eliminated: false,
                 wins: 0,
                 correctCount: 0,
+                wrongCount: 0,
+                answerHistory: mergePlayerAnswerHistory(undefined, rp.answerHistory),
                 totalTimeMs: 0,
                 roundPushes: 0,
                 roundWrong: 0
@@ -2221,6 +2294,8 @@ export function SumoRoyaleMultiplayer({
               eliminated: false,
               wins: 0,
               correctCount: 0,
+              wrongCount: 0,
+              answerHistory: mergePlayerAnswerHistory(undefined, rp.answerHistory),
               totalTimeMs: 0,
               roundPushes: 0,
               roundWrong: 0
@@ -2251,13 +2326,15 @@ export function SumoRoyaleMultiplayer({
             (remoteChar !== local.character && remoteCharTs >= localCharTs);
           const nextName = useRemoteIdentity && rp.name ? rp.name : local.name;
           const nextChar = useRemoteIdentity ? remoteChar : local.character;
+          const mergedHistory = mergePlayerAnswerHistory(local.answerHistory, rp.answerHistory);
 
           if (
             nextName !== local.name ||
             nextChar !== local.character ||
             nextPushes !== (local.roundPushes || 0) ||
             nextWrong !== (local.roundWrong || 0) ||
-            nextLastPushAt !== (local.lastPushAt || 0)
+            nextLastPushAt !== (local.lastPushAt || 0) ||
+            mergedHistory.length !== (local.answerHistory?.length || 0)
           ) {
             hasAnyUpdate = true;
           }
@@ -2271,6 +2348,7 @@ export function SumoRoyaleMultiplayer({
             roundPushes: nextPushes,
             roundWrong: nextWrong,
             lastPushAt: nextLastPushAt,
+            answerHistory: mergedHistory,
             streak: isCurrentRound ? (rp.streak ?? local.streak ?? 0) : 0,
             shield: isCurrentRound ? Boolean(rp.shield ?? local.shield) : false
           });
@@ -2462,12 +2540,14 @@ export function SumoRoyaleMultiplayer({
     };
     document.addEventListener('visibilitychange', handleHostResume);
     window.addEventListener('online', handleHostResume);
+    window.addEventListener('pageshow', handleHostResume);
 
     return () => {
       window.clearInterval(interval);
       window.clearInterval(heartbeat);
       document.removeEventListener('visibilitychange', handleHostResume);
       window.removeEventListener('online', handleHostResume);
+      window.removeEventListener('pageshow', handleHostResume);
       if (unsubActionsFirestore) {
         try {
           unsubActionsFirestore();
@@ -2560,6 +2640,9 @@ export function SumoRoyaleMultiplayer({
         joinedAt: studentJoinedAtRef.current || now,
         kicked: false,
         kickedAt: 0,
+        ...(studentAnswerHistoryRef.current.length > 0
+          ? { answerHistory: studentAnswerHistoryRef.current }
+          : {}),
         ...(inQuestion
           ? {
               answeredRound: roundNumberRef.current,
@@ -2672,6 +2755,7 @@ export function SumoRoyaleMultiplayer({
     }, 9000);
     document.addEventListener('visibilitychange', handleStudentWakeOrOnline);
     window.addEventListener('online', handleStudentWakeOrOnline);
+    window.addEventListener('pageshow', handleStudentWakeOrOnline);
 
     return () => {
       triggerStudentSelfHealRef.current = null;
@@ -2679,6 +2763,7 @@ export function SumoRoyaleMultiplayer({
       window.clearInterval(heartbeatInterval);
       document.removeEventListener('visibilitychange', handleStudentWakeOrOnline);
       window.removeEventListener('online', handleStudentWakeOrOnline);
+      window.removeEventListener('pageshow', handleStudentWakeOrOnline);
       if (unsubFirestore) {
         try {
           unsubFirestore();
@@ -2697,6 +2782,12 @@ export function SumoRoyaleMultiplayer({
 
   // Reset student's per-round tug-of-war counters when a new QUESTION round starts
   useEffect(() => {
+    if (phase === 'LOBBY' || phase === 'SETTINGS') {
+      setStudentAnswerHistory([]);
+      setStudentActiveRoundTracker(0);
+    } else if (phase === 'VS_INTRO' && roundNumber === 1) {
+      setStudentAnswerHistory([]);
+    }
     if (phase === 'QUESTION' && roundNumber > 0 && studentActiveRoundTracker !== roundNumber) {
       setStudentActiveRoundTracker(roundNumber);
       setStudentQuestionIdx(0);
@@ -2971,8 +3062,9 @@ export function SumoRoyaleMultiplayer({
           return bot;
         }
 
-        // Fair bot pace: every 3.2s, each active bot has a 40% chance to land a hit
-        if (Math.random() < 0.4) {
+        // Fair bot pace: every 3.2s, each active bot has a 40% chance to land a hit, and 15% chance to miss
+        const roll = Math.random();
+        if (roll < 0.4) {
           anyBotPushed = true;
           return {
             ...bot,
@@ -2980,6 +3072,13 @@ export function SumoRoyaleMultiplayer({
             roundPushes: (bot.roundPushes || 0) + 1,
             correctCount: (bot.correctCount || 0) + 1,
             lastPushAt: Date.now()
+          };
+        } else if (roll < 0.55) {
+          return {
+            ...bot,
+            answeredRound: roundNumberRef.current,
+            roundWrong: (bot.roundWrong || 0) + 1,
+            wrongCount: (bot.wrongCount || 0) + 1
           };
         }
         return bot;
@@ -3027,9 +3126,11 @@ export function SumoRoyaleMultiplayer({
     const playerMap = new Map<string, SumoRoyalePlayer>();
     currentPlayers.forEach((p) => {
       const pushes = p.answeredRound === activeRound ? p.roundPushes || 0 : 0;
+      const wrongs = p.answeredRound === activeRound ? p.roundWrong || 0 : 0;
       playerMap.set(p.id, {
         ...p,
-        correctCount: (p.correctCount || 0) + (p.isBot ? 0 : pushes)
+        correctCount: (p.correctCount || 0) + (p.isBot ? 0 : pushes),
+        wrongCount: (p.wrongCount || 0) + (p.isBot ? 0 : wrongs)
       });
     });
 
@@ -3689,6 +3790,8 @@ export function SumoRoyaleMultiplayer({
       eliminatedRound: undefined,
       wins: 0,
       correctCount: 0,
+      wrongCount: 0,
+      answerHistory: [],
       totalTimeMs: 0,
       roundPushes: 0,
       roundWrong: 0,
@@ -3799,6 +3902,8 @@ export function SumoRoyaleMultiplayer({
       eliminatedRound: undefined,
       wins: 0,
       correctCount: 0,
+      wrongCount: 0,
+      answerHistory: [],
       totalTimeMs: 0,
       answeredRound: 0,
       roundPushes: 0,
@@ -3989,9 +4094,12 @@ export function SumoRoyaleMultiplayer({
 
       if (!joinedSuccessfully) {
         if (overrideOpts?.silent) {
-          try {
-            sessionStorage.removeItem('sumo_royale_active_session');
-          } catch {}
+          // Only clear stored session when the server explicitly says the room no longer exists (404),
+          // NOT on transient iOS wake-up / Wi-Fi reconnect hiccups!
+          if (apiRes.status === 404) {
+            try { localStorage.removeItem('sumo_royale_active_session'); } catch {}
+            try { sessionStorage.removeItem('sumo_royale_active_session'); } catch {}
+          }
         } else {
           setJoinError(
             apiRes.data?.error ||
@@ -4018,18 +4126,16 @@ export function SumoRoyaleMultiplayer({
         }
       } catch {}
 
-      // Persist active session so accidental mobile reload / screen-lock refresh seamlessly reconnects
-      try {
-        sessionStorage.setItem(
-          'sumo_royale_active_session',
-          JSON.stringify({
-            roomCode: cleanCode,
-            name: cleanName,
-            character: cleanChar,
-            joinedAt: joinTs
-          })
-        );
-      } catch {}
+      // Persist active session in BOTH localStorage and sessionStorage so iOS/iPadOS Safari tab reloads
+      // or screen-lock refreshes seamlessly reclaim the exact student fighter!
+      const serializedSession = JSON.stringify({
+        roomCode: cleanCode,
+        name: cleanName,
+        character: cleanChar,
+        joinedAt: joinTs
+      });
+      try { localStorage.setItem('sumo_royale_active_session', serializedSession); } catch {}
+      try { sessionStorage.setItem('sumo_royale_active_session', serializedSession); } catch {}
 
       setRoomCode(cleanCode);
       setHasJoinedRoom(true);
@@ -4045,12 +4151,14 @@ export function SumoRoyaleMultiplayer({
     }
   };
 
-  // Auto-reconnect student cleanly after accidental mobile tab reload or screen lock
+  // Auto-reconnect student cleanly after accidental iOS/iPadOS Safari tab reload or screen lock
   useEffect(() => {
     if (role !== 'student' || hasJoinedRoom || autoRejoinAttemptedRef.current) return;
     autoRejoinAttemptedRef.current = true;
     try {
-      const raw = sessionStorage.getItem('sumo_royale_active_session');
+      const raw =
+        localStorage.getItem('sumo_royale_active_session') ||
+        sessionStorage.getItem('sumo_royale_active_session');
       if (!raw) return;
       const saved = JSON.parse(raw);
       if (
@@ -4062,8 +4170,10 @@ export function SumoRoyaleMultiplayer({
       ) {
         return;
       }
-      if (Date.now() - Number(saved.joinedAt || 0) > 30 * 60 * 1000) {
-        sessionStorage.removeItem('sumo_royale_active_session');
+      // Keep active session valid for 2 hours to cover full classroom lessons & iPad standby periods
+      if (Date.now() - Number(saved.joinedAt || 0) > 2 * 60 * 60 * 1000) {
+        try { localStorage.removeItem('sumo_royale_active_session'); } catch {}
+        try { sessionStorage.removeItem('sumo_royale_active_session'); } catch {}
         return;
       }
       const targetUrlCode = (initialRoomCode || '').trim().toUpperCase();
@@ -4075,6 +4185,21 @@ export function SumoRoyaleMultiplayer({
         code: saved.roomCode,
         character: saved.character,
         silent: true
+      }).then(() => {
+        // Retry once after 1.6s if iOS Wi-Fi was still waking up when the tab first reloaded
+        window.setTimeout(() => {
+          if (hasJoinedRoomRef.current) return;
+          const stillSaved =
+            localStorage.getItem('sumo_royale_active_session') ||
+            sessionStorage.getItem('sumo_royale_active_session');
+          if (!stillSaved) return;
+          handleStudentJoin(undefined, {
+            name: saved.name,
+            code: saved.roomCode,
+            character: saved.character,
+            silent: true
+          }).catch(() => {});
+        }, 1600);
       });
     } catch {}
   }, [role, hasJoinedRoom, initialRoomCode]);
@@ -4091,13 +4216,14 @@ export function SumoRoyaleMultiplayer({
     );
     if (!hasJoinedRoom) return;
     try {
-      const raw = sessionStorage.getItem('sumo_royale_active_session');
+      const raw =
+        localStorage.getItem('sumo_royale_active_session') ||
+        sessionStorage.getItem('sumo_royale_active_session');
       if (raw) {
         const parsed = JSON.parse(raw);
-        sessionStorage.setItem(
-          'sumo_royale_active_session',
-          JSON.stringify({ ...parsed, character: cleanChar })
-        );
+        const updated = JSON.stringify({ ...parsed, character: cleanChar });
+        try { localStorage.setItem('sumo_royale_active_session', updated); } catch {}
+        try { sessionStorage.setItem('sumo_royale_active_session', updated); } catch {}
       }
     } catch {}
     const playerPayload = {
@@ -4152,6 +4278,19 @@ export function SumoRoyaleMultiplayer({
 
     const isCorrect = optIndex === activeQ.answerIndex;
     const now = Date.now();
+    const answerRecord: SumoRoyaleAnswerRecord = {
+      id: `${studentId}_${roundNumber}_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      round: roundNumber,
+      questionId: activeQ.id,
+      questionText: String(activeQ.text || '').trim() || `Question #${studentQuestionIdx + 1}`,
+      selectedAnswer: String(activeQ.options?.[optIndex] ?? ''),
+      correctAnswer: String(activeQ.options?.[activeQ.answerIndex] ?? ''),
+      isCorrect,
+      timestamp: now
+    };
+    const nextAnswerHistory = mergePlayerAnswerHistory(studentAnswerHistoryRef.current, [answerRecord]);
+    studentAnswerHistoryRef.current = nextAnswerHistory;
+    setStudentAnswerHistory(nextAnswerHistory);
 
     if (isCorrect) {
       const nextStreak = studentStreak + 1;
@@ -4243,7 +4382,8 @@ export function SumoRoyaleMultiplayer({
         roundWrong: studentLocalWrong,
         lastPushAt: now,
         streak: nextStreak,
-        shield: nextShield
+        shield: nextShield,
+        answerHistory: nextAnswerHistory
       };
       try {
         broadcastChannelRef.current?.postMessage({
@@ -4303,7 +4443,8 @@ export function SumoRoyaleMultiplayer({
         roundPushes: studentLocalPushes,
         roundWrong: nextWrong,
         streak: 0,
-        shield: false
+        shield: false,
+        answerHistory: nextAnswerHistory
       };
       try {
         broadcastChannelRef.current?.postMessage({
@@ -5730,42 +5871,161 @@ export function SumoRoyaleMultiplayer({
       );
     }
 
-    // 1F. Student CHAMPION Screen (Blue Single-Player Hamster Combat Theme)
+    // 1F. Student CHAMPION Screen (Blue Single-Player Hamster Combat Theme + Detailed Personal Results)
     if (phase === 'CHAMPION') {
       const isGrandChampion =
         myContender && !myContender.eliminated && myContender.energy > 0;
+      const myStats = me
+        ? computePlayerAnswerStats(me, studentAnswerHistory)
+        : {
+            correct: studentAnswerHistory.filter((r) => r.isCorrect).length,
+            wrong: studentAnswerHistory.filter((r) => !r.isCorrect).length,
+            total: studentAnswerHistory.length,
+            accuracy:
+              studentAnswerHistory.length > 0
+                ? Math.round(
+                    (studentAnswerHistory.filter((r) => r.isCorrect).length /
+                      studentAnswerHistory.length) *
+                      100
+                  )
+                : 0,
+            history: studentAnswerHistory
+          };
+      const accuracyColor =
+        myStats.accuracy >= 80
+          ? 'text-emerald-700'
+          : myStats.accuracy >= 50
+          ? 'text-amber-700'
+          : 'text-rose-700';
+      const accuracyBarColor =
+        myStats.accuracy >= 80
+          ? 'bg-emerald-500'
+          : myStats.accuracy >= 50
+          ? 'bg-amber-500'
+          : 'bg-rose-500';
+
       return (
         <GameBackground>
           <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center p-2.5 sm:p-6 select-none">
             <div
-              className="max-w-md w-full rounded-2xl sm:rounded-[36px] p-5 sm:p-8 text-center border-4 sm:border-[6px] border-white ring-2 sm:ring-4 ring-[#6bc2ff] shadow-[0_26px_65px_rgba(7,48,94,0.46),0_10px_0_#4ca6ee]"
+              className="max-w-xl w-full rounded-2xl sm:rounded-[36px] p-5 sm:p-7 text-center border-4 sm:border-[6px] border-white ring-2 sm:ring-4 ring-[#6bc2ff] shadow-[0_26px_65px_rgba(7,48,94,0.46),0_10px_0_#4ca6ee]"
               style={{
                 background:
                   'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
               }}
             >
-              <Crown className="w-12 h-12 sm:w-14 sm:h-14 text-amber-500 fill-amber-400 mx-auto mb-2 drop-shadow" />
+              <Crown className="w-10 h-10 sm:w-12 sm:h-12 text-amber-500 fill-amber-400 mx-auto mb-1.5 drop-shadow" />
               <h1 className="text-2xl sm:text-3xl font-black text-[#0c2d57] uppercase mb-1">
                 {isGrandChampion ? '🏆 GRAND CHAMPION!' : 'Tournament Complete!'}
               </h1>
-              <p className="text-xs sm:text-sm font-extrabold text-[#0369a1] mb-3 sm:mb-4">
+              <p className="text-xs sm:text-sm font-extrabold text-[#0369a1] mb-3">
                 {isGrandChampion
                   ? 'You conquered the Hamster Combat Arena!'
                   : `You won ${me?.wins || 0} arena match${(me?.wins || 0) === 1 ? '' : 'es'}!`}
               </p>
-              <div className="my-3 sm:my-4 p-3 sm:p-4 rounded-2xl sm:rounded-3xl bg-white/95 border-[3px] border-[#7dd3fc] flex justify-center shadow-inner">
-                <SumoCharacter
-                  team="left"
-                  character={myContender?.character || studentCharacter}
-                  compact
-                />
+
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-4">
+                <div className="p-3 rounded-2xl bg-white/95 border-[3px] border-[#7dd3fc] flex flex-col items-center shadow-inner shrink-0">
+                  <SumoCharacter
+                    team="left"
+                    character={myContender?.character || studentCharacter}
+                    compact
+                  />
+                  <div className="mt-2">
+                    <EnergyBar
+                      energy={myContender?.energy ?? 0}
+                      maxEnergy={myContender?.maxEnergy ?? startingEnergy}
+                      side="left"
+                      size="sm"
+                    />
+                  </div>
+                </div>
+
+                {/* Personal Accuracy & Question Summary */}
+                <div className="flex-1 w-full bg-white/95 rounded-2xl border-[3px] border-[#7dd3fc] p-4 text-left shadow-inner">
+                  <div className="flex items-baseline justify-between mb-2">
+                    <span className="text-xs font-extrabold text-[#0369a1]">Your Accuracy</span>
+                    <span className={`text-2xl sm:text-3xl font-black tabular-nums ${accuracyColor}`}>
+                      {myStats.total > 0 ? `${myStats.accuracy}%` : '—'}
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full rounded-full bg-sky-100 overflow-hidden mb-3">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${accuracyBarColor}`}
+                      style={{ width: `${myStats.total > 0 ? myStats.accuracy : 0}%` }}
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 divide-x divide-sky-200 text-center pt-1">
+                    <div className="px-1">
+                      <div className="text-lg sm:text-xl font-black text-[#0c2d57] tabular-nums">
+                        {myStats.total}
+                      </div>
+                      <div className="text-[11px] font-bold text-[#0369a1]">Questions</div>
+                    </div>
+                    <div className="px-1">
+                      <div className="text-lg sm:text-xl font-black text-emerald-700 tabular-nums">
+                        {myStats.correct}
+                      </div>
+                      <div className="text-[11px] font-bold text-emerald-700">Right</div>
+                    </div>
+                    <div className="px-1">
+                      <div className="text-lg sm:text-xl font-black text-rose-700 tabular-nums">
+                        {myStats.wrong}
+                      </div>
+                      <div className="text-[11px] font-bold text-rose-700">Wrong</div>
+                    </div>
+                  </div>
+                </div>
               </div>
-              <EnergyBar
-                energy={myContender?.energy ?? 0}
-                maxEnergy={myContender?.maxEnergy ?? startingEnergy}
-                side="left"
-                size="lg"
-              />
+
+              {myStats.history.length > 0 && (
+                <div className="bg-white/95 rounded-2xl border-[3px] border-[#7dd3fc] text-left overflow-hidden shadow-inner">
+                  <div className="px-4 py-2.5 border-b border-sky-200 flex items-center justify-between bg-sky-50/70">
+                    <span className="text-xs font-black text-[#0c2d57]">Your Question Review</span>
+                    <span className="text-xs font-bold text-[#0369a1] tabular-nums">
+                      {myStats.correct} / {myStats.total} correct
+                    </span>
+                  </div>
+                  <div className="max-h-52 overflow-y-auto divide-y divide-sky-100">
+                    {myStats.history.map((rec, i) => (
+                      <div key={rec.id} className="px-4 py-2.5 flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs sm:text-sm font-extrabold text-[#0c2d57] leading-snug">
+                            <span className="text-[#0369a1] tabular-nums mr-1.5">Q{i + 1}.</span>
+                            {rec.questionText}
+                          </div>
+                          <div className="mt-0.5 text-xs font-bold text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className={rec.isCorrect ? 'text-emerald-700' : 'text-rose-700'}>
+                              You answered: {rec.selectedAnswer || '—'}
+                            </span>
+                            {!rec.isCorrect && rec.correctAnswer && (
+                              <>
+                                <span aria-hidden="true" className="text-slate-300">·</span>
+                                <span className="text-emerald-700">
+                                  Right answer: {rec.correctAnswer}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <div className="shrink-0 flex items-center gap-1 pt-0.5">
+                          {rec.isCorrect ? (
+                            <span className="inline-flex items-center gap-1 text-xs font-black text-emerald-700">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                              Right
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-xs font-black text-rose-700">
+                              <XCircle className="w-4 h-4 text-rose-600" />
+                              Missed
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </GameBackground>
@@ -6709,6 +6969,25 @@ export function SumoRoyaleMultiplayer({
                   onClick={() => {
                     unlockFightingAudio();
                     hostSyncSeqRef.current += 1;
+                    // Fold any in-progress round answers into cumulative stats so Ending mid-round keeps exact totals
+                    let finalizedPlayers = playersRef.current;
+                    if (phaseRef.current === 'QUESTION') {
+                      const activeRound = roundNumberRef.current;
+                      finalizedPlayers = playersRef.current.map((p) => {
+                        if (p.isBot) return p;
+                        const pushes = p.answeredRound === activeRound ? p.roundPushes || 0 : 0;
+                        const wrongs = p.answeredRound === activeRound ? p.roundWrong || 0 : 0;
+                        return {
+                          ...p,
+                          correctCount: (p.correctCount || 0) + pushes,
+                          wrongCount: (p.wrongCount || 0) + wrongs,
+                          roundPushes: 0,
+                          roundWrong: 0
+                        };
+                      });
+                      playersRef.current = finalizedPlayers;
+                      setPlayers(finalizedPlayers);
+                    }
                     nextMatchupsRef.current = [];
                     resultEndsAtRef.current = 0;
                     phaseRef.current = 'CHAMPION';
@@ -6719,7 +6998,7 @@ export function SumoRoyaleMultiplayer({
                     playRoyaleSFX('victory', soundMuted);
                     pushHostStateToServer(
                       { phase: 'CHAMPION', nextMatchups: [], resultEndsAt: 0 },
-                      playersRef.current,
+                      finalizedPlayers,
                       true
                     );
                   }}
@@ -7205,7 +7484,7 @@ export function SumoRoyaleMultiplayer({
   }
 
   // ============================================================================
-  // RENDER 5: GRAND YOKOZUNA CHAMPION PODIUM (CHAMPION PHASE)
+  // RENDER 5: GRAND YOKOZUNA CHAMPION PODIUM & DETAILED RESULTS (CHAMPION PHASE)
   // ============================================================================
   const rankedContenders =
     matchType === 'solo'
@@ -7216,7 +7495,7 @@ export function SumoRoyaleMultiplayer({
             return (b.eliminatedRound || 999) - (a.eliminatedRound || 999);
           }
           if (b.wins !== a.wins) return b.wins - a.wins;
-          return (b.correctCount || 0) - (a.correctCount || 0);
+          return computePlayerAnswerStats(b).correct - computePlayerAnswerStats(a).correct;
         })
       : [...teams].sort((a, b) => {
           if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
@@ -7227,91 +7506,562 @@ export function SumoRoyaleMultiplayer({
           return b.wins - a.wins;
         });
 
+  const getContenderStats = (contender: SumoRoyalePlayer | SumoRoyaleTeam) => {
+    if (matchType === 'solo') {
+      const p = contender as SumoRoyalePlayer;
+      return {
+        ...computePlayerAnswerStats(p),
+        members: [p],
+        isBot: Boolean(p.isBot)
+      };
+    }
+    const members = players.filter((p) => p.teamId === contender.id && !p.kicked);
+    let correct = 0;
+    let wrong = 0;
+    let history: SumoRoyaleAnswerRecord[] = [];
+    members.forEach((m) => {
+      const s = computePlayerAnswerStats(m);
+      correct += s.correct;
+      wrong += s.wrong;
+      history = mergePlayerAnswerHistory(history, s.history);
+    });
+    const total = correct + wrong;
+    const accuracy = total > 0 ? Math.round((correct / total) * 100) : 0;
+    const isBot = members.length > 0 && members.every((m) => m.isBot);
+    return { correct, wrong, total, accuracy, history, members, isBot };
+  };
+
+  // Aggregate class totals (prefer human students if any exist, otherwise include AI contenders)
+  const humanPlayersInMatch = players.filter((p) => !p.isBot && !p.kicked);
+  const statsPopulation = humanPlayersInMatch.length > 0 ? humanPlayersInMatch : players.filter((p) => !p.kicked);
+  const classSummary = statsPopulation.reduce(
+    (acc, p) => {
+      const s = computePlayerAnswerStats(p);
+      acc.correct += s.correct;
+      acc.wrong += s.wrong;
+      acc.total += s.total;
+      return acc;
+    },
+    { correct: 0, wrong: 0, total: 0 }
+  );
+  const classAccuracyPct =
+    classSummary.total > 0 ? Math.round((classSummary.correct / classSummary.total) * 100) : 0;
+
+  // Aggregate per-question class breakdown (sorted from lowest % accuracy to highest so teachers review hardest questions first)
+  const questionBreakdownList = (() => {
+    const map = new Map<
+      string,
+      {
+        key: string;
+        questionText: string;
+        correctAnswer: string;
+        rightCount: number;
+        wrongCount: number;
+        totalAttempts: number;
+        accuracyPct: number;
+        wrongStudents: Array<{ name: string; selected: string }>;
+      }
+    >();
+
+    players.forEach((p) => {
+      if (p.kicked || !Array.isArray(p.answerHistory)) return;
+      p.answerHistory.forEach((rec) => {
+        const key = `${rec.questionText}__${rec.correctAnswer}`;
+        const existing = map.get(key) || {
+          key,
+          questionText: rec.questionText,
+          correctAnswer: rec.correctAnswer,
+          rightCount: 0,
+          wrongCount: 0,
+          totalAttempts: 0,
+          accuracyPct: 0,
+          wrongStudents: []
+        };
+        existing.totalAttempts += 1;
+        if (rec.isCorrect) {
+          existing.rightCount += 1;
+        } else {
+          existing.wrongCount += 1;
+          if (existing.wrongStudents.length < 6) {
+            existing.wrongStudents.push({ name: p.name, selected: rec.selectedAnswer });
+          }
+        }
+        existing.accuracyPct =
+          existing.totalAttempts > 0
+            ? Math.round((existing.rightCount / existing.totalAttempts) * 100)
+            : 0;
+        map.set(key, existing);
+      });
+    });
+
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.accuracyPct !== b.accuracyPct) return a.accuracyPct - b.accuracyPct;
+      return b.totalAttempts - a.totalAttempts;
+    });
+  })();
+
   const grandChampion = rankedContenders[0];
+  const grandChampionStats = grandChampion ? getContenderStats(grandChampion) : null;
+
+  const getAccuracyTone = (pct: number, total: number) => {
+    if (total === 0) return { text: 'text-slate-500', bar: 'bg-slate-300' };
+    if (pct >= 80) return { text: 'text-emerald-700', bar: 'bg-emerald-500' };
+    if (pct >= 50) return { text: 'text-amber-700', bar: 'bg-amber-500' };
+    return { text: 'text-rose-700', bar: 'bg-rose-500' };
+  };
 
   return (
     <div id="sumo-royale-container" className="w-full min-h-screen flex-1 flex flex-col select-none">
       <GameBackground>
-        <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center p-4 sm:p-6">
+        <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center p-3 sm:p-6">
           <div
-            className="max-w-4xl w-full rounded-[38px] p-6 sm:p-8 border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_26px_65px_rgba(7,48,94,0.46),0_10px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] text-center"
+            className="max-w-5xl w-full rounded-[32px] sm:rounded-[38px] p-5 sm:p-8 border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_26px_65px_rgba(7,48,94,0.46),0_10px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] text-center"
             style={{
               background:
                 'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
             }}
           >
-            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white font-black text-xs uppercase tracking-widest mb-2 border-2 border-white shadow">
-              <Trophy className="w-4 h-4 text-[#fde047]" />
-              <span>Hamster Combat</span>
-            </div>
+            {/* Header + Champion Hero Row */}
+            <div className="flex flex-col md:flex-row items-center justify-between gap-5 mb-5 text-center md:text-left">
+              <div className="flex flex-col sm:flex-row items-center gap-4 min-w-0">
+                {grandChampion && (
+                  <div className="p-3 rounded-3xl bg-white/95 border-[4px] border-[#38bdf8] shadow-md shrink-0">
+                    <SumoCharacter
+                      team="left"
+                      character={grandChampion.character}
+                      compact
+                    />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-[#0284c7] mb-1">
+                    Hamster Combat · Final Match Results
+                  </div>
+                  <h1 className="text-2xl sm:text-4xl font-black text-[#0c2d57] tracking-tight drop-shadow-[0_2px_0_rgba(255,255,255,0.95)] truncate">
+                    {grandChampion ? `🏆 ${grandChampion.name}` : 'Tournament Complete'}
+                  </h1>
+                  <p className="text-sm font-extrabold text-[#0369a1] mt-0.5">
+                    Grand Champion of the Arena!
+                  </p>
+                  {grandChampion && grandChampionStats && (
+                    <div className="mt-2 flex flex-wrap items-center justify-center md:justify-start gap-x-3 gap-y-1 text-xs sm:text-sm font-extrabold text-[#0c2d57] tabular-nums">
+                      <span>{grandChampion.wins} Arena Win{grandChampion.wins === 1 ? '' : 's'}</span>
+                      <span aria-hidden="true" className="text-sky-400">·</span>
+                      <span className="text-emerald-700">
+                        {grandChampionStats.correct} / {grandChampionStats.total} Right
+                      </span>
+                      <span aria-hidden="true" className="text-sky-400">·</span>
+                      <span className={getAccuracyTone(grandChampionStats.accuracy, grandChampionStats.total).text}>
+                        {grandChampionStats.total > 0 ? `${grandChampionStats.accuracy}% Accuracy` : '0% Accuracy'}
+                      </span>
+                    </div>
+                  )}
+                  {grandChampion && (
+                    <div className="mt-2.5 flex justify-center md:justify-start">
+                      <EnergyBar
+                        energy={grandChampion.energy}
+                        maxEnergy={grandChampion.maxEnergy}
+                        side="left"
+                        size="md"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
 
-            <h1 className="text-3xl sm:text-5xl font-black text-[#0c2d57] uppercase tracking-tight mb-1 drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
-              {grandChampion ? `🏆 ${grandChampion.name}` : 'Tournament Complete'}
-            </h1>
-            <p className="text-sm sm:text-base font-extrabold text-[#0369a1] mb-5">
-              Grand Champion of the Arena!
-            </p>
-
-            {grandChampion && (
-              <div className="flex flex-col items-center mb-6">
-                <div className="p-5 rounded-3xl bg-white/95 border-[4px] border-[#38bdf8] shadow-lg mb-3">
-                  <SumoCharacter
-                    team="left"
-                    character={grandChampion.character}
-                    compact
+              {/* Class Overall Performance Summary */}
+              <div className="w-full md:w-auto md:min-w-[330px] bg-white/95 rounded-2xl border-[3px] border-[#7dd3fc] p-4 shadow-inner">
+                <div className="flex items-baseline justify-between gap-3 mb-2">
+                  <span className="text-xs font-extrabold text-[#0369a1]">
+                    {humanPlayersInMatch.length > 0 ? 'Class Accuracy' : 'Match Accuracy'}
+                  </span>
+                  <span
+                    className={`text-2xl font-black tabular-nums ${
+                      getAccuracyTone(classAccuracyPct, classSummary.total).text
+                    }`}
+                  >
+                    {classSummary.total > 0 ? `${classAccuracyPct}%` : '—'}
+                  </span>
+                </div>
+                <div className="h-2.5 w-full rounded-full bg-sky-100 overflow-hidden mb-3">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      getAccuracyTone(classAccuracyPct, classSummary.total).bar
+                    }`}
+                    style={{ width: `${classSummary.total > 0 ? classAccuracyPct : 0}%` }}
                   />
                 </div>
-                <EnergyBar
-                  energy={grandChampion.energy}
-                  maxEnergy={grandChampion.maxEnergy}
-                  side="left"
-                  size="lg"
-                />
+                <div className="grid grid-cols-3 divide-x divide-sky-200 text-center">
+                  <div className="px-2">
+                    <div className="text-lg font-black text-[#0c2d57] tabular-nums">
+                      {classSummary.total}
+                    </div>
+                    <div className="text-[11px] font-bold text-[#0369a1]">Answered</div>
+                  </div>
+                  <div className="px-2">
+                    <div className="text-lg font-black text-emerald-700 tabular-nums">
+                      {classSummary.correct}
+                    </div>
+                    <div className="text-[11px] font-bold text-emerald-700">Right</div>
+                  </div>
+                  <div className="px-2">
+                    <div className="text-lg font-black text-rose-700 tabular-nums">
+                      {classSummary.wrong}
+                    </div>
+                    <div className="text-[11px] font-bold text-rose-700">Wrong</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive View Switcher: Player Leaderboard vs. Questions Breakdown */}
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div className="inline-flex items-center p-1 rounded-xl bg-white/85 border-2 border-[#7dd3fc]">
+                <button
+                  type="button"
+                  onClick={() => setResultTab('leaderboard')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-black flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    resultTab === 'leaderboard'
+                      ? 'bg-[#0284c7] text-white shadow-sm'
+                      : 'text-[#0c2d57] hover:bg-sky-50'
+                  }`}
+                >
+                  <BarChart3 className="w-4 h-4" />
+                  <span>Players &amp; Accuracy ({rankedContenders.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResultTab('questions')}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-black flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    resultTab === 'questions'
+                      ? 'bg-[#0284c7] text-white shadow-sm'
+                      : 'text-[#0c2d57] hover:bg-sky-50'
+                  }`}
+                >
+                  <ListChecks className="w-4 h-4" />
+                  <span>Questions Breakdown ({questionBreakdownList.length})</span>
+                </button>
+              </div>
+              {resultTab === 'leaderboard' && (
+                <span className="text-xs font-bold text-[#0369a1]">
+                  Click any player to inspect their question-by-question answers
+                </span>
+              )}
+            </div>
+
+            {resultTab === 'leaderboard' ? (
+              <div className="text-left rounded-2xl border-[3px] border-[#7dd3fc] mb-6 bg-white/95 shadow-inner overflow-hidden">
+                {/* Clean Table Column Headers */}
+                <div className="hidden sm:grid grid-cols-[minmax(0,1.7fr)_90px_120px_135px_125px_32px] items-center gap-2 px-4 py-2.5 bg-sky-50/90 border-b border-sky-200 text-[11px] font-black uppercase tracking-wider text-[#0369a1]">
+                  <div>Player</div>
+                  <div className="text-right">Questions</div>
+                  <div className="text-right">Right / Wrong</div>
+                  <div className="text-right">Accuracy</div>
+                  <div className="text-right">Energy</div>
+                  <div />
+                </div>
+
+                <div className="max-h-[340px] overflow-y-auto divide-y divide-[#bae6fd]">
+                  {rankedContenders.map((c, idx) => {
+                    const stats = getContenderStats(c);
+                    const tone = getAccuracyTone(stats.accuracy, stats.total);
+                    const isExpanded = expandedResultId === c.id;
+                    const canExpand = stats.history.length > 0 || (matchType === 'teams' && stats.members.length > 0);
+
+                    return (
+                      <div key={c.id} className={idx === 0 ? 'bg-sky-50/60' : 'bg-white'}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!canExpand) return;
+                            setExpandedResultId(isExpanded ? null : c.id);
+                          }}
+                          className={`w-full px-4 py-3 text-left transition-colors ${
+                            canExpand ? 'hover:bg-sky-50 cursor-pointer' : 'cursor-default'
+                          }`}
+                        >
+                          <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.7fr)_90px_120px_135px_125px_32px] items-center gap-2">
+                            {/* Rank + Name + Arena Wins */}
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className={`w-7 h-7 rounded-lg font-black text-xs flex items-center justify-center shrink-0 tabular-nums ${
+                                  idx === 0
+                                    ? 'bg-gradient-to-b from-[#ffd166] to-[#f59e0b] text-[#2d1203] border border-[#451a03]'
+                                    : idx === 1
+                                    ? 'bg-[#0284c7] text-white'
+                                    : idx === 2
+                                    ? 'bg-[#0369a1] text-white'
+                                    : 'bg-sky-100 text-[#0c2d57]'
+                                }`}
+                              >
+                                #{idx + 1}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="font-black text-sm sm:text-base text-[#0c2d57] truncate">
+                                    {c.name}
+                                  </span>
+                                  {stats.isBot && (
+                                    <span className="text-[10px] font-extrabold text-slate-500 uppercase shrink-0">
+                                      AI
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs font-bold text-[#0369a1] tabular-nums">
+                                  {c.wins} Arena Win{c.wins === 1 ? '' : 's'}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Questions Answered */}
+                            <div className="flex sm:block items-center justify-between text-right">
+                              <span className="sm:hidden text-xs font-bold text-[#0369a1]">Questions</span>
+                              <span className="text-sm font-black text-[#0c2d57] tabular-nums">
+                                {stats.total} Q{stats.total === 1 ? '' : 's'}
+                              </span>
+                            </div>
+
+                            {/* Right / Wrong */}
+                            <div className="flex sm:block items-center justify-between text-right">
+                              <span className="sm:hidden text-xs font-bold text-[#0369a1]">Right / Wrong</span>
+                              <div className="text-xs sm:text-sm font-black tabular-nums">
+                                <span className="text-emerald-700">{stats.correct} ✓</span>
+                                <span aria-hidden="true" className="text-slate-300 mx-1">/</span>
+                                <span className="text-rose-700">{stats.wrong} ✗</span>
+                              </div>
+                            </div>
+
+                            {/* Accuracy % + Visual Bar */}
+                            <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1">
+                              <span className="sm:hidden text-xs font-bold text-[#0369a1]">Accuracy</span>
+                              <div className="flex items-center gap-2 sm:w-full sm:justify-end">
+                                <div className="w-16 h-2 rounded-full bg-sky-100 overflow-hidden shrink-0">
+                                  <div
+                                    className={`h-full rounded-full ${tone.bar}`}
+                                    style={{ width: `${stats.total > 0 ? stats.accuracy : 0}%` }}
+                                  />
+                                </div>
+                                <span className={`text-sm font-black tabular-nums w-10 text-right ${tone.text}`}>
+                                  {stats.total > 0 ? `${stats.accuracy}%` : '—'}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Energy Bar */}
+                            <div className="flex justify-end">
+                              <EnergyBar
+                                energy={c.energy}
+                                maxEnergy={c.maxEnergy}
+                                side="left"
+                                size="sm"
+                              />
+                            </div>
+
+                            {/* Expand Indicator */}
+                            <div className="hidden sm:flex items-center justify-end text-[#0284c7]">
+                              {canExpand ? (
+                                isExpanded ? (
+                                  <ChevronUp className="w-4 h-4" />
+                                ) : (
+                                  <ChevronDown className="w-4 h-4" />
+                                )
+                              ) : null}
+                            </div>
+                          </div>
+                        </button>
+
+                        {/* Expanded Question-by-Question Review for this Player or Team */}
+                        {isExpanded && canExpand && (
+                          <div className="px-4 pb-4 pt-2 bg-sky-50/70 border-t border-sky-200/80">
+                            {matchType === 'teams' && stats.members.length > 0 && (
+                              <div className="mb-3">
+                                <div className="text-[11px] font-black uppercase tracking-wider text-[#0369a1] mb-1.5">
+                                  Squad Member Stats
+                                </div>
+                                <div className="divide-y divide-sky-200/70 bg-white rounded-xl border border-sky-200">
+                                  {stats.members.map((member) => {
+                                    const ms = computePlayerAnswerStats(member);
+                                    const mTone = getAccuracyTone(ms.accuracy, ms.total);
+                                    return (
+                                      <div
+                                        key={member.id}
+                                        className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold tabular-nums"
+                                      >
+                                        <span className="text-[#0c2d57]">
+                                          {member.name} {member.isBot ? '(AI)' : ''}
+                                        </span>
+                                        <div className="flex items-center gap-3">
+                                          <span className="text-[#0c2d57]">{ms.total} Qs</span>
+                                          <span className="text-emerald-700">{ms.correct} Right</span>
+                                          <span className="text-rose-700">{ms.wrong} Wrong</span>
+                                          <span className={mTone.text}>
+                                            {ms.total > 0 ? `${ms.accuracy}%` : '—'}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+
+                            {stats.history.length > 0 ? (
+                              <div>
+                                <div className="flex items-center justify-between mb-1.5">
+                                  <span className="text-[11px] font-black uppercase tracking-wider text-[#0369a1]">
+                                    Answered Questions ({stats.history.length})
+                                  </span>
+                                  <span className="text-[11px] font-bold text-[#0369a1] tabular-nums">
+                                    {stats.correct} right · {stats.wrong} missed · {stats.accuracy}%
+                                  </span>
+                                </div>
+                                <div className="max-h-48 overflow-y-auto divide-y divide-sky-100 bg-white rounded-xl border border-sky-200">
+                                  {stats.history.map((rec, qIdx) => (
+                                    <div
+                                      key={rec.id}
+                                      className="px-3 py-2 flex items-start justify-between gap-3 text-xs"
+                                    >
+                                      <div className="min-w-0 flex-1">
+                                        <div className="font-extrabold text-[#0c2d57] leading-snug">
+                                          <span className="text-[#0369a1] tabular-nums mr-1.5">
+                                            R{rec.round} · Q{qIdx + 1}:
+                                          </span>
+                                          {rec.questionText}
+                                        </div>
+                                        <div className="mt-0.5 font-bold text-slate-600 flex flex-wrap items-center gap-x-2">
+                                          <span className={rec.isCorrect ? 'text-emerald-700' : 'text-rose-700'}>
+                                            Answered: {rec.selectedAnswer || '—'}
+                                          </span>
+                                          {!rec.isCorrect && rec.correctAnswer && (
+                                            <>
+                                              <span aria-hidden="true" className="text-slate-300">·</span>
+                                              <span className="text-emerald-700">
+                                                Correct: {rec.correctAnswer}
+                                              </span>
+                                            </>
+                                          )}
+                                        </div>
+                                      </div>
+                                      <span
+                                        className={`shrink-0 inline-flex items-center gap-1 font-black ${
+                                          rec.isCorrect ? 'text-emerald-700' : 'text-rose-700'
+                                        }`}
+                                      >
+                                        {rec.isCorrect ? (
+                                          <>
+                                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                            Right
+                                          </>
+                                        ) : (
+                                          <>
+                                            <XCircle className="w-3.5 h-3.5 text-rose-600" />
+                                            Missed
+                                          </>
+                                        )}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="text-xs font-bold text-slate-500">
+                                Detailed per-question log is recorded for student players.
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              /* Questions Breakdown Tab (Sorted Hardest -> Easiest for Instant Classroom Review) */
+              <div className="text-left rounded-2xl border-[3px] border-[#7dd3fc] mb-6 bg-white/95 shadow-inner overflow-hidden">
+                {questionBreakdownList.length === 0 ? (
+                  <div className="p-8 text-center text-sm font-bold text-[#0369a1]">
+                    No individual student question responses were recorded in this match yet.
+                  </div>
+                ) : (
+                  <>
+                    <div className="hidden sm:grid grid-cols-[minmax(0,2fr)_90px_120px_140px] items-center gap-2 px-4 py-2.5 bg-sky-50/90 border-b border-sky-200 text-[11px] font-black uppercase tracking-wider text-[#0369a1]">
+                      <div>Question &amp; Correct Answer</div>
+                      <div className="text-right">Attempts</div>
+                      <div className="text-right">Right / Wrong</div>
+                      <div className="text-right">Accuracy</div>
+                    </div>
+                    <div className="max-h-[340px] overflow-y-auto divide-y divide-[#bae6fd]">
+                      {questionBreakdownList.map((q, qIdx) => {
+                        const qTone = getAccuracyTone(q.accuracyPct, q.totalAttempts);
+                        return (
+                          <div
+                            key={q.key}
+                            className="px-4 py-3 grid grid-cols-1 sm:grid-cols-[minmax(0,2fr)_90px_120px_140px] items-center gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-sm font-black text-[#0c2d57] leading-snug">
+                                <span className="text-[#0369a1] tabular-nums mr-1.5">{qIdx + 1}.</span>
+                                {q.questionText}
+                              </div>
+                              <div className="text-xs font-bold text-emerald-700 mt-0.5">
+                                Correct Answer: {q.correctAnswer || '—'}
+                              </div>
+                              {q.wrongStudents.length > 0 && (
+                                <div className="text-[11px] font-bold text-rose-700 mt-0.5 truncate">
+                                  Missed by:{' '}
+                                  {q.wrongStudents
+                                    .map((ws) => `${ws.name} (${ws.selected || '—'})`)
+                                    .join(', ')}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex sm:block items-center justify-between text-right">
+                              <span className="sm:hidden text-xs font-bold text-[#0369a1]">Attempts</span>
+                              <span className="text-sm font-black text-[#0c2d57] tabular-nums">
+                                {q.totalAttempts}
+                              </span>
+                            </div>
+
+                            <div className="flex sm:block items-center justify-between text-right">
+                              <span className="sm:hidden text-xs font-bold text-[#0369a1]">Right / Wrong</span>
+                              <div className="text-xs sm:text-sm font-black tabular-nums">
+                                <span className="text-emerald-700">{q.rightCount} ✓</span>
+                                <span aria-hidden="true" className="text-slate-300 mx-1">/</span>
+                                <span className="text-rose-700">{q.wrongCount} ✗</span>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between sm:justify-end gap-2">
+                              <span className="sm:hidden text-xs font-bold text-[#0369a1]">Accuracy</span>
+                              <div className="flex items-center gap-2">
+                                <div className="w-16 h-2 rounded-full bg-sky-100 overflow-hidden shrink-0">
+                                  <div
+                                    className={`h-full rounded-full ${qTone.bar}`}
+                                    style={{ width: `${q.accuracyPct}%` }}
+                                  />
+                                </div>
+                                <span className={`text-sm font-black tabular-nums w-10 text-right ${qTone.text}`}>
+                                  {q.accuracyPct}%
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
-            <div className="text-left max-h-56 overflow-y-auto rounded-2xl border-[3px] border-[#7dd3fc] divide-y divide-[#bae6fd] mb-6 bg-white/95 shadow-inner">
-              {rankedContenders.map((c, idx) => (
-                <div
-                  key={c.id}
-                  className={`px-4 py-2.5 flex items-center justify-between ${
-                    idx === 0 ? 'bg-sky-50' : 'bg-white'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <span
-                      className={`w-7 h-7 rounded-lg font-black text-xs flex items-center justify-center ${
-                        idx === 0
-                          ? 'bg-gradient-to-b from-[#ffd166] to-[#f59e0b] text-[#2d1203] border border-[#451a03]'
-                          : idx === 1
-                          ? 'bg-[#0284c7] text-white'
-                          : idx === 2
-                          ? 'bg-[#0369a1] text-white'
-                          : 'bg-sky-100 text-[#0c2d57]'
-                      }`}
-                    >
-                      #{idx + 1}
-                    </span>
-                    <span className="font-black text-sm sm:text-base text-[#0c2d57]">
-                      {c.name}
-                    </span>
-                    <span className="text-xs font-bold text-[#0369a1]">
-                      • {c.wins} Arena Win{c.wins === 1 ? '' : 's'}
-                    </span>
-                  </div>
-                  <EnergyBar
-                    energy={c.energy}
-                    maxEnergy={c.maxEnergy}
-                    side="left"
-                    size="sm"
-                  />
-                </div>
-              ))}
-            </div>
-
             <div className="flex flex-wrap items-center justify-center gap-4">
               <BaamboozleBlueButton
-                onClick={handlePlayAgainInSameRoom}
+                onClick={() => {
+                  setResultTab('leaderboard');
+                  setExpandedResultId(null);
+                  handlePlayAgainInSameRoom();
+                }}
                 className="min-w-[230px]"
               >
                 <RotateCcw className="w-5 h-5 text-white drop-shadow-[0_2px_0_#035388] stroke-[2.8]" />

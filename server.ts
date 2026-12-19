@@ -7896,6 +7896,24 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         const patchPushes = Number(pPatch.roundPushes || 0);
         const existingIsAhead = sameRoundActive && existingPushes > patchPushes;
 
+        const mergeHist = (prevArr: any, nextArr: any) => {
+          if (replacePlayers && Array.isArray(nextArr) && nextArr.length === 0) return [];
+          const byId = new Map<string, any>();
+          if (Array.isArray(prevArr)) {
+            prevArr.forEach((item: any) => {
+              if (item && item.id) byId.set(String(item.id), item);
+            });
+          }
+          if (Array.isArray(nextArr)) {
+            nextArr.forEach((item: any) => {
+              if (item && item.id) byId.set(String(item.id), item);
+            });
+          }
+          return Array.from(byId.values())
+            .sort((a, b) => Number(a.timestamp || 0) - Number(b.timestamp || 0))
+            .slice(-100);
+        };
+
         const mergedPlayer: Record<string, any> = {
           ...existing,
           ...pPatch,
@@ -7904,6 +7922,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
           name: keepExistingIdentity && existing.name ? existing.name : (pPatch.name ?? existing.name),
           character: keepExistingIdentity ? existing.character : (pPatch.character ?? existing.character),
           characterUpdatedAt: Math.max(existingCharTs, patchCharTs),
+          answerHistory: mergeHist(existing.answerHistory, pPatch.answerHistory),
           joinedAt: Number(existing.joinedAt || pPatch.joinedAt || now),
           lastClientSeenAt: Number(existing.lastClientSeenAt || pPatch.lastClientSeenAt || now),
           updatedAt: now,
@@ -8043,6 +8062,23 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       }
     }
 
+    const mergedAnswerHistory = (() => {
+      const byId = new Map<string, any>();
+      if (Array.isArray(existing.answerHistory)) {
+        existing.answerHistory.forEach((item: any) => {
+          if (item && item.id) byId.set(String(item.id), item);
+        });
+      }
+      if (Array.isArray(rawPlayer.answerHistory)) {
+        rawPlayer.answerHistory.forEach((item: any) => {
+          if (item && item.id) byId.set(String(item.id), item);
+        });
+      }
+      return Array.from(byId.values())
+        .sort((a, b) => Number(a.timestamp || 0) - Number(b.timestamp || 0))
+        .slice(-100);
+    })();
+
     const merged: Record<string, any> = {
       ...existing,
       ...(isHeartbeat
@@ -8074,6 +8110,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         : isHeartbeat && typeof existing.lastPushAt === "number"
         ? existing.lastPushAt
         : rawPlayer.lastPushAt ?? existing.lastPushAt ?? 0,
+      answerHistory: mergedAnswerHistory,
       energy:
         !isHostAction && inActiveMatch && typeof existing.energy === "number"
           ? existing.energy

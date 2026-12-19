@@ -264,6 +264,10 @@ function createArticulatedFighterClips(): THREE.AnimationClip[] {
       [0, HIP_Y + 0.03, 0],
       [0, HIP_Y - 0.04, 0],
     ]),
+    makeQuatTrack('rootBody', [0, 1.4], [
+      [0, 0, 0],
+      [0, 0, 0],
+    ]),
     makeQuatTrack('torso', [0, 0.7, 1.4], [
       [0.1, 0.2, 0],
       [0.04, 0.1, 0],
@@ -335,6 +339,14 @@ function createArticulatedFighterClips(): THREE.AnimationClip[] {
       [0, HIP_Y + 0.04, 0],
       [0, HIP_Y - 0.04, 0],
     ]),
+    makeQuatTrack('rootBody', [0, 0.76], [
+      [0, 0, 0],
+      [0, 0, 0],
+    ]),
+    makeQuatTrack('head', [0, 0.76], [
+      [0, 0, 0],
+      [0, 0, 0],
+    ]),
     makeQuatTrack('torso', [0, 0.38, 0.76], [
       [0.12, 0.14, 0.04],
       [0.12, -0.14, -0.04],
@@ -398,6 +410,10 @@ function createArticulatedFighterClips(): THREE.AnimationClip[] {
       [0, HIP_Y - 0.08, 0],
       [0, HIP_Y + 0.12, 0],
       [0, HIP_Y - 0.08, 0],
+    ]),
+    makeQuatTrack('rootBody', [0, 0.42], [
+      [0, 0, 0],
+      [0, 0, 0],
     ]),
     makeQuatTrack('torso', [0, 0.21, 0.42], [
       [0.38, 0.22, 0.06],
@@ -473,6 +489,14 @@ function createArticulatedFighterClips(): THREE.AnimationClip[] {
       [0, HIP_Y - 0.12, 0],
       [0, HIP_Y, 0],
     ]),
+    makeQuatTrack('rootBody', [0, 0.8], [
+      [0, 0, 0],
+      [0, 0, 0],
+    ]),
+    makeQuatTrack('head', [0, 0.8], [
+      [0, 0, 0],
+      [0, 0, 0],
+    ]),
     makeQuatTrack('torso', [0, 0.14, 0.42, 0.8], [
       [0.08, 0, 0],
       [0.34, 0, 0],
@@ -537,6 +561,14 @@ function createArticulatedFighterClips(): THREE.AnimationClip[] {
       [0, HIP_Y + 0.04, 0.28],
       [0, HIP_Y - 0.02, 0.08],
       [0, HIP_Y - 0.04, 0],
+    ]),
+    makeQuatTrack('rootBody', [0, 0.72], [
+      [0, 0, 0],
+      [0, 0, 0],
+    ]),
+    makeQuatTrack('head', [0, 0.72], [
+      [0, 0, 0],
+      [0, 0, 0],
     ]),
     makeQuatTrack('torso', [0, 0.14, 0.34, 0.56, 0.72], [
       [0.08, 0.18, 0],
@@ -604,6 +636,14 @@ function createArticulatedFighterClips(): THREE.AnimationClip[] {
       [0, HIP_Y + 0.02, 0.06],
       [0, HIP_Y - 0.04, 0],
     ]),
+    makeQuatTrack('rootBody', [0, 0.8], [
+      [0, 0, 0],
+      [0, 0, 0],
+    ]),
+    makeQuatTrack('head', [0, 0.8], [
+      [0, 0, 0],
+      [0, 0, 0],
+    ]),
     makeQuatTrack('torso', [0, 0.18, 0.42, 0.64, 0.8], [
       [0.08, 0.14, 0],
       [0.14, 0.48, 0.12],
@@ -655,6 +695,10 @@ function createArticulatedFighterClips(): THREE.AnimationClip[] {
       [0, HIP_Y + 0.14, 0.14],
       [0, HIP_Y + 0.12, 0.12],
       [0, HIP_Y - 0.04, 0],
+    ]),
+    makeQuatTrack('rootBody', [0, 1.15], [
+      [0, 0, 0],
+      [0, 0, 0],
     ]),
     makeQuatTrack('torso', [0, 0.28, 0.48, 0.92, 1.15], [
       [0.06, 0, 0],
@@ -746,6 +790,14 @@ function createArticulatedFighterClips(): THREE.AnimationClip[] {
       [0, HIP_Y - 0.18, -0.1],
       [0, HIP_Y - 0.14, -0.08],
     ]),
+    makeQuatTrack('rootBody', [0, 0.85], [
+      [0, 0, 0],
+      [0, 0, 0],
+    ]),
+    makeQuatTrack('head', [0, 0.85], [
+      [0, 0, 0],
+      [0, 0, 0],
+    ]),
     makeQuatTrack('torso', [0, 0.425, 0.85], [
       [0.22, 0, 0],
       [0.26, 0, 0],
@@ -796,6 +848,10 @@ function createArticulatedFighterClips(): THREE.AnimationClip[] {
       [0, HIP_Y - 0.1, -0.28],
       [0, HIP_Y - 0.06, -0.14],
       [0, HIP_Y - 0.04, 0],
+    ]),
+    makeQuatTrack('rootBody', [0, 0.56], [
+      [0, 0, 0],
+      [0, 0, 0],
     ]),
     makeQuatTrack('torso', [0, 0.16, 0.38, 0.56], [
       [0, 0, 0],
@@ -906,6 +962,14 @@ function createArticulatedFighterClips(): THREE.AnimationClip[] {
       [0, HIP_Y - 0.04, 0],
       [0, HIP_Y, 0],
     ]),
+    makeQuatTrack('rootBody', [0, 1.15], [
+      [0, 0, 0],
+      [0, 0, 0],
+    ]),
+    makeQuatTrack('head', [0, 1.15], [
+      [0, 0, 0],
+      [0, 0, 0],
+    ]),
     makeScaleTrack('eyeGlow', [0, 0.35, 0.78, 1.15], [
       [1.0, 1.0, 1.0],
       [1.45, 1.55, 1.4],
@@ -954,6 +1018,10 @@ function createArticulatedFighterClips(): THREE.AnimationClip[] {
       [0, HIP_Y - 0.1, 0],
       [-0.11, HIP_Y + 0.08, 0],
       [0, HIP_Y - 0.08, 0],
+    ]),
+    makeQuatTrack('rootBody', [0, 0.96], [
+      [0, 0, 0],
+      [0, 0, 0],
     ]),
     makeQuatTrack('torso', [0, 0.24, 0.48, 0.72, 0.96], [
       [0.08, 0, 0],

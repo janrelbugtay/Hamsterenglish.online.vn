@@ -2,6 +2,7 @@ import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   initializeAuth,
+  setPersistence,
   indexedDBLocalPersistence,
   browserLocalPersistence,
   browserSessionPersistence,
@@ -87,6 +88,11 @@ if (typeof window !== 'undefined' && window.localStorage) {
                 if (
                   k &&
                   k !== key &&
+                  !k.startsWith('firebase:authUser:') &&
+                  !k.startsWith('firebase:persistence:') &&
+                  !k.startsWith('hamster_guest_session') &&
+                  !k.startsWith('sumo_royale_') &&
+                  !k.startsWith('hamster_pb_') &&
                   !k.startsWith('squid_hamster_class_dollars_v14') &&
                   !k.startsWith('squid_class_meta_v1_') &&
                   k.startsWith(pattern)
@@ -132,21 +138,32 @@ const DATABASE_ID = "ai-studio-eslgamestudioai-3eb6c438-fab4-4cca-9a82-b91a4aede
 
 const app: FirebaseApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
+// Prioritize browserLocalPersistence (localStorage) BEFORE indexedDBLocalPersistence!
+// On iOS/iPadOS Safari (WebKit), IndexedDB connections are suspended/evicted on app backgrounding
+// or screen lock, causing Firebase Auth to intermittently drop users to null (unexpected logouts).
+// Synchronous localStorage persistence survives iOS backgrounding, tab discards, and BFCache restores.
 let auth: Auth;
 try {
-  auth = getAuth(app);
+  auth = initializeAuth(app, {
+    persistence: [
+      browserLocalPersistence,
+      indexedDBLocalPersistence,
+      browserSessionPersistence,
+    ],
+    popupRedirectResolver: browserPopupRedirectResolver,
+  });
 } catch {
+  auth = getAuth(app);
+  setPersistence(auth, browserLocalPersistence).catch(() => {});
+}
+
+export async function ensurePersistentAuth(): Promise<void> {
   try {
-    auth = initializeAuth(app, {
-      persistence: [
-        indexedDBLocalPersistence,
-        browserLocalPersistence,
-        browserSessionPersistence,
-      ],
-      popupRedirectResolver: browserPopupRedirectResolver,
-    });
+    await setPersistence(auth, browserLocalPersistence);
   } catch {
-    auth = getAuth(app);
+    try {
+      await setPersistence(auth, indexedDBLocalPersistence);
+    } catch {}
   }
 }
 
