@@ -84,6 +84,7 @@ import {
 } from '../components/flashcardGames/FlashcardArcadeGames';
 import { WhatsMissingStage } from '../components/whatsMissing/WhatsMissingStage';
 import { RevealGuessStage } from '../components/revealGuess/RevealGuessStage';
+import { ZoomGuessStage } from '../components/zoomGuess/ZoomGuessStage';
 import { WhatsMissingTeam } from '../components/whatsMissing/types';
 import { TimerMusicHandle, TimerMusicPlayer } from '../components/whatsMissing/TimerMusicPlayer';
 import { playWhatsMissingSfx } from '../components/whatsMissing/whatsMissingAudio';
@@ -696,6 +697,7 @@ export function FlashcardsMatch({
   const [playMode, setPlayMode] = useState<FlashcardPlayMode>('flip');
   const [whatsMissingRounds, setWhatsMissingRounds] = useState<number>(10);
   const [revealGuessRounds, setRevealGuessRounds] = useState<number>(10);
+  const [zoomGuessRounds, setZoomGuessRounds] = useState<number>(10);
   const [lobbyReturnTarget, setLobbyReturnTarget] = useState<'setup' | 'external' | 'flip'>('setup');
   const [lobbyInitialStep, setLobbyInitialStep] = useState<'sliders' | 'teams'>('sliders');
   const [undealtDeck, setUndealtDeck] = useState<FlashcardItem[]>([]);
@@ -1744,7 +1746,12 @@ export function FlashcardsMatch({
 
     const timer = window.setInterval(() => {
       setBoardElapsedSec((s) => s + 1);
-      if (playMode !== 'whats-missing' && playMode !== 'reveal-guess' && memoryGameTimeMinutes > 0) {
+      if (
+        playMode !== 'whats-missing' &&
+        playMode !== 'reveal-guess' &&
+        playMode !== 'zoom-guess' &&
+        memoryGameTimeMinutes > 0
+      ) {
         setMemoryRemainingSec((prev) => {
           if (prev === null) return null;
           if (prev <= 1) {
@@ -3282,12 +3289,17 @@ export function FlashcardsMatch({
         const lobbyTitle = lobbyModeCfg?.title || 'Memory Grid';
         const lobbyTotalCards = Math.max(1, getValidDeckCards().length);
 
-        const isRoundsLobby = playMode === 'whats-missing' || playMode === 'reveal-guess';
+        const isRoundsLobby =
+          playMode === 'whats-missing' ||
+          playMode === 'reveal-guess' ||
+          playMode === 'zoom-guess';
         const activeSelectedRounds =
           playMode === 'whats-missing'
             ? whatsMissingRounds
             : playMode === 'reveal-guess'
             ? revealGuessRounds
+            : playMode === 'zoom-guess'
+            ? zoomGuessRounds
             : undefined;
 
         const shouldFitLobby = isRoundsLobby || playMode === 'memory';
@@ -3321,6 +3333,8 @@ export function FlashcardsMatch({
                   ? (r) => setWhatsMissingRounds(r)
                   : playMode === 'reveal-guess'
                   ? (r) => setRevealGuessRounds(r)
+                  : playMode === 'zoom-guess'
+                  ? (r) => setZoomGuessRounds(r)
                   : undefined
               }
               numPlayers={memoryNumTeams}
@@ -3402,8 +3416,8 @@ export function FlashcardsMatch({
       {/* ========================================================= */}
       {screen === 'play' && (
         <div className="absolute inset-0 z-40 flex flex-col justify-between overflow-hidden select-none">
-          {/* Dynamic Illustrated Background Stage (What's Missing & Reveal & Guess manage their own London Sunset stage) */}
-          {playMode !== 'whats-missing' && playMode !== 'reveal-guess' && themeObj.stageSvg}
+          {/* Dynamic Illustrated Background Stage (Dedicated full-screen stages manage their own backdrop) */}
+          {playMode !== 'whats-missing' && playMode !== 'reveal-guess' && playMode !== 'zoom-guess' && themeObj.stageSvg}
 
           {/* Celebratory Confetti Explosion Overlay */}
           {confettiBurst && (
@@ -3466,8 +3480,8 @@ export function FlashcardsMatch({
             </div>
           )}
 
-          {/* TOP HUD BAR (Hidden in What's Missing? and Reveal & Guess which render their own dedicated GameHeader) */}
-          {playMode !== 'whats-missing' && playMode !== 'reveal-guess' && (
+          {/* TOP HUD BAR (Hidden in dedicated full-screen classroom stages that render their own GameHeader) */}
+          {playMode !== 'whats-missing' && playMode !== 'reveal-guess' && playMode !== 'zoom-guess' && (
             <header className="relative z-30 px-3 sm:px-6 pt-3 pb-2 flex flex-wrap items-center justify-between gap-2.5">
             {/* Left: Back Button (and Title only in Classic Flip) */}
             <div className="flex items-center gap-2.5 min-w-0">
@@ -4757,9 +4771,67 @@ export function FlashcardsMatch({
           )}
 
           {/* ========================================================= */}
-          {/* MODES 5–8: MEMORY-GRID-STYLED SMART BOARD CLASSROOM GAMES */}
+          {/* MODE 5: GUESS THE ZOOMED IMAGE (1000x -> 1x MACRO STAGE)  */}
           {/* ========================================================= */}
-          {playMode !== 'flip' && playMode !== 'memory' && playMode !== 'whats-missing' && playMode !== 'reveal-guess' && (() => {
+          {playMode === 'zoom-guess' && (
+            <ZoomGuessStage
+              key={`zg_${gameSessionSeed}`}
+              cards={sessionGameCards.length >= 1 ? sessionGameCards : normalizedGameCards}
+              initialTotalRounds={zoomGuessRounds}
+              topic={topic}
+              teams={classroomTeams.map((t, idx): WhatsMissingTeam => ({
+                idx,
+                id: t.id,
+                name: t.name,
+                score: t.score,
+                avatarId: memoryTeamAvatars[idx] || idx + 1,
+              }))}
+              activeTeamIndex={memoryActiveTeamIdx}
+              theme={theme}
+              themeStageNode={themeObj.stageSvg}
+              soundEnabled={soundEnabled}
+              soundVolume={soundVolume}
+              onChangeTheme={(nextTheme) => setTheme(nextTheme)}
+              onSelectTeam={(idx) => {
+                if (memoryNumTeams >= 2) {
+                  playWhatsMissingSfx('tap', soundEnabledRef.current, soundVolumeRef.current);
+                  setMemoryActiveTeamIdx(idx);
+                }
+              }}
+              onAwardTeam={(teamIdx, points, label) => {
+                handleAwardClassroomTeam(teamIdx, points, label, true);
+              }}
+              onNextTurn={handleNextClassroomTurn}
+              onResetScores={handleResetClassroomScores}
+              onBackToLobby={() => {
+                playWhatsMissingSfx('tap', soundEnabledRef.current, soundVolumeRef.current);
+                if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                  window.speechSynthesis.cancel();
+                }
+                setLobbyInitialStep('teams');
+                setScreen('memory-lobby');
+              }}
+              onSwitchMode={switchPlayMode}
+              onSpeakText={speakClassroomText}
+              onPlaySfx={(type) => {
+                if (type === 'mismatch') playSoundFx('wrong');
+                else playSoundFx(type);
+              }}
+              onChangeSoundVolume={handleChangeSoundVolume}
+              onToggleSoundMute={handleToggleSoundMute}
+              onTriggerConfetti={triggerConfetti}
+              forceShowResults={memoryTimeUp}
+              onClearForceResults={() => {
+                setMemoryTimeUp(false);
+                setShowClassroomPodium(false);
+              }}
+            />
+          )}
+
+          {/* ========================================================= */}
+          {/* MODES 6–9: MEMORY-GRID-STYLED SMART BOARD CLASSROOM GAMES */}
+          {/* ========================================================= */}
+          {playMode !== 'flip' && playMode !== 'memory' && playMode !== 'whats-missing' && playMode !== 'reveal-guess' && playMode !== 'zoom-guess' && (() => {
             const isSessionOverlayOpen = memoryTimeUp || showClassroomPodium;
 
             const rankedTeams = Array.from({ length: memoryNumTeams }, (_, idx) => ({

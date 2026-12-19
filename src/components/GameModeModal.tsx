@@ -2351,7 +2351,7 @@ export function GameModeModal({
                       <span data-no-translate="true">{gameTitle}</span>
                     </h2>
                     <p className="text-xs sm:text-sm font-bold text-indigo-200/85">
-                      Choose a Smart Board Flashcards Game · 8 Classroom Modes
+                      Choose a Smart Board Flashcards Game · {FLASHCARD_GAME_MODES.length} Classroom Modes
                     </p>
                   </div>
                 </div>

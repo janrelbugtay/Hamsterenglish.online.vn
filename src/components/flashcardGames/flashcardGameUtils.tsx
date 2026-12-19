@@ -20,12 +20,14 @@ import listeningTapModeImg from '../../assets/images/flashcard_listening_tap_179
 import speedMatchModeImg from '../../assets/images/flashcard_speed_match_1797184508348.jpg';
 import spinWheelModeImg from '../../assets/images/flashcard_spin_wheel_1797184507684.jpg';
 import spellingScrambleModeImg from '../../assets/images/flashcard_spelling_scramble_1797184508994.jpg';
+import zoomGuessModeImg from '../../assets/images/flashcard_zoom_guess.jpg';
 
 export type FlashcardPlayMode =
   | 'flip'
   | 'memory'
   | 'whats-missing'
   | 'reveal-guess'
+  | 'zoom-guess'
   | 'listening-tap'
   | 'speed-match'
   | 'spin-wheel'
@@ -97,6 +99,19 @@ export const FLASHCARD_GAME_MODES: FlashcardModeConfig[] = [
     playBtn: 'bg-white text-indigo-700 group-hover:bg-indigo-50',
     activeTabBg: 'bg-gradient-to-r from-indigo-500 to-blue-500 shadow-[0_3px_0_#1e3a8a]',
     borderActive: 'border-indigo-500 ring-indigo-500/25',
+  },
+  {
+    id: 'zoom-guess',
+    title: 'Zoomed Image',
+    shortTitle: 'Zoom Guess',
+    subtitle: '1000x Macro Zoom Out',
+    image: zoomGuessModeImg,
+    fallbackGrad: 'from-fuchsia-600 via-purple-600 to-indigo-600',
+    ringClass: 'border-fuchsia-300/80 shadow-[0_20px_50px_-14px_rgba(217,70,239,0.5)]',
+    footerBg: 'bg-gradient-to-r from-fuchsia-600 to-purple-600',
+    playBtn: 'bg-white text-fuchsia-700 group-hover:bg-fuchsia-50',
+    activeTabBg: 'bg-gradient-to-r from-fuchsia-500 to-purple-600 shadow-[0_3px_0_#701a75]',
+    borderActive: 'border-fuchsia-500 ring-fuchsia-500/25',
   },
   {
     id: 'listening-tap',
