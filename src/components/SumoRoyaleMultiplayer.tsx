@@ -1143,15 +1143,33 @@ export function SumoRoyaleMultiplayer({
   phaseRef.current = phase;
   const roundNumberRef = useRef<number>(roundNumber);
   roundNumberRef.current = roundNumber;
+  const roundStartedAtRef = useRef<number>(roundStartedAt);
+  roundStartedAtRef.current = roundStartedAt;
   const currentQuestionRef = useRef<SumoRoyaleQuestion | null>(currentQuestion);
   currentQuestionRef.current = currentQuestion;
   const roundQuestionPoolRef = useRef<SumoRoyaleQuestion[]>(roundQuestionPool);
   roundQuestionPoolRef.current = roundQuestionPool;
+  const studentNameRef = useRef<string>(studentName);
+  studentNameRef.current = studentName;
+  const studentCharacterRef = useRef<SumoCharacterType>(studentCharacter);
+  studentCharacterRef.current = studentCharacter;
+  const studentLocalPushesRef = useRef<number>(studentLocalPushes);
+  studentLocalPushesRef.current = studentLocalPushes;
+  const studentLocalWrongRef = useRef<number>(studentLocalWrong);
+  studentLocalWrongRef.current = studentLocalWrong;
+  const studentStreakRef = useRef<number>(studentStreak);
+  studentStreakRef.current = studentStreak;
+  const studentShieldRef = useRef<boolean>(studentShield);
+  studentShieldRef.current = studentShield;
+  const hasJoinedRoomRef = useRef<boolean>(hasJoinedRoom);
+  hasJoinedRoomRef.current = hasJoinedRoom;
+  const roomCodeRef = useRef<string>(roomCode);
+  roomCodeRef.current = roomCode;
   const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
   const hostSyncSeqRef = useRef<number>(0);
   const resolvingRoundRef = useRef<number>(0);
 
-  // Cross-origin & multi-instance room discovery/sync refs
+  // Cross-origin, multi-instance & disconnect-resilience sync refs
   const hostApiOriginRef = useRef<string>('');
   const verifiedFirestoreHostRef = useRef<boolean>(false);
   const verifiedFirestoreRoomRef = useRef<Record<string, any> | null>(null);
@@ -1160,6 +1178,13 @@ export function SumoRoyaleMultiplayer({
   const lastFirestoreActionsPollAtRef = useRef<number>(0);
   const lastFirestoreStudentPollAtRef = useRef<number>(0);
   const latestAppliedRoomTsRef = useRef<number>(0);
+  const studentJoinedAtRef = useRef<number>(0);
+  const lastStudentSelfHealAtRef = useRef<number>(0);
+  const lastStudentFirestoreHeartbeatAtRef = useRef<number>(0);
+  const hostPollInFlightRef = useRef<boolean>(false);
+  const studentPollInFlightRef = useRef<boolean>(false);
+  const triggerStudentSelfHealRef = useRef<(() => void) | null>(null);
+  const autoRejoinAttemptedRef = useRef<boolean>(false);
 
   const sanitizeForFirestore = useCallback(<T,>(val: T): T => {
     try {
@@ -1369,14 +1394,37 @@ export function SumoRoyaleMultiplayer({
       if (Array.isArray(incomingPlayers)) {
         const me = incomingPlayers.find((p: any) => p && p.id === studentId);
         if (me?.kicked) {
-          setHasJoinedRoom(false);
-          setJoinError('You were removed from the room by the host.');
-          return;
+          const kickedAt = Number(me.kickedAt || me.updatedAt || 0);
+          const isStaleKick =
+            kickedAt > 0 &&
+            studentJoinedAtRef.current > 0 &&
+            kickedAt <= studentJoinedAtRef.current + 250;
+          if (!isStaleKick) {
+            try {
+              sessionStorage.removeItem('sumo_royale_active_session');
+            } catch {}
+            setHasJoinedRoom(false);
+            setJoinError('You were removed from the room by the host.');
+            return;
+          }
         }
-        setPlayers(incomingPlayers.filter((p: any) => p && !p.kicked));
+        const activeList = incomingPlayers.filter((p: any) => p && !p.kicked);
+        // Self-heal: if this student is actively joined but missing from an incoming server/Firestore snapshot
+        // (e.g. Cloud Run instance switch or brief sync miss), automatically re-register presence!
+        if (
+          role === 'student' &&
+          hasJoinedRoomRef.current &&
+          !me &&
+          Date.now() - studentJoinedAtRef.current > 2000 &&
+          Date.now() - lastStudentSelfHealAtRef.current > 3500
+        ) {
+          lastStudentSelfHealAtRef.current = Date.now();
+          triggerStudentSelfHealRef.current?.();
+        }
+        setPlayers(activeList);
       }
     },
-    [studentId, sanitizeIncomingQuestion]
+    [role, studentId, sanitizeIncomingQuestion]
   );
 
   const mirrorStudentActionToFirestore = useCallback(
@@ -1796,7 +1844,7 @@ export function SumoRoyaleMultiplayer({
         phase: overrideRoom?.phase ?? phaseRef.current,
         roundNumber: overrideRoom?.roundNumber ?? roundNumberRef.current,
         roundDurationMs,
-        roundStartedAt: overrideRoom?.roundStartedAt ?? roundStartedAt,
+        roundStartedAt: overrideRoom?.roundStartedAt ?? roundStartedAtRef.current,
         currentQuestion:
           overrideRoom?.currentQuestion !== undefined
             ? overrideRoom.currentQuestion
@@ -1832,11 +1880,14 @@ export function SumoRoyaleMultiplayer({
         });
       } catch {}
 
-      // 2. Push to authoritative Express server
+      // 2. Push to authoritative Express server (with timeout guard so slow Wi-Fi never stalls sync)
+      const pushController = new AbortController();
+      const pushTimer = window.setTimeout(() => pushController.abort(), 4500);
       try {
         const res = await fetch(`/api/sumo/room/${encodeURIComponent(roomCode)}/room`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: pushController.signal,
           body: JSON.stringify({
             room: roomPayload,
             players: playersPayload,
@@ -1926,7 +1977,9 @@ export function SumoRoyaleMultiplayer({
             }
           }
         }
-      } catch {}
+      } catch {} finally {
+        window.clearTimeout(pushTimer);
+      }
 
       // 3. Mirror full serializable room snapshot + hostApiOrigin to Firestore for cross-origin/multi-instance discovery & fallback
       const nowMs = Date.now();
@@ -2005,8 +2058,6 @@ export function SumoRoyaleMultiplayer({
       startingEnergy,
       questionOrder,
       roundDurationMs,
-      roundStartedAt,
-      currentQuestion,
       sanitizeForFirestore,
       stripOversizedInlineImages
     ]
@@ -2035,8 +2086,8 @@ export function SumoRoyaleMultiplayer({
             phase: phaseRef.current,
             roundNumber: roundNumberRef.current,
             roundDurationMs,
-            roundStartedAt,
-            currentQuestion,
+            roundStartedAt: roundStartedAtRef.current,
+            currentQuestion: currentQuestionRef.current,
             questionPool: roundQuestionPoolRef.current,
             matchups: matchupsRef.current,
             nextMatchups: nextMatchupsRef.current,
@@ -2130,8 +2181,6 @@ export function SumoRoyaleMultiplayer({
     startingEnergy,
     questionOrder,
     roundDurationMs,
-    roundStartedAt,
-    currentQuestion,
     assignUnassignedPlayersToTeams,
     applyIncomingRoomSnapshot,
     pushHostStateToServer
@@ -2308,11 +2357,45 @@ export function SumoRoyaleMultiplayer({
       }
     };
 
-    const interval = window.setInterval(async () => {
+    // Live Firestore actions subcollection listener for instant cross-instance student joins & answers
+    let unsubActionsFirestore: (() => void) | null = null;
+    if (!isFirestoreQuotaExhausted()) {
+      try {
+        unsubActionsFirestore = onSnapshot(
+          collection(db, 'ttt_rooms', `sumo_room_${roomCode}`, 'actions'),
+          (actionsSnap) => {
+            if (actionsSnap.empty) return;
+            const fsPlayers: SumoRoyalePlayer[] = [];
+            actionsSnap.forEach((docSnap) => {
+              const d = docSnap.data() as any;
+              if (d && (d.id || docSnap.id) && !d.kicked) {
+                fsPlayers.push({ ...d, id: d.id || docSnap.id });
+              }
+            });
+            if (fsPlayers.length > 0) {
+              mergeRemoteHumanPlayers(fsPlayers);
+            }
+          },
+          (err) => {
+            if (isFirestoreQuotaError(err)) {
+              markFirestoreQuotaExhausted(err);
+            }
+          }
+        );
+      } catch {}
+    }
+
+    const pollHostExpress = async () => {
+      if (hostPollInFlightRef.current) return;
+      hostPollInFlightRef.current = true;
       const pollSeq = hostSyncSeqRef.current;
       const pollPhase = phaseRef.current;
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 4000);
       try {
-        const res = await fetch(`/api/sumo/room/${encodeURIComponent(roomCode)}`);
+        const res = await fetch(`/api/sumo/room/${encodeURIComponent(roomCode)}`, {
+          signal: controller.signal
+        });
         if (res.ok) {
           const data = await res.json();
           // Discard stale poll if an authoritative host transition occurred while GET was in-flight
@@ -2325,13 +2408,17 @@ export function SumoRoyaleMultiplayer({
             mergeRemoteHumanPlayers(data.players.filter((p: any) => !p.kicked));
           }
         }
-      } catch {}
+      } catch {} finally {
+        window.clearTimeout(timeoutId);
+        hostPollInFlightRef.current = false;
+      }
 
-      // Also poll Firestore actions subcollection periodically so cross-instance/cross-origin students sync cleanly
+      // Secondary Firestore read fallback only if live actions onSnapshot could not attach
       const nowMs = Date.now();
       if (
+        !unsubActionsFirestore &&
         !isFirestoreQuotaExhausted() &&
-        nowMs - lastFirestoreActionsPollAtRef.current >= 1200
+        nowMs - lastFirestoreActionsPollAtRef.current >= 2800
       ) {
         lastFirestoreActionsPollAtRef.current = nowMs;
         try {
@@ -2359,15 +2446,33 @@ export function SumoRoyaleMultiplayer({
           }
         }
       }
-    }, 350);
+    };
+
+    const interval = window.setInterval(pollHostExpress, 650);
 
     const heartbeat = window.setInterval(() => {
       pushHostStateToServer();
-    }, 3500);
+    }, 4000);
+
+    const handleHostResume = () => {
+      if (document.visibilityState === 'visible') {
+        pushHostStateToServer();
+        pollHostExpress();
+      }
+    };
+    document.addEventListener('visibilitychange', handleHostResume);
+    window.addEventListener('online', handleHostResume);
 
     return () => {
       window.clearInterval(interval);
       window.clearInterval(heartbeat);
+      document.removeEventListener('visibilitychange', handleHostResume);
+      window.removeEventListener('online', handleHostResume);
+      if (unsubActionsFirestore) {
+        try {
+          unsubActionsFirestore();
+        } catch {}
+      }
     };
   }, [
     role,
@@ -2414,7 +2519,7 @@ export function SumoRoyaleMultiplayer({
     pushHostStateToServer
   ]);
 
-  // Student live sync once joined: instant Firestore onSnapshot + Express fast-lane polling
+  // Student live sync once joined: instant Firestore onSnapshot + guarded Express polling + keep-alive heartbeat & wake reconnect
   useEffect(() => {
     if (role !== 'student' || !hasJoinedRoom || !roomCode) return;
 
@@ -2441,7 +2546,74 @@ export function SumoRoyaleMultiplayer({
       } catch {}
     }
 
+    const sendStudentPresence = async (isSelfHealRejoin = false) => {
+      const cleanName = studentNameRef.current.trim();
+      const targetCode = roomCodeRef.current;
+      if (!cleanName || !targetCode) return;
+      const now = Date.now();
+      const inQuestion = phaseRef.current === 'QUESTION' && roundNumberRef.current > 0;
+      const presencePayload: Record<string, any> = {
+        id: studentId,
+        name: cleanName,
+        character: resolveSumoFighterKey(studentCharacterRef.current),
+        characterUpdatedAt: studentCharUpdatedAtRef.current || studentJoinedAtRef.current || now,
+        joinedAt: studentJoinedAtRef.current || now,
+        kicked: false,
+        kickedAt: 0,
+        ...(inQuestion
+          ? {
+              answeredRound: roundNumberRef.current,
+              roundPushes: studentLocalPushesRef.current,
+              roundWrong: studentLocalWrongRef.current,
+              streak: studentStreakRef.current,
+              shield: studentShieldRef.current
+            }
+          : {})
+      };
+
+      if (isSelfHealRejoin) {
+        try {
+          broadcastChannelRef.current?.postMessage({
+            type: 'student_join',
+            player: presencePayload
+          });
+        } catch {}
+      }
+
+      if (isSelfHealRejoin || now - lastStudentFirestoreHeartbeatAtRef.current >= 24000) {
+        lastStudentFirestoreHeartbeatAtRef.current = now;
+        mirrorStudentActionToFirestore(targetCode, presencePayload).catch(() => {});
+      }
+
+      try {
+        const res = await fetchSumoApi(
+          `/api/sumo/room/${encodeURIComponent(targetCode)}/player`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              isHeartbeat: !isSelfHealRejoin,
+              isJoin: isSelfHealRejoin,
+              verifiedFirestoreHost: verifiedFirestoreHostRef.current,
+              roomState: verifiedFirestoreRoomRef.current || undefined,
+              player: presencePayload
+            })
+          },
+          4000
+        );
+        if (res.ok && res.data?.exists && res.data?.room) {
+          applyIncomingRoomSnapshot(res.data.room, res.data.players);
+        }
+      } catch {}
+    };
+
+    triggerStudentSelfHealRef.current = () => {
+      sendStudentPresence(true);
+    };
+
     const pollRoom = async () => {
+      if (studentPollInFlightRef.current) return;
+      studentPollInFlightRef.current = true;
       let gotLiveExpressState = false;
       try {
         const result = await fetchSumoApi(
@@ -2454,7 +2626,9 @@ export function SumoRoyaleMultiplayer({
           gotLiveExpressState = true;
           applyIncomingRoomSnapshot(result.data.room, result.data.players);
         }
-      } catch {}
+      } catch {} finally {
+        studentPollInFlightRef.current = false;
+      }
 
       // Secondary Firestore read fallback only if live onSnapshot listener could not attach
       const nowMs = Date.now();
@@ -2462,7 +2636,7 @@ export function SumoRoyaleMultiplayer({
         !unsubFirestore &&
         !gotLiveExpressState &&
         !isFirestoreQuotaExhausted() &&
-        nowMs - lastFirestoreStudentPollAtRef.current >= 1200
+        nowMs - lastFirestoreStudentPollAtRef.current >= 1600
       ) {
         lastFirestoreStudentPollAtRef.current = nowMs;
         try {
@@ -2483,17 +2657,43 @@ export function SumoRoyaleMultiplayer({
       }
     };
 
+    const handleStudentWakeOrOnline = () => {
+      if (document.visibilityState === 'visible') {
+        pollRoom();
+        sendStudentPresence(true);
+      }
+    };
+
     pollRoom();
-    const interval = window.setInterval(pollRoom, 450);
+    const pollIntervalMs = unsubFirestore ? 850 : 600;
+    const interval = window.setInterval(pollRoom, pollIntervalMs);
+    const heartbeatInterval = window.setInterval(() => {
+      sendStudentPresence(false);
+    }, 9000);
+    document.addEventListener('visibilitychange', handleStudentWakeOrOnline);
+    window.addEventListener('online', handleStudentWakeOrOnline);
+
     return () => {
+      triggerStudentSelfHealRef.current = null;
       window.clearInterval(interval);
+      window.clearInterval(heartbeatInterval);
+      document.removeEventListener('visibilitychange', handleStudentWakeOrOnline);
+      window.removeEventListener('online', handleStudentWakeOrOnline);
       if (unsubFirestore) {
         try {
           unsubFirestore();
         } catch {}
       }
     };
-  }, [role, hasJoinedRoom, roomCode, fetchSumoApi, applyIncomingRoomSnapshot]);
+  }, [
+    role,
+    hasJoinedRoom,
+    roomCode,
+    studentId,
+    fetchSumoApi,
+    applyIncomingRoomSnapshot,
+    mirrorStudentActionToFirestore
+  ]);
 
   // Reset student's per-round tug-of-war counters when a new QUESTION round starts
   useEffect(() => {
@@ -3433,9 +3633,10 @@ export function SumoRoyaleMultiplayer({
     } catch {}
     if (!isFirestoreQuotaExhausted() && !targetId.startsWith('bot_')) {
       try {
+        const kickTs = Date.now();
         await setDoc(
           doc(db, 'ttt_rooms', `sumo_room_${roomCode}`, 'actions', targetId),
-          { id: targetId, kicked: true, updatedAt: Date.now() },
+          { id: targetId, kicked: true, kickedAt: kickTs, updatedAt: kickTs },
           { merge: true }
         );
       } catch (err) {
@@ -3659,18 +3860,28 @@ export function SumoRoyaleMultiplayer({
   // ============================================================================
   // STUDENT ACTIONS: JOIN ROOM, CHANGE CHARACTER, CONTINUOUS ARENA PUSH ANSWER
   // ============================================================================
-  const handleStudentJoin = async (e?: React.FormEvent) => {
+  const handleStudentJoin = async (
+    e?: React.FormEvent,
+    overrideOpts?: { name?: string; code?: string; character?: SumoCharacterType; silent?: boolean }
+  ) => {
     if (e) e.preventDefault();
-    unlockFightingAudio();
-    const cleanName = studentName.trim();
-    const cleanCode = studentRoomInput.replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 6);
+    if (!overrideOpts?.silent) {
+      unlockFightingAudio();
+    }
+    const cleanName = (overrideOpts?.name ?? studentName).trim();
+    const cleanCode = (overrideOpts?.code ?? studentRoomInput)
+      .replace(/[^0-9A-Za-z]/g, '')
+      .toUpperCase()
+      .slice(0, 6);
 
     if (!cleanName) {
-      setJoinError('Please enter your nickname to enter the Dojo!');
+      if (!overrideOpts?.silent) setJoinError('Please enter your nickname to enter the Dojo!');
       return;
     }
     if (!cleanCode || cleanCode.length < 6) {
-      setJoinError('Please enter the 6-character Game ID from your teacher.');
+      if (!overrideOpts?.silent) {
+        setJoinError('Please enter the 6-character Game ID from your teacher.');
+      }
       return;
     }
 
@@ -3681,9 +3892,12 @@ export function SumoRoyaleMultiplayer({
     verifiedFirestoreRoomRef.current = null;
     hostApiOriginRef.current = '';
 
-    const cleanChar = resolveSumoFighterKey(studentCharacter);
-    const charTs = Date.now();
-    studentCharUpdatedAtRef.current = charTs;
+    const cleanChar = resolveSumoFighterKey(overrideOpts?.character ?? studentCharacter);
+    const joinTs = Date.now();
+    studentCharUpdatedAtRef.current = joinTs;
+    studentJoinedAtRef.current = joinTs;
+    setStudentName(cleanName);
+    setStudentRoomInput(cleanCode);
     setStudentCharacter(cleanChar);
 
     try {
@@ -3695,8 +3909,10 @@ export function SumoRoyaleMultiplayer({
       id: studentId,
       name: cleanName,
       character: cleanChar,
-      characterUpdatedAt: charTs,
-      kicked: false
+      characterUpdatedAt: joinTs,
+      joinedAt: joinTs,
+      kicked: false,
+      kickedAt: 0
     };
 
     try {
@@ -3772,15 +3988,22 @@ export function SumoRoyaleMultiplayer({
       }
 
       if (!joinedSuccessfully) {
-        setJoinError(
-          apiRes.data?.error ||
-            `Game ID "${cleanCode}" was not found. Make sure your teacher clicked Host Now!`
-        );
+        if (overrideOpts?.silent) {
+          try {
+            sessionStorage.removeItem('sumo_royale_active_session');
+          } catch {}
+        } else {
+          setJoinError(
+            apiRes.data?.error ||
+              `Game ID "${cleanCode}" was not found. Make sure your teacher clicked Host Now!`
+          );
+        }
         setIsJoining(false);
         return;
       }
 
       // 3. Mirror student join to Firestore actions subcollection (bridges multi-instance Cloud Run & static hosts)
+      lastStudentFirestoreHeartbeatAtRef.current = joinTs;
       mirrorStudentActionToFirestore(cleanCode, playerPayload).catch(() => {});
 
       // 4. Notify same-browser host tab immediately
@@ -3795,15 +4018,66 @@ export function SumoRoyaleMultiplayer({
         }
       } catch {}
 
+      // Persist active session so accidental mobile reload / screen-lock refresh seamlessly reconnects
+      try {
+        sessionStorage.setItem(
+          'sumo_royale_active_session',
+          JSON.stringify({
+            roomCode: cleanCode,
+            name: cleanName,
+            character: cleanChar,
+            joinedAt: joinTs
+          })
+        );
+      } catch {}
+
       setRoomCode(cleanCode);
       setHasJoinedRoom(true);
-      playRoyaleSFX('lock', soundMuted);
+      if (!overrideOpts?.silent) {
+        playRoyaleSFX('lock', soundMuted);
+      }
     } catch {
-      setJoinError('Could not connect to the server. Please check your connection and try again.');
+      if (!overrideOpts?.silent) {
+        setJoinError('Could not connect to the server. Please check your connection and try again.');
+      }
     } finally {
       setIsJoining(false);
     }
   };
+
+  // Auto-reconnect student cleanly after accidental mobile tab reload or screen lock
+  useEffect(() => {
+    if (role !== 'student' || hasJoinedRoom || autoRejoinAttemptedRef.current) return;
+    autoRejoinAttemptedRef.current = true;
+    try {
+      const raw = sessionStorage.getItem('sumo_royale_active_session');
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (
+        !saved ||
+        typeof saved.roomCode !== 'string' ||
+        saved.roomCode.length < 6 ||
+        typeof saved.name !== 'string' ||
+        !saved.name.trim()
+      ) {
+        return;
+      }
+      if (Date.now() - Number(saved.joinedAt || 0) > 30 * 60 * 1000) {
+        sessionStorage.removeItem('sumo_royale_active_session');
+        return;
+      }
+      const targetUrlCode = (initialRoomCode || '').trim().toUpperCase();
+      if (targetUrlCode && targetUrlCode !== saved.roomCode.toUpperCase()) {
+        return;
+      }
+      handleStudentJoin(undefined, {
+        name: saved.name,
+        code: saved.roomCode,
+        character: saved.character,
+        silent: true
+      });
+    } catch {}
+  }, [role, hasJoinedRoom, initialRoomCode]);
 
   const handleStudentCharacterChange = async (newChar: SumoCharacterType) => {
     const cleanChar = resolveSumoFighterKey(newChar);
@@ -3816,6 +4090,16 @@ export function SumoRoyaleMultiplayer({
       )
     );
     if (!hasJoinedRoom) return;
+    try {
+      const raw = sessionStorage.getItem('sumo_royale_active_session');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        sessionStorage.setItem(
+          'sumo_royale_active_session',
+          JSON.stringify({ ...parsed, character: cleanChar })
+        );
+      }
+    } catch {}
     const playerPayload = {
       id: studentId,
       name: studentName.trim(),

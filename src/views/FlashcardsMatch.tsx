@@ -94,6 +94,210 @@ import { playWhatsMissingSfx } from '../components/whatsMissing/whatsMissingAudi
  *************************************************************/
 export type { FlashcardPlayMode };
 
+type FlipDisplayMode =
+  | 'front-first'
+  | 'back-first'
+  | 'picture-word'
+  | 'word-picture'
+  | 'word-meaning'
+  | 'meaning-word';
+
+interface FlipDisplayModeOption {
+  id: FlipDisplayMode;
+  label: string;
+  shortLabel: string;
+  description: string;
+  group: 'standard' | 'picture-word' | 'word-meaning';
+}
+
+const FLIP_DISPLAY_MODE_OPTIONS: FlipDisplayModeOption[] = [
+  {
+    id: 'front-first',
+    label: 'Front First',
+    shortLabel: 'Front First',
+    description: 'Front (Word + Picture) → Back (Meaning)',
+    group: 'standard',
+  },
+  {
+    id: 'back-first',
+    label: 'Back First',
+    shortLabel: 'Back First',
+    description: 'Back (Meaning) → Front (Word + Picture)',
+    group: 'standard',
+  },
+  {
+    id: 'picture-word',
+    label: 'Picture → Word',
+    shortLabel: 'Picture → Word',
+    description: 'Front: Picture only · Back: Word only (No meaning)',
+    group: 'picture-word',
+  },
+  {
+    id: 'word-picture',
+    label: 'Word → Picture',
+    shortLabel: 'Word → Picture',
+    description: 'Front: Word only · Back: Picture only (No meaning)',
+    group: 'picture-word',
+  },
+  {
+    id: 'word-meaning',
+    label: 'Word → Meaning',
+    shortLabel: 'Word → Meaning',
+    description: 'Front: Word only · Back: Meaning only (No picture)',
+    group: 'word-meaning',
+  },
+  {
+    id: 'meaning-word',
+    label: 'Meaning → Word',
+    shortLabel: 'Meaning → Word',
+    description: 'Front: Meaning only · Back: Word only (No picture)',
+    group: 'word-meaning',
+  },
+];
+
+interface ResolvedFlipFace {
+  text: string;
+  media: string;
+  badge: string;
+  autoSpeakText: string;
+  manualSpeakText: string;
+  forceTextOnly?: boolean;
+  forceMediaOnly?: boolean;
+  emptyFallback?: string;
+}
+
+function resolveFlipCardFaces(
+  card: FlashcardItem,
+  mode: FlipDisplayMode,
+  sides: 1 | 2
+): { front: ResolvedFlipFace; back: ResolvedFlipFace } {
+  const frontParsed = parseOptionContent(card.frontText || '');
+  const backParsed = parseOptionContent(card.backText || '');
+
+  const wordText = (frontParsed.imageUrl ? frontParsed.text : card.frontText || '').trim();
+  const meaningText = (backParsed.imageUrl ? backParsed.text : card.backText || '').trim();
+
+  const rawFrontPic = (card.frontMedia || frontParsed.imageUrl || '').trim();
+  const rawBackPic = (card.backMedia || backParsed.imageUrl || '').trim();
+  const pictureMedia =
+    rawFrontPic && rawFrontPic !== '✨'
+      ? rawFrontPic
+      : rawBackPic && rawBackPic !== '✨'
+      ? rawBackPic
+      : '';
+
+  if (mode === 'picture-word') {
+    const resolvedWord = wordText || meaningText;
+    return {
+      front: {
+        text: '',
+        media: pictureMedia,
+        badge: 'Front • Picture',
+        autoSpeakText: '',
+        manualSpeakText: resolvedWord,
+        forceMediaOnly: true,
+        emptyFallback: 'No picture on this card · Tap to flip for the word',
+      },
+      back: {
+        text: resolvedWord,
+        media: '',
+        badge: 'Back • Word',
+        autoSpeakText: resolvedWord,
+        manualSpeakText: resolvedWord,
+        forceTextOnly: true,
+        emptyFallback: 'No word on this card',
+      },
+    };
+  }
+
+  if (mode === 'word-picture') {
+    const resolvedWord = wordText || meaningText;
+    return {
+      front: {
+        text: resolvedWord,
+        media: '',
+        badge: 'Front • Word',
+        autoSpeakText: resolvedWord,
+        manualSpeakText: resolvedWord,
+        forceTextOnly: true,
+        emptyFallback: 'No word on this card',
+      },
+      back: {
+        text: '',
+        media: pictureMedia,
+        badge: 'Back • Picture',
+        autoSpeakText: '',
+        manualSpeakText: resolvedWord,
+        forceMediaOnly: true,
+        emptyFallback: 'No picture on this card',
+      },
+    };
+  }
+
+  if (mode === 'word-meaning') {
+    return {
+      front: {
+        text: wordText,
+        media: '',
+        badge: 'Front • Word',
+        autoSpeakText: wordText,
+        manualSpeakText: wordText,
+        forceTextOnly: true,
+        emptyFallback: 'No word on this card',
+      },
+      back: {
+        text: meaningText,
+        media: '',
+        badge: 'Back • Meaning',
+        autoSpeakText: meaningText,
+        manualSpeakText: meaningText,
+        forceTextOnly: true,
+        emptyFallback: 'No meaning on this card',
+      },
+    };
+  }
+
+  if (mode === 'meaning-word') {
+    return {
+      front: {
+        text: meaningText,
+        media: '',
+        badge: 'Front • Meaning',
+        autoSpeakText: meaningText,
+        manualSpeakText: meaningText,
+        forceTextOnly: true,
+        emptyFallback: 'No meaning on this card',
+      },
+      back: {
+        text: wordText,
+        media: '',
+        badge: 'Back • Word',
+        autoSpeakText: wordText,
+        manualSpeakText: wordText,
+        forceTextOnly: true,
+        emptyFallback: 'No word on this card',
+      },
+    };
+  }
+
+  return {
+    front: {
+      text: card.frontText || '',
+      media: card.frontMedia || '',
+      badge: sides === 2 ? 'Front • Prompt' : 'Card',
+      autoSpeakText: wordText,
+      manualSpeakText: wordText || meaningText,
+    },
+    back: {
+      text: card.backText || '',
+      media: card.backMedia || '',
+      badge: 'Back • Answer',
+      autoSpeakText: meaningText,
+      manualSpeakText: meaningText || wordText,
+    },
+  };
+}
+
 const MEMORY_TEAM_THEMES = [
   {
     name: 'Sky',
@@ -706,7 +910,9 @@ export function FlashcardsMatch({
   const [isCurrentFlipped, setIsCurrentFlipped] = useState<boolean>(false);
   const [flipAnimDirection, setFlipAnimDirection] = useState<'to-back' | 'to-front' | null>(null);
   const flipAnimTimeoutRef = useRef<number | null>(null);
-  const [dealFrontFirst, setDealFrontFirst] = useState<boolean>(true);
+  const [flipDisplayMode, setFlipDisplayMode] = useState<FlipDisplayMode>('front-first');
+  const [showFlipModeMenu, setShowFlipModeMenu] = useState<boolean>(false);
+  const flipModeMenuRef = useRef<HTMLDivElement | null>(null);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [soundVolume, setSoundVolume] = useState<number>(75);
   const soundEnabledRef = useRef<boolean>(true);
@@ -715,6 +921,17 @@ export function FlashcardsMatch({
   const volumePopoverRef = useRef<HTMLDivElement | null>(null);
   const [autoSpeak, setAutoSpeak] = useState<boolean>(false);
   const [fontSizeStep, setFontSizeStep] = useState<number>(0); // -2 to +2 around smart auto-fit
+
+  const isCustomSplitFlipMode =
+    flipDisplayMode === 'picture-word' ||
+    flipDisplayMode === 'word-picture' ||
+    flipDisplayMode === 'word-meaning' ||
+    flipDisplayMode === 'meaning-word';
+  const effectiveFlipTwoSided = cardSides === 2 || isCustomSplitFlipMode;
+  const flipStartsOnBack = flipDisplayMode === 'back-first' && cardSides === 2;
+  const activeFlipModeOption =
+    FLIP_DISPLAY_MODE_OPTIONS.find((opt) => opt.id === flipDisplayMode) ||
+    FLIP_DISPLAY_MODE_OPTIONS[0];
 
   // Celebratory Match / Confetti / Mismatch Effects State
   const [matchBurst, setMatchBurst] = useState<{ key: number; label: string } | null>(null);
@@ -738,15 +955,18 @@ export function FlashcardsMatch({
   }, [soundVolume]);
 
   useEffect(() => {
-    if (!showVolumePopover) return;
+    if (!showVolumePopover && !showFlipModeMenu) return;
     const handleOutside = (e: MouseEvent) => {
       if (volumePopoverRef.current && !volumePopoverRef.current.contains(e.target as Node)) {
         setShowVolumePopover(false);
       }
+      if (flipModeMenuRef.current && !flipModeMenuRef.current.contains(e.target as Node)) {
+        setShowFlipModeMenu(false);
+      }
     };
     window.addEventListener('mousedown', handleOutside);
     return () => window.removeEventListener('mousedown', handleOutside);
-  }, [showVolumePopover]);
+  }, [showVolumePopover, showFlipModeMenu]);
 
   const handleChangeSoundVolume = (vol: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(vol)));
@@ -1189,7 +1409,7 @@ export function FlashcardsMatch({
         setDealtHistory([]);
         setCurrentCard(null);
         setFlipAnimDirection(null);
-        setIsCurrentFlipped(resolvedSides === 2 ? !dealFrontFirst : false);
+        setIsCurrentFlipped(resolvedSides === 2 && flipDisplayMode === 'back-first');
         setMasteredCardIds([]);
         setFlipXp(0);
         setFlipStreak(0);
@@ -1870,7 +2090,7 @@ export function FlashcardsMatch({
         e.preventDefault();
         handleDealNext();
       } else if (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'KeyF') {
-        if (cardSides === 2 && currentCard) {
+        if (effectiveFlipTwoSided && currentCard) {
           e.preventDefault();
           handleFlip();
         }
@@ -1890,7 +2110,7 @@ export function FlashcardsMatch({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [screen, playMode, lobbyReturnTarget, cardSides, currentCard, showSpotlightModal, undealtDeck, dealtHistory, isCurrentFlipped, dealFrontFirst]);
+  }, [screen, playMode, lobbyReturnTarget, cardSides, effectiveFlipTwoSided, flipDisplayMode, currentCard, showSpotlightModal, undealtDeck, dealtHistory, isCurrentFlipped]);
 
   // Game Action Handlers
   const handlePlayButtonClick = () => {
@@ -1919,7 +2139,7 @@ export function FlashcardsMatch({
     setDealtHistory([]);
     setCurrentCard(null);
     setFlipAnimDirection(null);
-    setIsCurrentFlipped(cardSides === 2 ? !dealFrontFirst : false);
+    setIsCurrentFlipped(flipStartsOnBack);
     setMasteredCardIds([]);
     setFlipXp(0);
     setFlipStreak(0);
@@ -1944,13 +2164,37 @@ export function FlashcardsMatch({
     triggerDeckHamsterAnimation('shuffle', 'Ready to play! 🐾');
   };
 
+  const handleSelectFlipDisplayMode = (nextMode: FlipDisplayMode) => {
+    setFlipDisplayMode(nextMode);
+    setShowFlipModeMenu(false);
+    const opt = FLIP_DISPLAY_MODE_OPTIONS.find((o) => o.id === nextMode);
+    const shouldStartBack = nextMode === 'back-first' && cardSides === 2;
+    if (currentCard) {
+      setFlipAnimDirection(shouldStartBack ? 'to-back' : 'to-front');
+      setIsCurrentFlipped(shouldStartBack);
+      if (flipAnimTimeoutRef.current) {
+        window.clearTimeout(flipAnimTimeoutRef.current);
+      }
+      flipAnimTimeoutRef.current = window.setTimeout(() => {
+        setFlipAnimDirection(null);
+      }, 620);
+      playSoundFx('flip');
+    } else {
+      setIsCurrentFlipped(shouldStartBack);
+      playSoundFx('tick');
+    }
+    if (opt) {
+      showToast(`${opt.label} — ${opt.description}`);
+    }
+  };
+
   const handleDealNext = () => {
     if (undealtDeck.length === 0) {
       showToast('All cards dealt! Click Shuffle to deal again.');
       return;
     }
     const [next, ...rest] = undealtDeck;
-    const nextFlipped = cardSides === 2 ? !dealFrontFirst : false;
+    const nextFlipped = flipStartsOnBack;
     setUndealtDeck(rest);
     setDealtHistory((prev) => [...prev, next]);
     setCurrentCard(next);
@@ -1960,7 +2204,8 @@ export function FlashcardsMatch({
     triggerDeckHamsterAnimation('deal', `Dealt #${dealtHistory.length + 1}! 🎴`);
     if (autoSpeak) {
       setTimeout(() => {
-        const textToRead = nextFlipped ? next.backText : next.frontText;
+        const faces = resolveFlipCardFaces(next, flipDisplayMode, cardSides);
+        const textToRead = nextFlipped ? faces.back.autoSpeakText : faces.front.autoSpeakText;
         if (textToRead && 'speechSynthesis' in window) {
           window.speechSynthesis.cancel();
           const u = new SpeechSynthesisUtterance(textToRead.replace(/\n/g, ' '));
@@ -1981,13 +2226,13 @@ export function FlashcardsMatch({
     setUndealtDeck((prev) => [returned, ...prev]);
     setCurrentCard(historyCopy[historyCopy.length - 1] || null);
     setFlipAnimDirection(null);
-    setIsCurrentFlipped(cardSides === 2 ? !dealFrontFirst : false);
+    setIsCurrentFlipped(flipStartsOnBack);
     playSoundFx('undo');
     triggerDeckHamsterAnimation('undo', 'Card returned! ⏪');
   };
 
   const handleFlip = () => {
-    if (cardSides !== 2 || !currentCard) return;
+    if (!effectiveFlipTwoSided || !currentCard) return;
     const nextSideFlipped = !isCurrentFlipped;
     if (flipAnimTimeoutRef.current) {
       window.clearTimeout(flipAnimTimeoutRef.current);
@@ -2005,7 +2250,8 @@ export function FlashcardsMatch({
     );
     if (autoSpeak) {
       setTimeout(() => {
-        const textToRead = nextSideFlipped ? currentCard.backText : currentCard.frontText;
+        const faces = resolveFlipCardFaces(currentCard, flipDisplayMode, cardSides);
+        const textToRead = nextSideFlipped ? faces.back.autoSpeakText : faces.front.autoSpeakText;
         if (textToRead && 'speechSynthesis' in window) {
           window.speechSynthesis.cancel();
           const u = new SpeechSynthesisUtterance(textToRead.replace(/\n/g, ' '));
@@ -2032,7 +2278,7 @@ export function FlashcardsMatch({
     setDealtHistory([]);
     setCurrentCard(null);
     setFlipAnimDirection(null);
-    setIsCurrentFlipped(cardSides === 2 ? !dealFrontFirst : false);
+    setIsCurrentFlipped(flipStartsOnBack);
     setMasteredCardIds([]);
     setFlipXp(0);
     setFlipStreak(0);
@@ -2093,7 +2339,8 @@ export function FlashcardsMatch({
   const speakCard = (side: 'front' | 'back') => {
     if (!currentCard || !('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
-    const raw = side === 'front' ? currentCard.frontText : currentCard.backText;
+    const faces = resolveFlipCardFaces(currentCard, flipDisplayMode, cardSides);
+    const raw = side === 'front' ? faces.front.manualSpeakText : faces.back.manualSpeakText;
     if (!raw) return;
     const u = new SpeechSynthesisUtterance(raw.replace(/\n/g, ' '));
     const isVietnamese = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(raw);
@@ -2480,14 +2727,27 @@ export function FlashcardsMatch({
     );
   };
 
-  const renderCardContentHTML = (text: string, media?: string, side?: 'front' | 'back') => {
+  const renderCardContentHTML = (
+    text: string,
+    media?: string,
+    side?: 'front' | 'back',
+    options?: { forceTextOnly?: boolean; forceMediaOnly?: boolean; emptyFallback?: string }
+  ) => {
     const rawText = typeof text === 'string' ? text : '';
     const parsedFromText = parseOptionContent(rawText);
-    let cleanMedia = (media || parsedFromText.imageUrl || '').trim();
-    let safeText = parsedFromText.imageUrl ? parsedFromText.text : rawText;
+    let cleanMedia = options?.forceTextOnly
+      ? ''
+      : (media || parsedFromText.imageUrl || '').trim();
+    let safeText = options?.forceMediaOnly
+      ? ''
+      : parsedFromText.imageUrl
+      ? parsedFromText.text
+      : rawText;
 
-    // On a 2-sided card, if front has text and back has only an image, ensure backMedia never appears on front
+    // On a 2-sided standard card, if front has text and back has only an image, ensure backMedia never appears on front
     if (
+      !options?.forceMediaOnly &&
+      !options?.forceTextOnly &&
       side === 'front' &&
       cardSides === 2 &&
       cleanMedia &&
@@ -2499,9 +2759,10 @@ export function FlashcardsMatch({
       cleanMedia = '';
     }
 
-    const hasMedia = Boolean(cleanMedia && cleanMedia !== '✨');
+    const hasMedia = Boolean(!options?.forceTextOnly && cleanMedia && cleanMedia !== '✨');
 
     if (
+      !options?.forceTextOnly &&
       side === 'back' &&
       hasMedia &&
       (
@@ -2513,7 +2774,11 @@ export function FlashcardsMatch({
       safeText = '';
     }
 
-    const showText = contentMode !== 'photo' || !hasMedia;
+    const showText = options?.forceTextOnly
+      ? true
+      : options?.forceMediaOnly
+      ? false
+      : contentMode !== 'photo' || !hasMedia;
     const hasText = Boolean(showText && safeText.trim() !== '');
     const themeObj = THEMES[theme] || THEMES.london;
 
@@ -2564,7 +2829,16 @@ export function FlashcardsMatch({
       );
     }
 
-    return <div className="text-slate-400 font-medium text-lg">No content on this side</div>;
+    return (
+      <div className="flex flex-col items-center justify-center gap-2 text-center px-6">
+        <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400">
+          {options?.forceMediaOnly ? <ImageIcon size={24} /> : <BookOpen size={24} />}
+        </div>
+        <div className="text-slate-400 font-bold text-base sm:text-lg max-w-sm">
+          {options?.emptyFallback || 'No content on this side'}
+        </div>
+      </div>
+    );
   };
 
   // Compact content renderer for Matching Pairs, Memory Grid, and Quiz Option Tiles
@@ -3640,40 +3914,159 @@ export function FlashcardsMatch({
                 </span>
               )}
 
-              {playMode === 'flip' && cardSides === 2 && (
-                <div className="hidden md:flex items-center bg-slate-900/80 backdrop-blur-md p-1 rounded-xl border border-white/25 text-white text-xs shadow-md">
+              {playMode === 'flip' && (
+                <div ref={flipModeMenuRef} className="relative">
                   <button
                     type="button"
                     onClick={() => {
-                      setDealFrontFirst(true);
-                      if (currentCard) {
-                        setFlipAnimDirection('to-front');
-                        setIsCurrentFlipped(false);
-                        playSoundFx('flip');
-                      }
+                      setShowFlipModeMenu((v) => !v);
+                      setShowVolumePopover(false);
                     }}
-                    className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer whitespace-nowrap ${
-                      dealFrontFirst ? 'bg-white text-slate-900 shadow-xs' : 'text-white/80 hover:text-white'
+                    title="Choose what appears on the Front and Back of each flashcard"
+                    className={`px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-extrabold backdrop-blur-md transition cursor-pointer flex items-center gap-1.5 shadow-md whitespace-nowrap ${
+                      flipDisplayMode !== 'front-first'
+                        ? 'bg-gradient-to-r from-amber-400 to-orange-500 border-amber-200 text-slate-950'
+                        : 'bg-slate-900/85 hover:bg-slate-800/95 border-white/25 text-white'
                     }`}
                   >
-                    Front First
+                    {activeFlipModeOption.group === 'picture-word' ? (
+                      <ImageIcon size={14} className="shrink-0" />
+                    ) : activeFlipModeOption.group === 'word-meaning' ? (
+                      <BookOpen size={14} className="shrink-0" />
+                    ) : (
+                      <ArrowLeftRight size={14} className="shrink-0 text-amber-300" />
+                    )}
+                    <span>{activeFlipModeOption.shortLabel}</span>
+                    <ChevronDown
+                      size={14}
+                      className={`shrink-0 transition-transform ${showFlipModeMenu ? 'rotate-180' : ''}`}
+                    />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDealFrontFirst(false);
-                      if (currentCard) {
-                        setFlipAnimDirection('to-back');
-                        setIsCurrentFlipped(true);
-                        playSoundFx('flip');
-                      }
-                    }}
-                    className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer whitespace-nowrap ${
-                      !dealFrontFirst ? 'bg-white text-slate-900 shadow-xs' : 'text-white/80 hover:text-white'
-                    }`}
-                  >
-                    Back First
-                  </button>
+
+                  {showFlipModeMenu && (
+                    <div className="absolute right-0 top-full mt-2 w-80 sm:w-[340px] rounded-2xl bg-slate-950/96 border-2 border-indigo-400/45 backdrop-blur-xl shadow-[0_24px_54px_rgba(2,6,23,0.78)] p-2.5 z-50 text-white space-y-2.5">
+                      <div className="px-2 pt-0.5 pb-1.5 border-b border-white/10 flex items-center justify-between">
+                        <span className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                          <SlidersHorizontal size={13} />
+                          <span>Card Front &amp; Back Mode</span>
+                        </span>
+                        <span className="text-[11px] font-bold text-slate-400">Live switch</span>
+                      </div>
+
+                      {/* Group 1: Standard */}
+                      <div className="space-y-1">
+                        <div className="px-2 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                          Standard (All Content)
+                        </div>
+                        {FLIP_DISPLAY_MODE_OPTIONS.filter((o) => o.group === 'standard').map((opt) => {
+                          const selected = flipDisplayMode === opt.id;
+                          const disabled = opt.id === 'back-first' && cardSides === 1;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => handleSelectFlipDisplayMode(opt.id)}
+                              className={`w-full px-3 py-2 rounded-xl text-left transition flex items-center justify-between gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                selected
+                                  ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 shadow-md'
+                                  : 'bg-white/5 hover:bg-white/12 text-white'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs sm:text-sm font-black leading-tight flex items-center gap-1.5">
+                                  <ArrowLeftRight size={13} className="shrink-0" />
+                                  <span>{opt.label}</span>
+                                </div>
+                                <div
+                                  className={`text-[11px] font-semibold mt-0.5 ${
+                                    selected ? 'text-slate-900/85' : 'text-slate-300'
+                                  }`}
+                                >
+                                  {opt.description}
+                                </div>
+                              </div>
+                              {selected && <Check size={16} strokeWidth={3} className="shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Group 2: Picture & Word Only (Meaning Hidden) */}
+                      <div className="space-y-1 pt-1 border-t border-white/10">
+                        <div className="px-2 text-[10px] font-black uppercase tracking-wider text-cyan-300">
+                          Picture &amp; Word Only · Hides Meaning
+                        </div>
+                        {FLIP_DISPLAY_MODE_OPTIONS.filter((o) => o.group === 'picture-word').map((opt) => {
+                          const selected = flipDisplayMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => handleSelectFlipDisplayMode(opt.id)}
+                              className={`w-full px-3 py-2 rounded-xl text-left transition flex items-center justify-between gap-2 cursor-pointer ${
+                                selected
+                                  ? 'bg-gradient-to-r from-cyan-400 to-sky-500 text-slate-950 shadow-md'
+                                  : 'bg-white/5 hover:bg-white/12 text-white'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs sm:text-sm font-black leading-tight flex items-center gap-1.5">
+                                  <ImageIcon size={13} className="shrink-0" />
+                                  <span>{opt.label}</span>
+                                </div>
+                                <div
+                                  className={`text-[11px] font-semibold mt-0.5 ${
+                                    selected ? 'text-slate-900/85' : 'text-slate-300'
+                                  }`}
+                                >
+                                  {opt.description}
+                                </div>
+                              </div>
+                              {selected && <Check size={16} strokeWidth={3} className="shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Group 3: Word & Meaning Only (Picture Hidden) */}
+                      <div className="space-y-1 pt-1 border-t border-white/10">
+                        <div className="px-2 text-[10px] font-black uppercase tracking-wider text-emerald-300">
+                          Word &amp; Meaning Only · Hides Picture
+                        </div>
+                        {FLIP_DISPLAY_MODE_OPTIONS.filter((o) => o.group === 'word-meaning').map((opt) => {
+                          const selected = flipDisplayMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => handleSelectFlipDisplayMode(opt.id)}
+                              className={`w-full px-3 py-2 rounded-xl text-left transition flex items-center justify-between gap-2 cursor-pointer ${
+                                selected
+                                  ? 'bg-gradient-to-r from-emerald-400 to-teal-500 text-slate-950 shadow-md'
+                                  : 'bg-white/5 hover:bg-white/12 text-white'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs sm:text-sm font-black leading-tight flex items-center gap-1.5">
+                                  <BookOpen size={13} className="shrink-0" />
+                                  <span>{opt.label}</span>
+                                </div>
+                                <div
+                                  className={`text-[11px] font-semibold mt-0.5 ${
+                                    selected ? 'text-slate-900/85' : 'text-slate-300'
+                                  }`}
+                                >
+                                  {opt.description}
+                                </div>
+                              </div>
+                              {selected && <Check size={16} strokeWidth={3} className="shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -4015,6 +4408,11 @@ export function FlashcardsMatch({
                             const frontPalette = CARD_PALETTES[(cardNumber - 1) % CARD_PALETTES.length];
                             const backPalette = CARD_PALETTES[cardNumber % CARD_PALETTES.length];
                             const isMastered = masteredCardIds.includes(String(currentCard.id));
+                            const resolvedFaces = resolveFlipCardFaces(
+                              currentCard,
+                              flipDisplayMode,
+                              cardSides
+                            );
 
                             return (
                               <div
@@ -4022,22 +4420,22 @@ export function FlashcardsMatch({
                                 className="w-full h-full animate-deal-stage fc-perspective-stage"
                               >
                                 <div
-                                  onClick={() => (cardSides === 2 ? handleFlip() : handleDealNext())}
+                                  onClick={() => (effectiveFlipTwoSided ? handleFlip() : handleDealNext())}
                                   className={`relative w-full h-full rounded-[2.25rem] cursor-pointer fc-flip-container ${
                                     flipAnimDirection === 'to-back'
                                       ? 'fc-spring-flip-to-back'
                                       : flipAnimDirection === 'to-front'
                                       ? 'fc-spring-flip-to-front'
-                                      : cardSides === 2 && isCurrentFlipped
+                                      : effectiveFlipTwoSided && isCurrentFlipped
                                       ? 'fc-flipped-true'
                                       : 'fc-flipped-false'
                                   }`}
                                 >
                                   {/* FRONT FACE — COLLECTIBLE 3D ARCADE CARD */}
                                   <div
-                                    aria-hidden={cardSides === 2 && isCurrentFlipped}
+                                    aria-hidden={effectiveFlipTwoSided && isCurrentFlipped}
                                     className={`absolute inset-0 rounded-[2.25rem] ${frontPalette.surfaceBg} border-[6px] border-b-[12px] ${frontPalette.borderClass} ${frontPalette.glowShadow} flex flex-col justify-between overflow-hidden fc-card-face-front ${
-                                      cardSides === 2 && isCurrentFlipped
+                                      effectiveFlipTwoSided && isCurrentFlipped
                                         ? 'pointer-events-none'
                                         : 'pointer-events-auto'
                                     }`}
@@ -4049,7 +4447,7 @@ export function FlashcardsMatch({
                                     <div className={`${frontPalette.headerGrad} px-5 sm:px-7 py-3.5 flex items-center justify-between gap-2 text-white shadow-md z-10 shrink-0`}>
                                       <div className="flex items-center gap-2.5">
                                         <span className="px-3.5 py-1 rounded-full bg-white/25 backdrop-blur-xs border border-white/45 text-white text-xs sm:text-sm font-black uppercase tracking-wider shadow-2xs">
-                                          {cardSides === 2 ? 'Front • Prompt' : `Card #${dealtHistory.length}`}
+                                          {effectiveFlipTwoSided ? resolvedFaces.front.badge : `Card #${dealtHistory.length}`}
                                         </span>
                                         {isMastered && (
                                           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-400 text-slate-950 text-xs font-black shadow-xs">
@@ -4058,7 +4456,7 @@ export function FlashcardsMatch({
                                         )}
                                         <span className="hidden sm:inline-flex items-center gap-1 text-xs font-bold text-white/95">
                                           <Sparkles size={13} />
-                                          <span>{cardSides === 2 ? 'Tap card to 3D flip' : 'Tap card to deal next'}</span>
+                                          <span>{effectiveFlipTwoSided ? 'Tap card to 3D flip' : 'Tap card to deal next'}</span>
                                         </span>
                                       </div>
 
@@ -4119,7 +4517,16 @@ export function FlashcardsMatch({
 
                                     <div className="flex-1 min-h-0 w-full p-4 sm:p-6 lg:p-8 flex items-center justify-center overflow-hidden">
                                       <div className={`relative w-full h-full rounded-3xl border-2 border-dashed ${frontPalette.innerBorder} bg-white/90 backdrop-blur-xs p-4 sm:p-6 flex items-center justify-center overflow-hidden shadow-inner`}>
-                                        {renderCardContentHTML(currentCard.frontText, currentCard.frontMedia, 'front')}
+                                        {renderCardContentHTML(
+                                          resolvedFaces.front.text,
+                                          resolvedFaces.front.media,
+                                          'front',
+                                          {
+                                            forceTextOnly: resolvedFaces.front.forceTextOnly,
+                                            forceMediaOnly: resolvedFaces.front.forceMediaOnly,
+                                            emptyFallback: resolvedFaces.front.emptyFallback,
+                                          }
+                                        )}
                                       </div>
                                     </div>
 
@@ -4152,8 +4559,8 @@ export function FlashcardsMatch({
                                     </div>
                                   </div>
 
-                                  {/* BACK FACE — COLLECTIBLE 3D ARCADE CARD (2-SIDED MODE) */}
-                                  {cardSides === 2 && (
+                                  {/* BACK FACE — COLLECTIBLE 3D ARCADE CARD (2-SIDED OR SPLIT FLIP MODES) */}
+                                  {effectiveFlipTwoSided && (
                                     <div
                                       aria-hidden={!isCurrentFlipped}
                                       className={`absolute inset-0 rounded-[2.25rem] ${backPalette.surfaceBg} border-[6px] border-b-[12px] ${backPalette.borderClass} ${backPalette.glowShadow} flex flex-col justify-between overflow-hidden fc-card-face-back ${
@@ -4169,7 +4576,7 @@ export function FlashcardsMatch({
                                       <div className={`${backPalette.headerGrad} px-5 sm:px-7 py-3.5 flex items-center justify-between gap-2 text-white shadow-md z-10 shrink-0`}>
                                         <div className="flex items-center gap-2.5">
                                           <span className="px-3.5 py-1 rounded-full bg-white/25 backdrop-blur-xs border border-white/45 text-white text-xs sm:text-sm font-black uppercase tracking-wider shadow-2xs">
-                                            Back • Answer
+                                            {resolvedFaces.back.badge}
                                           </span>
                                           {isMastered && (
                                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-400 text-slate-950 text-xs font-black shadow-xs">
@@ -4239,7 +4646,16 @@ export function FlashcardsMatch({
 
                                       <div className="flex-1 min-h-0 w-full p-4 sm:p-6 lg:p-8 flex items-center justify-center overflow-hidden">
                                         <div className={`w-full h-full rounded-3xl border-2 border-dashed ${backPalette.innerBorder} bg-white/90 backdrop-blur-xs p-4 sm:p-6 flex items-center justify-center overflow-hidden shadow-inner`}>
-                                          {renderCardContentHTML(currentCard.backText, currentCard.backMedia, 'back')}
+                                          {renderCardContentHTML(
+                                            resolvedFaces.back.text,
+                                            resolvedFaces.back.media,
+                                            'back',
+                                            {
+                                              forceTextOnly: resolvedFaces.back.forceTextOnly,
+                                              forceMediaOnly: resolvedFaces.back.forceMediaOnly,
+                                              emptyFallback: resolvedFaces.back.emptyFallback,
+                                            }
+                                          )}
                                         </div>
                                       </div>
 
@@ -4303,7 +4719,7 @@ export function FlashcardsMatch({
                       <span>Undo</span>
                     </button>
 
-                    {cardSides === 2 && (
+                    {effectiveFlipTwoSided && (
                       <button
                         type="button"
                         onClick={handleFlip}
@@ -5214,38 +5630,49 @@ export function FlashcardsMatch({
       {/* ========================================================= */}
       {/* MODAL 5: SPOTLIGHT CINEMA ZOOM FOR CLASSROOM PROJECTOR    */}
       {/* ========================================================= */}
-      {showSpotlightModal && currentCard && (
-        <div
-          onClick={() => setShowSpotlightModal(false)}
-          className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4 sm:p-8 cursor-zoom-out"
-        >
+      {showSpotlightModal && currentCard && (() => {
+        const spotlightFaces = resolveFlipCardFaces(currentCard, flipDisplayMode, cardSides);
+        const activeFace =
+          effectiveFlipTwoSided && isCurrentFlipped ? spotlightFaces.back : spotlightFaces.front;
+        return (
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-[2.5rem] max-w-6xl w-full h-[80vh] p-8 sm:p-14 shadow-2xl border-8 border-indigo-400 flex flex-col justify-between overflow-hidden"
+            onClick={() => setShowSpotlightModal(false)}
+            className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4 sm:p-8 cursor-zoom-out"
           >
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <span className="px-4 py-1.5 rounded-full text-xs sm:text-sm font-extrabold uppercase tracking-wider bg-indigo-100 text-indigo-700">
-                Classroom Spotlight Zoom • {isCurrentFlipped ? 'Back Face' : 'Front Face'}
-              </span>
-              <button
-                onClick={() => setShowSpotlightModal(false)}
-                className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 cursor-pointer"
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <div className="flex-1 min-h-0 my-4 flex items-center justify-center">
-              {renderCardContentHTML(
-                isCurrentFlipped ? currentCard.backText : currentCard.frontText,
-                isCurrentFlipped ? currentCard.backMedia : currentCard.frontMedia
-              )}
-            </div>
-            <div className="text-center text-xs text-slate-400">
-              Click anywhere outside or press Escape to close zoom
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-[2.5rem] max-w-6xl w-full h-[80vh] p-8 sm:p-14 shadow-2xl border-8 border-indigo-400 flex flex-col justify-between overflow-hidden"
+            >
+              <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+                <span className="px-4 py-1.5 rounded-full text-xs sm:text-sm font-extrabold uppercase tracking-wider bg-indigo-100 text-indigo-700">
+                  Classroom Spotlight Zoom • {activeFace.badge}
+                </span>
+                <button
+                  onClick={() => setShowSpotlightModal(false)}
+                  className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-700 cursor-pointer"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 my-4 flex items-center justify-center">
+                {renderCardContentHTML(
+                  activeFace.text,
+                  activeFace.media,
+                  effectiveFlipTwoSided && isCurrentFlipped ? 'back' : 'front',
+                  {
+                    forceTextOnly: activeFace.forceTextOnly,
+                    forceMediaOnly: activeFace.forceMediaOnly,
+                    emptyFallback: activeFace.emptyFallback,
+                  }
+                )}
+              </div>
+              <div className="text-center text-xs text-slate-400">
+                Click anywhere outside or press Escape to close zoom
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ========================================================= */}
       {/* MODAL 6: SELECT GAME STAGE THEME & PLAY MODE POPUP        */}
@@ -5344,8 +5771,8 @@ export function FlashcardsMatch({
             </div>
 
             {/* Dealing Options Row */}
-            <div className="bg-slate-50 dark:bg-slate-900/60 rounded-2xl p-4 border border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
+            <div className="bg-slate-50 dark:bg-slate-900/60 rounded-2xl p-4 border border-slate-200 dark:border-slate-700/80 space-y-3">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
                 <label className="flex items-center gap-2.5 cursor-pointer text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200">
                   <input
                     type="checkbox"
@@ -5355,37 +5782,44 @@ export function FlashcardsMatch({
                   />
                   <span>Shuffle cards before dealing</span>
                 </label>
+                {playMode === 'flip' && (
+                  <span className="text-xs text-slate-500 dark:text-slate-400 font-bold">
+                    Classic Flip Front &amp; Back View:
+                  </span>
+                )}
               </div>
 
-              {cardSides === 2 && (
-                <div className="flex items-center gap-2 self-stretch sm:self-auto justify-between sm:justify-end">
-                  <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                    Deal Side First:
-                  </span>
-                  <div className="inline-flex bg-slate-200 dark:bg-slate-800 p-1 rounded-xl gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setDealFrontFirst(true)}
-                      className={`px-3 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
-                        dealFrontFirst
-                          ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400'
-                      }`}
-                    >
-                      Front (Prompt)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDealFrontFirst(false)}
-                      className={`px-3 py-1 text-xs font-bold rounded-lg transition cursor-pointer ${
-                        !dealFrontFirst
-                          ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400'
-                      }`}
-                    >
-                      Back (Answer)
-                    </button>
-                  </div>
+              {playMode === 'flip' && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {FLIP_DISPLAY_MODE_OPTIONS.map((opt) => {
+                    const selected = flipDisplayMode === opt.id;
+                    const disabled = opt.id === 'back-first' && cardSides === 1;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setFlipDisplayMode(opt.id)}
+                        className={`px-3 py-2 rounded-xl border text-left transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                          selected
+                            ? 'bg-blue-600 border-blue-600 text-white shadow-sm'
+                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-400'
+                        }`}
+                      >
+                        <div className="text-xs font-extrabold flex items-center justify-between gap-1">
+                          <span>{opt.label}</span>
+                          {selected && <Check size={13} strokeWidth={3} />}
+                        </div>
+                        <div
+                          className={`text-[10px] font-semibold mt-0.5 leading-snug ${
+                            selected ? 'text-blue-100' : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {opt.description}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>

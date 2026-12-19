@@ -2680,11 +2680,6 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         id="game-container"
         className="w-full min-h-full flex-1 bg-slate-950 text-white flex flex-col items-center justify-center font-sans p-4 sm:p-6 overflow-y-auto relative"
       >
-        {/* Warm Championship Stage Spotlight */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(245,158,11,0.22),_rgba(15,23,42,0.92)_58%,_#020617_100%)]"
-        />
 
         {/* Top Navigation Controls */}
         <div className="w-full max-w-4xl flex items-center justify-between gap-3 mb-4 relative z-20">

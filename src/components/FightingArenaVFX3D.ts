@@ -579,8 +579,7 @@ export function createCharacterCinematicVfxRig(
   const sigMat = new THREE.MeshBasicMaterial({
     color: '#ffffff',
     transparent: true,
-    opacity: 0.92,
-    blending: THREE.AdditiveBlending,
+    opacity: 0.85,
     depthWrite: false,
   });
   const sigInst = new THREE.InstancedMesh(sigGeo, sigMat, SIGNATURE_PARTICLE_COUNT);
@@ -699,16 +698,6 @@ export function createCharacterCinematicVfxRig(
       sigInst.setColorAt(i, _color);
     }
     if (sigInst.instanceColor) sigInst.instanceColor.needsUpdate = true;
-
-    // Pop stadium camera flashes on Ronaldo / Messi big strikes or any K.O.
-    if (isHeavyOrKO || fighterKey === 'ronaldo' || fighterKey === 'messi') {
-      spawnCameraFlash(x, y + 0.25, isHeavyOrKO ? 2.1 : 1.35, palette[1] || '#fde047');
-      if (isHeavyOrKO) {
-        flashBurstTimer = 1.45;
-        flashBurstCenterX = x;
-        nextFlashSpawnIn = 0.08;
-      }
-    }
   };
 
   const triggerVictoryCelebration = (fighterKey: SumoFighterKey, centerX: number) => {
@@ -744,51 +733,23 @@ export function createCharacterCinematicVfxRig(
       confettiInst.setColorAt(i, _color);
     }
     if (confettiInst.instanceColor) confettiInst.instanceColor.needsUpdate = true;
-
-    // Trigger rapid stadium paparazzi flashes around the champion!
-    flashBurstTimer = 2.2;
-    flashBurstCenterX = centerX;
-    nextFlashSpawnIn = 0.04;
-    spawnCameraFlash(centerX - 0.8, 2.5, 1.85, '#ffffff');
-    spawnCameraFlash(centerX + 0.85, 2.2, 1.65, palette[1] || '#fde047');
   };
 
-  let targetSpotX = 0;
-  let currentSpotX = 0;
-  let targetSpotIntensity = 0;
-  let currentSpotIntensity = 0;
-  let currentConeOpacity = 0;
-
   const setSpotlightFocus = (
-    active: boolean,
-    targetX: number,
-    colorHex: string,
-    intensityFactor: number
+    _active: boolean,
+    _targetX: number,
+    _colorHex: string,
+    _intensityFactor: number
   ) => {
-    targetSpotX = targetX;
-    targetSpotIntensity = active ? intensityFactor : 0;
-    if (active) {
-      spotlight.color.set(colorHex);
-      coneMat.color.set(colorHex);
-    }
+    // Theatrical spotlight beam & cone intentionally kept off for clean, glare-free visibility
+    spotlight.intensity = 0;
+    coneMesh.visible = false;
+    coneMat.opacity = 0;
   };
 
   const update = (dt: number, elapsed: number) => {
-    // 1. Smoothly damp theatrical spotlight position & intensity
-    currentSpotX = THREE.MathUtils.damp(currentSpotX, targetSpotX, 7.5, dt);
-    currentSpotIntensity = THREE.MathUtils.damp(currentSpotIntensity, targetSpotIntensity, 6.5, dt);
-
-    spotlight.position.x = currentSpotX;
-    spotlight.target.position.x = currentSpotX;
-    spotlight.target.updateMatrixWorld();
-    spotlight.intensity = currentSpotIntensity * 58;
-
-    currentConeOpacity = currentSpotIntensity * (0.48 + Math.sin(elapsed * 8) * 0.05);
-    coneMesh.visible = currentConeOpacity > 0.015;
-    if (coneMesh.visible) {
-      coneMesh.position.x = currentSpotX;
-      coneMat.opacity = currentConeOpacity;
-    }
+    spotlight.intensity = 0;
+    coneMesh.visible = false;
 
     // 2. Update 3D Confetti
     if (confettiInst.visible) {

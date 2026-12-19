@@ -7779,9 +7779,9 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
   function serializeSumoRoom(entry: SumoRoomEntry) {
     const now = Date.now();
     entry.players.forEach((p, id) => {
-      if (p.kicked && now - (p.updatedAt || 0) > 6000) {
+      if (p.kicked && now - Number(p.kickedAt || p.updatedAt || 0) > 12000) {
         entry.players.delete(id);
-      } else if (!p.isBot && now - (p.updatedAt || 0) > 300000) {
+      } else if (!p.isBot && now - Number(p.lastClientSeenAt || p.updatedAt || 0) > ROOM_ACTIVE_TTL_MS) {
         entry.players.delete(id);
       }
     });
@@ -7849,10 +7849,22 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
 
     const prevPlayers = new Map(entry.players);
     if (replacePlayers && Array.isArray(playersPatch)) {
+      const patchIds = new Set(
+        playersPatch.map((p: any) => (p && p.id ? String(p.id) : "")).filter(Boolean)
+      );
       entry.players.clear();
-      // Keep recent kicked tombstones (<= 6s) so removed students cleanly disconnect on their next poll
+      // Keep recent kicked tombstones (<= 12s) AND protect recently-active non-kicked human students
+      // who joined between host polls so Start/Shuffle/Add-Bot never wipes live students!
       prevPlayers.forEach((p, id) => {
-        if (p?.kicked && now - Number(p.updatedAt || 0) <= 6000) {
+        if (p?.kicked && now - Number(p.kickedAt || p.updatedAt || 0) <= 12000) {
+          entry.players.set(id, p);
+        } else if (
+          p &&
+          !p.kicked &&
+          !p.isBot &&
+          !patchIds.has(id) &&
+          now - Number(p.lastClientSeenAt || p.updatedAt || 0) <= 25000
+        ) {
           entry.players.set(id, p);
         }
       });
@@ -7888,9 +7900,12 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
           ...existing,
           ...pPatch,
           kicked: false,
+          kickedAt: 0,
           name: keepExistingIdentity && existing.name ? existing.name : (pPatch.name ?? existing.name),
           character: keepExistingIdentity ? existing.character : (pPatch.character ?? existing.character),
           characterUpdatedAt: Math.max(existingCharTs, patchCharTs),
+          joinedAt: Number(existing.joinedAt || pPatch.joinedAt || now),
+          lastClientSeenAt: Number(existing.lastClientSeenAt || pPatch.lastClientSeenAt || now),
           updatedAt: now,
         };
 
@@ -7925,6 +7940,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     const body = req.body || {};
     const isHostAction = Boolean(body.isHostAction);
     const isExplicitJoin = Boolean(body.isJoin);
+    const isHeartbeat = Boolean(body.isHeartbeat);
     const verifiedFirestoreHost = Boolean(body.verifiedFirestoreHost);
     const existingRaw = sumoRoomsMemory.get(cleanCode);
     if (existingRaw?.room?.hostClosed && !isHostAction && !verifiedFirestoreHost) {
@@ -7973,6 +7989,11 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     const now = Date.now();
     const prevRaw = entry.players.get(playerId);
     const existing = isExplicitJoin && prevRaw?.kicked ? {} : (prevRaw || {});
+
+    // If student was kicked by host and sends a routine heartbeat, preserve the kicked flag so they disconnect cleanly
+    if (isHeartbeat && !isExplicitJoin && prevRaw?.kicked) {
+      return res.json({ exists: true, ...serializeSumoRoom(entry) });
+    }
 
     // Prevent student heartbeat from overwriting authoritative energy, teamId, or elimination state set by host during active match
     const inActiveMatch = entry.room.phase && entry.room.phase !== "LOBBY" && entry.room.phase !== "SETTINGS";
@@ -8024,22 +8045,34 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
 
     const merged: Record<string, any> = {
       ...existing,
-      ...rawPlayer,
+      ...(isHeartbeat
+        ? {
+            name: rawPlayer.name || existing.name,
+          }
+        : rawPlayer),
       id: playerId,
       character: incomingChar ?? existing.character ?? "warrior_mouse",
       characterUpdatedAt: Math.max(Number(existing.characterUpdatedAt || 0), incomingCharTs),
       answeredRound:
-        rawPlayer.answeredRound ??
-        existing.answeredRound ??
-        (inActiveMatch && entry.room.phase === "QUESTION" ? currentRound : 0),
+        isHeartbeat && typeof existing.answeredRound === "number"
+          ? existing.answeredRound
+          : rawPlayer.answeredRound ??
+            existing.answeredRound ??
+            (inActiveMatch && entry.room.phase === "QUESTION" ? currentRound : 0),
       roundPushes: sameActiveRound
         ? Math.max(Number(existing.roundPushes || 0), Number(rawPlayer.roundPushes || 0))
+        : isHeartbeat && typeof existing.roundPushes === "number"
+        ? existing.roundPushes
         : rawPlayer.roundPushes ?? existing.roundPushes ?? 0,
       roundWrong: sameActiveRound
         ? Math.max(Number(existing.roundWrong || 0), Number(rawPlayer.roundWrong || 0))
+        : isHeartbeat && typeof existing.roundWrong === "number"
+        ? existing.roundWrong
         : rawPlayer.roundWrong ?? existing.roundWrong ?? 0,
       lastPushAt: sameActiveRound
         ? Math.max(Number(existing.lastPushAt || 0), Number(rawPlayer.lastPushAt || 0))
+        : isHeartbeat && typeof existing.lastPushAt === "number"
+        ? existing.lastPushAt
         : rawPlayer.lastPushAt ?? existing.lastPushAt ?? 0,
       energy:
         !isHostAction && inActiveMatch && typeof existing.energy === "number"
@@ -8065,6 +8098,15 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         : isExplicitJoin
         ? false
         : Boolean(existing.kicked || rawPlayer.kicked),
+      kickedAt: isHostAction && rawPlayer.kicked
+        ? now
+        : isExplicitJoin
+        ? 0
+        : Number(existing.kickedAt || 0),
+      joinedAt: isExplicitJoin
+        ? Number(rawPlayer.joinedAt || now)
+        : Number(existing.joinedAt || rawPlayer.joinedAt || now),
+      lastClientSeenAt: !isHostAction ? now : Number(existing.lastClientSeenAt || now),
       updatedAt: now,
     };
 
@@ -8080,10 +8122,12 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     if (playerId) {
       const existing = entry.players.get(playerId);
       if (existing && !existing.isBot) {
+        const kickTs = Date.now();
         entry.players.set(playerId, {
           ...existing,
           kicked: true,
-          updatedAt: Date.now(),
+          kickedAt: kickTs,
+          updatedAt: kickTs,
         });
       } else {
         entry.players.delete(playerId);

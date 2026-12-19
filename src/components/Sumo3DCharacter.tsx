@@ -228,7 +228,23 @@ export type FighterLoadPriority = 'high' | 'low';
 
 const gltfLoader = new GLTFLoader();
 const modelCachePromises = new Map<SumoFighterKey, Promise<CachedGlbAsset>>();
-const GLB_CACHE_STORAGE_NAME = 'sumo-glb-assets-v1';
+const GLB_CACHE_STORAGE_NAME = 'sumo-glb-assets-v2';
+
+function isValidGlbOrGltfBuffer(buffer: ArrayBuffer): boolean {
+  if (!buffer || buffer.byteLength < 12) return false;
+  const header = new Uint8Array(buffer, 0, Math.min(16, buffer.byteLength));
+  // Binary GLB magic header: "glTF" (0x67, 0x6C, 0x54, 0x46)
+  if (header[0] === 0x67 && header[1] === 0x6c && header[2] === 0x54 && header[3] === 0x46) {
+    return true;
+  }
+  // ASCII glTF JSON starts with optional whitespace then '{'
+  for (let i = 0; i < header.length; i++) {
+    const b = header[i];
+    if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) continue;
+    return b === 0x7b;
+  }
+  return false;
+}
 
 let activeHighPriorityLoads = 0;
 let activeLowPriorityLoads = 0;
@@ -281,35 +297,67 @@ function runWithLowPrioritySlot<T>(task: () => Promise<T>): Promise<T> {
   });
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit & { priority?: string },
+  timeoutMs = 22000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function fetchGlbArrayBuffer(url: string, priority: FighterLoadPriority): Promise<ArrayBuffer> {
+  let cache: Cache | null = null;
   if (typeof window !== 'undefined' && 'caches' in window) {
     try {
-      const cache = await window.caches.open(GLB_CACHE_STORAGE_NAME);
+      cache = await window.caches.open(GLB_CACHE_STORAGE_NAME);
       const cachedResp = await cache.match(url);
       if (cachedResp && cachedResp.ok) {
-        return await cachedResp.arrayBuffer();
-      }
-      const fetchInit: RequestInit & { priority?: string } = { cache: 'force-cache' };
-      if (priority === 'high') fetchInit.priority = 'high';
-      const networkResp = await fetch(url, fetchInit);
-      if (networkResp.ok) {
-        try {
-          await cache.put(url, networkResp.clone());
-        } catch {}
-        return await networkResp.arrayBuffer();
+        const cachedBuf = await cachedResp.arrayBuffer();
+        if (isValidGlbOrGltfBuffer(cachedBuf)) {
+          return cachedBuf;
+        }
+        // Evict any corrupted or non-GLB cached entry
+        await cache.delete(url).catch(() => {});
       }
     } catch {
-      // Fallback to direct fetch below if CacheStorage is restricted (e.g. opaque iframe context)
+      cache = null;
     }
   }
 
-  const fallbackInit: RequestInit & { priority?: string } = { cache: 'force-cache' };
-  if (priority === 'high') fallbackInit.priority = 'high';
-  const resp = await fetch(url, fallbackInit);
-  if (!resp.ok) {
-    throw new Error(`HTTP ${resp.status} loading GLB: ${url}`);
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const fetchInit: RequestInit & { priority?: string } = {
+      cache: attempt === 0 ? 'default' : 'reload',
+    };
+    if (priority === 'high') fetchInit.priority = 'high';
+    try {
+      const resp = await fetchWithTimeout(url, fetchInit, attempt === 0 ? 20000 : 28000);
+      if (!resp.ok) {
+        lastError = new Error(`HTTP ${resp.status} loading GLB: ${url}`);
+        continue;
+      }
+      const clonedForCache = cache ? resp.clone() : null;
+      const buf = await resp.arrayBuffer();
+      if (!isValidGlbOrGltfBuffer(buf)) {
+        lastError = new Error(`Invalid GLB payload for ${url} (${buf.byteLength} bytes)`);
+        continue;
+      }
+      if (cache && clonedForCache) {
+        cache.put(url, clonedForCache).catch(() => {});
+      }
+      return buf;
+    } catch (err) {
+      lastError = err;
+    }
   }
-  return await resp.arrayBuffer();
+
+  throw lastError instanceof Error ? lastError : new Error(`Failed to fetch GLB: ${url}`);
 }
 
 function parseGlbBuffer(buffer: ArrayBuffer, url: string, fighterKey: SumoFighterKey): Promise<CachedGlbAsset> {
@@ -1756,7 +1804,14 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
     };
+    const onContextRestored = () => {
+      if (!disposed && fighterInstance) {
+        clock.getDelta();
+        tick();
+      }
+    };
     renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
@@ -1826,26 +1881,38 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
     };
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const mountLoadedAsset = (asset: CachedGlbAsset) => {
+      if (disposed) return;
+      const built = buildNormalizedFighterInstance(asset, maxAniso, isSoftwareGl);
+      const dir = team === 'left' ? 1 : -1;
+      built.root.rotation.y =
+        resolvedViewMode === 'tekken_hero'
+          ? dir * 0.24
+          : resolvedViewMode === 'mascot'
+            ? dir * 0.2
+            : resolvedViewMode === 'library'
+              ? dir * 0.18
+              : dir * (Math.PI * 0.44);
+      fighterInstance = built;
+      scene.add(built.root);
+      setModelReady(true);
+      tick();
+    };
+
     glbAssetPromise
       .then((asset) => {
-        if (disposed) return;
-        const built = buildNormalizedFighterInstance(asset, maxAniso, isSoftwareGl);
-        const dir = team === 'left' ? 1 : -1;
-        built.root.rotation.y =
-          resolvedViewMode === 'tekken_hero'
-            ? dir * 0.24
-            : resolvedViewMode === 'mascot'
-              ? dir * 0.2
-              : resolvedViewMode === 'library'
-                ? dir * 0.18
-                : dir * (Math.PI * 0.44);
-        fighterInstance = built;
-        scene.add(built.root);
-        setModelReady(true);
-        tick();
+        mountLoadedAsset(asset);
       })
       .catch((err) => {
-        console.error('Failed to load 3D GLB fighter:', err);
+        console.warn('3D GLB fighter failed to load, using instant procedural fallback:', err);
+        try {
+          const fallbackAsset = buildProceduralFighterAsset(
+            team === 'left' ? 'cyber_bot' : 'dragon_knight'
+          );
+          mountLoadedAsset(fallbackAsset);
+        } catch {
+          if (!disposed) setModelReady(true);
+        }
       });
 
     return () => {
@@ -1854,6 +1921,7 @@ export const Sumo3DCharacter: React.FC<Sumo3DCharacterProps> = ({
       clearTimeout(frameId);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       activeLiveWebGLCount = Math.max(0, activeLiveWebGLCount - 1);
 
       if (fighterInstance) {

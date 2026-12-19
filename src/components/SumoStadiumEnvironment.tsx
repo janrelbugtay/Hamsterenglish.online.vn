@@ -570,26 +570,14 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
         }}
         className={`group relative w-[112px] sm:w-[138px] md:w-[158px] h-[146px] sm:h-[172px] md:h-[192px] bg-gradient-to-b from-[#1a243b] via-[#0e1526] to-[#070b14] border-[2.5px] transition-all duration-150 cursor-pointer select-none overflow-hidden flex flex-col justify-between ${
           is1P && is2P
-            ? 'border-amber-400 ring-2 ring-amber-400/80 shadow-[0_0_28px_rgba(251,191,36,0.75)] -translate-y-1.5'
+            ? 'border-amber-400 ring-2 ring-amber-400/70 shadow-lg -translate-y-1'
             : is1P
-              ? 'border-[#38bdf8] ring-2 ring-[#2563eb]/90 shadow-[0_0_28px_rgba(37,99,235,0.85)] -translate-y-1.5'
+              ? 'border-[#38bdf8] ring-2 ring-[#2563eb]/75 shadow-lg -translate-y-1'
               : is2P
-                ? 'border-[#ef4444] ring-2 ring-[#dc2626]/90 shadow-[0_0_28px_rgba(239,68,68,0.85)] -translate-y-1.5'
-                : 'border-slate-500/50 hover:border-amber-300/90 hover:-translate-y-1 shadow-[0_10px_24px_rgba(0,0,0,0.75)]'
+                ? 'border-[#ef4444] ring-2 ring-[#dc2626]/75 shadow-lg -translate-y-1'
+                : 'border-slate-500/50 hover:border-amber-300/90 hover:-translate-y-0.5 shadow-md'
         }`}
       >
-        <div
-          className="pointer-events-none absolute inset-0 opacity-55"
-          style={{
-            background:
-              is1P
-                ? 'radial-gradient(circle at 50% 38%, rgba(37,99,235,0.55) 0%, rgba(15,23,42,0) 72%)'
-                : is2P
-                  ? 'radial-gradient(circle at 50% 38%, rgba(239,68,68,0.55) 0%, rgba(15,23,42,0) 72%)'
-                  : 'radial-gradient(circle at 50% 38%, rgba(148,163,184,0.22) 0%, rgba(15,23,42,0) 72%)',
-          }}
-        />
-
         {/* Quick 1P (Blue) / 2P (Red) Corner Badges */}
         <div className="relative z-20 flex items-center justify-between px-1.5 pt-1.5">
           <button
@@ -602,7 +590,7 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
             }}
             className={`px-2 py-0.5 text-[10px] sm:text-[11px] font-black italic tracking-wider uppercase transition-all cursor-pointer ${
               is1P
-                ? 'bg-[#2563eb] text-white shadow-[0_0_12px_rgba(37,99,235,0.95)] border border-sky-200'
+                ? 'bg-[#2563eb] text-white shadow-sm border border-sky-200'
                 : 'bg-black/65 text-sky-300/85 hover:bg-[#2563eb] hover:text-white border border-sky-500/45'
             }`}
           >
@@ -652,103 +640,26 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
 
   return (
     <div
-      className="fixed inset-0 z-[120] w-screen h-screen text-white flex flex-col justify-between overflow-y-auto animate-in fade-in duration-200 select-none"
+      className="fixed inset-0 z-[120] w-screen h-screen text-white flex flex-col justify-between overflow-y-auto animate-in fade-in duration-200 select-none bg-slate-950"
       style={{
         background:
-          'linear-gradient(108deg, #020b26 0%, #07266b 24%, #0284c7 46%, #050814 50%, #991b1b 54%, #5c0612 76%, #1f0206 100%)',
+          'linear-gradient(108deg, #0b162c 0%, #10254a 45%, #0f172a 50%, #3b1320 55%, #1d0c14 100%)',
       }}
     >
-      {/* Rich Tekken-Style Blue (Left) vs Red (Right) Championship Arena Backdrop */}
+      {/* Clean Matte Blue (Left) vs Red (Right) Championship Stage Backdrop */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden z-0">
-        {/* Diagonal Stadium Light Beams on Blue Left Side */}
-        <div
-          className="absolute left-0 top-0 w-1/2 h-full opacity-55"
-          style={{
-            background:
-              'repeating-linear-gradient(128deg, rgba(56,189,248,0.16) 0px, rgba(56,189,248,0.16) 22px, transparent 22px, transparent 74px)',
-          }}
-        />
-        {/* Diagonal Stadium Light Beams on Red Right Side */}
-        <div
-          className="absolute right-0 top-0 w-1/2 h-full opacity-55"
-          style={{
-            background:
-              'repeating-linear-gradient(52deg, rgba(244,63,94,0.16) 0px, rgba(244,63,94,0.16) 22px, transparent 22px, transparent 74px)',
-          }}
-        />
+        {/* Subtle Floor Split & Soft Ground Shadows under Fighters */}
+        <div className="absolute inset-x-0 top-[55%] bottom-0 bg-slate-950/60 border-t border-white/10" />
+        <div className="absolute left-[25%] top-[50%] -translate-x-1/2 w-[250px] sm:w-[340px] h-[44px] sm:h-[58px] rounded-full bg-slate-950/75 border border-sky-400/25" />
+        <div className="absolute left-[75%] top-[50%] -translate-x-1/2 w-[250px] sm:w-[340px] h-[44px] sm:h-[58px] rounded-full bg-slate-950/75 border border-rose-400/25" />
 
-        {/* Intense Electric Blue Radial Spotlight Behind Team 1 */}
-        <div
-          className="absolute left-0 top-0 w-1/2 h-full opacity-95"
-          style={{
-            background:
-              'radial-gradient(circle at 46% 36%, rgba(56,189,248,0.68) 0%, rgba(37,99,235,0.45) 36%, rgba(15,23,42,0) 74%)',
-          }}
-        />
-        {/* Intense Blazing Crimson Radial Spotlight Behind Team 2 */}
-        <div
-          className="absolute right-0 top-0 w-1/2 h-full opacity-95"
-          style={{
-            background:
-              'radial-gradient(circle at 54% 36%, rgba(251,113,133,0.68) 0%, rgba(220,38,38,0.45) 36%, rgba(15,23,42,0) 74%)',
-          }}
-        />
-
-        {/* Perspective Cyber-Grid Floor across Lower Stage */}
-        <div
-          className="absolute inset-x-0 top-[53%] bottom-0 opacity-40"
-          style={{
-            backgroundImage:
-              'linear-gradient(rgba(255,255,255,0.14) 1px, transparent 1px), linear-gradient(90deg, rgba(56,189,248,0.16) 1px, rgba(239,68,68,0.16) 1px)',
-            backgroundSize: '48px 26px',
-          }}
-        />
-
-        {/* Glowing 3D Neon Stage Ring under Left Blue Fighter */}
-        <div
-          className="absolute left-[25%] top-[49%] -translate-x-1/2 w-[270px] sm:w-[370px] h-[54px] sm:h-[72px] rounded-full"
-          style={{
-            background:
-              'radial-gradient(ellipse at center, rgba(56,189,248,0.75) 0%, rgba(37,99,235,0.42) 52%, transparent 76%)',
-            boxShadow: '0 0 38px rgba(56,189,248,0.75), inset 0 0 18px rgba(255,255,255,0.65)',
-            border: '2px solid rgba(125,211,252,0.75)',
-          }}
-        />
-        {/* Glowing 3D Neon Stage Ring under Right Red Fighter */}
-        <div
-          className="absolute left-[75%] top-[49%] -translate-x-1/2 w-[270px] sm:w-[370px] h-[54px] sm:h-[72px] rounded-full"
-          style={{
-            background:
-              'radial-gradient(ellipse at center, rgba(251,113,133,0.75) 0%, rgba(220,38,38,0.42) 52%, transparent 76%)',
-            boxShadow: '0 0 38px rgba(239,68,68,0.75), inset 0 0 18px rgba(255,255,255,0.65)',
-            border: '2px solid rgba(253,164,175,0.75)',
-          }}
-        />
-
-        {/* Center Vertical VS Clash Rift & Emblem */}
-        <div
-          className="absolute left-1/2 top-4 bottom-[35%] w-[4px] -translate-x-1/2 opacity-90"
-          style={{
-            background:
-              'linear-gradient(180deg, transparent 0%, #38bdf8 22%, #ffffff 50%, #ef4444 78%, transparent 100%)',
-            boxShadow: '0 0 24px 4px rgba(255,255,255,0.75)',
-          }}
-        />
-        <div className="absolute left-1/2 top-[28%] -translate-x-1/2 -translate-y-1/2 w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-br from-[#2563eb] via-[#0f172a] to-[#dc2626] border-2 border-white/85 shadow-[0_0_32px_rgba(255,255,255,0.75)] flex items-center justify-center">
-          <span className="text-lg sm:text-xl font-black italic tracking-tighter text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+        {/* Clean Center Divider & VS Emblem */}
+        <div className="absolute left-1/2 top-6 bottom-[38%] w-px -translate-x-1/2 bg-white/15" />
+        <div className="absolute left-1/2 top-[28%] -translate-x-1/2 -translate-y-1/2 w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-slate-900 border-2 border-white/40 shadow-lg flex items-center justify-center">
+          <span className="text-lg sm:text-xl font-black italic tracking-tighter text-white">
             VS
           </span>
         </div>
-
-        {/* Center Electric Horizontal Horizon Beam */}
-        <div
-          className="absolute inset-x-0 top-[55%] h-[3px] opacity-95"
-          style={{
-            background:
-              'linear-gradient(90deg, transparent 0%, #2563eb 15%, #38bdf8 38%, #ffffff 50%, #fb7185 62%, #ef4444 85%, transparent 100%)',
-            boxShadow: '0 0 28px 4px rgba(56,189,248,0.65)',
-          }}
-        />
       </div>
 
       {/* TOP ANIMATION PREVIEW TABS */}
@@ -843,7 +754,7 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
                   if (onChangeLeftTeamName) setEditingSide('left');
                 }}
                 title="Click to edit Team 1 name"
-                className="mb-1.5 px-5 sm:px-7 py-1.5 sm:py-2 rounded-xl bg-gradient-to-r from-[#2563eb] via-[#1d4ed8] to-[#1e3a8a] border-2 border-sky-200/90 text-white font-black italic text-xl sm:text-2xl md:text-3xl uppercase tracking-wider flex items-center gap-3 cursor-pointer hover:brightness-115 transition-all shadow-[0_0_22px_rgba(37,99,235,0.8)]"
+                className="mb-1.5 px-5 sm:px-7 py-1.5 sm:py-2 rounded-xl bg-gradient-to-r from-[#2563eb] to-[#1e40af] border-2 border-sky-200/75 text-white font-black italic text-xl sm:text-2xl md:text-3xl uppercase tracking-wider flex items-center gap-3 cursor-pointer hover:brightness-110 transition-all shadow-md"
               >
                 <span>{leftTeamName || 'Team 1'}</span>
                 <span className="text-base sm:text-lg text-sky-200 font-bold not-italic">✎</span>
@@ -851,19 +762,14 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
             )}
 
             <div
-              className="inline-block pl-2 pr-6 py-1.5 text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tight leading-tight select-none overflow-visible whitespace-nowrap"
+              className="inline-block pl-2 pr-6 py-1.5 text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tight leading-tight select-none overflow-visible whitespace-nowrap text-white"
               style={{
-                backgroundImage:
-                  'linear-gradient(180deg, #ffffff 0%, #e0f2fe 45%, #7dd3fc 55%, #f0f9ff 100%)',
-                WebkitBackgroundClip: 'text',
-                WebkitTextFillColor: 'transparent',
-                filter:
-                  'drop-shadow(0 4px 0 #090d16) drop-shadow(0 0 20px rgba(37,99,235,0.9))',
+                filter: 'drop-shadow(0 3px 0 #090d16)',
               }}
             >
               {leftInfo?.name || 'MESSI GOAT'}
             </div>
-            <div className="w-48 sm:w-72 h-1 bg-gradient-to-r from-[#2563eb] via-[#38bdf8] to-transparent mt-0.5 shadow-[0_0_14px_#38bdf8]" />
+            <div className="w-48 sm:w-72 h-1 bg-gradient-to-r from-[#2563eb] via-[#38bdf8] to-transparent mt-0.5" />
           </div>
         </div>
 
@@ -933,7 +839,7 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
                   if (onChangeRightTeamName) setEditingSide('right');
                 }}
                 title="Click to edit Team 2 name"
-                className="mb-1.5 px-5 sm:px-7 py-1.5 sm:py-2 rounded-xl bg-gradient-to-l from-[#dc2626] via-[#b91c1c] to-[#7f1d1d] border-2 border-rose-200/90 text-white font-black italic text-xl sm:text-2xl md:text-3xl uppercase tracking-wider flex items-center gap-3 cursor-pointer hover:brightness-115 transition-all shadow-[0_0_22px_rgba(239,68,68,0.8)]"
+                className="mb-1.5 px-5 sm:px-7 py-1.5 sm:py-2 rounded-xl bg-gradient-to-l from-[#dc2626] to-[#991b1b] border-2 border-rose-200/75 text-white font-black italic text-xl sm:text-2xl md:text-3xl uppercase tracking-wider flex items-center gap-3 cursor-pointer hover:brightness-110 transition-all shadow-md"
               >
                 <span className="text-base sm:text-lg text-rose-200 font-bold not-italic">✎</span>
                 <span>{rightTeamName || 'Team 2'}</span>
@@ -941,19 +847,14 @@ export const SumoCharacterPickerModal: React.FC<SumoCharacterPickerModalProps> =
             )}
 
             <div
-              className="inline-block pl-3 pr-6 py-1.5 text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tight leading-tight text-right select-none overflow-visible whitespace-nowrap"
+              className="inline-block pl-3 pr-6 py-1.5 text-3xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tight leading-tight text-right select-none overflow-visible whitespace-nowrap text-white"
               style={{
-                backgroundImage:
-                  'linear-gradient(180deg, #ffffff 0%, #ffe4e6 45%, #fda4af 55%, #fff1f2 100%)',
-                WebkitBackgroundClip: 'text',
-                WebkitTextFillColor: 'transparent',
-                filter:
-                  'drop-shadow(0 4px 0 #090d16) drop-shadow(0 0 20px rgba(239,68,68,0.9))',
+                filter: 'drop-shadow(0 3px 0 #090d16)',
               }}
             >
               {rightInfo?.name || 'RONALDO'}
             </div>
-            <div className="w-48 sm:w-72 h-1 bg-gradient-to-l from-[#ef4444] via-[#fb7185] to-transparent mt-0.5 shadow-[0_0_14px_#ef4444]" />
+            <div className="w-48 sm:w-72 h-1 bg-gradient-to-l from-[#ef4444] via-[#fb7185] to-transparent mt-0.5" />
           </div>
         </div>
       </div>
@@ -1118,59 +1019,30 @@ export const SumoStadiumEnvironment: React.FC<SumoStadiumEnvironmentProps> = ({
           />
         )}
 
-        {/* Subtle Live Animated Ocean Shimmer, Shoreline Surf Glint & Tropical Sun Glow Overlay */}
+        {/* Subtle Shoreline Surf Motion (No glowing sun bloom or flickering sparkle dots) */}
         <svg
           viewBox="0 0 1600 900"
           preserveAspectRatio="xMidYMid slice"
           className="w-full h-full absolute inset-0 pointer-events-none"
         >
           <defs>
-            <radialGradient id="tropical-sun-bloom" cx="50%" cy="32%" r="38%">
-              <stop offset="0%" stopColor="#ffffff" stopOpacity="0.22" />
-              <stop offset="55%" stopColor="#fef08a" stopOpacity="0.08" />
-              <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
-            </radialGradient>
             <linearGradient id="shoreline-foam-glint" x1="0" y1="0" x2="1" y2="0">
               <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
-              <stop offset="25%" stopColor="#ffffff" stopOpacity="0.45" />
-              <stop offset="50%" stopColor="#e0f2fe" stopOpacity="0.65" />
-              <stop offset="75%" stopColor="#ffffff" stopOpacity="0.45" />
+              <stop offset="25%" stopColor="#ffffff" stopOpacity="0.3" />
+              <stop offset="50%" stopColor="#e0f2fe" stopOpacity="0.4" />
+              <stop offset="75%" stopColor="#ffffff" stopOpacity="0.3" />
               <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
             </linearGradient>
           </defs>
 
-          {/* Soft Tropical Midday Sun Bloom on Horizon */}
-          <ellipse cx="800" cy="310" rx="520" ry="150" fill="url(#tropical-sun-bloom)" />
-
-          {/* Gentle Animated Ocean Wave Highlights & Shoreline Foam Shimmer */}
           <g className="anim-beach-wave">
             <path
               d="M 240,422 Q 520,434 800,432 Q 1080,434 1360,420"
               fill="none"
               stroke="url(#shoreline-foam-glint)"
-              strokeWidth="4"
-              strokeLinecap="round"
-            />
-            <path
-              d="M 310,442 Q 560,454 800,452 Q 1040,454 1290,440"
-              fill="none"
-              stroke="url(#shoreline-foam-glint)"
               strokeWidth="3"
               strokeLinecap="round"
             />
-          </g>
-
-          {/* Twinkling Sunlight Reflections Across Turquoise Water */}
-          <g fill="#ffffff">
-            <circle cx="745" cy="374" r="3.2" className="anim-beach-sparkle-1" />
-            <circle cx="788" cy="386" r="4.0" className="anim-beach-sparkle-2" />
-            <circle cx="826" cy="378" r="3.4" className="anim-beach-sparkle-3" />
-            <circle cx="685" cy="396" r="2.8" className="anim-beach-sparkle-2" />
-            <circle cx="872" cy="394" r="3.0" className="anim-beach-sparkle-1" />
-            <circle cx="764" cy="408" r="3.6" className="anim-beach-sparkle-3" />
-            <circle cx="814" cy="412" r="3.2" className="anim-beach-sparkle-1" />
-            <circle cx="590" cy="388" r="2.6" className="anim-beach-sparkle-3" />
-            <circle cx="965" cy="385" r="2.6" className="anim-beach-sparkle-2" />
           </g>
         </svg>
       </div>

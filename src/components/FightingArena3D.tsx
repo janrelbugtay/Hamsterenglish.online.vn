@@ -27,11 +27,10 @@ import {
   createLaserEyesRig,
 } from './FightingArenaProps3D';
 import {
-  AlphaSafeBloomPipeline,
-  createAlphaSafeBloomPipeline,
   createLimbMotionTrailRig,
   createCharacterCinematicVfxRig,
 } from './FightingArenaVFX3D';
+import { buildProceduralFighterAsset } from './ProceduralFighters3D';
 
 export type FightingStrikeStyle = 'punch' | 'kick' | 'jump_kick' | 'super_combo';
 export type FightingProjectileType =
@@ -308,7 +307,6 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const [popups, setPopups] = useState<FloatingHitPopup[]>([]);
   const [koSlowMoActive, setKoSlowMoActive] = useState(false);
-  const [cinematicSpotlightActive, setCinematicSpotlightActive] = useState(false);
   const [impactBurst, setImpactBurst] = useState<{
     tier: 2 | 3 | 4;
     label: string;
@@ -397,10 +395,16 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     const uniqueKeys = Array.from(new Set([...leftKeysForScene, ...rightKeysForScene]));
     // Preload any custom user-uploaded / recorded voice clips for active fighters
     preloadCustomFighterVoices(uniqueKeys);
-    // Start downloading active arena fighters immediately BEFORE WebGL/PMREM initialization
+    // Start downloading active arena fighters immediately BEFORE WebGL/PMREM initialization,
+    // with per-fighter procedural fallback so one slow/failed GLB never hangs the entire arena.
     const arenaAssetsPromise = Promise.all(
-      uniqueKeys.map((k) =>
-        loadFighterGlbAsset(k, { priority: 'high' }).then((asset) => [k, asset] as const)
+      uniqueKeys.map((k, idx) =>
+        loadFighterGlbAsset(k, { priority: 'high' })
+          .catch((err) => {
+            console.warn(`Fighter GLB "${k}" failed to load, using instant 3D fallback:`, err);
+            return buildProceduralFighterAsset(idx % 2 === 0 ? 'cyber_bot' : 'dragon_knight');
+          })
+          .then((asset) => [k, asset] as const)
       )
     );
 
@@ -433,6 +437,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         powerPreference: 'high-performance',
       });
     } catch {
+      setModelsLoaded(true);
       return;
     }
 
@@ -445,21 +450,9 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.14;
+    renderer.toneMappingExposure = 1.04;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-
-    // Alpha-preserving GPU Selective Bloom Pipeline (skipped cleanly on software WebGL)
-    const bloomPipeline: AlphaSafeBloomPipeline | null = isSoftwareGl
-      ? null
-      : createAlphaSafeBloomPipeline(
-          renderer,
-          scene,
-          camera,
-          w,
-          h,
-          renderer.getPixelRatio()
-        );
 
     let frameId = 0;
     let disposed = false;
@@ -469,7 +462,14 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
     };
+    const onContextRestored = () => {
+      if (!disposed && leftInst && rightInst) {
+        clock.getDelta();
+        tick();
+      }
+    };
     renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
@@ -486,11 +486,11 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     scene.environment = envRT.texture;
     scene.environmentIntensity = 0.94;
 
-    const hemiLight = new THREE.HemisphereLight('#e0f4ff', '#d4a373', 1.1);
+    const hemiLight = new THREE.HemisphereLight('#f0f8ff', '#d4a373', 1.05);
     hemiLight.position.set(0, 10, 0);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight('#fff7e6', 2.25);
+    const sunLight = new THREE.DirectionalLight('#fffaf0', 1.85);
     sunLight.position.set(4.5, 9.6, 6.2);
     sunLight.castShadow = !isSoftwareGl;
     if (!isSoftwareGl) {
@@ -506,7 +506,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     }
     scene.add(sunLight);
 
-    const rimLight = new THREE.DirectionalLight('#7dd3fc', 0.92);
+    const rimLight = new THREE.DirectionalLight('#cbd5e1', 0.42);
     rimLight.position.set(-5.2, 4.2, -4.5);
     scene.add(rimLight);
 
@@ -1557,7 +1557,6 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       camera.aspect = nextAspect;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh, false);
-      bloomPipeline?.setSize(nw, nh, renderer.getPixelRatio());
     });
     resizeObserver.observe(container);
 
@@ -1651,31 +1650,14 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         victoryOrbitElapsed += rawDt;
       }
 
-      // Dynamic Theatrical Lighting & Spotlight Focus (Rage Art / Super Finisher / Round Victory)
-      const isSpotlightMode = rageStageDimTimer > 0 || Boolean(curWinSide);
-      if (isSpotlightMode !== lastSpotlightUiState) {
-        lastSpotlightUiState = isSpotlightMode;
-        setCinematicSpotlightActive(isSpotlightMode);
-      }
+      // Clean steady daylight illumination (no distracting glowing spotlights or sudden dimming)
       if (rageStageDimTimer > 0) {
         rageStageDimTimer = Math.max(0, rageStageDimTimer - rawDt);
-        const dimFactor = Math.min(1, rageStageDimTimer / 1.25);
-        sunLight.intensity = 2.25 - dimFactor * 1.45;
-        hemiLight.intensity = 1.1 - dimFactor * 0.55;
-        rimLight.intensity = 0.92 + dimFactor * 1.2;
-        cinematicVfxRig.setSpotlightFocus(true, rageSpotlightX, rageSpotlightColor, 0.55 + dimFactor * 0.65);
-      } else if (curWinSide) {
-        sunLight.intensity = THREE.MathUtils.damp(sunLight.intensity, 1.35, 5, rawDt);
-        hemiLight.intensity = THREE.MathUtils.damp(hemiLight.intensity, 0.72, 5, rawDt);
-        rimLight.intensity = THREE.MathUtils.damp(rimLight.intensity, 1.65, 5, rawDt);
-        const winFocusX = curWinSide === 'left' ? -1.05 : 1.05;
-        cinematicVfxRig.setSpotlightFocus(true, winFocusX, rageSpotlightColor, 1.0);
-      } else {
-        sunLight.intensity = THREE.MathUtils.damp(sunLight.intensity, 2.25, 6, rawDt);
-        hemiLight.intensity = THREE.MathUtils.damp(hemiLight.intensity, 1.1, 6, rawDt);
-        rimLight.intensity = THREE.MathUtils.damp(rimLight.intensity, 0.92, 6, rawDt);
-        cinematicVfxRig.setSpotlightFocus(false, 0, '#fde68a', 0);
       }
+      sunLight.intensity = THREE.MathUtils.damp(sunLight.intensity, 1.85, 6, rawDt);
+      hemiLight.intensity = THREE.MathUtils.damp(hemiLight.intensity, 1.05, 6, rawDt);
+      rimLight.intensity = THREE.MathUtils.damp(rimLight.intensity, 0.42, 6, rawDt);
+      cinematicVfxRig.setSpotlightFocus(false, 0, '#fde68a', 0);
 
       if (p.leftHp > 0 && !rightWon) leftDefeated = false;
       if (p.rightHp > 0 && !leftWon) rightDefeated = false;
@@ -4158,12 +4140,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       camera.lookAt(curLookAt.x + sx * 0.3, curLookAt.y + sy * 0.3, curLookAt.z);
       camera.rotation.z += cameraRollZ;
 
-      if (bloomPipeline && !isSoftwareGl) {
-        const activeBloomBoost = 0.62 + bloomBoostPulse * 0.78 + (isSpotlightMode ? 0.28 : 0);
-        bloomPipeline.render(activeBloomBoost);
-      } else {
-        renderer.render(scene, camera);
-      }
+      renderer.render(scene, camera);
 
       if (isSoftwareGl) {
         afterDraw(tick);
@@ -4258,6 +4235,9 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       })
       .catch((err) => {
         console.error('Failed to load 3D fighting arena fighters:', err);
+        if (!disposed) {
+          setModelsLoaded(true);
+        }
       });
 
     return () => {
@@ -4266,6 +4246,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       clearTimeout(frameId);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
 
       [
         leftInst,
@@ -4285,7 +4266,6 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       laserEyesRig.dispose();
       limbTrailRig.dispose();
       cinematicVfxRig.dispose();
-      bloomPipeline?.dispose();
       disposables.geometries.forEach((g) => g.dispose());
       disposables.materials.forEach((m) => m.dispose());
       disposables.textures.forEach((t) => t.dispose());
@@ -4306,17 +4286,6 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
     >
       {/* Unified 3D Fighting Arena Canvas */}
       <div ref={mountRef} className="w-full h-full relative z-10 overflow-hidden" />
-
-      {/* Dramatic Rage Art / Victory Theatrical Spotlight Vignette (Zero backdrop-filter) */}
-      <div
-        className={`absolute inset-0 z-[15] pointer-events-none transition-opacity duration-300 ${
-          cinematicSpotlightActive ? 'opacity-100' : 'opacity-0'
-        }`}
-        style={{
-          background:
-            'radial-gradient(ellipse at 50% 48%, rgba(0,0,0,0) 34%, rgba(2,6,23,0.48) 76%, rgba(2,6,23,0.78) 100%)',
-        }}
-      />
 
       {/* Dramatic K.O. Slow-Motion Vignette Banner */}
       {koSlowMoActive && (
