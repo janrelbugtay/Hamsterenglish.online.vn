@@ -138,14 +138,6 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     const isGuest = Boolean(currentUser.isAnonymous);
     const nowMs = Date.now();
     const signInMs = Math.max(nowMs, getSignInMillis(currentUser));
-    // Deduplicate full login logs within 15-minute windows per tab session
-    const windowBucket = Math.floor(nowMs / (15 * 60 * 1000));
-    const sessionKey = `hamster_session_auth_synced_${currentUser.uid}_${windowBucket}`;
-    let alreadySynced = false;
-    try {
-      alreadySynced = !forceHeartbeat && sessionStorage.getItem(sessionKey) === '1';
-    } catch {}
-
     const authProvider = explicitMethod || getProviderLabel(currentUser);
     const resolvedEmail = isGuest ? 'Guest' : (currentUser.email || 'User');
     const resolvedName =
@@ -173,10 +165,30 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       }),
     }).catch(() => {});
 
-    if (alreadySynced) return;
-
+    // Deduplicate login activity logs cleanly: once per tab session AND at most once every 6 hours unless forced
+    const tabSessionKey = `hamster_session_auth_logged_v2_${currentUser.uid}`;
+    const cooldownKey = `hamster_last_login_logged_ms_${currentUser.uid}`;
+    let alreadyLoggedLogin = false;
     try {
-      sessionStorage.setItem(sessionKey, '1');
+      if (!forceHeartbeat) {
+        if (sessionStorage.getItem(tabSessionKey) === '1') {
+          alreadyLoggedLogin = true;
+        } else {
+          const lastMs = Number(localStorage.getItem(cooldownKey) || 0);
+          if (Number.isFinite(lastMs) && lastMs > 0 && nowMs - lastMs < 6 * 60 * 60 * 1000) {
+            alreadyLoggedLogin = true;
+            sessionStorage.setItem(tabSessionKey, '1');
+          }
+        }
+      }
+    } catch {}
+
+    if (alreadyLoggedLogin) return;
+
+    // Mark logged immediately so concurrent focus/visibility events or offline Firestore never emit 20+ login entries
+    try {
+      sessionStorage.setItem(tabSessionKey, '1');
+      localStorage.setItem(cooldownKey, String(nowMs));
     } catch {}
 
     // Log login activity event (works for both registered users and guests)
@@ -189,7 +201,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       action: 'login',
       title: isGuest ? 'Signed in as Guest' : 'Signed in to account',
       details: `Auth provider: ${authProvider}`,
-      timestamp: signInMs,
+      timestamp: nowMs,
     });
 
     // Sync to Firestore `users/{uid}` when backed by a real Firebase Auth session
@@ -409,7 +421,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     try {
       const res = await linkWithPopup(user, googleProvider);
       if (res?.user) {
+        clearStoredLocalGuest();
+        lastSignedInUserRef.current = res.user;
         setUser(res.user);
+        syncUserSessionRecord(res.user, 'google', true).catch(() => {});
       }
     } catch (error: any) {
       if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') {

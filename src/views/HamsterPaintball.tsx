@@ -49,6 +49,7 @@ import {
 } from 'lucide-react';
 import { ViewState } from '../types';
 import { FullscreenButton } from '../components/FullscreenButton';
+import { GameBackground, BaamboozleBlueButton } from '../components/MysteryBox3DLobby';
 import { GameModeModal } from '../components/GameModeModal';
 import {
   SetupCurriculumHeader,
@@ -99,6 +100,7 @@ import { persistUserGameToCloudAndCache } from '../utils/platformCache';
 import { loadFighterGlbAsset, CachedGlbAsset } from '../components/Sumo3DCharacter';
 import { getCachedGlbThumbnail, requestGlbThumbnail } from '../components/CharacterLibrary3D';
 import { ERA_TEAM_PALETTE } from '../utils/hamsterTeamAvatar';
+import { ClassroomLanMesh } from '../utils/classroomRealtime';
 import {
   collection,
   query,
@@ -1938,6 +1940,7 @@ export default function HamsterPaintball({
   const [teamCount, setTeamCount] = useState<number>(initialSetup.current.initialTeamCount);
   const [matchStatus, setMatchStatus] = useState<'lobby' | 'playing' | 'results'>('lobby');
   const [isLobbyMinimized, setIsLobbyMinimized] = useState<boolean>(false);
+  const [isLobbyMatchSettingsOpen, setIsLobbyMatchSettingsOpen] = useState<boolean>(false);
   const [configuredDurationSec, setConfiguredDurationSec] = useState<number>(180); // 3 mins default
   const [ballsPerQuestion, setBallsPerQuestion] = useState<number>(10); // 10 balls per question
 
@@ -2193,6 +2196,7 @@ export default function HamsterPaintball({
   const radarFrameRef = useRef<PaintballRadarFrame | null>(null);
   const sharedHamsterLibRef = useRef<SharedHamsterResourceLibrary | null>(null);
   const paintballWsRef = useRef<WebSocket | null>(null);
+  const paintballLanRef = useRef<ClassroomLanMesh | null>(null);
   const wsConnectedRef = useRef<boolean>(false);
   const liveFpsRef = useRef<number>(60);
   const [killStreakCallout, setKillStreakCallout] = useState<{
@@ -3349,7 +3353,11 @@ export default function HamsterPaintball({
   }, []);
 
   const isAnyModalOpen =
-    isQuestionModalOpen || isSettingsOpen || isQrModalOpen || isLeaderboardOpen;
+    isQuestionModalOpen ||
+    isSettingsOpen ||
+    isLobbyMatchSettingsOpen ||
+    isQrModalOpen ||
+    isLeaderboardOpen;
 
   // Reset all movement, mouse, and touch inputs whenever any modal opens, screen changes, or focus blurs
   const resetAllActiveInputs = () => {
@@ -3388,6 +3396,7 @@ export default function HamsterPaintball({
 
   // Keep latest state snapshot for network & physics loop
   const stateSnapRef = useRef({
+    roomCode,
     role,
     playerName,
     selectedSkinIdx,
@@ -3435,6 +3444,7 @@ export default function HamsterPaintball({
 
   useEffect(() => {
     stateSnapRef.current = {
+      roomCode,
       role,
       playerName,
       selectedSkinIdx,
@@ -3480,6 +3490,7 @@ export default function HamsterPaintball({
       isSoloPractice
     };
   }, [
+    roomCode,
     role,
     playerName,
     selectedSkinIdx,
@@ -4423,6 +4434,8 @@ export default function HamsterPaintball({
     setSpawnHoldUntil(holdUntil);
     setSpawnHoldSecondsLeft(Math.ceil(remainingHoldMs / 1000));
 
+    stateSnapRef.current.screen = 'game';
+    stateSnapRef.current.matchStatus = 'playing';
     setScreen('game');
 
     const startPayload: PlayerNetworkState = {
@@ -4432,10 +4445,12 @@ export default function HamsterPaintball({
       team: effectiveTeam,
       skinIdx: stateSnapRef.current.selectedSkinIdx,
       x: sp.x,
+      y: 0,
       z: sp.z,
       vx: 0,
       vz: 0,
       rotY: sp.rotY,
+      stance: 'stand',
       hp: 100,
       shield: 100,
       immuneUntil: 0,
@@ -4464,12 +4479,31 @@ export default function HamsterPaintball({
       } catch {}
     }
 
-    if (roomCode) {
-      syncPaintballPlayerApi(roomCode, startPayload).then(apiRes => {
+    const activeStartCode = normalizeCode(stateSnapRef.current.roomCode || roomCode);
+    if (activeStartCode) {
+      const wsStart = paintballWsRef.current;
+      if (wsStart && wsStart.readyState === WebSocket.OPEN) {
+        try {
+          wsStart.send(
+            JSON.stringify({
+              type: 'player_full',
+              roomCode: activeStartCode,
+              player: startPayload
+            })
+          );
+        } catch {}
+      }
+      try {
+        paintballLanRef.current?.sendToHost(
+          { type: 'kinematics', serverNow: nowServer, players: [startPayload] },
+          false
+        );
+      } catch {}
+      syncPaintballPlayerApi(activeStartCode, startPayload).then(apiRes => {
         if (!apiRes) {
           safeFirestoreWrite(() =>
             setDoc(
-              getPlayerDocRef(roomCode, clientIdRef.current),
+              getPlayerDocRef(activeStartCode, clientIdRef.current),
               stripUndefinedFields({
                 ...startPayload,
                 lastSeen: serverTimestamp()
@@ -4579,11 +4613,23 @@ export default function HamsterPaintball({
     const roomDocRef = getRoomDocRef(cleanCode);
     const playersCol = getPlayersColRef(cleanCode);
 
+    let activeWsOrigin = '';
+    let wsRoomConfirmedExists = false;
+    let triggerWsOriginReconnect: (() => void) | null = null;
+
     // Unified Room State Processor (used by both Server API & Firestore)
     const processRoomData = (data: Record<string, any> | undefined | null) => {
       if (!data) return;
       if (typeof data.hostApiOrigin === 'string' && /^https?:\/\//i.test(data.hostApiOrigin)) {
-        hostApiOriginRef.current = data.hostApiOrigin;
+        const nextOrigin = data.hostApiOrigin.trim().replace(/\/+$/, '');
+        if (nextOrigin && nextOrigin !== hostApiOriginRef.current.trim().replace(/\/+$/, '')) {
+          hostApiOriginRef.current = nextOrigin;
+          if (activeWsOrigin && activeWsOrigin !== nextOrigin && triggerWsOriginReconnect) {
+            triggerWsOriginReconnect();
+          }
+        } else {
+          hostApiOriginRef.current = nextOrigin;
+        }
       }
       if (typeof data.aiDifficulty === 'string') {
         const normDiff = normalizeAiDifficulty(data.aiDifficulty);
@@ -5009,7 +5055,8 @@ export default function HamsterPaintball({
             } else if (
               incomingStartedAt > 0 &&
               prevStartedAt > 0 &&
-              incomingStartedAt < prevStartedAt
+              incomingStartedAt < prevStartedAt &&
+              sincePrevSeenMs < 1800
             ) {
               shouldUpdateState = false;
             } else if (incomingStartedAt > prevStartedAt && incomingStartedAt > 1000) {
@@ -5531,19 +5578,193 @@ export default function HamsterPaintball({
       }
     );
 
-    // Primary Real-Time WebSocket Room Channel (/ws/paintball) with Automatic Transparent HTTP Fallback
+    // Primary Real-Time WebSocket Room Channel (/ws/paintball) + Automatic Classroom LAN WebRTC P2P (~2-10ms)
     let wsDestroyed = false;
     let wsReconnectTimer: number | null = null;
-    let wsRetryDelayMs = 1400;
+    let wsRetryDelayMs = 1200;
     let lastWsKinematicSig = '';
     let lastWsFullProfileSig = '';
     let lastWsSentAt = 0;
+    let lastWsFullSentAt = 0;
+    let lastWsMirrorAt = 0;
+    let lastSnapshotReqAt = 0;
+    let lastWsPongAt = Date.now();
 
-    const buildPaintballWsUrl = () => {
-      const originBase = (
+    const applyKinematicsBatch = (
+      kinPlayers: any[],
+      wsForSnapshot?: WebSocket | null
+    ) => {
+      const nowLocal = Date.now();
+      const nowServer = getServerNow();
+      let needSnapshotForUnknown = false;
+      for (let i = 0; i < kinPlayers.length; i++) {
+        const kp = kinPlayers[i];
+        if (!kp || !kp.id || kp.id === clientIdRef.current) continue;
+        const existingWrap = mergedPlayersMapRef.current.get(kp.id);
+        const incomingSeq = typeof kp.seq === 'number' ? kp.seq : 0;
+        const immuneUntil =
+          typeof kp.immuneRemainingMs === 'number' && kp.immuneRemainingMs > 0
+            ? nowServer + kp.immuneRemainingMs
+            : 0;
+
+        if (!existingWrap) {
+          needSnapshotForUnknown = true;
+          const resolvedTeam: TeamId =
+            kp.team && TEAM_CONFIG[kp.team as TeamId]
+              ? (kp.team as TeamId)
+              : stateSnapRef.current.matchMode === 'solo'
+              ? 'solo'
+              : 'red';
+          const hydratedState: PlayerNetworkState = {
+            id: String(kp.id),
+            name: typeof kp.name === 'string' && kp.name.trim() ? kp.name.trim() : 'Student',
+            role: 'player',
+            isBot: Boolean(kp.isBot),
+            team: resolvedTeam,
+            skinIdx: typeof kp.skinIdx === 'number' ? kp.skinIdx : 0,
+            x: typeof kp.x === 'number' && Number.isFinite(kp.x) ? kp.x : 0,
+            y: typeof kp.y === 'number' && Number.isFinite(kp.y) ? kp.y : 0,
+            z: typeof kp.z === 'number' && Number.isFinite(kp.z) ? kp.z : 0,
+            vx: typeof kp.vx === 'number' && Number.isFinite(kp.vx) ? kp.vx : 0,
+            vz: typeof kp.vz === 'number' && Number.isFinite(kp.vz) ? kp.vz : 0,
+            rotY: typeof kp.rotY === 'number' && Number.isFinite(kp.rotY) ? kp.rotY : 0,
+            stance:
+              kp.stance === 'crouch' || kp.stance === 'crawl' || kp.stance === 'stand'
+                ? kp.stance
+                : 'stand',
+            hp: typeof kp.hp === 'number' ? kp.hp : 100,
+            shield: typeof kp.shield === 'number' ? kp.shield : 100,
+            score: typeof kp.score === 'number' ? kp.score : 0,
+            kos: typeof kp.kos === 'number' ? kp.kos : 0,
+            hitsLanded: 0,
+            bestStreak: 0,
+            immuneUntil,
+            immuneRemainingMs: kp.immuneRemainingMs || 0,
+            questionsAnswered: 0,
+            questionsCorrect: 0,
+            questionsWrong: 0,
+            seq: incomingSeq,
+            matchEpoch: kp.matchEpoch || lastStartedAtRef.current || 0,
+            lastStartedAt: kp.matchEpoch || lastStartedAtRef.current || 0,
+            updatedAt: nowServer
+          };
+          mergedPlayersMapRef.current.set(hydratedState.id, {
+            state: hydratedState,
+            lastSeenLocalAt: nowLocal,
+            lastFastSeenAt: nowLocal,
+            lastSource: 'api'
+          });
+          if (gameRef.current) {
+            upsertRemotePlayer(hydratedState);
+          }
+          continue;
+        }
+
+        const existingSeq = typeof existingWrap.state.seq === 'number' ? existingWrap.state.seq : 0;
+        const sinceLastSeen = nowLocal - (existingWrap.lastSeenLocalAt || 0);
+        if (
+          sinceLastSeen < 1000 &&
+          incomingSeq > 0 &&
+          existingSeq > 0 &&
+          incomingSeq < existingSeq &&
+          existingSeq - incomingSeq < 5000
+        ) {
+          continue;
+        }
+
+        const mergedState: PlayerNetworkState = {
+          ...existingWrap.state,
+          role: 'player',
+          name:
+            typeof kp.name === 'string' && kp.name.trim() && existingWrap.state.name === 'Student'
+              ? kp.name.trim()
+              : existingWrap.state.name,
+          skinIdx:
+            typeof kp.skinIdx === 'number' ? kp.skinIdx : existingWrap.state.skinIdx,
+          x: typeof kp.x === 'number' && Number.isFinite(kp.x) ? kp.x : existingWrap.state.x,
+          y: typeof kp.y === 'number' && Number.isFinite(kp.y) ? kp.y : existingWrap.state.y,
+          z: typeof kp.z === 'number' && Number.isFinite(kp.z) ? kp.z : existingWrap.state.z,
+          vx: typeof kp.vx === 'number' && Number.isFinite(kp.vx) ? kp.vx : existingWrap.state.vx,
+          vz: typeof kp.vz === 'number' && Number.isFinite(kp.vz) ? kp.vz : existingWrap.state.vz,
+          rotY: typeof kp.rotY === 'number' && Number.isFinite(kp.rotY) ? kp.rotY : existingWrap.state.rotY,
+          stance: kp.stance || existingWrap.state.stance,
+          hp: typeof kp.hp === 'number' ? kp.hp : existingWrap.state.hp,
+          shield: typeof kp.shield === 'number' ? kp.shield : existingWrap.state.shield,
+          score: typeof kp.score === 'number' ? kp.score : existingWrap.state.score,
+          kos: typeof kp.kos === 'number' ? kp.kos : existingWrap.state.kos,
+          team: kp.team && TEAM_CONFIG[kp.team as TeamId] ? (kp.team as TeamId) : existingWrap.state.team,
+          seq: sinceLastSeen >= 1000 && incomingSeq > 0 ? incomingSeq : Math.max(incomingSeq, existingSeq),
+          immuneUntil,
+          immuneRemainingMs: kp.immuneRemainingMs || 0,
+          matchEpoch: Math.max(kp.matchEpoch || 0, existingWrap.state.matchEpoch || 0),
+          lastStartedAt: Math.max(kp.matchEpoch || 0, existingWrap.state.lastStartedAt || 0),
+          updatedAt: nowServer
+        };
+        mergedPlayersMapRef.current.set(kp.id, {
+          state: mergedState,
+          lastSeenLocalAt: nowLocal,
+          lastFastSeenAt: nowLocal,
+          lastSource: 'api'
+        });
+        if (gameRef.current) {
+          upsertRemotePlayer(mergedState);
+        }
+      }
+      if (
+        needSnapshotForUnknown &&
+        nowLocal - lastSnapshotReqAt >= 2500 &&
+        wsForSnapshot &&
+        wsForSnapshot.readyState === WebSocket.OPEN
+      ) {
+        lastSnapshotReqAt = nowLocal;
+        try {
+          wsForSnapshot.send(JSON.stringify({ type: 'request_snapshot', roomCode: cleanCode }));
+        } catch {}
+      }
+    };
+
+    const paintballLanMesh = new ClassroomLanMesh({
+      roomCode: cleanCode,
+      peerId: clientIdRef.current,
+      isHost: stateSnapRef.current.role === 'host',
+      sendSignal: (sig) => {
+        const wsCur = paintballWsRef.current;
+        if (wsCur && wsCur.readyState === WebSocket.OPEN) {
+          try {
+            wsCur.send(JSON.stringify(sig));
+          } catch {}
+        }
+      },
+      onMessage: (msg, fromPeerId) => {
+        if (wsDestroyed || !msg || typeof msg !== 'object') return;
+        lastHealthyExpressApiAtRef.current = Date.now();
+        if (msg.type === 'kinematics' && Array.isArray(msg.players)) {
+          applyKinematicsBatch(msg.players, paintballWsRef.current);
+          // Host star-hub relays classroom LAN kinematics to all other LAN students in ~2-10ms
+          if (stateSnapRef.current.role === 'host') {
+            paintballLanMesh.broadcastToPeers(msg, true, fromPeerId);
+          }
+        } else if (msg.type === 'events' && Array.isArray(msg.events)) {
+          ingestApiSnapshotMeta({
+            serverNow: typeof msg.serverNow === 'number' ? msg.serverNow : getServerNow(),
+            events: msg.events
+          });
+          if (stateSnapRef.current.role === 'host') {
+            paintballLanMesh.broadcastToPeers(msg, false, fromPeerId);
+          }
+        }
+      }
+    });
+    paintballLanRef.current = paintballLanMesh;
+
+    const resolveTargetWsOrigin = () =>
+      (
         hostApiOriginRef.current.trim() ||
         (typeof window !== 'undefined' ? window.location.origin : '')
       ).replace(/\/+$/, '');
+
+    const buildPaintballWsUrl = () => {
+      const originBase = resolveTargetWsOrigin();
       if (!originBase || !/^https?:\/\//i.test(originBase)) return '';
       const wsOrigin = originBase.replace(/^http/i, 'ws');
       const isHostFlag = stateSnapRef.current.role === 'host' ? '1' : '0';
@@ -5554,8 +5775,23 @@ export default function HamsterPaintball({
 
     const connectPaintballWs = () => {
       if (wsDestroyed || typeof WebSocket === 'undefined') return;
+      if (wsReconnectTimer !== null) {
+        window.clearTimeout(wsReconnectTimer);
+        wsReconnectTimer = null;
+      }
+      const originBase = resolveTargetWsOrigin();
       const wsUrl = buildPaintballWsUrl();
       if (!wsUrl) return;
+      if (paintballWsRef.current) {
+        try {
+          const prevWs = paintballWsRef.current;
+          paintballWsRef.current = null;
+          prevWs.onclose = null;
+          prevWs.close();
+        } catch {}
+      }
+      activeWsOrigin = originBase;
+      wsRoomConfirmedExists = false;
       try {
         const ws = new WebSocket(wsUrl);
         paintballWsRef.current = ws;
@@ -5566,8 +5802,12 @@ export default function HamsterPaintball({
             return;
           }
           wsConnectedRef.current = true;
-          wsRetryDelayMs = 1400;
+          wsRetryDelayMs = 1200;
+          lastWsPongAt = Date.now();
           lastHealthyExpressApiAtRef.current = Date.now();
+          // Force immediate full profile re-broadcast on reconnect so active players reappear instantly
+          lastWsFullProfileSig = '';
+          lastWsFullSentAt = 0;
           try {
             ws.send(
               JSON.stringify({
@@ -5581,6 +5821,7 @@ export default function HamsterPaintball({
         };
 
         ws.onmessage = event => {
+          lastWsPongAt = Date.now();
           let msg: any = null;
           try {
             msg = JSON.parse(String(event.data || ''));
@@ -5588,65 +5829,54 @@ export default function HamsterPaintball({
             return;
           }
           if (!msg || typeof msg !== 'object') return;
+          if (msg.type === 'pong') {
+            if (typeof msg.serverNow === 'number') calibrateServerClock(msg.serverNow);
+            return;
+          }
+
+          // Classroom LAN WebRTC signaling & peer discovery
+          if (msg.type === 'rtc_offer' || msg.type === 'rtc_answer' || msg.type === 'rtc_ice') {
+            paintballLanMesh.handleSignal(msg).catch(() => {});
+            return;
+          }
+          if (msg.type === 'peer_list' && Array.isArray(msg.peerIds)) {
+            if (stateSnapRef.current.role === 'host') {
+              msg.peerIds.forEach((pid: string) => {
+                if (pid && pid !== clientIdRef.current) {
+                  paintballLanMesh.connectToStudent(pid).catch(() => {});
+                }
+              });
+            }
+            return;
+          }
+          if (msg.type === 'peer_joined' && msg.peerId) {
+            if (stateSnapRef.current.role === 'host' && !msg.isHost) {
+              paintballLanMesh.connectToStudent(String(msg.peerId)).catch(() => {});
+            }
+            return;
+          }
+          if (msg.type === 'peer_left' && msg.peerId) {
+            paintballLanMesh.removePeer(String(msg.peerId), true);
+            return;
+          }
+
           if (typeof msg.serverNow === 'number') {
             calibrateServerClock(msg.serverNow);
           }
           lastHealthyExpressApiAtRef.current = Date.now();
 
           if (msg.type === 'snapshot') {
+            if (msg.exists !== false && !msg.room?.isUninitialized) {
+              wsRoomConfirmedExists = true;
+            }
             ingestApiSnapshotMeta(msg);
             if (msg.room) processRoomData(msg.room);
             if (Array.isArray(msg.players)) processPlayersList(msg.players, 'api', true);
           } else if (msg.type === 'kinematics' && Array.isArray(msg.players)) {
-            const nowLocal = Date.now();
-            const nowServer = getServerNow();
-            for (let i = 0; i < msg.players.length; i++) {
-              const kp = msg.players[i];
-              if (!kp || !kp.id || kp.id === clientIdRef.current) continue;
-              const existingWrap = mergedPlayersMapRef.current.get(kp.id);
-              if (!existingWrap) {
-                // Request full snapshot once if an unknown student appears before their full profile
-                try {
-                  if (ws.readyState === WebSocket.OPEN) {
-                    ws.send(JSON.stringify({ type: 'request_snapshot', roomCode: cleanCode }));
-                  }
-                } catch {}
-                continue;
-              }
-              const immuneUntil =
-                typeof kp.immuneRemainingMs === 'number' && kp.immuneRemainingMs > 0
-                  ? nowServer + kp.immuneRemainingMs
-                  : 0;
-              const mergedState: PlayerNetworkState = {
-                ...existingWrap.state,
-                x: typeof kp.x === 'number' ? kp.x : existingWrap.state.x,
-                y: typeof kp.y === 'number' ? kp.y : existingWrap.state.y,
-                z: typeof kp.z === 'number' ? kp.z : existingWrap.state.z,
-                vx: typeof kp.vx === 'number' ? kp.vx : existingWrap.state.vx,
-                vz: typeof kp.vz === 'number' ? kp.vz : existingWrap.state.vz,
-                rotY: typeof kp.rotY === 'number' ? kp.rotY : existingWrap.state.rotY,
-                stance: kp.stance || existingWrap.state.stance,
-                hp: typeof kp.hp === 'number' ? kp.hp : existingWrap.state.hp,
-                shield: typeof kp.shield === 'number' ? kp.shield : existingWrap.state.shield,
-                score: typeof kp.score === 'number' ? kp.score : existingWrap.state.score,
-                team: kp.team || existingWrap.state.team,
-                seq: typeof kp.seq === 'number' ? kp.seq : existingWrap.state.seq,
-                immuneUntil,
-                immuneRemainingMs: kp.immuneRemainingMs || 0,
-                matchEpoch: kp.matchEpoch || existingWrap.state.matchEpoch,
-                updatedAt: nowServer
-              };
-              mergedPlayersMapRef.current.set(kp.id, {
-                state: mergedState,
-                lastSeenLocalAt: nowLocal,
-                lastFastSeenAt: nowLocal,
-                lastSource: 'api'
-              });
-              if (gameRef.current?.remotePlayers.has(kp.id)) {
-                upsertRemotePlayer(mergedState);
-              }
-            }
+            wsRoomConfirmedExists = true;
+            applyKinematicsBatch(msg.players, ws);
           } else if (msg.type === 'player_upsert' && msg.player?.id) {
+            wsRoomConfirmedExists = true;
             processPlayersList([msg.player], 'api');
           } else if (msg.type === 'player_left' && msg.playerId) {
             const leftId = String(msg.playerId);
@@ -5659,6 +5889,7 @@ export default function HamsterPaintball({
               gNow.remotePlayers.delete(leftId);
             }
           } else if (msg.type === 'events' && Array.isArray(msg.events)) {
+            wsRoomConfirmedExists = true;
             ingestApiSnapshotMeta({ serverNow: msg.serverNow, events: msg.events });
           }
         };
@@ -5668,9 +5899,10 @@ export default function HamsterPaintball({
             paintballWsRef.current = null;
           }
           wsConnectedRef.current = false;
+          wsRoomConfirmedExists = false;
           if (!wsDestroyed) {
             wsReconnectTimer = window.setTimeout(() => {
-              wsRetryDelayMs = Math.min(12000, Math.round(wsRetryDelayMs * 1.6));
+              wsRetryDelayMs = Math.min(8000, Math.round(wsRetryDelayMs * 1.5));
               connectPaintballWs();
             }, wsRetryDelayMs);
           }
@@ -5678,18 +5910,67 @@ export default function HamsterPaintball({
 
         ws.onerror = () => {
           wsConnectedRef.current = false;
+          wsRoomConfirmedExists = false;
         };
       } catch {
         wsConnectedRef.current = false;
+        wsRoomConfirmedExists = false;
       }
     };
 
+    triggerWsOriginReconnect = () => {
+      if (wsDestroyed) return;
+      wsRetryDelayMs = 1200;
+      connectPaintballWs();
+    };
+
+    const handleNetworkOrWakeRecovery = () => {
+      if (wsDestroyed) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const wsCur = paintballWsRef.current;
+      if (!wsCur || wsCur.readyState !== WebSocket.OPEN) {
+        wsRetryDelayMs = 1200;
+        connectPaintballWs();
+      } else {
+        lastWsFullProfileSig = '';
+        lastWsFullSentAt = 0;
+        try {
+          wsCur.send(JSON.stringify({ type: 'request_snapshot', roomCode: cleanCode }));
+        } catch {}
+      }
+      runImmediateRoomPull(cleanCode);
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleNetworkOrWakeRecovery);
+      window.addEventListener('pageshow', handleNetworkOrWakeRecovery);
+      document.addEventListener('visibilitychange', handleNetworkOrWakeRecovery);
+    }
+
+    const wsLivenessInterval = window.setInterval(() => {
+      if (wsDestroyed) return;
+      const wsCur = paintballWsRef.current;
+      if (!wsCur || wsCur.readyState !== WebSocket.OPEN) return;
+      if (Date.now() - lastWsPongAt > 26000) {
+        try {
+          wsCur.close();
+        } catch {}
+        connectPaintballWs();
+        return;
+      }
+      try {
+        wsCur.send(JSON.stringify({ type: 'ping', clientTs: Date.now() }));
+      } catch {}
+    }, 11000);
+
     connectPaintballWs();
 
-    // High-Frequency 16Hz (60ms) Compact WebSocket Kinematic Sender for Student Movement
+    // High-Frequency 30Hz (33ms) Ultra-Low-Ping Movement Sender (Unordered LAN DataChannel + TCP_NODELAY WS)
     const wsKinematicInterval = window.setInterval(() => {
       const ws = paintballWsRef.current;
-      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const wsReady = Boolean(ws && ws.readyState === WebSocket.OPEN);
+      const lanReady = paintballLanMesh.isStudentLanConnected();
+      if (!wsReady && !lanReady) return;
       const snapState = stateSnapRef.current;
       if (snapState.role !== 'player' || snapState.screen === 'join') return;
       const g = gameRef.current;
@@ -5712,16 +5993,51 @@ export default function HamsterPaintball({
       const profileSig = `${snapState.playerName}|${teamId}|${snapState.selectedSkinIdx}|${snapState.score}|${snapState.kos}|${snapState.questionsCorrect}|${snapState.questionsWrong}|${lastStartedAtRef.current}`;
       const kinSig = `${curX}|${curY}|${curZ}|${curVx}|${curVz}|${curRotY}|${snapState.playerStance}|${snapState.hp}|${snapState.shield}|${immuneRem > 0 ? 1 : 0}`;
 
-      const needsFull = profileSig !== lastWsFullProfileSig || nowLocal - lastWsSentAt >= 3200;
-      const needsKin = kinSig !== lastWsKinematicSig || nowLocal - lastWsSentAt >= 420;
+      const needsFull = profileSig !== lastWsFullProfileSig || nowLocal - lastWsFullSentAt >= 2800;
+      const needsKin = kinSig !== lastWsKinematicSig || nowLocal - lastWsSentAt >= 360;
       if (!needsFull && !needsKin) return;
 
       lastWsKinematicSig = kinSig;
       lastWsSentAt = nowLocal;
+      const seqNum = nextPlayerSeq();
 
+      const compactKin = {
+        id: clientIdRef.current,
+        name: snapState.playerName || 'Student',
+        role: 'player',
+        skinIdx: snapState.selectedSkinIdx,
+        x: curX,
+        y: curY,
+        z: curZ,
+        vx: curVx,
+        vz: curVz,
+        rotY: curRotY,
+        stance: snapState.playerStance,
+        hp: snapState.hp,
+        shield: snapState.shield,
+        score: snapState.score,
+        kos: snapState.kos,
+        team: teamId,
+        immuneRemainingMs: immuneRem,
+        seq: seqNum,
+        matchEpoch: lastStartedAtRef.current,
+        lastStartedAt: lastStartedAtRef.current
+      };
+
+      // 1. Blast 30Hz kinematics directly over Classroom LAN UDP-style DataChannel (~2-10ms!)
+      const sentLanFast = lanReady
+        ? paintballLanMesh.sendToHost(
+            { type: 'kinematics', serverNow: nowServer, players: [compactKin] },
+            true
+          )
+        : false;
+
+      if (!wsReady || !ws) return;
       try {
         if (needsFull) {
           lastWsFullProfileSig = profileSig;
+          lastWsFullSentAt = nowLocal;
+          lastWsMirrorAt = nowLocal;
           ws.send(
             JSON.stringify({
               type: 'player_full',
@@ -5750,39 +6066,26 @@ export default function HamsterPaintball({
                 questionsAnswered: snapState.questionsAnswered,
                 questionsCorrect: snapState.questionsCorrect,
                 questionsWrong: snapState.questionsWrong,
-                seq: nextPlayerSeq(),
+                seq: seqNum,
                 matchEpoch: lastStartedAtRef.current,
                 lastStartedAt: lastStartedAtRef.current,
                 updatedAt: nowServer
               }
             })
           );
-        } else {
+        } else if (!sentLanFast || nowLocal - lastWsMirrorAt >= 95) {
+          // When LAN P2P is delivering 30Hz frames directly, mirror to WS server at ~10Hz for bots & non-LAN peers
+          lastWsMirrorAt = nowLocal;
           ws.send(
             JSON.stringify({
               type: 'kinematic',
               roomCode: cleanCode,
-              player: {
-                id: clientIdRef.current,
-                x: curX,
-                y: curY,
-                z: curZ,
-                vx: curVx,
-                vz: curVz,
-                rotY: curRotY,
-                stance: snapState.playerStance,
-                hp: snapState.hp,
-                shield: snapState.shield,
-                immuneRemainingMs: immuneRem,
-                seq: nextPlayerSeq(),
-                matchEpoch: lastStartedAtRef.current,
-                lastStartedAt: lastStartedAtRef.current
-              }
+              player: compactKin
             })
           );
         }
       } catch {}
-    }, 60);
+    }, 33);
 
     // Hybrid Sync Loop: Instant HTTP Fallback when WebSocket is unavailable; lightweight keepalive when WebSocket is active!
     let pollTickCount = 0;
@@ -5795,6 +6098,7 @@ export default function HamsterPaintball({
       const localNowForApi = Date.now();
       const wsHealthy =
         wsConnectedRef.current &&
+        wsRoomConfirmedExists &&
         paintballWsRef.current?.readyState === WebSocket.OPEN;
       const apiHealthy = wsHealthy || localNowForApi - lastApiHealthyAt < 4000;
 
@@ -6008,8 +6312,19 @@ export default function HamsterPaintball({
       if (processPlayersListRef.current === processPlayersList) processPlayersListRef.current = null;
       wsDestroyed = true;
       wsConnectedRef.current = false;
+      triggerWsOriginReconnect = null;
       if (wsReconnectTimer !== null) window.clearTimeout(wsReconnectTimer);
+      window.clearInterval(wsLivenessInterval);
       window.clearInterval(wsKinematicInterval);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleNetworkOrWakeRecovery);
+        window.removeEventListener('pageshow', handleNetworkOrWakeRecovery);
+        document.removeEventListener('visibilitychange', handleNetworkOrWakeRecovery);
+      }
+      if (paintballLanRef.current === paintballLanMesh) {
+        paintballLanRef.current = null;
+      }
+      paintballLanMesh.destroy();
       if (paintballWsRef.current) {
         try {
           paintballWsRef.current.close();
@@ -6207,33 +6522,80 @@ export default function HamsterPaintball({
           };
           pushLiveEvent(evText, '#f43f5e');
 
-          if (roomCode) {
+          const activeKoRoomCode = normalizeCode(stateSnapRef.current.roomCode || roomCode);
+          if (activeKoRoomCode && !stateSnapRef.current.isSoloPractice) {
             const koSeq = nextPlayerSeq();
+            const koNetEvent = {
+              id: koId,
+              type: 'ko',
+              ownerId: clientIdRef.current,
+              attackerId,
+              victimId: clientIdRef.current,
+              victimName: stateSnapRef.current.playerName || 'Opponent',
+              ts: koServerTs
+            };
+            const koEvtEnvelope = {
+              type: 'events',
+              roomCode: activeKoRoomCode,
+              serverNow: koServerTs,
+              events: [koNetEvent]
+            };
+            const respawnPayload = {
+              id: clientIdRef.current,
+              name: stateSnapRef.current.playerName || 'Student',
+              role: 'player',
+              team:
+                stateSnapRef.current.matchMode === 'solo'
+                  ? 'solo'
+                  : stateSnapRef.current.myTeam,
+              skinIdx: stateSnapRef.current.selectedSkinIdx,
+              x: sp.x,
+              y: 0,
+              z: sp.z,
+              vx: 0,
+              vz: 0,
+              rotY: sp.rotY,
+              stance: 'stand',
+              hp: 100,
+              shield: 100,
+              immuneUntil: newImmuneUntil,
+              immuneRemainingMs: RESPAWN_IMMUNITY_MS,
+              seq: koSeq,
+              matchEpoch: lastStartedAtRef.current,
+              lastStartedAt: lastStartedAtRef.current,
+              lastKo: koObj,
+              recentEvents: recentCombatEventsRef.current,
+              updatedAt: koServerTs
+            };
+            try {
+              paintballLanRef.current?.sendToHost(koEvtEnvelope, false);
+              paintballLanRef.current?.sendToHost(
+                { type: 'kinematics', serverNow: koServerTs, players: [respawnPayload] },
+                false
+              );
+            } catch {}
+            const wsKo = paintballWsRef.current;
+            if (wsKo && wsKo.readyState === WebSocket.OPEN) {
+              try {
+                wsKo.send(JSON.stringify(koEvtEnvelope));
+                wsKo.send(
+                  JSON.stringify({
+                    type: 'player_full',
+                    roomCode: activeKoRoomCode,
+                    player: respawnPayload
+                  })
+                );
+              } catch {}
+            }
             syncPaintballPlayerApi(
-              roomCode,
-              {
-                id: clientIdRef.current,
-                x: sp.x,
-                z: sp.z,
-                vx: 0,
-                vz: 0,
-                rotY: sp.rotY,
-                hp: 100,
-                shield: 100,
-                immuneUntil: newImmuneUntil,
-                immuneRemainingMs: RESPAWN_IMMUNITY_MS,
-                seq: koSeq,
-                matchEpoch: lastStartedAtRef.current,
-                lastStartedAt: lastStartedAtRef.current,
-                lastKo: koObj,
-                recentEvents: recentCombatEventsRef.current
-              },
+              activeKoRoomCode,
+              respawnPayload,
               { latestEvent: koEvent }
             ).then(apiRes => {
               if (!apiRes) {
                 safeFirestoreWrite(() =>
                   setDoc(
-                    getPlayerDocRef(roomCode, clientIdRef.current),
+                    getPlayerDocRef(activeKoRoomCode, clientIdRef.current),
                     stripUndefinedFields({
                       x: sp.x,
                       z: sp.z,
@@ -6294,7 +6656,12 @@ export default function HamsterPaintball({
       const sinceLastRecvMs = localNow - (entry.lastLocalRecvAt || 0);
       const isNewMatchEpoch = incomingStartedAt > existingStartedAt && incomingStartedAt > 1000;
 
-      if (incomingStartedAt > 0 && existingStartedAt > 0 && incomingStartedAt < existingStartedAt) {
+      if (
+        incomingStartedAt > 0 &&
+        existingStartedAt > 0 &&
+        incomingStartedAt < existingStartedAt &&
+        sinceLastRecvMs < 1800
+      ) {
         return;
       }
 
@@ -13488,7 +13855,8 @@ export default function HamsterPaintball({
                   });
                 } catch {}
               }
-              if (roomCode) {
+              const activeHitRoomCode = normalizeCode(snapState.roomCode || roomCode);
+              if (activeHitRoomCode && !snapState.isSoloPractice) {
                 const lastHitObj = {
                   hitId,
                   targetId: entry.data.id,
@@ -13499,19 +13867,20 @@ export default function HamsterPaintball({
                   damage: p.damage
                 };
                 lastNetActionRef.current.lastHit = lastHitObj;
+                const evtEnvelope = {
+                  type: 'events',
+                  roomCode: activeHitRoomCode,
+                  serverNow: getServerNow(),
+                  events: [hitEvt]
+                };
+                const sentLan = Boolean(paintballLanRef.current?.sendToHost(evtEnvelope, false));
                 const ws = paintballWsRef.current;
                 if (wsConnectedRef.current && ws && ws.readyState === WebSocket.OPEN) {
                   try {
-                    ws.send(
-                      JSON.stringify({
-                        type: 'events',
-                        roomCode: normalizeCode(roomCode),
-                        events: [hitEvt]
-                      })
-                    );
+                    ws.send(JSON.stringify(evtEnvelope));
                   } catch {}
-                } else {
-                  syncPaintballPlayerApi(roomCode, {
+                } else if (!sentLan) {
+                  syncPaintballPlayerApi(activeHitRoomCode, {
                     id: clientIdRef.current,
                     lastHit: lastHitObj,
                     recentEvents: recentCombatEventsRef.current
@@ -14280,7 +14649,8 @@ export default function HamsterPaintball({
       } catch {}
     }
 
-    if (roomCode && !snap.isSoloPractice) {
+    const activeShotRoomCode = normalizeCode(snap.roomCode || roomCode);
+    if (activeShotRoomCode && !snap.isSoloPractice) {
       const shotId = `shot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const lastShotObj = {
         shotId,
@@ -14307,19 +14677,20 @@ export default function HamsterPaintball({
         ts: getServerNow()
       };
       queueCombatEvent(shotEvt);
+      const shotEnvelope = {
+        type: 'events',
+        roomCode: activeShotRoomCode,
+        serverNow: getServerNow(),
+        events: [shotEvt]
+      };
+      const sentLan = Boolean(paintballLanRef.current?.sendToHost(shotEnvelope, false));
       const ws = paintballWsRef.current;
       if (wsConnectedRef.current && ws && ws.readyState === WebSocket.OPEN) {
         try {
-          ws.send(
-            JSON.stringify({
-              type: 'events',
-              roomCode: normalizeCode(roomCode),
-              events: [shotEvt]
-            })
-          );
+          ws.send(JSON.stringify(shotEnvelope));
         } catch {}
-      } else {
-        syncPaintballPlayerApi(roomCode, {
+      } else if (!sentLan) {
+        syncPaintballPlayerApi(activeShotRoomCode, {
           id: clientIdRef.current,
           lastShot: lastShotObj,
           recentEvents: recentCombatEventsRef.current
@@ -14937,10 +15308,12 @@ export default function HamsterPaintball({
     sfx.playKO();
     sfx.startMusic();
     setMatchStatus('playing');
+    stateSnapRef.current.matchStatus = 'playing';
     setIsTimerPaused(false);
     setMatchSeconds(configuredDurationSec);
     setHostCameraMode('auto_track');
     setHostFollowIndex(0);
+    stateSnapRef.current.screen = 'game';
     setScreen('game');
 
     const slotCounters = new Map<TeamId, number>();
@@ -15654,8 +16027,9 @@ export default function HamsterPaintball({
       />
 
       {/* -------------------------------------------------------------
-          TOP NAVIGATION BAR
+          TOP NAVIGATION BAR (Hidden during full Host Lobby which has its own Combat-style top header)
          ------------------------------------------------------------- */}
+      {!(screen === 'lobby' && role === 'host' && !isLobbyMinimized) && (
       <div className="absolute top-2.5 inset-x-3 sm:inset-x-4 z-30 flex items-center justify-between pointer-events-none gap-2 flex-nowrap">
         <button
           type="button"
@@ -15712,6 +16086,7 @@ export default function HamsterPaintball({
           />
         </div>
       </div>
+      )}
 
       {/* -------------------------------------------------------------
           USER & HOST SETTINGS MODAL
@@ -16666,13 +17041,16 @@ export default function HamsterPaintball({
                   // ignore storage quota errors
                 }
 
-                // Synchronously prime stateSnapRef so triggerStudentMatchStart keeps exact chosen nickname & squad
+                // Synchronously prime stateSnapRef so triggerStudentMatchStart & 30Hz WS loop keep exact chosen room, nickname & squad
+                stateSnapRef.current.roomCode = cleanCode;
                 stateSnapRef.current.role = 'player';
                 stateSnapRef.current.playerName = cleanName;
                 stateSnapRef.current.myTeam = joinTeam;
                 stateSnapRef.current.selectedSkinIdx = selectedSkinIdx;
                 stateSnapRef.current.matchMode = resolvedMatchMode;
                 stateSnapRef.current.teamCount = resolvedTeamCountNum;
+                stateSnapRef.current.screen = 'game';
+                stateSnapRef.current.matchStatus = isAlreadyPlaying ? 'playing' : 'lobby';
 
                 setMatchMode(resolvedMatchMode);
                 setTeamCount(resolvedTeamCountNum);
@@ -16718,10 +17096,12 @@ export default function HamsterPaintball({
                     team: joinTeam,
                     skinIdx: selectedSkinIdx,
                     x: sp.x,
+                    y: 0,
                     z: sp.z,
                     vx: 0,
                     vz: 0,
                     rotY: sp.rotY,
+                    stance: 'stand',
                     hp: 100,
                     shield: 100,
                     score,
@@ -16733,6 +17113,25 @@ export default function HamsterPaintball({
                     kicked: false,
                     updatedAt: getServerNow()
                   };
+
+                  const wsJoin = paintballWsRef.current;
+                  if (wsJoin && wsJoin.readyState === WebSocket.OPEN) {
+                    try {
+                      wsJoin.send(
+                        JSON.stringify({
+                          type: 'player_full',
+                          roomCode: cleanCode,
+                          player: initialPayload
+                        })
+                      );
+                    } catch {}
+                  }
+                  try {
+                    paintballLanRef.current?.sendToHost(
+                      { type: 'kinematics', serverNow: getServerNow(), players: [initialPayload] },
+                      false
+                    );
+                  } catch {}
 
                   syncPaintballPlayerApi(cleanCode, initialPayload).then(apiRes => {
                     if (!apiRes) {
@@ -16885,586 +17284,772 @@ export default function HamsterPaintball({
       )}
 
       {/* -------------------------------------------------------------
-          SCREEN 3: HOST LOBBY COMMAND DECK
+          SCREEN 3: HOST LOBBY (Hamster Combat Bright Tropical Sky & Beach Lobby Design)
          ------------------------------------------------------------- */}
-      {screen === 'lobby' && role === 'host' && (
-        <div className="absolute inset-0 z-25 flex flex-col justify-between px-3 sm:px-5 pt-13 sm:pt-14 pb-3 sm:pb-4 pointer-events-none gap-3 overflow-y-auto">
-          {isLobbyMinimized ? (
-            <div className="host-lobby-interactive-panel pointer-events-auto self-center bg-white/95 px-4 py-2 rounded-xl shadow-lg border border-slate-200 flex flex-wrap items-center gap-2.5 text-slate-900">
-              <div className="flex items-center gap-2">
-                <QrCode size={15} className="text-slate-500" />
-                <span className="font-semibold text-xs sm:text-sm tabular-nums">
-                  <span className="font-mono font-bold text-slate-900">{roomCode}</span> · {roomPlayers.length}{' '}
-                  {roomPlayers.length === 1 ? 'Player' : 'Players'}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsQrModalOpen(true)}
-                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs cursor-pointer whitespace-nowrap"
-              >
-                QR Code
-              </button>
-              <button
-                type="button"
-                onClick={handleStartMultiplayerMatch}
-                className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
-              >
-                <Play size={12} fill="currentColor" />
-                <span>Start Match</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsLobbyMinimized(false)}
-                className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs cursor-pointer whitespace-nowrap"
-              >
-                Lobby
-              </button>
-            </div>
-          ) : (
-            <>
-              {/* TOP: ARENA LOBBY CONTROLS + ROOM CODE / QR */}
-              <div className="host-lobby-interactive-panel pointer-events-auto w-full max-w-[1040px] mx-auto bg-white/95 rounded-2xl shadow-xl border border-slate-200 overflow-hidden text-slate-900 shrink-0">
-                <div className="bg-slate-900 px-4 py-2.5 text-white flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Radio size={15} className="text-emerald-400 shrink-0" />
-                    <h2 className="font-['Poppins',sans-serif] font-bold text-sm sm:text-base tracking-tight">
-                      Arena Lobby
-                    </h2>
-                  </div>
+      {screen === 'lobby' && role === 'host' && (() => {
+        const currentAiCount = roomPlayers.filter(p => p.isBot).length;
+        const atBotCap = currentAiCount >= MAX_AI_BOTS;
+        const arenaLabelMap: Record<typeof arenaPreset, string> = {
+          stadium: 'Mega Stadium',
+          trampoline: 'Trampoline Park',
+          obstacle: 'Wipeout Course',
+          skyfortress: 'Sky Fortress',
+          speedball: 'Pro Speedball'
+        };
+        const formattedDur = `${durationMinutesInput}:${String(durationSecondsInput).padStart(2, '0')}`;
 
-                  <div className="flex items-center gap-2">
-                    {matchStatus === 'playing' && (
-                      <button
-                        type="button"
-                        onClick={() => setScreen('game')}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white font-semibold text-xs flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
-                      >
-                        <Play size={11} fill="currentColor" />
-                        <span>Resume Match</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setScreen('editor')}
-                      className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap tabular-nums"
-                    >
-                      <Edit3 size={12} />
-                      <span>Edit Quiz ({effectiveQuestions.length})</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsLobbyMinimized(true)}
-                      className="px-2.5 py-1 rounded-lg bg-white text-slate-900 hover:bg-slate-100 font-semibold text-xs transition cursor-pointer whitespace-nowrap"
-                    >
-                      3D Preview
-                    </button>
+        if (isLobbyMinimized) {
+          return (
+            <div className="absolute inset-0 z-25 flex flex-col justify-start px-3 sm:px-5 pt-14 pb-4 pointer-events-none">
+              <div className="host-lobby-interactive-panel pointer-events-auto self-center rounded-[22px] bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] border-[3px] border-white shadow-[0_6px_0_#0c2d57,0_12px_24px_rgba(12,45,87,0.3)] px-4 py-2 flex flex-wrap items-center gap-2.5 text-white">
+                <div className="flex items-center gap-2">
+                  <QrCode size={16} className="text-sky-100" />
+                  <span className="font-black text-xs sm:text-sm tabular-nums">
+                    <span className="px-2 py-0.5 rounded-lg bg-[#0c2d57] text-[#fde047] font-mono tracking-wider mr-1.5">
+                      {roomCode}
+                    </span>
+                    {roomPlayers.length} {roomPlayers.length === 1 ? 'Player' : 'Players'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsQrModalOpen(true)}
+                  className="px-2.5 py-1 rounded-xl bg-white/95 hover:bg-white text-[#0c2d57] font-black text-xs cursor-pointer whitespace-nowrap shadow-xs"
+                >
+                  QR Code
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStartMultiplayerMatch}
+                  className="px-3 py-1 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:brightness-105 text-white font-black text-xs flex items-center gap-1 cursor-pointer whitespace-nowrap border border-white/60 shadow-xs"
+                >
+                  <Play size={12} fill="currentColor" />
+                  <span>Start Match</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsLobbyMinimized(false)}
+                  className="px-2.5 py-1 rounded-xl bg-[#0c2d57] hover:bg-[#1e3a8a] text-white font-black text-xs cursor-pointer whitespace-nowrap border border-white/40"
+                >
+                  Show Lobby
+                </button>
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <div className="host-lobby-interactive-panel absolute inset-0 z-25 overflow-y-auto pointer-events-auto">
+            <GameBackground>
+              {/* Top Glossy Blue Join Header Bar (Matching Hamster Combat) */}
+              <div className="relative z-30 w-[96%] max-w-[1280px] mx-auto mt-3 rounded-[28px] bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] border-[4px] border-white shadow-[0_8px_0_#0c2d57,0_16px_32px_rgba(12,45,87,0.3)] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4 text-white">
+                <div className="flex items-center gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setIsQrModalOpen(true)}
+                    className="bg-white p-2 rounded-2xl shadow-md hover:scale-105 transition cursor-pointer shrink-0 border-2 border-[#0c2d57]"
+                    title="Click to enlarge QR Code"
+                  >
+                    <QRCodeSVG value={liveJoinUrl} size={76} level="M" />
+                  </button>
+
+                  <div className="text-left">
+                    <div className="text-xs font-black uppercase tracking-widest text-sky-100 mb-0.5">
+                      Scan QR or Join Online
+                    </div>
+                    <div className="text-sm sm:text-lg font-extrabold text-white leading-snug">
+                      Go to{' '}
+                      <span className="underline font-black decoration-amber-300 decoration-2">
+                        {liveDisplayHost}
+                      </span>
+                    </div>
+                    <div className="text-sm sm:text-lg font-extrabold text-sky-100 leading-snug">
+                      and enter Game ID:
+                    </div>
                   </div>
                 </div>
 
-                <div className="p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
-                  {/* LEFT: TEAM SETUP, AMMO SLIDER & DURATION INPUT */}
-                  <div className="lg:col-span-8 flex flex-col justify-between gap-2.5">
-                    {/* Teams / Solo Selector (Solo vs 2 Teams: Red & Green) */}
-                    <div className="space-y-1.5">
-                      <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl">
-                        <button
-                          type="button"
-                          onClick={() => handleHostChangeTeamSetup('solo', 2)}
-                          className={`py-1.5 px-2 rounded-lg font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
-                            matchMode === 'solo'
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          <Trophy size={12} className="text-amber-500 shrink-0" />
-                          <span>Solo</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleHostChangeTeamSetup('teams', 2)}
-                          className={`py-1.5 px-2 rounded-lg font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
-                            matchMode === 'teams'
-                              ? 'bg-white text-slate-900 shadow-xs'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          <Users
-                            size={12}
-                            className={matchMode === 'teams' ? 'text-emerald-600 shrink-0' : 'text-slate-400 shrink-0'}
-                          />
-                          <span>2 Teams (Red vs Green)</span>
-                        </button>
+                <button
+                  type="button"
+                  onClick={handleCopyRoomCode}
+                  title="Click to copy Game ID"
+                  className="px-5 py-1.5 rounded-2xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-[3px] border-white text-4xl sm:text-6xl md:text-7xl font-black tracking-wider text-[#fde047] tabular-nums shadow-[0_5px_0_rgba(12,45,87,0.45)] hover:brightness-110 transition cursor-pointer"
+                >
+                  {roomCode}
+                </button>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyJoinLink}
+                    className="px-4 py-2.5 rounded-2xl bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:brightness-105 text-[#0c2d57] font-black text-xs sm:text-sm border-2 border-white shadow-[0_4px_0_#0369a1] flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                  >
+                    {copiedType === 'link' ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-700 stroke-[3]" />
+                        <span>Copied Link!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4 stroke-[2.5]" />
+                        <span>Copy Join Link</span>
+                      </>
+                    )}
+                  </button>
+
+                  <FullscreenButton
+                    targetId="paintball-game-container"
+                    className="!p-2.5 !rounded-2xl !bg-[#0c2d57]/60 hover:!bg-[#0c2d57]/80 !text-white !border-2 !border-white/50 !shadow-none cursor-pointer"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => setSoundEnabled(prev => !prev)}
+                    className="p-2.5 rounded-2xl bg-[#0c2d57]/60 hover:bg-[#0c2d57]/80 border-2 border-white/50 text-white cursor-pointer transition"
+                    title={soundEnabled ? 'Mute Sound' : 'Unmute Sound'}
+                  >
+                    {soundEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsLobbyMatchSettingsOpen(true)}
+                    className="p-2.5 rounded-2xl bg-[#0c2d57]/60 hover:bg-[#0c2d57]/80 border-2 border-white/50 text-white cursor-pointer transition"
+                    title="Paintball Match & Arena Settings"
+                  >
+                    <Settings className="w-5 h-5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (roomCode) markHostedRoomClosed(roomCode);
+                      onViewChange('home', { __stepBack: true });
+                    }}
+                    className="p-2.5 rounded-2xl bg-rose-500 hover:bg-rose-600 border-2 border-white text-white cursor-pointer shadow transition"
+                    title="Close Room"
+                  >
+                    <X className="w-5 h-5 stroke-[2.8]" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Main Frosted Light-Blue Lobby Panel (Matching Hamster Combat) */}
+              <div className="relative z-20 w-[96%] max-w-[1280px] mx-auto my-4 flex-1 flex flex-col">
+                <div
+                  className="w-full flex-1 rounded-[36px] p-5 sm:p-7 border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_24px_60px_rgba(7,48,94,0.42),0_10px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] flex flex-col justify-between gap-4"
+                  style={{
+                    background:
+                      'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)'
+                  }}
+                >
+                  {/* Action & Title Row */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-[3px] border-white text-white text-2xl sm:text-3xl font-black tabular-nums shadow-[0_4px_0_rgba(12,45,87,0.3)]">
+                        <span>{roomPlayers.length}</span>
+                        <Users className="w-6 h-6 sm:w-7 sm:h-7 text-[#38bdf8]" />
                       </div>
 
-                      {matchMode === 'teams' && (
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] font-semibold text-slate-600">
-                          {activeTeamIds.map(tId => (
-                            <span key={tId} className="flex items-center gap-1.5">
-                              <span className={`w-2 h-2 rounded-full ${TEAM_CONFIG[tId].dotClass}`} />
-                              <span>{TEAM_CONFIG[tId].label}</span>
-                            </span>
-                          ))}
-                        </div>
+                      <button
+                        type="button"
+                        disabled={isAiActionBusy || atBotCap}
+                        onClick={() => handleHostAddAiBot()}
+                        className="px-3.5 py-2.5 rounded-2xl bg-white hover:bg-sky-50 disabled:opacity-50 border-[3px] border-[#0284c7] text-[#0c2d57] font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition shadow-[0_4px_0_#0284c7] whitespace-nowrap"
+                        title={
+                          atBotCap
+                            ? `Maximum ${MAX_AI_BOTS} AI players reached`
+                            : 'Add an AI Paintball player to the arena'
+                        }
+                      >
+                        <Bot className="w-4 h-4 text-[#0284c7]" />
+                        <span>+ Add AI Player</span>
+                      </button>
+
+                      {matchMode === 'teams' && roomPlayers.length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={handleShuffleTeams}
+                          className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-b from-[#ffd166] via-[#ff8c42] to-[#e04819] text-white border-[3px] border-[#451a03] font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition shadow-[0_4px_0_#451a03] whitespace-nowrap"
+                        >
+                          <Shuffle className="w-4 h-4" />
+                          <span>Balance Teams</span>
+                        </button>
+                      )}
+
+                      {matchStatus === 'playing' && (
+                        <button
+                          type="button"
+                          onClick={() => setScreen('game')}
+                          className="px-3.5 py-2.5 rounded-2xl bg-gradient-to-b from-emerald-400 to-emerald-600 hover:brightness-105 text-white border-[3px] border-[#064e3b] font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition shadow-[0_4px_0_#064e3b] whitespace-nowrap"
+                        >
+                          <Play className="w-4 h-4 fill-white" />
+                          <span>Resume Match</span>
+                        </button>
                       )}
                     </div>
 
-                    {/* Ammo Slider & Duration Input */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {/* Ammo Slider */}
-                      <div className="bg-slate-50 px-3 py-2.5 rounded-xl border border-slate-200/80 flex flex-col justify-between gap-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-slate-700">Ammo / Answer</span>
-                          <span className="text-xs font-mono tabular-nums font-bold text-emerald-700">
-                            +{ballsPerQuestion}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-[10px] font-mono text-slate-400 tabular-nums">1</span>
-                          <input
-                            type="range"
-                            min={1}
-                            max={50}
-                            step={1}
-                            value={ballsPerQuestion}
-                            onChange={e => handleHostUpdateBallsPerQuestion(Number(e.target.value))}
-                            aria-label="Ammo per correct answer"
-                            className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-emerald-600"
-                          />
-                          <span className="text-[10px] font-mono text-slate-400 tabular-nums">50</span>
-                        </div>
-                      </div>
-
-                      {/* Duration Time Input */}
-                      <div className="bg-slate-50 px-3 py-2.5 rounded-xl border border-slate-200/80 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 shrink-0">
-                          <Clock size={13} className="text-slate-500" />
-                          <span>Time</span>
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-1 focus-within:border-slate-900">
-                            <input
-                              type="number"
-                              min={0}
-                              max={60}
-                              inputMode="numeric"
-                              value={durationMinutesInput}
-                              onChange={e =>
-                                updateDurationFromInputs(
-                                  Number(e.target.value),
-                                  durationSecondsInput
-                                )
-                              }
-                              aria-label="Match minutes"
-                              className="w-9 text-center font-mono tabular-nums font-bold text-xs text-slate-900 bg-transparent focus:outline-none"
-                            />
-                            <span className="text-[10px] font-semibold text-slate-400">m</span>
-                          </label>
-                          <span className="font-mono font-bold text-slate-400">:</span>
-                          <label className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg px-2 py-1 focus-within:border-slate-900">
-                            <input
-                              type="number"
-                              min={0}
-                              max={59}
-                              inputMode="numeric"
-                              value={durationSecondsInput}
-                              onChange={e =>
-                                updateDurationFromInputs(
-                                  durationMinutesInput,
-                                  Number(e.target.value)
-                                )
-                              }
-                              aria-label="Match seconds"
-                              className="w-9 text-center font-mono tabular-nums font-bold text-xs text-slate-900 bg-transparent focus:outline-none"
-                            />
-                            <span className="text-[10px] font-semibold text-slate-400">s</span>
-                          </label>
-                        </div>
+                    <div className="text-center">
+                      <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-[#0c2d57] uppercase drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                        {activeQuiz.title || activeQuiz.topic || 'Hamster Paintball'}
+                      </h1>
+                      <div className="text-xs font-extrabold uppercase tracking-widest text-[#0369a1]">
+                        {matchMode === 'solo'
+                          ? `Solo Free-For-All • ${formattedDur} Match • +${ballsPerQuestion} Ammo • ${arenaLabelMap[arenaPreset]}`
+                          : `2 Teams (Red vs Green) • ${formattedDur} Match • +${ballsPerQuestion} Ammo • ${arenaLabelMap[arenaPreset]}`}
                       </div>
                     </div>
 
-                    {/* Host-Only Arena Options & Game Camera Control */}
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-2">
-                      <div className="lg:col-span-7 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80 flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
-                            <span className="w-2 h-2 rounded-full bg-pink-500 shrink-0" />
-                            <span>Arena Options</span>
-                          </div>
-                          <span className="text-[10px] font-semibold text-pink-600">
-                            Multi-Deck & Trampolines
-                          </span>
+                    <BaamboozleBlueButton
+                      onClick={handleStartMultiplayerMatch}
+                      className="min-w-[200px]"
+                    >
+                      <Play className="w-6 h-6 text-white fill-white drop-shadow-[0_2px_0_#035388]" />
+                      <span className="text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                        {roomPlayers.length > 0
+                          ? `Start Match (${roomPlayers.length})`
+                          : 'Start Match'}
+                      </span>
+                    </BaamboozleBlueButton>
+                  </div>
+
+                  {/* Joined Players Grid / Team Squad Organizer */}
+                  <div className="flex-1 overflow-y-auto py-2">
+                    {roomPlayers.length === 0 ? (
+                      <div className="h-56 flex flex-col items-center justify-center text-center bg-white/75 rounded-3xl border-[3px] border-dashed border-[#38bdf8] p-6">
+                        <QrCode className="w-12 h-12 text-[#0284c7] mb-2" />
+                        <div className="text-xl sm:text-2xl font-black text-[#0c2d57]">
+                          Waiting for Players to Enter the Arena...
                         </div>
-                        <div className="flex flex-wrap gap-1">
-                          {(
-                            [
-                              { id: 'stadium', label: 'Mega Stadium' },
-                              { id: 'trampoline', label: 'Trampoline Park' },
-                              { id: 'obstacle', label: 'Wipeout Course' },
-                              { id: 'skyfortress', label: 'Sky Fortress' },
-                              { id: 'speedball', label: 'Pro Speedball' }
-                            ] as const
-                          ).map(preset => {
-                            const active = arenaPreset === preset.id;
-                            return (
-                              <button
-                                key={preset.id}
-                                type="button"
-                                onClick={() => handleHostChangeArenaPreset(preset.id)}
-                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap ${
-                                  active
-                                    ? 'bg-pink-600 text-white border-pink-600 shadow-xs'
-                                    : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:text-slate-900'
-                                }`}
-                              >
-                                {preset.label}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        <p className="text-xs sm:text-sm font-bold text-[#0369a1] mt-1">
+                          Scan the QR code, share the join link, or click &ldquo;+ Add AI Player&rdquo; to practice!
+                        </p>
                       </div>
-
-                      <div className="lg:col-span-5 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80 flex flex-col justify-between gap-1.5">
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
-                          <Video size={13} className="text-sky-600" />
-                          <span>Game Camera</span>
-                        </div>
-                        <div className="grid grid-cols-3 gap-1 p-0.5 bg-slate-200/75 rounded-lg w-full">
-                          {(
-                            [
-                              { id: 'close', label: 'Close' },
-                              { id: 'balanced', label: 'Balanced' },
-                              { id: 'tactical', label: 'Tactical' }
-                            ] as const
-                          ).map(preset => {
-                            const active = cameraViewPreset === preset.id;
-                            return (
+                    ) : matchMode === 'solo' ? (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
+                        {roomPlayers.map(p => {
+                          const charSkin =
+                            HAMSTER_SKINS[Math.abs(p.skinIdx || 0) % HAMSTER_SKINS.length] ||
+                            HAMSTER_SKINS[0];
+                          const pTeam = normalizeTeamForMatch(p.team, matchMode, teamCount);
+                          return (
+                            <div
+                              key={p.id}
+                              className="group relative bg-white text-[#0c2d57] rounded-3xl p-3.5 shadow-[0_6px_0_#38bdf8] border-[3px] border-[#7dd3fc] flex flex-col items-center text-center"
+                            >
                               <button
-                                key={preset.id}
                                 type="button"
-                                onClick={() => handleHostChangeCameraPreset(preset.id)}
-                                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                                  active
-                                    ? 'bg-white text-slate-900 shadow-xs'
-                                    : 'text-slate-600 hover:text-slate-900'
-                                }`}
+                                onClick={() => handleDeletePlayer(p)}
+                                className="absolute top-2 right-2 w-7 h-7 rounded-full bg-rose-50 hover:bg-rose-500 text-rose-600 hover:text-white border border-rose-200 flex items-center justify-center opacity-90 hover:opacity-100 transition cursor-pointer shadow-xs"
+                                title={`Remove ${p.name}`}
                               >
-                                {preset.label}
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
-                            );
-                          })}
-                        </div>
+                              <div className="my-0.5">
+                                <HamsterCharacterAvatar skin={charSkin} size={60} team={pTeam} />
+                              </div>
+                              <div className="font-black text-sm sm:text-base text-[#0c2d57] truncate w-full mt-1">
+                                {p.name}
+                              </div>
+                              <div className="text-[11px] font-bold text-[#0369a1] truncate w-full">
+                                {charSkin.name}
+                              </div>
+                              {p.isBot && (
+                                <span className="mt-1 px-2 py-0.5 rounded-full bg-sky-100 text-[#0369a1] text-[10px] font-black uppercase">
+                                  {AI_DIFFICULTY_PROFILES[aiDifficulty].label} AI
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                    </div>
-
-                    {/* Host-Only AI Players & Team Controls (Default Easy, Max 8 Bots for Smooth Phone FPS) */}
-                    {(() => {
-                      const currentAiCount = roomPlayers.filter(p => p.isBot).length;
-                      const atBotCap = currentAiCount >= MAX_AI_BOTS;
-                      return (
-                        <div className="bg-slate-50 px-3 py-2 rounded-xl border border-slate-200/80 flex flex-col gap-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 tabular-nums">
-                              <Bot size={13} className="text-indigo-600 shrink-0" />
-                              <span>AI Players</span>
-                              <span className="text-slate-400 font-semibold">·</span>
-                              <span className="text-[11px] font-semibold text-slate-600">
-                                {currentAiCount} / {MAX_AI_BOTS}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center gap-1 p-0.5 bg-slate-200/75 rounded-lg">
-                              {(['easy', 'medium', 'hard'] as const).map(diff => {
-                                const active = aiDifficulty === diff;
-                                return (
-                                  <button
-                                    key={diff}
-                                    type="button"
-                                    disabled={isAiActionBusy}
-                                    onClick={() => handleHostChangeAiDifficulty(diff)}
-                                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
-                                      active
-                                        ? diff === 'easy'
-                                          ? 'bg-emerald-600 text-white shadow-xs'
-                                          : diff === 'medium'
-                                          ? 'bg-amber-500 text-white shadow-xs'
-                                          : 'bg-rose-600 text-white shadow-xs'
-                                        : 'text-slate-600 hover:text-slate-900'
-                                    }`}
-                                  >
-                                    {AI_DIFFICULTY_PROFILES[diff].label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={isAiActionBusy || atBotCap}
-                              onClick={() => handleHostAddAiBot()}
-                              className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-45 text-white font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap transition"
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {activeTeamIds.map(tId => {
+                          const teamCfg = TEAM_CONFIG[tId];
+                          const squadPlayers = roomPlayers.filter(
+                            p => normalizeTeamForMatch(p.team, matchMode, teamCount) === tId
+                          );
+                          const isRed = tId === 'red';
+                          return (
+                            <div
+                              key={tId}
+                              className={`rounded-3xl p-4 border-[3px] shadow-[0_6px_0_rgba(12,45,87,0.18)] flex flex-col gap-3 ${
+                                isRed
+                                  ? 'bg-rose-50/90 border-rose-300'
+                                  : 'bg-emerald-50/90 border-emerald-300'
+                              }`}
                             >
-                              <Plus size={11} />
-                              <span>Add AI</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={isAiActionBusy || atBotCap}
-                              onClick={handleHostFillAiTeams}
-                              className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-45 text-slate-700 border border-slate-200 font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap transition"
-                              title="Auto-balance teams with AI bots"
-                            >
-                              <Users size={11} className="text-indigo-500" />
-                              <span>{matchMode === 'teams' ? 'Fill Teams' : 'Fill Arena'}</span>
-                            </button>
-
-                            {matchMode === 'teams' &&
-                              activeTeamIds.map(tId => (
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`w-3.5 h-3.5 rounded-full border-2 border-white shadow-xs ${teamCfg.dotClass}`}
+                                  />
+                                  <span className="font-black text-base sm:text-lg text-[#0c2d57] uppercase">
+                                    {teamCfg.label}
+                                  </span>
+                                  <span className="px-2.5 py-0.5 rounded-full bg-white text-[#0c2d57] font-black text-xs border border-sky-200 tabular-nums">
+                                    {squadPlayers.length}
+                                  </span>
+                                </div>
                                 <button
-                                  key={tId}
                                   type="button"
                                   disabled={isAiActionBusy || atBotCap}
                                   onClick={() => handleHostAddAiBot(tId)}
-                                  className={`px-2 py-1 rounded-lg font-semibold text-[11px] border disabled:opacity-45 transition cursor-pointer whitespace-nowrap ${TEAM_CONFIG[tId].softBtnClass}`}
-                                  title={`Add AI player to ${TEAM_CONFIG[tId].label}`}
+                                  className="px-2.5 py-1 rounded-xl bg-white hover:bg-sky-50 disabled:opacity-45 text-[#0c2d57] border-2 border-[#7dd3fc] font-black text-xs flex items-center gap-1 cursor-pointer transition shadow-xs whitespace-nowrap"
+                                  title={`Add AI player to ${teamCfg.label}`}
                                 >
-                                  +{TEAM_CONFIG[tId].shortLabel}
+                                  <Plus className="w-3.5 h-3.5 text-[#0284c7] stroke-[3]" />
+                                  <span>AI</span>
                                 </button>
-                              ))}
+                              </div>
 
-                            {currentAiCount > 0 && (
-                              <button
-                                type="button"
-                                disabled={isAiActionBusy}
-                                onClick={handleHostClearAiBots}
-                                className="ml-auto px-2 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap transition"
-                              >
-                                <Trash2 size={11} />
-                                <span>Clear AI</span>
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })()}
+                              {squadPlayers.length === 0 ? (
+                                <div className="py-6 text-center rounded-2xl bg-white/75 border-2 border-dashed border-sky-300 text-xs font-bold text-[#0369a1]">
+                                  No players on {teamCfg.label} yet
+                                </div>
+                              ) : (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                  {squadPlayers.map(p => {
+                                    const charSkin =
+                                      HAMSTER_SKINS[Math.abs(p.skinIdx || 0) % HAMSTER_SKINS.length] ||
+                                      HAMSTER_SKINS[0];
+                                    const curIdx = activeTeamIds.indexOf(tId);
+                                    const nextTeam: TeamId =
+                                      activeTeamIds[(curIdx + 1) % activeTeamIds.length] || 'red';
+                                    return (
+                                      <div
+                                        key={p.id}
+                                        className="bg-white rounded-2xl p-2.5 border-[2.5px] border-[#7dd3fc] shadow-[0_4px_0_#38bdf8] flex items-center justify-between gap-2"
+                                      >
+                                        <div className="flex items-center gap-2 min-w-0">
+                                          <HamsterCharacterAvatar
+                                            skin={charSkin}
+                                            size={40}
+                                            team={tId}
+                                          />
+                                          <div className="min-w-0">
+                                            <div className="font-black text-xs sm:text-sm text-[#0c2d57] truncate">
+                                              {p.name}
+                                            </div>
+                                            <div className="text-[10px] font-bold text-[#0369a1] truncate">
+                                              {p.isBot
+                                                ? `${charSkin.name} · ${AI_DIFFICULTY_PROFILES[aiDifficulty].label} AI`
+                                                : charSkin.name}
+                                            </div>
+                                          </div>
+                                        </div>
+
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          <button
+                                            type="button"
+                                            onClick={() => handleMovePlayerTeam(p, nextTeam)}
+                                            className={`px-2 py-1 rounded-lg font-black text-[10px] border transition cursor-pointer whitespace-nowrap ${TEAM_CONFIG[nextTeam].softBtnClass}`}
+                                            title={`Move to ${TEAM_CONFIG[nextTeam].label}`}
+                                          >
+                                            {TEAM_CONFIG[nextTeam].shortLabel}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleDeletePlayer(p)}
+                                            className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-500 text-rose-600 hover:text-white border border-rose-200 hover:border-rose-500 transition cursor-pointer"
+                                            title={`Remove ${p.name}`}
+                                          >
+                                            <Trash2 size={12} />
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </GameBackground>
+
+            {/* Paintball Match & Arena Settings Modal (Opened from Top Bar Settings Gear) */}
+            {isLobbyMatchSettingsOpen && (
+              <div
+                className="fixed inset-0 z-50 bg-[#0c2d57]/60 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+                onClick={() => setIsLobbyMatchSettingsOpen(false)}
+              >
+                <div
+                  className="w-full max-w-2xl rounded-[32px] p-5 sm:p-6 border-[5px] border-white ring-4 ring-[#6bc2ff]/80 shadow-[0_24px_60px_rgba(7,48,94,0.5)] text-[#0c2d57] space-y-4 my-auto max-h-[90dvh] overflow-y-auto"
+                  style={{
+                    background:
+                      'linear-gradient(180deg, #dff2ff 0%, #f5fbff 48%, #cceaff 100%)'
+                  }}
+                  onClick={e => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between pb-3 border-b-2 border-[#7dd3fc]/70">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-2xl bg-gradient-to-b from-[#0ea5e9] to-[#0284c7] border-2 border-white shadow flex items-center justify-center text-white">
+                        <Settings className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h2 className="text-lg sm:text-xl font-black uppercase tracking-tight text-[#0c2d57]">
+                          Arena Match Settings
+                        </h2>
+                        <p className="text-xs font-bold text-[#0369a1]">
+                          Customize teams, map, timer, ammo &amp; AI players
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsLobbyMatchSettingsOpen(false)}
+                      className="w-9 h-9 rounded-2xl bg-white hover:bg-sky-50 border-2 border-[#7dd3fc] flex items-center justify-center text-[#0c2d57] cursor-pointer transition"
+                    >
+                      <X className="w-5 h-5 stroke-[2.6]" />
+                    </button>
                   </div>
 
-                  {/* RIGHT: COMPACT ROOM CODE & QR DOCK */}
-                  <div className="lg:col-span-4 bg-slate-50 rounded-xl border border-slate-200/80 p-3 flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1 flex flex-col justify-between gap-2">
-                      <div>
-                        <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                          Room Code
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleCopyRoomCode}
-                          className="mt-0.5 font-mono tabular-nums font-bold text-2xl tracking-[0.14em] text-slate-900 hover:text-emerald-700 leading-none cursor-pointer transition"
-                          title="Copy Room Code"
-                        >
-                          {roomCode}
-                        </button>
-                      </div>
+                  {/* Mode Selector: Solo vs 2 Teams */}
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-black uppercase tracking-wider text-[#0369a1]">
+                      Game Mode
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 p-1.5 bg-white/85 rounded-2xl border-2 border-[#7dd3fc]">
+                      <button
+                        type="button"
+                        onClick={() => handleHostChangeTeamSetup('solo', 2)}
+                        className={`py-2 px-3 rounded-xl font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                          matchMode === 'solo'
+                            ? 'bg-gradient-to-b from-[#0ea5e9] to-[#0284c7] text-white shadow-[0_3px_0_#0369a1]'
+                            : 'text-[#0c2d57] hover:bg-sky-50'
+                        }`}
+                      >
+                        <Trophy size={14} className={matchMode === 'solo' ? 'text-amber-300' : 'text-amber-500'} />
+                        <span>Solo Free-For-All</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleHostChangeTeamSetup('teams', 2)}
+                        className={`py-2 px-3 rounded-xl font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                          matchMode === 'teams'
+                            ? 'bg-gradient-to-b from-[#0ea5e9] to-[#0284c7] text-white shadow-[0_3px_0_#0369a1]'
+                            : 'text-[#0c2d57] hover:bg-sky-50'
+                        }`}
+                      >
+                        <Users size={14} className={matchMode === 'teams' ? 'text-white' : 'text-emerald-600'} />
+                        <span>2 Teams (Red vs Green)</span>
+                      </button>
+                    </div>
+                  </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={handleCopyJoinLink}
-                          className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold text-[11px] flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                        >
-                          {copiedType === 'link' ? <Check size={11} /> : <Copy size={11} />}
-                          <span>{copiedType === 'link' ? 'Copied' : 'Copy Link'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleGenerateNewRoomCode}
-                          className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 font-semibold text-[11px] border border-slate-200 flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                          title="New Room Code"
-                        >
-                          <RotateCw size={11} />
-                          <span>New</span>
-                        </button>
+                  {/* Ammo Slider & Match Duration */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="bg-white/90 px-3.5 py-3 rounded-2xl border-2 border-[#7dd3fc] flex flex-col justify-between gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-black uppercase text-[#0c2d57]">
+                          Ammo / Correct Answer
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-700 font-mono tabular-nums font-black text-xs">
+                          +{ballsPerQuestion}
+                        </span>
                       </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-mono font-bold text-[#0369a1]">1</span>
+                        <input
+                          type="range"
+                          min={1}
+                          max={50}
+                          step={1}
+                          value={ballsPerQuestion}
+                          onChange={e => handleHostUpdateBallsPerQuestion(Number(e.target.value))}
+                          aria-label="Ammo per correct answer"
+                          className="w-full h-2 bg-sky-100 rounded-lg appearance-none cursor-pointer accent-[#0284c7]"
+                        />
+                        <span className="text-[10px] font-mono font-bold text-[#0369a1]">50</span>
+                      </div>
+                    </div>
+
+                    <div className="bg-white/90 px-3.5 py-3 rounded-2xl border-2 border-[#7dd3fc] flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-black uppercase text-[#0c2d57] shrink-0">
+                        <Clock size={14} className="text-[#0284c7]" />
+                        <span>Match Time</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <label className="flex items-center gap-1 bg-sky-50 border-2 border-[#7dd3fc] rounded-xl px-2 py-1 focus-within:border-[#0284c7]">
+                          <input
+                            type="number"
+                            min={0}
+                            max={60}
+                            inputMode="numeric"
+                            value={durationMinutesInput}
+                            onChange={e =>
+                              updateDurationFromInputs(Number(e.target.value), durationSecondsInput)
+                            }
+                            aria-label="Match minutes"
+                            className="w-9 text-center font-mono tabular-nums font-black text-xs text-[#0c2d57] bg-transparent focus:outline-none"
+                          />
+                          <span className="text-[10px] font-black text-[#0369a1]">m</span>
+                        </label>
+                        <span className="font-mono font-black text-[#0369a1]">:</span>
+                        <label className="flex items-center gap-1 bg-sky-50 border-2 border-[#7dd3fc] rounded-xl px-2 py-1 focus-within:border-[#0284c7]">
+                          <input
+                            type="number"
+                            min={0}
+                            max={59}
+                            inputMode="numeric"
+                            value={durationSecondsInput}
+                            onChange={e =>
+                              updateDurationFromInputs(durationMinutesInput, Number(e.target.value))
+                            }
+                            aria-label="Match seconds"
+                            className="w-9 text-center font-mono tabular-nums font-black text-xs text-[#0c2d57] bg-transparent focus:outline-none"
+                          />
+                          <span className="text-[10px] font-black text-[#0369a1]">s</span>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Arena Map Presets & Game Camera */}
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                    <div className="sm:col-span-7 bg-white/90 px-3.5 py-3 rounded-2xl border-2 border-[#7dd3fc] space-y-2">
+                      <div className="text-xs font-black uppercase text-[#0c2d57]">
+                        Arena Map
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            { id: 'stadium', label: 'Mega Stadium' },
+                            { id: 'trampoline', label: 'Trampoline Park' },
+                            { id: 'obstacle', label: 'Wipeout Course' },
+                            { id: 'skyfortress', label: 'Sky Fortress' },
+                            { id: 'speedball', label: 'Pro Speedball' }
+                          ] as const
+                        ).map(preset => {
+                          const active = arenaPreset === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => handleHostChangeArenaPreset(preset.id)}
+                              className={`px-2.5 py-1.5 rounded-xl text-xs font-black border-2 transition cursor-pointer whitespace-nowrap ${
+                                active
+                                  ? 'bg-[#0284c7] text-white border-[#0c2d57] shadow-xs'
+                                  : 'bg-sky-50/80 text-[#0c2d57] border-[#bae6fd] hover:border-[#38bdf8]'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="sm:col-span-5 bg-white/90 px-3.5 py-3 rounded-2xl border-2 border-[#7dd3fc] flex flex-col justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-black uppercase text-[#0c2d57]">
+                        <Video size={14} className="text-[#0284c7]" />
+                        <span>Game Camera</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1 p-1 bg-sky-100 rounded-xl">
+                        {(
+                          [
+                            { id: 'close', label: 'Close' },
+                            { id: 'balanced', label: 'Balanced' },
+                            { id: 'tactical', label: 'Tactical' }
+                          ] as const
+                        ).map(preset => {
+                          const active = cameraViewPreset === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => handleHostChangeCameraPreset(preset.id)}
+                              className={`px-2 py-1.5 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                                active
+                                  ? 'bg-white text-[#0c2d57] shadow-xs'
+                                  : 'text-[#0369a1] hover:text-[#0c2d57]'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* AI Players Controls */}
+                  <div className="bg-white/90 px-3.5 py-3 rounded-2xl border-2 border-[#7dd3fc] space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-black uppercase text-[#0c2d57] tabular-nums">
+                        <Bot size={14} className="text-[#0284c7]" />
+                        <span>AI Players ({currentAiCount} / {MAX_AI_BOTS})</span>
+                      </div>
+                      <div className="flex items-center gap-1 p-1 bg-sky-100 rounded-xl">
+                        {(['easy', 'medium', 'hard'] as const).map(diff => {
+                          const active = aiDifficulty === diff;
+                          return (
+                            <button
+                              key={diff}
+                              type="button"
+                              disabled={isAiActionBusy}
+                              onClick={() => handleHostChangeAiDifficulty(diff)}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                                active
+                                  ? diff === 'easy'
+                                    ? 'bg-emerald-600 text-white shadow-xs'
+                                    : diff === 'medium'
+                                    ? 'bg-amber-500 text-white shadow-xs'
+                                    : 'bg-rose-600 text-white shadow-xs'
+                                  : 'text-[#0369a1] hover:text-[#0c2d57]'
+                              }`}
+                            >
+                              {AI_DIFFICULTY_PROFILES[diff].label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isAiActionBusy || atBotCap}
+                        onClick={() => handleHostAddAiBot()}
+                        className="px-3 py-1.5 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] disabled:opacity-45 text-white font-black text-xs flex items-center gap-1 cursor-pointer whitespace-nowrap transition"
+                      >
+                        <Plus size={12} />
+                        <span>Add AI</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isAiActionBusy || atBotCap}
+                        onClick={handleHostFillAiTeams}
+                        className="px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 disabled:opacity-45 text-[#0c2d57] border-2 border-[#7dd3fc] font-black text-xs flex items-center gap-1 cursor-pointer whitespace-nowrap transition"
+                      >
+                        <Users size={12} className="text-[#0284c7]" />
+                        <span>{matchMode === 'teams' ? 'Fill Teams' : 'Fill Arena'}</span>
+                      </button>
+                      {matchMode === 'teams' &&
+                        activeTeamIds.map(tId => (
+                          <button
+                            key={tId}
+                            type="button"
+                            disabled={isAiActionBusy || atBotCap}
+                            onClick={() => handleHostAddAiBot(tId)}
+                            className={`px-2.5 py-1.5 rounded-xl font-black text-xs border-2 disabled:opacity-45 transition cursor-pointer whitespace-nowrap ${TEAM_CONFIG[tId].softBtnClass}`}
+                          >
+                            +{TEAM_CONFIG[tId].shortLabel}
+                          </button>
+                        ))}
+                      {currentAiCount > 0 && (
+                        <button
+                          type="button"
+                          disabled={isAiActionBusy}
+                          onClick={handleHostClearAiBots}
+                          className="ml-auto px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border-2 border-rose-300 font-black text-xs flex items-center gap-1 cursor-pointer whitespace-nowrap transition"
+                        >
+                          <Trash2 size={12} />
+                          <span>Clear AI</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Quick Host Tools */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t-2 border-[#7dd3fc]/70">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsLobbyMatchSettingsOpen(false);
+                          setScreen('editor');
+                        }}
+                        className="px-3 py-2 rounded-xl bg-white hover:bg-sky-50 text-[#0c2d57] border-2 border-[#7dd3fc] font-black text-xs flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                      >
+                        <Edit3 size={13} className="text-[#0284c7]" />
+                        <span>Edit Quiz ({effectiveQuestions.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsLobbyMatchSettingsOpen(false);
+                          setIsLobbyMinimized(true);
+                        }}
+                        className="px-3 py-2 rounded-xl bg-white hover:bg-sky-50 text-[#0c2d57] border-2 border-[#7dd3fc] font-black text-xs flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                      >
+                        <Eye size={13} className="text-[#0284c7]" />
+                        <span>3D Preview</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleGenerateNewRoomCode}
+                        className="px-3 py-2 rounded-xl bg-white hover:bg-sky-50 text-[#0c2d57] border-2 border-[#7dd3fc] font-black text-xs flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                      >
+                        <RotateCw size={13} className="text-[#0284c7]" />
+                        <span>New Code</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsLobbyMatchSettingsOpen(false);
+                          setIsSettingsOpen(true);
+                        }}
+                        className="px-3 py-2 rounded-xl bg-white hover:bg-sky-50 text-[#0c2d57] border-2 border-[#7dd3fc] font-black text-xs flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                      >
+                        <Sliders size={13} className="text-[#0284c7]" />
+                        <span>Graphics &amp; Aim</span>
+                      </button>
                     </div>
 
                     <button
                       type="button"
-                      onClick={() => setIsQrModalOpen(true)}
-                      className="p-2 bg-white rounded-xl border border-slate-200 hover:border-slate-300 shadow-2xs cursor-pointer transition hover:scale-[1.02] shrink-0 flex flex-col items-center gap-1"
-                      title="Enlarge QR Code"
+                      onClick={() => setIsLobbyMatchSettingsOpen(false)}
+                      className="px-5 py-2 rounded-xl bg-gradient-to-b from-[#0ea5e9] to-[#0284c7] hover:brightness-105 text-white font-black text-xs sm:text-sm border-2 border-white shadow-[0_3px_0_#0c2d57] cursor-pointer transition whitespace-nowrap"
                     >
-                      <QRCodeSVG
-                        value={liveJoinUrl}
-                        size={76}
-                        level="M"
-                        includeMargin={false}
-                        bgColor="#ffffff"
-                        fgColor="#0f172a"
-                      />
-                      <span className="text-[9px] font-semibold text-slate-500">Enlarge QR</span>
+                      Done
                     </button>
                   </div>
                 </div>
               </div>
-
-              {/* BOTTOM: WAITING AREA & START MATCH */}
-              <div className="host-lobby-interactive-panel pointer-events-auto w-full max-w-[1040px] mx-auto bg-white/95 rounded-2xl shadow-xl border border-slate-200 p-3 sm:p-4 text-slate-900 shrink-0">
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
-                  <div className="flex flex-wrap items-center gap-2 sm:gap-3 tabular-nums">
-                    <h3 className="font-['Poppins',sans-serif] font-bold text-sm text-slate-900">
-                      Waiting Area ({roomPlayers.length})
-                    </h3>
-                    {matchMode === 'teams' && (
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-500">
-                        {activeTeamIds.map((tId, idx) => (
-                          <React.Fragment key={tId}>
-                            {idx > 0 && <span className="text-slate-300">·</span>}
-                            <span className={TEAM_CONFIG[tId].textClass}>
-                              {teamTotals[tId]?.count || 0} {TEAM_CONFIG[tId].shortLabel}
-                            </span>
-                          </React.Fragment>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {roomPlayers.length > 0 && matchMode === 'teams' && (
-                      <button
-                        type="button"
-                        onClick={handleShuffleTeams}
-                        className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                      >
-                        <Shuffle size={12} />
-                        <span>Balance</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleStartMultiplayerMatch}
-                      className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white font-['Poppins',sans-serif] font-semibold text-xs sm:text-sm rounded-xl shadow-sm transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap tabular-nums"
-                    >
-                      <Play size={14} fill="currentColor" />
-                      <span>Start Match ({roomPlayers.length})</span>
-                    </button>
-                  </div>
-                </div>
-
-                {roomPlayers.length === 0 ? (
-                  <div className="py-3 text-xs text-slate-500 font-medium text-center">
-                    Waiting for players to scan QR or enter room{' '}
-                    <strong className="text-slate-900 font-mono tabular-nums">{roomCode}</strong>
-                  </div>
-                ) : (
-                  <div className="pt-2.5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2 max-h-36 overflow-y-auto pr-0.5">
-                    {roomPlayers.map(p => {
-                      const charSkin =
-                        HAMSTER_SKINS[Math.abs(p.skinIdx || 0) % HAMSTER_SKINS.length] ||
-                        HAMSTER_SKINS[0];
-                      const pTeam = normalizeTeamForMatch(p.team, matchMode, teamCount);
-                      const pTheme = TEAM_CONFIG[pTeam] || TEAM_CONFIG.solo;
-                      const curIdx = activeTeamIds.indexOf(pTeam);
-                      const nextTeam: TeamId =
-                        activeTeamIds[(curIdx + 1) % activeTeamIds.length] || 'red';
-                      return (
-                        <div
-                          key={p.id}
-                          className="px-2.5 py-2 rounded-xl bg-slate-50/80 border border-slate-200 flex items-center justify-between gap-2"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <HamsterCharacterAvatar
-                              skin={charSkin}
-                              size={34}
-                              team={pTeam}
-                            />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1">
-                                <span className="font-semibold text-xs text-slate-900 truncate">
-                                  {p.name}
-                                </span>
-                                {p.isBot && (
-                                  <span className="text-[10px] font-bold text-indigo-600 shrink-0">
-                                    · AI
-                                  </span>
-                                )}
-                                {matchMode === 'teams' && (
-                                  <span
-                                    className={`text-[10px] font-bold shrink-0 ${pTheme.textClass}`}
-                                  >
-                                    · {pTheme.shortLabel}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[10px] font-medium text-slate-500 truncate">
-                                {p.isBot
-                                  ? `${charSkin.name} · ${AI_DIFFICULTY_PROFILES[aiDifficulty].label} AI`
-                                  : charSkin.name}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1 shrink-0">
-                            {matchMode === 'teams' && activeTeamIds.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => handleMovePlayerTeam(p, nextTeam)}
-                                className={`px-2 py-1 rounded-lg font-semibold text-[10px] border transition cursor-pointer whitespace-nowrap ${
-                                  TEAM_CONFIG[nextTeam].softBtnClass
-                                }`}
-                                title={`Move to ${TEAM_CONFIG[nextTeam].label}`}
-                              >
-                                {TEAM_CONFIG[nextTeam].shortLabel}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleDeletePlayer(p)}
-                              className="p-1.5 rounded-lg bg-white hover:bg-rose-500 text-slate-400 hover:text-white border border-slate-200 hover:border-rose-500 transition cursor-pointer"
-                              title={`Remove ${p.name}`}
-                            >
-                              <Trash2 size={12} />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      )}
+            )}
+          </div>
+        );
+      })()}
 
       {/* Enlarged QR & Room Code Modal (Available in Host Lobby & Live Game for Late Joiners) */}
       {role === 'host' && isQrModalOpen && (
-        <div className="pointer-events-auto absolute inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white text-slate-900 rounded-2xl p-6 max-w-sm w-full shadow-2xl border border-slate-200 flex flex-col items-center text-center relative">
+        <div
+          className="pointer-events-auto absolute inset-0 z-50 bg-[#0c2d57]/65 flex items-center justify-center p-4"
+          onClick={() => setIsQrModalOpen(false)}
+        >
+          <div
+            className="bg-white text-[#0c2d57] rounded-[32px] p-6 max-w-sm w-full shadow-2xl border-[5px] border-[#7dd3fc] flex flex-col items-center text-center relative"
+            onClick={e => e.stopPropagation()}
+          >
             <button
               type="button"
               onClick={() => setIsQrModalOpen(false)}
-              className="absolute top-4 right-4 w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 cursor-pointer"
+              className="absolute top-4 right-4 w-9 h-9 rounded-2xl bg-sky-100 hover:bg-sky-200 flex items-center justify-center text-[#0c2d57] cursor-pointer"
             >
-              <X size={16} />
+              <X size={18} />
             </button>
-            <div className="text-xs font-medium text-slate-500 mb-0.5">{liveDisplayHost}</div>
-            <h3 className="font-['Poppins',sans-serif] font-bold text-2xl text-slate-900 tabular-nums">
-              <span className="font-mono tracking-wider">{roomCode}</span>
-            </h3>
+            <div className="text-xs font-black uppercase tracking-widest text-[#0369a1] mb-1">
+              {liveDisplayHost}
+            </div>
+            <div className="px-5 py-1.5 rounded-2xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-[3px] border-[#7dd3fc] text-3xl sm:text-4xl font-black tracking-wider text-[#fde047] tabular-nums shadow-md">
+              {roomCode}
+            </div>
 
             {!isCurrentOriginHamsterEnglish && (
-              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg mt-3">
+              <div className="flex items-center gap-1 p-1 bg-sky-100 rounded-xl mt-3">
                 <button
                   type="button"
                   onClick={() => setJoinDomainMode('current')}
-                  className={`px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                  className={`px-3 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
                     joinDomainMode === 'current'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white text-[#0c2d57] shadow-2xs'
+                      : 'text-[#0369a1] hover:text-[#0c2d57]'
                   }`}
                 >
                   Current URL
@@ -17472,10 +18057,10 @@ export default function HamsterPaintball({
                 <button
                   type="button"
                   onClick={() => setJoinDomainMode('hamsterenglish')}
-                  className={`px-3 py-1 rounded-md text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                  className={`px-3 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
                     joinDomainMode === 'hamsterenglish'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white text-[#0c2d57] shadow-2xs'
+                      : 'text-[#0369a1] hover:text-[#0c2d57]'
                   }`}
                 >
                   hamsterenglish.online
@@ -17483,32 +18068,32 @@ export default function HamsterPaintball({
               </div>
             )}
 
-            <div className="my-4 p-3.5 bg-white rounded-xl border border-slate-200">
+            <div className="my-4 p-3.5 bg-white rounded-2xl border-[3px] border-[#7dd3fc] shadow-sm">
               <QRCodeSVG
                 value={liveJoinUrl}
                 size={240}
                 level="H"
                 includeMargin={true}
                 bgColor="#ffffff"
-                fgColor="#0f172a"
+                fgColor="#0c2d57"
               />
             </div>
-            <p className="text-xs font-medium text-slate-400 break-all px-2 mb-4">
+            <p className="text-xs font-bold text-[#0369a1] break-all px-2 mb-4">
               {liveJoinUrl}
             </p>
             <div className="flex gap-2 w-full">
               <button
                 type="button"
                 onClick={handleCopyJoinLink}
-                className="flex-1 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="flex-1 py-2.5 bg-gradient-to-b from-[#0ea5e9] to-[#0284c7] hover:brightness-105 text-white font-black text-xs rounded-2xl border-2 border-[#0c2d57] shadow-[0_3px_0_#0c2d57] flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <Copy size={14} />
-                <span>{copiedType === 'link' ? 'Copied' : 'Copy Link'}</span>
+                <span>{copiedType === 'link' ? 'Copied Link!' : 'Copy Join Link'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setIsQrModalOpen(false)}
-                className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs rounded-xl cursor-pointer whitespace-nowrap"
+                className="px-4 py-2.5 bg-sky-100 hover:bg-sky-200 text-[#0c2d57] font-black text-xs rounded-2xl cursor-pointer whitespace-nowrap"
               >
                 Close
               </button>

@@ -1,6 +1,16 @@
+import { logGamePlayActivity } from './activityTracker';
+import { recordGamePlayCount } from './platformCache';
+
 const LAUNCH_KEY_PREFIX = 'hamster_tab_launch_';
 const LATEST_LAUNCH_KEY = 'hamster_tab_launch_latest';
 const LAUNCH_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+export type TabLaunchSource = 'community' | 'my-games' | 'admin' | 'home' | 'shared-link';
+
+export interface OpenGameTabOptions {
+  source?: TabLaunchSource;
+  launchedBy?: any;
+}
 
 export function isVideoQuizGame(game: any): boolean {
   if (!game) return false;
@@ -301,7 +311,20 @@ export function prepareGameForPlay(
   };
 }
 
-export function openGameInNewTab(game: any, targetMode?: string): void {
+function compactLauncherUser(u: any) {
+  if (!u || typeof u !== 'object') return undefined;
+  const uid = String(u.uid || u.id || '').trim();
+  if (!uid) return undefined;
+  return {
+    uid,
+    email: u.email || undefined,
+    displayName: u.displayName || u.name || undefined,
+    photoURL: u.photoURL || null,
+    isAnonymous: Boolean(u.isAnonymous),
+  };
+}
+
+export function openGameInNewTab(game: any, targetMode?: string, options?: OpenGameTabOptions): void {
   if (typeof window === 'undefined' || !game) return;
 
   cleanupOldLaunchKeys();
@@ -323,11 +346,15 @@ export function openGameInNewTab(game: any, targetMode?: string): void {
     editMode: false,
   };
 
+  const source: TabLaunchSource = options?.source || 'community';
+  const launchedBy = compactLauncherUser(options?.launchedBy);
   const gameId = String(gameToLaunch.id || Date.now());
   const launchKey = `${LAUNCH_KEY_PREFIX}${gameId}_${Date.now()}`;
   const payload = JSON.stringify({
     game: gameToLaunch,
     mode: resolvedMode,
+    source,
+    launchedBy,
     savedAt: Date.now(),
   });
 
@@ -340,11 +367,27 @@ export function openGameInNewTab(game: any, targetMode?: string): void {
     } catch {}
   }
 
+  // Increment community play counter immediately & deduplicate by launchKey
+  void recordGamePlayCount(gameToLaunch, { launchKey, keepalive: true });
+
+  // Log detailed game play event for known/selected mode (multi-mode picker logs on final selection)
+  const willPromptModePicker = !isVideoQuizGame(game) && !targetMode && isInterchangeableGame(gameToLaunch);
+  if (!willPromptModePicker && launchedBy) {
+    logGamePlayActivity({
+      user: launchedBy,
+      viewId: resolvedMode,
+      game: gameToLaunch,
+      source: source === 'shared-link' ? 'shared-link' : source,
+      launchKey,
+      keepalive: true,
+    });
+  }
+
   // Also sync to backend endpoint so that a new top-level browser tab opened from
   // a cross-site iframe (where browser storage partitioning isolates localStorage)
   // immediately receives the full game payload.
   try {
-    const serverBody = JSON.stringify({ launchKey, game: gameToLaunch });
+    const serverBody = JSON.stringify({ launchKey, game: gameToLaunch, source, launchedBy });
     let beaconSent = false;
     if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
       const blob = new Blob([serverBody], { type: 'application/json' });
@@ -379,18 +422,27 @@ export function openGameInNewTab(game: any, targetMode?: string): void {
   document.body.removeChild(link);
 }
 
-let cachedLaunchResolutionPromise: Promise<{
+export interface LaunchedGameResolution {
   game: any;
   mode: string;
   isMultiMode: boolean;
-} | null> | null = null;
+  launchKey?: string;
+  source?: TabLaunchSource;
+  launchedBy?: any;
+}
+
+let cachedLaunchResolutionPromise: Promise<LaunchedGameResolution | null> | null = null;
 
 function findGameInLocalStorage(playGameId: string | null, launchKey: string | null): {
   game: any;
   mode: string | null;
+  source?: TabLaunchSource;
+  launchedBy?: any;
 } {
   let loadedGame: any = null;
   let loadedMode: string | null = null;
+  let loadedSource: TabLaunchSource | undefined = undefined;
+  let loadedLaunchedBy: any = undefined;
 
   try {
     if (launchKey) {
@@ -399,6 +451,8 @@ function findGameInLocalStorage(playGameId: string | null, launchKey: string | n
         const parsed = JSON.parse(raw);
         loadedGame = parsed?.game || parsed;
         if (parsed?.mode) loadedMode = parsed.mode;
+        if (parsed?.source) loadedSource = parsed.source;
+        if (parsed?.launchedBy) loadedLaunchedBy = parsed.launchedBy;
       }
     }
 
@@ -410,6 +464,8 @@ function findGameInLocalStorage(playGameId: string | null, launchKey: string | n
         if (candidate && (!playGameId || String(candidate.id) === String(playGameId))) {
           loadedGame = candidate;
           if (parsed?.mode) loadedMode = parsed.mode;
+          if (parsed?.source) loadedSource = parsed.source;
+          if (parsed?.launchedBy) loadedLaunchedBy = parsed.launchedBy;
         }
       }
     }
@@ -450,14 +506,10 @@ function findGameInLocalStorage(playGameId: string | null, launchKey: string | n
     }
   } catch {}
 
-  return { game: loadedGame, mode: loadedMode };
+  return { game: loadedGame, mode: loadedMode, source: loadedSource, launchedBy: loadedLaunchedBy };
 }
 
-export function resolveLaunchedGameFromUrl(): Promise<{
-  game: any;
-  mode: string;
-  isMultiMode: boolean;
-} | null> {
+export function resolveLaunchedGameFromUrl(): Promise<LaunchedGameResolution | null> {
   if (typeof window === 'undefined') return Promise.resolve(null);
   if (cachedLaunchResolutionPromise) return cachedLaunchResolutionPromise;
 
@@ -475,10 +527,12 @@ export function resolveLaunchedGameFromUrl(): Promise<{
       const localFound = findGameInLocalStorage(playGameId, launchKey);
       let loadedGame = localFound.game;
       let loadedMode = playModeParam || localFound.mode;
+      let loadedSource: TabLaunchSource = localFound.source || 'shared-link';
+      let loadedLaunchedBy: any = localFound.launchedBy;
 
       // Fallback to server tab-launch endpoint (essential when localStorage is partitioned
       // between the cross-site preview iframe and a newly opened top-level browser tab)
-      if (!loadedGame) {
+      if (!loadedGame || (launchKey && !loadedLaunchedBy)) {
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
             const q = new URLSearchParams();
@@ -487,13 +541,19 @@ export function resolveLaunchedGameFromUrl(): Promise<{
             const resp = await fetch(`/api/platform-cache/tab-launch?${q.toString()}`);
             if (resp.ok) {
               const data = await resp.json();
-              if (data?.game) {
+              if (data?.game && !loadedGame) {
                 loadedGame = data.game;
-                break;
               }
+              if (data?.source && !localFound.source) {
+                loadedSource = data.source;
+              }
+              if (data?.launchedBy && !loadedLaunchedBy) {
+                loadedLaunchedBy = data.launchedBy;
+              }
+              if (loadedGame) break;
             }
           } catch {}
-          if (attempt === 0) {
+          if (attempt === 0 && !loadedGame) {
             await new Promise((r) => setTimeout(r, 150));
           }
         }
@@ -506,7 +566,7 @@ export function resolveLaunchedGameFromUrl(): Promise<{
             import('firebase/firestore'),
             import('../lib/firebase'),
           ]);
-          for (const coll of ['games', 'public_games']) {
+          for (const coll of ['mysteryBoxGames', 'games', 'public_games']) {
             const snap = await getDoc(doc(db, coll, playGameId));
             if (snap.exists()) {
               loadedGame = { id: snap.id, ...snap.data() };
@@ -523,6 +583,8 @@ export function resolveLaunchedGameFromUrl(): Promise<{
             JSON.stringify({
               game: loadedGame,
               mode: loadedMode || loadedGame.gameType || 'mystery-box',
+              source: loadedSource,
+              launchedBy: loadedLaunchedBy,
               savedAt: Date.now(),
             })
           );
@@ -543,7 +605,13 @@ export function resolveLaunchedGameFromUrl(): Promise<{
 
       if (!loadedGame) return null;
 
-      return prepareGameForPlay(loadedGame, playModeParam || undefined);
+      const prepared = prepareGameForPlay(loadedGame, playModeParam || undefined);
+      return {
+        ...prepared,
+        launchKey: launchKey || undefined,
+        source: loadedSource,
+        launchedBy: loadedLaunchedBy,
+      };
     } catch {
       return null;
     }

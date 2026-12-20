@@ -320,6 +320,78 @@ h1, h2, h3 {
   animation: wmCardSheen 0.78s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+@keyframes combat2dSlashArc {
+  0% {
+    opacity: 0;
+    transform: scale(0.35) rotate(-18deg);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.06) rotate(0deg);
+  }
+  70% {
+    opacity: 0.92;
+    transform: scale(1.18) rotate(8deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.32) rotate(14deg);
+  }
+}
+
+@keyframes combat2dShockRing {
+  0% {
+    opacity: 0.95;
+    transform: scale(0.25);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+}
+
+@keyframes combat2dDashTrail {
+  0% {
+    opacity: 0.85;
+    transform: scaleX(0.4);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.35);
+  }
+}
+
+@keyframes combat2dHitShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  20% { transform: translate3d(-6px, 2px, 0); }
+  45% { transform: translate3d(6px, -2px, 0); }
+  70% { transform: translate3d(-4px, 1px, 0); }
+}
+
+.animate-combat2d-slash {
+  animation: combat2dSlashArc 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-combat2d-slash-delay {
+  animation: combat2dSlashArc 0.36s cubic-bezier(0.16, 1, 0.3, 1) 0.06s both;
+}
+
+.animate-combat2d-slash-delay-2 {
+  animation: combat2dSlashArc 0.38s cubic-bezier(0.16, 1, 0.3, 1) 0.12s both;
+}
+
+.animate-combat2d-ring {
+  animation: combat2dShockRing 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-combat2d-trail {
+  animation: combat2dDashTrail 0.24s ease-out forwards;
+}
+
+.animate-combat2d-shake {
+  animation: combat2dHitShake 0.24s ease-out both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

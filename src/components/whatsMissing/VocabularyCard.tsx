@@ -95,18 +95,34 @@ export function computeAutoCardGrid(
 function getWordOnlyFontSize(word: string, cardWidth: number, cardHeight: number): number {
   const clean = (word || '').trim();
   const len = Math.max(1, clean.length);
-  const longestToken = clean.split(/\s+/).reduce((acc, part) => Math.max(acc, part.length), 1);
+  const parts = clean.split(/\s+/).filter(Boolean);
+  const longestToken = parts.reduce((acc, part) => Math.max(acc, part.length), 1);
 
-  const byHeight = cardHeight * (len > 14 ? 0.21 : len > 9 ? 0.27 : 0.34);
-  const byWidth = (cardWidth * 0.88) / Math.max(2.9, longestToken * 0.54);
-  return Math.round(Math.max(24, Math.min(84, byHeight, byWidth)));
+  // Estimate usable inner box after card padding
+  const usableW = Math.max(60, cardWidth * 0.82);
+  const usableH = Math.max(48, cardHeight * 0.72);
+
+  // Prevent longest single word from overflowing horizontally
+  const byLongestWord = usableW / Math.max(2.6, longestToken * 0.58);
+
+  // Area-based fit so multi-word phrases scale down smoothly to fit vertically across wrapped lines
+  const estimatedAreaFont = Math.sqrt((usableW * usableH) / (len * 0.74));
+  const byHeightCap = cardHeight * (parts.length > 3 || len > 18 ? 0.19 : len > 11 ? 0.25 : 0.34);
+
+  return Math.round(Math.max(12, Math.min(84, byLongestWord, estimatedAreaFont, byHeightCap)));
 }
 
 function getWordBarFontSize(word: string, cardWidth: number, cardHeight: number): number {
-  const len = Math.max(1, (word || '').trim().length);
-  const byHeight = cardHeight * 0.14;
-  const byWidth = (cardWidth * 0.84) / Math.max(3.8, len * 0.5);
-  return Math.round(Math.max(17, Math.min(42, byHeight, byWidth)));
+  const clean = (word || '').trim();
+  const len = Math.max(1, clean.length);
+  const longestToken = clean
+    .split(/\s+/)
+    .reduce((acc, part) => Math.max(acc, part.length), 1);
+  const usableW = Math.max(52, cardWidth * 0.76);
+  const byHeight = cardHeight * (len > 14 ? 0.115 : 0.14);
+  const byWidth = usableW / Math.max(3.6, len * 0.56);
+  const byLongest = usableW / Math.max(2.8, longestToken * 0.58);
+  return Math.round(Math.max(11, Math.min(40, byHeight, byWidth, byLongest)));
 }
 
 interface VocabularyCardProps {
@@ -291,7 +307,7 @@ export function VocabularyCard({
           {showWordOnly ? (
             <div className="relative z-10 flex-1 w-full min-h-0 flex items-center justify-center px-3 text-center">
               <span
-                className="font-['Fredoka',sans-serif] font-bold text-[#101B58] leading-[1.08] tracking-normal break-words line-clamp-3 drop-shadow-[0_2px_4px_rgba(84,191,255,0.25)]"
+                className="font-['Fredoka',sans-serif] font-bold text-[#101B58] leading-[1.08] tracking-normal break-words max-w-full drop-shadow-[0_2px_4px_rgba(84,191,255,0.25)]"
                 style={{ fontSize: `${wordOnlyFontPx}px` }}
               >
                 {card.displayWord}
@@ -325,7 +341,7 @@ export function VocabularyCard({
                   }}
                 >
                   <span
-                    className="font-['Fredoka',sans-serif] font-bold text-[#101B58] truncate tracking-wide leading-tight"
+                    className="font-['Fredoka',sans-serif] font-bold text-[#101B58] tracking-wide leading-tight text-center break-words max-w-full"
                     style={{ fontSize: `${wordBarFontPx}px` }}
                   >
                     {card.displayWord}
@@ -497,7 +513,7 @@ export function MissingSideCard({
           {showWordOnly ? (
             <div className="relative z-10 flex-1 w-full min-h-0 flex items-center justify-center px-3 text-center">
               <span
-                className="font-['Fredoka',sans-serif] font-bold text-[#101B58] leading-[1.08] tracking-normal break-words line-clamp-3 drop-shadow-[0_2px_4px_rgba(255,196,0,0.28)]"
+                className="font-['Fredoka',sans-serif] font-bold text-[#101B58] leading-[1.08] tracking-normal break-words max-w-full drop-shadow-[0_2px_4px_rgba(255,196,0,0.28)]"
                 style={{ fontSize: `${wordOnlyFontPx}px` }}
               >
                 {card.displayWord}
@@ -529,7 +545,7 @@ export function MissingSideCard({
                   }}
                 >
                   <span
-                    className="font-['Fredoka',sans-serif] font-bold text-[#101B58] truncate tracking-wide leading-tight"
+                    className="font-['Fredoka',sans-serif] font-bold text-[#101B58] tracking-wide leading-tight text-center break-words max-w-full"
                     style={{ fontSize: `${wordBarFontPx}px` }}
                   >
                     {card.displayWord}

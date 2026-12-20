@@ -39,8 +39,22 @@ service cloud.firestore {
     match /mysteryBoxGames/{gameId} {
       allow read: if true;
       allow create: if isSignedIn();
-      allow update, delete: if isSignedIn() && (
-        resource.data.userId == request.auth.uid || 
+      allow update: if (
+        isSignedIn() && (
+          resource.data.userId == request.auth.uid ||
+          isAdmin()
+        )
+      ) || (
+        (resource.data.isPublic == true || resource.data.isPublic == 'true' || isSignedIn()) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['playCount']) &&
+        request.resource.data.playCount is number &&
+        (
+          (!('playCount' in resource.data) && request.resource.data.playCount == 1) ||
+          (resource.data.playCount is number && request.resource.data.playCount == resource.data.playCount + 1)
+        )
+      );
+      allow delete: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
         isAdmin()
       );
     }
@@ -67,7 +81,22 @@ service cloud.firestore {
     // App global settings & page visits
     match /settings/{docId} {
       allow read: if true;
-      allow write: if isSignedIn();
+      allow create: if isAdmin() || (
+        docId == 'general' &&
+        request.resource.data.keys().hasOnly(['pageVisits']) &&
+        request.resource.data.pageVisits is number &&
+        request.resource.data.pageVisits == 1
+      );
+      allow update: if isAdmin() || (
+        docId == 'general' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pageVisits']) &&
+        request.resource.data.pageVisits is number &&
+        (
+          (!('pageVisits' in resource.data) && request.resource.data.pageVisits == 1) ||
+          (resource.data.pageVisits is number && request.resource.data.pageVisits == resource.data.pageVisits + 1)
+        )
+      );
+      allow delete: if isAdmin();
     }
 
     // Tic-Tac-Toe Multiplayer Rooms

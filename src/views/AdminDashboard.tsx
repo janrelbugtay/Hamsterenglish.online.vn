@@ -7,7 +7,7 @@ import {
   ShieldAlert, ShieldCheck, AlertCircle, Copy, Check, Eye, UserX,
   Flame, ExternalLink, ChevronRight, Info, Lock
 } from 'lucide-react';
-import { collection, onSnapshot, getDocs, deleteDoc, doc, setDoc, serverTimestamp } from "firebase/firestore";
+import { collection, onSnapshot, getDocs, getDoc, deleteDoc, doc, setDoc, serverTimestamp } from "firebase/firestore";
 import { db, safeFirestoreWrite } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { examineUserThreat, categorizeThreats, SUPER_ADMIN_EMAIL, ThreatReport } from '../utils/threatDetector';
@@ -98,19 +98,36 @@ const resolveUserActivitySummary = (user: any, games: any[] = [], activities: an
   let latestEventMs = 0;
   let latestEventTitle = '';
   let latestEventAction = '';
+  let latestRichEventMs = 0;
+  let latestRichEventTitle = '';
+  let latestRichEventAction = '';
   userEvents.forEach((a: any) => {
-    const aMs = Math.max(getTimestampMillis(a?.timestamp), getTimestampMillis(a?.createdAtMs));
+    const aMs = Math.max(getTimestampMillis(a?.createdAtMs), getTimestampMillis(a?.timestamp));
+    const actType = String(a?.action || a?.actionType || '');
+    const formattedTitle =
+      a?.title ||
+      (a?.gameTitle
+        ? `${
+            actType === 'create_game'
+              ? 'Created'
+              : actType === 'edit_game'
+              ? 'Updated'
+              : actType === 'open_tool'
+              ? 'Opened'
+              : 'Played'
+          } "${a.gameTitle}"`
+        : actType === 'login'
+        ? 'Signed in to Studio'
+        : 'Studio activity');
     if (aMs >= latestEventMs) {
       latestEventMs = aMs;
-      const actType = String(a?.action || a?.actionType || '');
       latestEventAction = actType;
-      latestEventTitle =
-        a?.title ||
-        (a?.gameTitle
-          ? `${actType === 'create_game' ? 'Created' : actType === 'edit_game' ? 'Updated' : 'Played'} "${a.gameTitle}"`
-          : actType === 'login'
-          ? 'Signed in to Studio'
-          : 'Studio activity');
+      latestEventTitle = formattedTitle;
+    }
+    if (actType && actType !== 'login' && aMs >= latestRichEventMs) {
+      latestRichEventMs = aMs;
+      latestRichEventAction = actType;
+      latestRichEventTitle = formattedTitle;
     }
   });
 
@@ -134,7 +151,9 @@ const resolveUserActivitySummary = (user: any, games: any[] = [], activities: an
   const isActive7d = lastSeenMs > 0 && ageMs <= 7 * 24 * 60 * 60 * 1000;
 
   let lastActionTitle = user?.lastActionTitle || '';
-  if (latestEventMs >= latestGameMs && latestEventTitle) {
+  if (latestRichEventTitle && latestRichEventMs >= latestGameMs) {
+    lastActionTitle = latestRichEventTitle;
+  } else if (latestEventMs >= latestGameMs && latestEventTitle) {
     lastActionTitle = latestEventTitle;
   } else if (latestGameTitle) {
     lastActionTitle = `Created game "${latestGameTitle}"`;
@@ -154,7 +173,7 @@ const resolveUserActivitySummary = (user: any, games: any[] = [], activities: an
     isActiveToday,
     isActive7d,
     lastActionTitle,
-    lastActionType: latestEventAction || user?.lastActionType || (createdGames.length > 0 ? 'create_game' : 'login'),
+    lastActionType: latestRichEventAction || latestEventAction || user?.lastActionType || (createdGames.length > 0 ? 'create_game' : 'login'),
   };
 };
 
@@ -324,6 +343,7 @@ const DashboardOverview = ({
   publishedGames, 
   onToggleGamePublish, 
   pageVisits,
+  isUsersLoading = false,
   onFilterThreats,
   games = [],
   activities = [],
@@ -515,7 +535,7 @@ const DashboardOverview = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <StatCard 
           title="Total Visits & Users"
-          value={pageVisits.toLocaleString()} 
+          value={pageVisits !== null && pageVisits !== undefined ? pageVisits.toLocaleString() : '…'} 
           subtitle={`${guestUsers} guest session${guestUsers === 1 ? '' : 's'} recorded`}
           icon={Users}
           tone="blue"
@@ -523,7 +543,7 @@ const DashboardOverview = ({
         >
           <div className="mt-4 pt-3.5 border-t border-slate-200/70 dark:border-slate-700/60 flex items-center justify-between text-xs">
             <span className="font-medium text-slate-500 dark:text-slate-400 tabular-nums">
-              {users.length} total accounts
+              {isUsersLoading && users.length === 0 ? 'Loading accounts…' : `${users.length} total accounts`}
             </span>
             <span className="font-bold text-blue-600 dark:text-blue-400 hover:underline">
               Inspect Guests →
@@ -533,8 +553,8 @@ const DashboardOverview = ({
 
         <StatCard 
           title="Registered Teachers"
-          value={registeredUsers.toLocaleString()} 
-          subtitle="Verified non-guest accounts"
+          value={isUsersLoading && registeredUsers === 0 ? '…' : registeredUsers.toLocaleString()} 
+          subtitle={isUsersLoading && registeredUsers === 0 ? 'Loading verified accounts…' : 'Verified non-guest accounts'}
           icon={UserCheck}
           tone="emerald"
           onClick={onViewAll}
@@ -2077,9 +2097,7 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
   const [usersFilter, setUsersFilter] = useState<'all' | 'threats' | 'suspicious' | 'safe' | 'guests'>('all');
   const [isSidebarOpen, setSidebarOpen] = useState(true);
   const [users, setUsers] = useState<any[]>(() => {
-    const initialGames = mergeAdminGames([], currentUser);
-    const initialActs = mergeAdminActivities([], initialGames);
-    return mergePlatformUsers([], initialGames, initialActs, currentUser);
+    return [];
   });
   const [games, setGames] = useState<any[]>(() => mergeAdminGames([], currentUser));
   const [activities, setActivities] = useState<UserActivityEvent[]>(() => {
@@ -2088,6 +2106,7 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
   });
   const [inspectingUserActivity, setInspectingUserActivity] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
+  const [isUsersLoading, setIsUsersLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [publishedGames, setPublishedGames] = useState<Record<string, boolean>>(() => {
@@ -2099,11 +2118,17 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
     }
   });
 
-  const [pageVisits, setPageVisits] = useState<number>(() => getCachedPageVisits());
+  const [pageVisits, setPageVisits] = useState<number | null>(() => {
+    const cached = getCachedPageVisits();
+    return cached > 0 ? cached : null;
+  });
 
-  // Keep refs to latest games and activities so real-time onSnapshot listeners never read stale state
+  // Keep refs to latest games, activities, and authoritative Firestore snapshots so listeners never read stale state
   const gamesRef = React.useRef<any[]>(games);
   const activitiesRef = React.useRef<UserActivityEvent[]>(activities);
+  const hasLiveUsersRef = React.useRef<boolean>(false);
+  const firestoreUsersRef = React.useRef<any[]>([]);
+  const hasLivePageVisitsRef = React.useRef<boolean>(false);
   useEffect(() => {
     gamesRef.current = games;
   }, [games]);
@@ -2111,7 +2136,7 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
     activitiesRef.current = activities;
   }, [activities]);
 
-  // Sync users, games, and activities logic
+  // Sync users, games, activities, and live page visits from Firestore
   const handleSyncUsers = async () => {
     setIsSyncing(true);
     setSyncMessage(null);
@@ -2138,12 +2163,18 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
         }
       }
 
-      // Fetch users, mysteryBoxGames, and userActivities safely in parallel
-      const [usersSnap, gamesSnap, actSnap] = await Promise.all([
-        getDocs(collection(db, 'users')).catch((err) => {
-          console.warn("Notice querying users in sync:", err?.message || err);
-          return { forEach: () => {} } as any;
-        }),
+      // Fetch users, mysteryBoxGames, userActivities, and settings/general safely in parallel
+      let usersFetchOk = false;
+      const [usersSnap, gamesSnap, actSnap, settingsSnap] = await Promise.all([
+        getDocs(collection(db, 'users'))
+          .then((snap) => {
+            usersFetchOk = true;
+            return snap;
+          })
+          .catch((err) => {
+            console.warn("Notice querying users in sync:", err?.message || err);
+            return { forEach: () => {} } as any;
+          }),
         getDocs(collection(db, 'mysteryBoxGames')).catch((err) => {
           console.warn("Notice querying mysteryBoxGames in sync:", err?.message || err);
           return { forEach: () => {} } as any;
@@ -2151,7 +2182,11 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
         getDocs(collection(db, 'userActivities')).catch((err) => {
           console.warn("Notice querying userActivities in sync:", err?.message || err);
           return { forEach: () => {} } as any;
-        })
+        }),
+        getDoc(doc(db, 'settings', 'general')).catch((err) => {
+          console.warn("Notice querying settings/general in sync:", err?.message || err);
+          return null;
+        }),
       ]);
 
       const fetchedUsers: any[] = [];
@@ -2178,23 +2213,52 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
         fetchedActs.push({ id: docSnap.id, ...docSnap.data() });
       });
 
+      let liveVisits: number | null = null;
+      if (settingsSnap && settingsSnap.exists()) {
+        const rawVisits = settingsSnap.data()?.pageVisits;
+        if (typeof rawVisits === 'number' && Number.isFinite(rawVisits)) {
+          hasLivePageVisitsRef.current = true;
+          liveVisits = setCachedPageVisits(rawVisits, { authoritative: true });
+          setPageVisits(liveVisits);
+        }
+      }
+
+      if (usersFetchOk) {
+        hasLiveUsersRef.current = true;
+        firestoreUsersRef.current = fetchedUsers;
+      }
+
       const hasAuthoritativeGames = fetchedGames.length > 0;
       const mergedGames = mergeAdminGames(fetchedGames, currentUser, {
         replaceCloudCache: hasAuthoritativeGames,
       });
       const mergedActs = mergeAdminActivities(fetchedActs, mergedGames);
-      const mergedUsers = mergePlatformUsers(fetchedUsers, mergedGames, mergedActs, currentUser);
+      const mergedUsers = mergePlatformUsers(
+        usersFetchOk ? fetchedUsers : firestoreUsersRef.current,
+        mergedGames,
+        mergedActs,
+        currentUser,
+        { authoritative: usersFetchOk || hasLiveUsersRef.current }
+      );
 
+      gamesRef.current = mergedGames;
+      activitiesRef.current = mergedActs;
       setGames(mergedGames);
       setActivities(mergedActs);
       setUsers(mergedUsers);
+      setIsUsersLoading(false);
 
       const serverCache = await syncWithServerPlatformCache({
         games: mergedGames,
         users: mergedUsers,
         activities: mergedActs,
-        pageVisits,
+        ...(liveVisits !== null
+          ? { pageVisits: liveVisits, authoritativePageVisits: true }
+          : pageVisits !== null
+          ? { pageVisits }
+          : {}),
         replaceGames: hasAuthoritativeGames,
+        replaceUsers: usersFetchOk,
       });
 
       if (serverCache) {
@@ -2205,23 +2269,27 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
           [...mergedActs, ...(serverCache.activities || [])],
           finalGames
         );
-        const finalUsers = mergePlatformUsers(
-          [...mergedUsers, ...(serverCache.users || [])],
-          finalGames,
-          finalActs,
-          currentUser
-        );
+        const finalUsers = usersFetchOk
+          ? mergedUsers
+          : mergePlatformUsers(
+              [...mergedUsers, ...(serverCache.users || [])],
+              finalGames,
+              finalActs,
+              currentUser
+            );
+        gamesRef.current = finalGames;
+        activitiesRef.current = finalActs;
         setGames(finalGames);
         setActivities(finalActs);
         setUsers(finalUsers);
-        if (serverCache.pageVisits) {
+        if (liveVisits === null && !hasLivePageVisitsRef.current && serverCache.pageVisits > 0) {
           setPageVisits(setCachedPageVisits(serverCache.pageVisits));
         }
         const regCount = finalUsers.filter((u: any) => isRegisteredUser(u)).length;
-        setSyncMessage(`Synced ${regCount} registered users and ${finalGames.length} games!`);
+        setSyncMessage(`Synced ${regCount} registered teachers and ${finalGames.length} games!`);
       } else {
         const regCount = mergedUsers.filter((u: any) => isRegisteredUser(u)).length;
-        setSyncMessage(`Synced ${regCount} registered users and ${mergedGames.length} games!`);
+        setSyncMessage(`Synced ${regCount} registered teachers and ${mergedGames.length} games!`);
       }
       setTimeout(() => setSyncMessage(null), 4000);
     } catch (error: any) {
@@ -2233,21 +2301,27 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
     }
   };
 
-  // Fetch real users from Firestore realtime listener & merge with platform cache
+  // Fetch real users from Firestore realtime listener (authoritative) with graceful offline cache fallback
   useEffect(() => {
     const initialGames = mergeAdminGames([], currentUser);
     const initialActs = mergeAdminActivities([], initialGames);
-    const initialUsers = mergePlatformUsers([], initialGames, initialActs, currentUser);
     gamesRef.current = initialGames;
     activitiesRef.current = initialActs;
     setGames(initialGames);
     setActivities(initialActs);
-    setUsers(initialUsers);
     setLoading(false);
+
+    // Safety fallback if Firestore takes >2.5s (e.g. offline/quota) so Admin Dashboard never stalls
+    const fallbackTimer = window.setTimeout(() => {
+      if (!hasLiveUsersRef.current) {
+        const fallbackUsers = mergePlatformUsers([], gamesRef.current, activitiesRef.current, currentUser);
+        setUsers(fallbackUsers);
+        setIsUsersLoading(false);
+      }
+    }, 2500);
 
     syncWithServerPlatformCache({
       games: initialGames,
-      users: initialUsers,
       activities: initialActs,
     }).then((serverData) => {
       if (serverData) {
@@ -2266,18 +2340,25 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
         activitiesRef.current = a;
         setGames(g);
         setActivities(a);
-        setUsers((prev) =>
-          mergePlatformUsers([...prev, ...(serverData.users || [])], g, a, currentUser)
-        );
-        if (serverData.pageVisits) {
-          setPageVisits(setCachedPageVisits(serverData.pageVisits));
+        // Only apply server-cached users/visits if live Firestore hasn't already answered
+        if (!hasLiveUsersRef.current && Array.isArray(serverData.users) && serverData.users.length > 0) {
+          setUsers(mergePlatformUsers(serverData.users, g, a, currentUser));
+          setIsUsersLoading(false);
+        }
+        if (!hasLivePageVisitsRef.current && serverData.pageVisits > 0) {
+          setPageVisits((prev) => prev ?? setCachedPageVisits(serverData.pageVisits));
         }
       }
     });
 
-    if (!currentUser) return;
+    if (!currentUser) {
+      window.clearTimeout(fallbackTimer);
+      setIsUsersLoading(false);
+      return;
+    }
 
     const unsubscribe = onSnapshot(collection(db, 'users'), (snapshot) => {
+      window.clearTimeout(fallbackTimer);
       const usersData: any[] = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data();
@@ -2292,22 +2373,42 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
         });
       });
 
-      setUsers((prev) =>
-        mergePlatformUsers(
-          [...prev, ...usersData],
-          gamesRef.current,
-          activitiesRef.current,
-          currentUser
-        )
+      hasLiveUsersRef.current = true;
+      firestoreUsersRef.current = usersData;
+      const authoritativeUsers = mergePlatformUsers(
+        usersData,
+        gamesRef.current,
+        activitiesRef.current,
+        currentUser,
+        { authoritative: true }
       );
+      setUsers(authoritativeUsers);
+      setIsUsersLoading(false);
       setLoading(false);
+
+      // Keep server cache cleanly synchronized with authoritative Firestore teachers
+      fetch('/api/platform-cache', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          users: authoritativeUsers,
+          replaceUsers: true,
+        }),
+      }).catch(() => {});
     }, (error) => {
+      window.clearTimeout(fallbackTimer);
       console.warn("Notice fetching users: ", error?.message || error);
-      setUsers((prev) => mergePlatformUsers(prev, gamesRef.current, activitiesRef.current, currentUser));
+      if (!hasLiveUsersRef.current) {
+        setUsers((prev) => mergePlatformUsers(prev, gamesRef.current, activitiesRef.current, currentUser));
+      }
+      setIsUsersLoading(false);
       setLoading(false);
     });
 
-    return () => unsubscribe();
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsubscribe();
+    };
   }, [currentUser]);
 
   // Fetch all user-created games from Firestore realtime listener & merge with platform cache
@@ -2322,9 +2423,17 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
       });
       gamesRef.current = merged;
       setGames(merged);
-      setUsers((prevUsers) =>
-        mergePlatformUsers(prevUsers, merged, activitiesRef.current, currentUser)
-      );
+      if (hasLiveUsersRef.current) {
+        setUsers(
+          mergePlatformUsers(
+            firestoreUsersRef.current,
+            merged,
+            activitiesRef.current,
+            currentUser,
+            { authoritative: true }
+          )
+        );
+      }
     }, (error) => {
       console.warn("Notice fetching mysteryBoxGames: ", error?.message || error);
       setGames((prev) => mergeAdminGames(prev, currentUser));
@@ -2345,9 +2454,17 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
       setActivities((prev) => {
         const merged = mergeAdminActivities([...prev, ...actData], gamesRef.current);
         activitiesRef.current = merged;
-        setUsers((prevUsers) =>
-          mergePlatformUsers(prevUsers, gamesRef.current, merged, currentUser)
-        );
+        if (hasLiveUsersRef.current) {
+          setUsers(
+            mergePlatformUsers(
+              firestoreUsersRef.current,
+              gamesRef.current,
+              merged,
+              currentUser,
+              { authoritative: true }
+            )
+          );
+        }
         return merged;
       });
     }, (error) => {
@@ -2358,25 +2475,40 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
     return () => unsubscribe();
   }, [currentUser]);
 
-  // Fetch published games setting and page visits
+  // Fetch published games setting and authoritative live page visits
   useEffect(() => {
     const unsubscribe = onSnapshot(
       doc(db, 'settings', 'general'), 
-      (doc) => {
-        if (doc.exists()) {
-          const pub = doc.data().publishedGamesV2 || {};
+      (docSnap) => {
+        if (docSnap.exists()) {
+          const data = docSnap.data();
+          const pub = data.publishedGamesV2 || {};
           setPublishedGames(pub);
           try {
             localStorage.setItem('publishedGamesV2', JSON.stringify(pub));
             window.dispatchEvent(new CustomEvent('publishedGamesChanged', { detail: pub }));
           } catch (e) {}
-          const visits = doc.data().pageVisits || 0;
-          setPageVisits(setCachedPageVisits(visits));
+          const rawVisits = data.pageVisits;
+          if (typeof rawVisits === 'number' && Number.isFinite(rawVisits)) {
+            hasLivePageVisitsRef.current = true;
+            const liveVisits = setCachedPageVisits(rawVisits, { authoritative: true });
+            setPageVisits(liveVisits);
+            fetch('/api/platform-cache', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                pageVisits: liveVisits,
+                authoritativePageVisits: true,
+              }),
+            }).catch(() => {});
+          } else if (!hasLivePageVisitsRef.current) {
+            setPageVisits((prev) => prev ?? getCachedPageVisits());
+          }
         }
       },
       (err) => {
         console.warn("Notice in Admin settings listener:", err?.message || err);
-        setPageVisits(getCachedPageVisits());
+        setPageVisits((prev) => prev ?? getCachedPageVisits());
       }
     );
     return () => unsubscribe();
@@ -2675,6 +2807,7 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
                   publishedGames={publishedGames}
                   onToggleGamePublish={toggleGamePublish}
                   pageVisits={pageVisits}
+                  isUsersLoading={isUsersLoading}
                   onFilterThreats={handleFilterThreatsFromOverview}
                   games={games}
                   activities={activities}

@@ -216,6 +216,52 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PlatformSettings": {
+      "title": "Platform Settings",
+      "description": "Global platform configuration and live page visit counter",
+      "type": "object",
+      "properties": {
+        "pageVisits": {
+          "type": "number",
+          "description": "Total recorded page visits across the platform"
+        },
+        "publishedGamesV2": {
+          "type": "object",
+          "description": "Admin-managed visibility flags for Studio games"
+        }
+      }
+    },
+    "CommunityGame": {
+      "title": "Community & User Custom Game",
+      "description": "Teacher/user created game with public flag and playCount counter",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "topic": { "type": "string", "maxLength": 200 },
+        "gameType": { "type": "string", "maxLength": 64 },
+        "isPublic": { "type": "boolean" },
+        "playCount": { "type": "number", "description": "Total times this game has been played" }
+      }
+    },
+    "UserActivity": {
+      "title": "User Activity Event",
+      "description": "Detailed chronological user interaction (game plays, creations, tool usage, sign-ins)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 200 },
+        "details": { "type": "string", "maxLength": 500 },
+        "gameId": { "type": "string", "maxLength": 128 },
+        "gameTitle": { "type": "string", "maxLength": 200 },
+        "gameType": { "type": "string", "maxLength": 64 },
+        "playMode": { "type": "string", "maxLength": 64 },
+        "source": { "type": "string", "maxLength": 64 },
+        "createdAtMs": { "type": "number" }
+      },
+      "required": ["userId", "action"]
     }
   },
   "firestore": {
@@ -254,6 +300,24 @@
         "$ref": "#/entities/SumoTournamentRecord"
       },
       "description": "Per-class auto-saved Hamster Combat tournament brackets and pairings owned by each teacher"
+    },
+    "settings/{docId}": {
+      "schema": {
+        "$ref": "#/entities/PlatformSettings"
+      },
+      "description": "Global platform settings and live page visits counter"
+    },
+    "mysteryBoxGames/{gameId}": {
+      "schema": {
+        "$ref": "#/entities/CommunityGame"
+      },
+      "description": "Custom and community-published games with live playCount tracking"
+    },
+    "userActivities/{activityId}": {
+      "schema": {
+        "$ref": "#/entities/UserActivity"
+      },
+      "description": "Detailed user activity logs across game plays, creations, and classroom tools"
     }
   }
 }

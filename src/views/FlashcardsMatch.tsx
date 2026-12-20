@@ -920,7 +920,6 @@ export function FlashcardsMatch({
   const [showVolumePopover, setShowVolumePopover] = useState<boolean>(false);
   const volumePopoverRef = useRef<HTMLDivElement | null>(null);
   const [autoSpeak, setAutoSpeak] = useState<boolean>(false);
-  const [fontSizeStep, setFontSizeStep] = useState<number>(0); // -2 to +2 around smart auto-fit
 
   const isCustomSplitFlipMode =
     flipDisplayMode === 'picture-word' ||
@@ -2665,8 +2664,6 @@ export function FlashcardsMatch({
       else tier = 0;
     }
 
-    const adjustedTier = Math.max(0, Math.min(7, tier + fontSizeStep));
-
     const tierClasses: Record<number, string> = {
       0: 'text-xl sm:text-2xl lg:text-3xl xl:text-4xl leading-snug',
       1: 'text-2xl sm:text-3xl lg:text-4xl xl:text-5xl leading-snug',
@@ -2678,7 +2675,7 @@ export function FlashcardsMatch({
       7: 'text-6xl sm:text-8xl lg:text-[7.5rem] xl:text-[9.25rem] leading-none',
     };
 
-    return tierClasses[adjustedTier] || tierClasses[4];
+    return tierClasses[tier] || tierClasses[4];
   };
 
   const renderCardMediaBox = (media?: string, isSoloMedia: boolean = false) => {
@@ -4464,37 +4461,6 @@ export function FlashcardsMatch({
                                         className="flex items-center gap-2"
                                         onClick={(e) => e.stopPropagation()}
                                       >
-                                        <div className="inline-flex items-center bg-black/20 backdrop-blur-xs border border-white/30 rounded-xl p-0.5">
-                                          <button
-                                            type="button"
-                                            onClick={() => setFontSizeStep((prev) => Math.max(-2, prev - 1))}
-                                            disabled={fontSizeStep <= -2}
-                                            title="Decrease Font Size"
-                                            className="px-2.5 py-1 rounded-lg text-xs font-black text-white hover:bg-white/20 disabled:opacity-35 transition cursor-pointer"
-                                          >
-                                            A-
-                                          </button>
-                                          {fontSizeStep !== 0 && (
-                                            <button
-                                              type="button"
-                                              onClick={() => setFontSizeStep(0)}
-                                              title="Reset to Smart Auto-Fit Font Size"
-                                              className="px-2 py-1 rounded-lg text-[11px] font-bold text-amber-200 hover:bg-white/20 transition cursor-pointer"
-                                            >
-                                              Auto
-                                            </button>
-                                          )}
-                                          <button
-                                            type="button"
-                                            onClick={() => setFontSizeStep((prev) => Math.min(2, prev + 1))}
-                                            disabled={fontSizeStep >= 2}
-                                            title="Increase Font Size"
-                                            className="px-2.5 py-1 rounded-lg text-xs font-black text-white hover:bg-white/20 disabled:opacity-35 transition cursor-pointer"
-                                          >
-                                            A+
-                                          </button>
-                                        </div>
-
                                         <button
                                           type="button"
                                           onClick={() => setShowSpotlightModal(true)}
@@ -4593,37 +4559,6 @@ export function FlashcardsMatch({
                                           className="flex items-center gap-2"
                                           onClick={(e) => e.stopPropagation()}
                                         >
-                                          <div className="inline-flex items-center bg-black/20 backdrop-blur-xs border border-white/30 rounded-xl p-0.5">
-                                            <button
-                                              type="button"
-                                              onClick={() => setFontSizeStep((prev) => Math.max(-2, prev - 1))}
-                                              disabled={fontSizeStep <= -2}
-                                              title="Decrease Font Size"
-                                              className="px-2.5 py-1 rounded-lg text-xs font-black text-white hover:bg-white/20 disabled:opacity-35 transition cursor-pointer"
-                                            >
-                                              A-
-                                            </button>
-                                            {fontSizeStep !== 0 && (
-                                              <button
-                                                type="button"
-                                                onClick={() => setFontSizeStep(0)}
-                                                title="Reset to Smart Auto-Fit Font Size"
-                                                className="px-2 py-1 rounded-lg text-[11px] font-bold text-amber-200 hover:bg-white/20 transition cursor-pointer"
-                                              >
-                                                Auto
-                                              </button>
-                                            )}
-                                            <button
-                                              type="button"
-                                              onClick={() => setFontSizeStep((prev) => Math.min(2, prev + 1))}
-                                              disabled={fontSizeStep >= 2}
-                                              title="Increase Font Size"
-                                              className="px-2.5 py-1 rounded-lg text-xs font-black text-white hover:bg-white/20 disabled:opacity-35 transition cursor-pointer"
-                                            >
-                                              A+
-                                            </button>
-                                          </div>
-
                                           <button
                                             type="button"
                                             onClick={() => setShowSpotlightModal(true)}

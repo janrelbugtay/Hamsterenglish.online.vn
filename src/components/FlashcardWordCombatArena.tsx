@@ -596,7 +596,7 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
     });
   };
 
-  const handleTilePointerUpOrCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const handleTilePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     const drag = activeDrags[e.pointerId];
     if (!drag) return;
     e.preventDefault();
@@ -609,6 +609,8 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
       // Ignore release errors
     }
 
+    const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+    const isClickOrTap = dist < 12;
     const droppedInTargetBox = isPointInsideDropBox(drag.side, e.clientX, e.clientY);
 
     setActiveDrags((prev) => {
@@ -617,9 +619,28 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
       return copy;
     });
 
-    if (droppedInTargetBox) {
+    if (isClickOrTap || droppedInTargetBox) {
       handleAttemptDropTile(drag.side, drag.tileId);
     }
+  };
+
+  const handleTilePointerCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = activeDrags[e.pointerId];
+    if (!drag) return;
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
+
+    setActiveDrags((prev) => {
+      const copy = { ...prev };
+      delete copy[e.pointerId];
+      return copy;
+    });
   };
 
   // Helper to check if a specific tile is currently being dragged
@@ -705,8 +726,14 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
                 type="button"
                 onPointerDown={(e) => handleTilePointerDown(e, side, tile)}
                 onPointerMove={handleTilePointerMove}
-                onPointerUp={handleTilePointerUpOrCancel}
-                onPointerCancel={handleTilePointerUpOrCancel}
+                onPointerUp={handleTilePointerUp}
+                onPointerCancel={handleTilePointerCancel}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleAttemptDropTile(side, tile.id);
+                  }
+                }}
                 style={
                   isBeingDragged && dragOffset
                     ? {
@@ -716,7 +743,7 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
                       }
                     : { touchAction: 'none' }
                 }
-                className={`w-11 h-12 sm:w-14 sm:h-15 rounded-xl font-black text-2xl sm:text-3xl flex items-center justify-center select-none cursor-grab active:cursor-grabbing transition-transform ${
+                className={`w-11 h-12 sm:w-14 sm:h-15 rounded-xl font-black text-2xl sm:text-3xl flex items-center justify-center select-none cursor-pointer active:cursor-grabbing transition-transform ${
                   isRejectedTile
                     ? 'bg-rose-600 text-white border-2 border-rose-300 border-b-4 shadow-[0_0_20px_rgba(244,63,94,0.85)] animate-bounce'
                     : isBeingDragged
@@ -758,7 +785,7 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
                   isLeft ? 'text-sky-400/70' : 'text-rose-400/70'
                 }`}
               >
-                DRAG LETTERS HERE IN ORDER
+                DRAG OR TAP LETTERS IN ORDER
               </span>
             </div>
           ) : (
@@ -796,7 +823,7 @@ export const FlashcardWordCombatArena: React.FC<FlashcardWordCombatArenaProps> =
           {/* Feedback Pill when a wrong letter is dragged into the box and springs back */}
           {rejectState.active && (
             <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-rose-600 text-white text-[10px] sm:text-xs font-black uppercase px-3 py-0.5 rounded-full border border-rose-200 shadow-lg whitespace-nowrap">
-              Wrong letter! Returned to row
+              Wrong letter! -10 HP
             </div>
           )}
 

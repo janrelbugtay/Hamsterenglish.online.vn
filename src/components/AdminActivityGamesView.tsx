@@ -1,12 +1,17 @@
 import React, { useState, useMemo } from 'react';
 import {
-  Gamepad2, Activity, Users, Search, Sparkles, Filter,
-  Clock, Calendar, Play, Eye, EyeOff, ShieldCheck, Mail,
-  CheckCircle2, ChevronRight, ChevronDown, ChevronUp, Layers,
-  ExternalLink, UserCheck, Flame, User, RefreshCw
+  Gamepad2, Activity, Users, Search, Sparkles,
+  Clock, Calendar, Play, Eye, EyeOff,
+  CheckCircle2, User, RefreshCw, Wrench
 } from 'lucide-react';
-import { getGameTypeMeta, formatRelativeTime, UserActivityEvent } from '../utils/activityTracker';
-import { isGameOwnedByUser, isRegisteredUser, getUserCreatedGames } from '../utils/platformCache';
+import {
+  getGameTypeMeta,
+  formatRelativeTime,
+  formatExactDateTime,
+  getActivityTimeMs,
+  UserActivityEvent,
+} from '../utils/activityTracker';
+import { isRegisteredUser, getUserCreatedGames, getGamePlayCount } from '../utils/platformCache';
 
 interface AdminActivityGamesViewProps {
   users: any[];
@@ -33,6 +38,7 @@ export function AdminActivityGamesView({
   const [userSearchTerm, setUserSearchTerm] = useState('');
   const [gameSearchTerm, setGameSearchTerm] = useState('');
   const [userFilter, setUserFilter] = useState<'all' | 'creators' | 'registered' | 'guests'>('all');
+  const [streamFilter, setStreamFilter] = useState<'all' | 'play' | 'create' | 'tool' | 'login'>('all');
   const [selectedGameType, setSelectedGameType] = useState<string>('all');
   const [expandedGameId, setExpandedGameId] = useState<string | null>(null);
 
@@ -159,19 +165,40 @@ export function AdminActivityGamesView({
     }
 
     combined.sort((a, b) => {
-      const getMs = (val: any) => {
-        if (!val) return 0;
-        if (val.toMillis) return val.toMillis();
-        if (val.seconds) return val.seconds * 1000;
-        if (typeof val === 'number') return val;
-        if (typeof val === 'string') return new Date(val).getTime();
-        return 0;
-      };
-      return getMs(b.timestamp) - getMs(a.timestamp);
+      const tb = getActivityTimeMs(b.createdAtMs, b.timestamp);
+      const ta = getActivityTimeMs(a.createdAtMs, a.timestamp);
+      return tb - ta;
     });
 
-    return combined;
+    const deduped: UserActivityEvent[] = [];
+    let lastLoginMs = 0;
+    combined.forEach((evt) => {
+      const act = evt.action || evt.actionType;
+      const ms = getActivityTimeMs(evt.createdAtMs, evt.timestamp);
+      if (act === 'login') {
+        if (lastLoginMs && Math.abs(lastLoginMs - ms) < 15 * 60 * 1000) return;
+        lastLoginMs = ms;
+      }
+      deduped.push(evt);
+    });
+
+    return deduped;
   }, [selectedUser, activities, selectedUserGames]);
+
+  const sortedStreamActivities = useMemo(() => {
+    const sorted = [...activities].sort((a, b) =>
+      getActivityTimeMs(b.createdAtMs, b.timestamp) - getActivityTimeMs(a.createdAtMs, a.timestamp)
+    );
+    if (streamFilter === 'all') return sorted;
+    return sorted.filter((act) => {
+      const a = act.action || act.actionType;
+      if (streamFilter === 'play') return a === 'play_game' || a === 'host_multiplayer' || a === 'join_multiplayer';
+      if (streamFilter === 'create') return a === 'create_game' || a === 'edit_game';
+      if (streamFilter === 'tool') return a === 'open_tool' || a === 'create_class';
+      if (streamFilter === 'login') return a === 'login';
+      return true;
+    });
+  }, [activities, streamFilter]);
 
   // All games filtered for the "All Games Gallery" tab
   const allFilteredGames = useMemo(() => {
@@ -235,7 +262,7 @@ export function AdminActivityGamesView({
           <div>
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">Logged Activities</span>
             <span className="text-2xl font-black text-slate-800 dark:text-slate-100">{stats.totalActivities}</span>
-            <span className="text-[11px] text-blue-600 dark:text-blue-400 font-semibold block">Logins & Creations</span>
+            <span className="text-[11px] text-blue-600 dark:text-blue-400 font-semibold block">Plays, Tools &amp; Creations</span>
           </div>
         </div>
 
@@ -531,14 +558,20 @@ export function AdminActivityGamesView({
                                 </div>
                               </div>
 
-                              <div className="flex items-center justify-between text-[11px] text-slate-400 mb-3">
+                              <div className="flex items-center justify-between text-[11px] text-slate-400 mb-3 tabular-nums">
                                 <span className="flex items-center gap-1">
                                   <Calendar size={12} />
                                   {game.createdAt ? new Date(game.createdAt).toLocaleDateString() : 'Earlier'}
                                 </span>
-                                <span className="font-semibold text-indigo-600 dark:text-indigo-400">
-                                  {qCount} question{qCount === 1 ? '' : 's'}
-                                </span>
+                                <div className="flex items-center gap-2.5">
+                                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
+                                    <Play size={10} className="fill-current" />
+                                    {getGamePlayCount(game).toLocaleString()} {getGamePlayCount(game) === 1 ? 'play' : 'plays'}
+                                  </span>
+                                  <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                                    {qCount} Qs
+                                  </span>
+                                </div>
                               </div>
                             </div>
 
@@ -634,38 +667,67 @@ export function AdminActivityGamesView({
 
                   {selectedUserActivities.length > 0 ? (
                     <div className="space-y-3">
-                      {selectedUserActivities.map((act, i) => (
-                        <div
-                          key={i}
-                          className="flex items-start gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-700/60"
-                        >
-                          <div className={`p-2 rounded-xl text-white shrink-0 ${
-                            act.action === 'create_game'
-                              ? 'bg-purple-600'
-                              : act.action === 'login'
-                              ? 'bg-emerald-600'
-                              : 'bg-indigo-600'
-                          }`}>
-                            {act.action === 'create_game' ? <Gamepad2 size={14} /> : act.action === 'login' ? <CheckCircle2 size={14} /> : <Clock size={14} />}
-                          </div>
+                      {selectedUserActivities.map((act, i) => {
+                        const actionType = act.action || act.actionType || 'play_game';
+                        const isCreate = actionType === 'create_game' || actionType === 'edit_game';
+                        const isLogin = actionType === 'login';
+                        const isPlay = actionType === 'play_game';
+                        const isMulti = actionType === 'host_multiplayer' || actionType === 'join_multiplayer';
+                        const isTool = actionType === 'open_tool' || actionType === 'create_class';
+                        const modeMeta = act.gameType || act.playMode ? getGameTypeMeta(act.gameType || act.playMode) : null;
 
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between gap-2">
-                              <h6 className="font-bold text-xs text-slate-800 dark:text-slate-200 truncate">
-                                {act.title || act.action}
-                              </h6>
-                              <span className="text-[10px] text-slate-400 shrink-0 font-medium">
-                                {formatRelativeTime(act.timestamp)}
-                              </span>
+                        return (
+                          <div
+                            key={act.id || i}
+                            className="flex items-start gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-700/60"
+                          >
+                            <div className={`p-2 rounded-xl text-white shrink-0 ${
+                              isCreate
+                                ? 'bg-purple-600'
+                                : isLogin
+                                ? 'bg-emerald-600'
+                                : isPlay
+                                ? 'bg-blue-600'
+                                : isMulti
+                                ? 'bg-teal-600'
+                                : isTool
+                                ? 'bg-amber-600'
+                                : 'bg-indigo-600'
+                            }`}>
+                              {isCreate ? <Gamepad2 size={14} /> : isLogin ? <CheckCircle2 size={14} /> : isPlay ? <Play size={13} className="fill-current" /> : isMulti ? <Users size={14} /> : isTool ? <Wrench size={14} /> : <Clock size={14} />}
                             </div>
-                            {act.details && (
-                              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                {act.details}
-                              </p>
-                            )}
+
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <h6 className="font-bold text-xs text-slate-800 dark:text-slate-200 truncate">
+                                  {act.title || (act.gameTitle ? `Played "${act.gameTitle}"` : actionType)}
+                                </h6>
+                                <span className="text-[10px] text-slate-500 dark:text-slate-400 shrink-0 font-semibold tabular-nums">
+                                  {formatRelativeTime(act.createdAtMs, act.timestamp)}
+                                </span>
+                              </div>
+                              {act.details && (
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                  {act.details}
+                                </p>
+                              )}
+                              <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[10px] text-slate-400 font-mono">
+                                <span className="tabular-nums">{formatExactDateTime(act.createdAtMs, act.timestamp)}</span>
+                                {modeMeta && (
+                                  <span className={`px-1.5 py-0.5 rounded font-sans font-semibold ${modeMeta.badgeBg}`}>
+                                    {modeMeta.icon} {modeMeta.name}
+                                  </span>
+                                )}
+                                {act.source && (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-sans font-semibold">
+                                    {act.source}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="p-8 text-center text-slate-400 text-xs">
@@ -779,9 +841,15 @@ export function AdminActivityGamesView({
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-3">
-                        <span>Topic: <strong className="text-slate-700 dark:text-slate-300">{game.topic || 'General'}</strong></span>
-                        <span className="text-indigo-600 dark:text-indigo-400 font-bold">{questions.length} Qs</span>
+                      <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-3 tabular-nums">
+                        <span className="truncate mr-2">Topic: <strong className="text-slate-700 dark:text-slate-300">{game.topic || 'General'}</strong></span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-bold">
+                            <Play size={10} className="fill-current" />
+                            {getGamePlayCount(game).toLocaleString()}
+                          </span>
+                          <span className="text-indigo-600 dark:text-indigo-400 font-bold">{questions.length} Qs</span>
+                        </div>
                       </div>
                     </div>
 
@@ -831,73 +899,114 @@ export function AdminActivityGamesView({
       {/* MODE 3: LIVE ACTIVITY STREAM */}
       {viewMode === 'live-feed' && (
         <div className="bg-white dark:bg-slate-800 rounded-3xl p-6 border border-slate-200 dark:border-slate-700 shadow-sm space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-700 pb-4">
             <div>
               <h4 className="text-base font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
                 <Activity size={18} className="text-indigo-600" />
                 <span>Platform Live User Activity Stream</span>
               </h4>
               <p className="text-xs text-slate-400">
-                Real-time chronological timeline of user actions, sign-ins, and game creations across Hamster English.
+                Real-time timeline of games played, studio tools used, creations, and sign-ins across Hamster English.
               </p>
             </div>
-            <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 flex items-center gap-1.5">
+            <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 flex items-center gap-1.5 self-start sm:self-auto">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
               Live Tracking
             </span>
           </div>
 
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { id: 'all' as const, label: 'All Events' },
+              { id: 'play' as const, label: 'Games Played' },
+              { id: 'create' as const, label: 'Games Created' },
+              { id: 'tool' as const, label: 'Class Tools' },
+              { id: 'login' as const, label: 'Sign-ins' },
+            ].map((chip) => (
+              <button
+                key={chip.id}
+                onClick={() => setStreamFilter(chip.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  streamFilter === chip.id
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
           <div className="space-y-3">
-            {activities.length > 0 ? (
-              activities.map((act, i) => (
-                <div
-                  key={i}
-                  className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-700/60"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div className={`p-2.5 rounded-xl text-white shrink-0 ${
-                      act.action === 'create_game'
-                        ? 'bg-purple-600'
-                        : act.action === 'login'
-                        ? 'bg-emerald-600'
-                        : 'bg-indigo-600'
-                    }`}>
-                      {act.action === 'create_game' ? <Gamepad2 size={16} /> : act.action === 'login' ? <CheckCircle2 size={16} /> : <Clock size={16} />}
-                    </div>
+            {sortedStreamActivities.length > 0 ? (
+              sortedStreamActivities.map((act, i) => {
+                const actionType = act.action || act.actionType || 'play_game';
+                const isCreate = actionType === 'create_game' || actionType === 'edit_game';
+                const isLogin = actionType === 'login';
+                const isPlay = actionType === 'play_game';
+                const isMulti = actionType === 'host_multiplayer' || actionType === 'join_multiplayer';
+                const isTool = actionType === 'open_tool' || actionType === 'create_class';
+                const modeMeta = act.gameType || act.playMode ? getGameTypeMeta(act.gameType || act.playMode) : null;
 
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-200">
-                          {act.userName || act.userEmail || 'User'}
-                        </span>
-                        <span className="text-xs text-slate-400">•</span>
-                        <span className="font-semibold text-xs text-indigo-600 dark:text-indigo-400">
-                          {act.title || act.action}
-                        </span>
+                return (
+                  <div
+                    key={act.id || i}
+                    className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-700/60"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className={`p-2.5 rounded-xl text-white shrink-0 ${
+                        isCreate
+                          ? 'bg-purple-600'
+                          : isLogin
+                          ? 'bg-emerald-600'
+                          : isPlay
+                          ? 'bg-blue-600'
+                          : isMulti
+                          ? 'bg-teal-600'
+                          : isTool
+                          ? 'bg-amber-600'
+                          : 'bg-indigo-600'
+                      }`}>
+                        {isCreate ? <Gamepad2 size={16} /> : isLogin ? <CheckCircle2 size={16} /> : isPlay ? <Play size={15} className="fill-current" /> : isMulti ? <Users size={16} /> : isTool ? <Wrench size={16} /> : <Clock size={16} />}
                       </div>
-                      {act.details && (
-                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                          {act.details}
-                        </p>
-                      )}
+
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-200">
+                            {act.userName || act.userEmail || 'User'}
+                          </span>
+                          <span className="text-xs text-slate-400">•</span>
+                          <span className="font-semibold text-xs text-indigo-600 dark:text-indigo-400">
+                            {act.title || (act.gameTitle ? `Played "${act.gameTitle}"` : actionType)}
+                          </span>
+                          {modeMeta && (
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${modeMeta.badgeBg}`}>
+                              {modeMeta.icon} {modeMeta.name}
+                            </span>
+                          )}
+                        </div>
+                        {act.details && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            {act.details}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0 tabular-nums">
+                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
+                        {formatRelativeTime(act.createdAtMs, act.timestamp)}
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-mono">
+                        {formatExactDateTime(act.createdAtMs, act.timestamp)}
+                      </span>
                     </div>
                   </div>
-
-                  <div className="text-right shrink-0">
-                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block">
-                      {formatRelativeTime(act.timestamp)}
-                    </span>
-                    <span className="text-[10px] text-slate-400 font-mono">
-                      {act.timestamp?.seconds 
-                        ? new Date(act.timestamp.seconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                        : 'Recorded'}
-                    </span>
-                  </div>
-                </div>
-              ))
+                );
+              })
             ) : (
               <div className="p-12 text-center text-slate-400 text-xs">
-                No activity stream records yet. As users log in and create games, live events will stream here.
+                No activity stream records yet for this filter. As users play and create games, live events will stream here.
               </div>
             )}
           </div>

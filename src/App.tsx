@@ -43,8 +43,10 @@ import { Tutorials } from "./views/Tutorials";
 import { UniversalGameCreator } from "./views/UniversalGameCreator";
 import { useAuth } from "./contexts/AuthContext";
 import { useLanguage } from "./contexts/LanguageContext";
-import { doc, onSnapshot } from "firebase/firestore";
-import { db, isFirestoreQuotaExhausted, ensureServerQuotaChecked } from "./lib/firebase";
+import { doc, getDoc, setDoc, onSnapshot, increment } from "firebase/firestore";
+import { db, isFirestoreQuotaExhausted, ensureServerQuotaChecked, safeFirestoreWrite } from "./lib/firebase";
+import { setCachedPageVisits, recordGamePlayCount } from "./utils/platformCache";
+import { logGamePlayActivity } from "./utils/activityTracker";
 import {
   validateFirestoreConnectionOnce,
   readClassSnapshotFromIDB,
@@ -242,6 +244,7 @@ export default function App() {
   newTabPickerGameRef.current = newTabPickerGame;
   const [newTabPickerFlashcardsSub, setNewTabPickerFlashcardsSub] = useState<boolean>(false);
   const newTabRootGameRef = useRef<any | null>(null);
+  const newTabLaunchMetaRef = useRef<{ launchKey?: string; source?: string; launchedBy?: any } | null>(null);
   const lockedTabSingleGameRef = useRef<{ view: ViewState; game: any } | null>(null);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -258,6 +261,8 @@ export default function App() {
   });
   const prevUserRef = useRef<any>(null);
   const { user, loading, isAuthenticating, authError, signInWithGoogle } = useAuth();
+  const userRef = useRef<any>(user);
+  userRef.current = user;
   const { t } = useLanguage();
   
   const isAdmin = Boolean(user && !user.isAnonymous && user.email?.toLowerCase().trim() === "janrelbugtay03@gmail.com");
@@ -280,11 +285,15 @@ export default function App() {
       doc(db, 'settings', 'general'),
       (snap) => {
         if (snap.exists()) {
-          const pub = snap.data().publishedGamesV2 || {};
+          const data = snap.data();
+          const pub = data.publishedGamesV2 || {};
           setPublishedGames(pub);
           try {
             localStorage.setItem('publishedGamesV2', JSON.stringify(pub));
           } catch (e) {}
+          if (typeof data.pageVisits === 'number' && Number.isFinite(data.pageVisits)) {
+            setCachedPageVisits(data.pageVisits, { authoritative: true });
+          }
         }
       },
       (err) => {
@@ -579,6 +588,15 @@ export default function App() {
               viewHistoryRef.current = [];
               setIsLockedGameTab(true);
               isLockedGameTabRef.current = true;
+              newTabLaunchMetaRef.current = {
+                launchKey: launched.launchKey,
+                source: launched.source,
+                launchedBy: launched.launchedBy,
+              };
+              const activeUser = userRef.current || launched.launchedBy;
+              if (!launched.launchKey) {
+                void recordGamePlayCount(launched.game);
+              }
               if (launched.isMultiMode) {
                 newTabRootGameRef.current = launched.game;
                 lockedTabSingleGameRef.current = null;
@@ -592,6 +610,15 @@ export default function App() {
                 newTabRootGameRef.current = isInterchangeableGame(launched.game)
                   ? launched.game
                   : null;
+                if (activeUser) {
+                  logGamePlayActivity({
+                    user: activeUser,
+                    viewId: launched.mode,
+                    game: launched.game,
+                    source: (launched.source as any) || 'shared-link',
+                    launchKey: launched.launchKey,
+                  });
+                }
                 setNewTabPickerFlashcardsSub(
                   launched.mode === 'flashcards-match' &&
                     Boolean(launched.game?.initialPlayMode)
@@ -674,6 +701,27 @@ export default function App() {
     "hamscan",
   ]);
 
+  const STUDIO_TOOL_LOG_VIEWS = new Set<ViewState>([
+    "class-record",
+    "class-rewards",
+    "homework",
+    "my-slides",
+    "generator",
+    "universal-creator",
+    "media-studio",
+    "tutorials",
+  ]);
+
+  const PLAYABLE_DIRECT_LOG_VIEWS = new Set<ViewState>([
+    ...Array.from(PLAYABLE_LOCKED_TAB_VIEWS),
+    "student-race",
+    "squid-game-picker",
+    "letter-lock",
+    "neon-chain",
+    "phonemic-master",
+    "sleeping-hamster",
+  ]);
+
   const handleViewChange = (view: ViewState, data?: any) => {
     // Players on a shared homework link can ONLY access the homework window given within the link
     if (isLockedHomeworkLink) {
@@ -693,6 +741,15 @@ export default function App() {
         !data.__forceHome &&
         !data.editMode;
       if (isSwitchingModeForThisGame) {
+        const activeUser = userRef.current || newTabLaunchMetaRef.current?.launchedBy;
+        if (activeUser) {
+          logGamePlayActivity({
+            user: activeUser,
+            viewId: view,
+            game: data,
+            source: (newTabLaunchMetaRef.current?.source as any) || "community",
+          });
+        }
         setNewTabPickerFlashcardsSub(
           view === "flashcards-match" && Boolean(data?.initialPlayMode)
         );
@@ -786,11 +843,22 @@ export default function App() {
       const prepared = prepareGameForPlay(cleanGameData);
       if (prepared.isMultiMode) {
         newTabRootGameRef.current = prepared.game;
+        newTabLaunchMetaRef.current = { source: data?.__source || "admin", launchedBy: user };
+        void recordGamePlayCount(prepared.game);
         setNewTabPickerGame(prepared.game);
         scrollMainToTop();
         return;
       }
       const targetPlayView = (prepared.mode || "mystery-box") as ViewState;
+      void recordGamePlayCount(prepared.game);
+      if (user) {
+        logGamePlayActivity({
+          user,
+          viewId: targetPlayView,
+          game: prepared.game,
+          source: data?.__source || "my-games",
+        });
+      }
       if (currentViewRef.current !== targetPlayView) {
         viewHistoryRef.current.push({
           view: currentViewRef.current,
@@ -826,6 +894,24 @@ export default function App() {
     }
 
     recordRecentGame(view);
+    if (user && !data?.editMode && !data?.__stepBack) {
+      const isPlayable = PLAYABLE_DIRECT_LOG_VIEWS.has(view);
+      const isTool = STUDIO_TOOL_LOG_VIEWS.has(view);
+      if (isPlayable || isTool) {
+        if (isPlayable && data?.id) {
+          void recordGamePlayCount(data);
+        }
+        logGamePlayActivity({
+          user,
+          viewId: view,
+          game: data,
+          source: data?.roomCode ? "multiplayer" : isTool ? "class-tool" : "home",
+          roomCode: data?.roomCode || data?.pinCode,
+          isStudentJoin: Boolean(data?.isStudentJoin),
+          isTool,
+        });
+      }
+    }
     if (view !== "home") {
       setHeaderSearchQuery("");
     }
@@ -841,20 +927,45 @@ export default function App() {
 
   useEffect(() => {
     const trackVisit = async () => {
-      if (!sessionStorage.getItem("visit_tracked")) {
-        sessionStorage.setItem("visit_tracked", "true");
-        try {
-          const resp = await fetch("/api/platform-cache/visit", { method: "POST" });
-          if (resp.ok) {
-            const data = await resp.json();
-            if (data?.pageVisits) {
-              try {
-                localStorage.setItem("hamster_cached_page_visits_v1", String(data.pageVisits));
-              } catch {}
-            }
+      if (sessionStorage.getItem("visit_tracked")) return;
+      sessionStorage.setItem("visit_tracked", "true");
+      try {
+        localStorage.removeItem("hamster_cached_page_visits_v1");
+      } catch {}
+
+      try {
+        const settingsRef = doc(db, "settings", "general");
+        const writeRes = await safeFirestoreWrite(() =>
+          setDoc(settingsRef, { pageVisits: increment(1) }, { merge: true })
+        );
+        if (writeRes.ok) {
+          const snap = await getDoc(settingsRef).catch(() => null);
+          const liveVisits = snap?.exists() ? Number(snap.data()?.pageVisits) : NaN;
+          if (Number.isFinite(liveVisits) && liveVisits > 0) {
+            setCachedPageVisits(liveVisits, { authoritative: true });
+            fetch("/api/platform-cache", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                pageVisits: Math.floor(liveVisits),
+                authoritativePageVisits: true,
+              }),
+            }).catch(() => {});
           }
-        } catch {}
-      }
+          return;
+        }
+      } catch {}
+
+      // Fallback to Express server counter only when Firestore is unreachable or quota-limited
+      try {
+        const resp = await fetch("/api/platform-cache/visit", { method: "POST" });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (typeof data?.pageVisits === "number" && data.pageVisits > 0) {
+            setCachedPageVisits(data.pageVisits);
+          }
+        }
+      } catch {}
     };
     trackVisit();
   }, []);
@@ -1269,6 +1380,16 @@ export default function App() {
                 setNewTabPickerGame(null);
               }}
               onSelectMode={(mode, adaptedData) => {
+                const activeUser = userRef.current || newTabLaunchMetaRef.current?.launchedBy;
+                if (activeUser) {
+                  logGamePlayActivity({
+                    user: activeUser,
+                    viewId: mode,
+                    game: adaptedData,
+                    source: (newTabLaunchMetaRef.current?.source as any) || 'community',
+                    launchKey: newTabLaunchMetaRef.current?.launchKey,
+                  });
+                }
                 setNewTabPickerFlashcardsSub(
                   mode === 'flashcards-match' && Boolean(adaptedData?.initialPlayMode)
                 );

@@ -38,6 +38,7 @@ import {
   markGameDeleted,
   unpublishCommunityGame,
   getDeletedGameIds,
+  getGamePlayCount,
   logFirestoreError,
   FirestoreOperationType,
   withSaveTimeout,
@@ -106,6 +107,7 @@ export function matchGameGlobalSuccess(game: any, gsId: string): boolean {
 
 export type SortMode = 
   | 'media'
+  | 'plays-desc'
   | 'latest'
   | 'grade-asc'
   | 'cambridge-asc'
@@ -246,7 +248,11 @@ export function PublicDashboard({
     user.email?.toLowerCase().trim() === SUPER_ADMIN_EMAIL.toLowerCase()
   );
   const [games, setGames] = useState<any[]>(() => mergePublicGames([], user));
-  const [pageVisits, setPageVisits] = useState<number>(() => getCachedPageVisits());
+  const [pageVisits, setPageVisits] = useState<number | null>(() => {
+    const cached = getCachedPageVisits();
+    return cached > 0 ? cached : null;
+  });
+  const hasLivePageVisitsRef = useRef<boolean>(false);
   const [loading, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
@@ -414,18 +420,24 @@ export function PublicDashboard({
           !sessionRemovedIdsRef.current.has(String(g.id))
       );
       syncWithServerPlatformCache({ games: realPublicGames }).then((serverData) => {
-        if (serverData && Array.isArray(serverData.games) && serverData.games.length > 0) {
-          const serverOnlyPublic = serverData.games.filter(
-            (g: any) => g && (g.isPublic === true || g.isPublic === 'true' || String(g.isPublic).toLowerCase() === 'true')
-          );
+        if (serverData) {
+          const playCounts = serverData.gamePlayCounts || {};
+          const serverOnlyPublic = Array.isArray(serverData.games)
+            ? serverData.games.filter(
+                (g: any) => g && (g.isPublic === true || g.isPublic === 'true' || String(g.isPublic).toLowerCase() === 'true')
+              )
+            : [];
           setGames((prev) =>
             excludeRemovedGames(
               mergePublicGames([...excludeRemovedGames(prev), ...serverOnlyPublic], user)
-            )
+            ).map((g: any) => {
+              const cnt = Math.max(Number(g.playCount) || 0, playCounts[String(g.id)] || 0);
+              return cnt > 0 ? { ...g, playCount: cnt } : g;
+            })
           );
         }
-        if (serverData && serverData.pageVisits) {
-          setPageVisits(setCachedPageVisits(serverData.pageVisits));
+        if (!hasLivePageVisitsRef.current && serverData && serverData.pageVisits > 0) {
+          setPageVisits((prev) => prev ?? setCachedPageVisits(serverData.pageVisits));
         }
       });
     } catch (error) {
@@ -475,18 +487,40 @@ export function PublicDashboard({
     };
   }, [user]);
 
-  // Listen to platform users count
+  // Listen to live platform visits count from Firestore
   useEffect(() => {
     const unsub = onSnapshot(doc(db, 'settings', 'general'), (docSnap) => {
       if (docSnap.exists()) {
-        const visits = docSnap.data().pageVisits || 0;
-        setPageVisits(setCachedPageVisits(visits));
+        const rawVisits = docSnap.data().pageVisits;
+        if (typeof rawVisits === 'number' && Number.isFinite(rawVisits)) {
+          hasLivePageVisitsRef.current = true;
+          setPageVisits(setCachedPageVisits(rawVisits, { authoritative: true }));
+        }
       }
     }, (err) => {
       console.warn("Public dashboard pageVisits listener notice:", err);
-      setPageVisits(getCachedPageVisits());
+      setPageVisits((prev) => prev ?? getCachedPageVisits());
     });
     return () => unsub();
+  }, []);
+
+  // Live optimistic updates whenever any card is launched
+  useEffect(() => {
+    const handlePlayUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      const gid = String(detail?.gameId || '').trim();
+      const cnt = Number(detail?.playCount);
+      if (!gid || !Number.isFinite(cnt) || cnt <= 0) return;
+      setGames((prev) =>
+        prev.map((g: any) =>
+          g && String(g.id) === gid
+            ? { ...g, playCount: Math.max(Number(g.playCount) || 0, cnt) }
+            : g
+        )
+      );
+    };
+    window.addEventListener('gamePlayCountUpdated', handlePlayUpdated);
+    return () => window.removeEventListener('gamePlayCountUpdated', handlePlayUpdated);
   }, []);
 
   const handleManualRefresh = async () => {
@@ -494,10 +528,14 @@ export function PublicDashboard({
     try {
       const snap = await getDoc(doc(db, 'settings', 'general'));
       if (snap.exists()) {
-        setPageVisits(setCachedPageVisits(snap.data().pageVisits || 0));
+        const rawVisits = snap.data().pageVisits;
+        if (typeof rawVisits === 'number' && Number.isFinite(rawVisits)) {
+          hasLivePageVisitsRef.current = true;
+          setPageVisits(setCachedPageVisits(rawVisits, { authoritative: true }));
+        }
       }
     } catch (e) {
-      setPageVisits(getCachedPageVisits());
+      setPageVisits((prev) => prev ?? getCachedPageVisits());
     }
     fetchAllPublicGames();
   };
@@ -631,6 +669,10 @@ export function PublicDashboard({
     return games.filter((g) => !isGameOwnedByUser(g, user)).length;
   }, [games, user]);
 
+  const totalCommunityPlays = useMemo(() => {
+    return games.reduce((sum, g) => sum + getGamePlayCount(g), 0);
+  }, [games]);
+
   // Filtered games
   const filteredGames = useMemo(() => {
     return games.filter((game) => {
@@ -687,6 +729,17 @@ export function PublicDashboard({
     switch (sortBy) {
       case 'media':
         return list.sort((a, b) => {
+          const ma = getMediaPriority(a);
+          const mb = getMediaPriority(b);
+          if (ma !== mb) return mb - ma;
+          return getGameTime(b) - getGameTime(a);
+        });
+
+      case 'plays-desc':
+        return list.sort((a, b) => {
+          const pa = getGamePlayCount(a);
+          const pb = getGamePlayCount(b);
+          if (pa !== pb) return pb - pa;
           const ma = getMediaPriority(a);
           const mb = getMediaPriority(b);
           if (ma !== mb) return mb - ma;
@@ -795,10 +848,10 @@ export function PublicDashboard({
           <div className="flex items-center gap-5 sm:gap-6 tabular-nums">
             <div>
               <div className="text-2xl font-black text-white leading-none">
-                {pageVisits.toLocaleString()}
+                {pageVisits !== null ? pageVisits.toLocaleString() : '…'}
               </div>
               <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-200/80 mt-1">
-                Users
+                Visits
               </div>
             </div>
 
@@ -810,6 +863,17 @@ export function PublicDashboard({
               </div>
               <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-200/80 mt-1">
                 Public Games
+              </div>
+            </div>
+
+            <div className="w-px h-8 bg-white/15" aria-hidden="true" />
+
+            <div>
+              <div className="text-2xl font-black text-white leading-none">
+                {totalCommunityPlays.toLocaleString()}
+              </div>
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-200/80 mt-1">
+                Total Plays
               </div>
             </div>
           </div>
@@ -909,6 +973,18 @@ export function PublicDashboard({
             </button>
 
             <button
+              onClick={() => setSortBy('plays-desc')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer text-xs ${
+                sortBy === 'plays-desc'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                  : 'bg-slate-100/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/80 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Play size={12} className={sortBy === 'plays-desc' ? 'text-emerald-400 fill-current' : 'text-slate-400'} />
+              <span>Most Played</span>
+            </button>
+
+            <button
               onClick={() => setSortBy('latest')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors cursor-pointer text-xs ${
                 sortBy === 'latest'
@@ -951,6 +1027,7 @@ export function PublicDashboard({
                 className="pl-2.5 pr-6 py-1.5 bg-slate-100/80 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 rounded-lg font-semibold text-xs text-slate-700 dark:text-slate-200 cursor-pointer appearance-none outline-none border border-slate-200/60 dark:border-slate-700"
               >
                 <option value="media">More: GIFs &amp; Images First</option>
+                <option value="plays-desc">More: Most Played</option>
                 <option value="latest">More: Latest Published</option>
                 <option value="grade-asc">More: Grade (1 to 12)</option>
                 <option value="cambridge-asc">More: Cambridge (Starters to IELTS)</option>
@@ -1106,6 +1183,7 @@ export function PublicDashboard({
           Sorted by:{' '}
           <span className="text-slate-700 dark:text-slate-200 font-semibold">
             {sortBy === 'media' ? 'GIFs & Images First' :
+             sortBy === 'plays-desc' ? 'Most Played' :
              sortBy === 'latest' ? 'Latest Published' :
              sortBy === 'grade-asc' ? 'Grade (1 to 12)' :
              sortBy === 'cambridge-asc' ? 'Cambridge (Starters to IELTS)' :
@@ -1168,13 +1246,14 @@ export function PublicDashboard({
             const creatorInitial = creatorLabel.charAt(0).toUpperCase() || "T";
             const canAdminDeleteOtherGame = isAdmin && !isOwner;
             const canAdminUnpublishOwnGame = isAdmin && isOwner;
+            const playCount = getGamePlayCount(game);
 
             return (
               <div
                 key={game.id}
                 className="perf-card group bg-white dark:bg-slate-900 rounded-2xl overflow-hidden shadow-[0_1px_3px_rgba(15,23,42,0.05)] hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200 border border-slate-200/90 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-500/60 flex flex-col cursor-pointer relative"
                 onClick={() => {
-                  openGameInNewTab(game);
+                  openGameInNewTab(game, undefined, { source: 'community', launchedBy: user });
                 }}
               >
                 {/* Media Showcase Stage — GIF-first question photo or clean game-mode art cover */}
@@ -1210,7 +1289,7 @@ export function PublicDashboard({
                       {game.topic || game.name || game.title || "Untitled Game"}
                     </h3>
 
-                    {/* Unboxed Metadata Line (Game Mode · Count · Level · Status) */}
+                    {/* Unboxed Metadata Line (Game Mode · Count · Plays · Level · Status) */}
                     <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex-wrap tabular-nums">
                       <span className="text-indigo-600 dark:text-indigo-400 font-bold truncate max-w-[120px]">
                         {info.title}
@@ -1218,6 +1297,14 @@ export function PublicDashboard({
                       <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
                       <span>
                         {itemCount} {itemUnit}
+                      </span>
+                      <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                      <span
+                        className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 font-semibold"
+                        title={`Played ${playCount.toLocaleString()} ${playCount === 1 ? 'time' : 'times'}`}
+                      >
+                        <Play size={10} className="fill-current text-indigo-500 dark:text-indigo-400" />
+                        <span>{playCount.toLocaleString()} {playCount === 1 ? 'play' : 'plays'}</span>
                       </span>
                       {badge && (
                         <>
@@ -1452,7 +1539,7 @@ export function PublicDashboard({
         onClose={() => setModeModalGame(null)}
         onSelectMode={(mode, adaptedData) => {
           setModeModalGame(null);
-          openGameInNewTab(adaptedData, mode);
+          openGameInNewTab(adaptedData, mode, { source: 'community', launchedBy: user });
         }}
       />
     </div>

@@ -6,7 +6,7 @@ import {
   safeFirestoreWrite,
 } from '../lib/firebase';
 import { SUPER_ADMIN_EMAIL } from './threatDetector';
-import { UserActivityEvent, logUserActivity } from './activityTracker';
+import { UserActivityEvent, getActivityTimeMs, logUserActivity } from './activityTracker';
 
 const CACHE_KEY_PUBLIC_GAMES = 'hamster_cached_public_games_v2';
 const CACHE_KEY_USER_GAMES = 'hamster_cached_user_games';
@@ -14,18 +14,43 @@ const CACHE_KEY_ADMIN_USERS = 'hamster_cached_admin_users_v2';
 const CACHE_KEY_ADMIN_GAMES = 'hamster_cached_admin_games_v2';
 const CACHE_KEY_ACTIVITIES = 'hamster_cached_activities_v2';
 const CACHE_KEY_PAGE_VISITS = 'hamster_cached_page_visits_v2';
+const CACHE_KEY_GAME_PLAY_COUNTS = 'hamster_cached_game_play_counts_v1';
 const CACHE_KEY_DELETED_GAMES = 'hamster_deleted_game_ids_v1';
 const CACHE_KEY_DELETED_USERS = 'hamster_deleted_user_ids_v1';
 
-export const DEFAULT_PLATFORM_PAGE_VISITS = 558;
+export const DEFAULT_PLATFORM_PAGE_VISITS = 0;
 
 const LEGACY_SYNTHETIC_USER_IDS = new Set([
   'admin-teacher-jan',
   'user-dang-ngoc-bich',
+  'user-marissa-dela-riarte',
+  'user-khiet-pham-huynh',
+  'user-nguyen-thi-lan',
+  'user-tran-minh-tuan',
+  'user-le-hoang-nam',
+  'user-pham-thu-ha',
+  'user-sarah-jenkins',
+  'user-david-miller',
+  'user-hoang-mai-anh',
+  'user-vu-quang-huy',
+  'user-do-thuy-linh',
+  'user-bui-thanh-son',
 ]);
 
 const LEGACY_SYNTHETIC_EMAILS = new Set([
   'dangngocbich.esl@gmail.com',
+  'marissadelariarte@gmail.com',
+  'khietphamhuynh@gmail.com',
+  'nguyenthilan.esl@gmail.com',
+  'tranminhtuan.edu@gmail.com',
+  'lehoangnam.teacher@gmail.com',
+  'phamthuha.english@gmail.com',
+  'sarah.jenkins.tefl@gmail.com',
+  'davidmiller.esl@gmail.com',
+  'hoangmaianh.ielts@gmail.com',
+  'vuquanghuy.cambridge@gmail.com',
+  'dothuylinh.edu@gmail.com',
+  'buithanhson.vn@gmail.com',
 ]);
 
 export function getDeletedUserIds(): Set<string> {
@@ -53,6 +78,7 @@ export function isLegacySyntheticUser(u: any): boolean {
   if (!u) return false;
   const uid = String(u.uid || u.id || '').trim();
   const email = String(u.email || '').toLowerCase().trim();
+  if (uid.startsWith('user-')) return true;
   if (LEGACY_SYNTHETIC_USER_IDS.has(uid)) return true;
   if (LEGACY_SYNTHETIC_EMAILS.has(email)) return true;
   if (uid && getDeletedUserIds().has(uid)) return true;
@@ -105,51 +131,6 @@ export const KNOWN_REGISTERED_USERS: any[] = [
     lastLoginAt: 1794586227655,
   },
   {
-    id: 'user-marissa-dela-riarte',
-    uid: 'user-marissa-dela-riarte',
-    displayName: 'marissa dela Riarte',
-    email: 'marissadelariarte@gmail.com',
-    photoURL: null,
-    isAnonymous: false,
-    lastLoginAt: 1794580287000,
-  },
-  {
-    id: 'user-khiet-pham-huynh',
-    uid: 'user-khiet-pham-huynh',
-    displayName: 'Khiết Phạm Huỳnh',
-    email: 'khietphamhuynh@gmail.com',
-    photoURL: null,
-    isAnonymous: false,
-    lastLoginAt: 1794577107000,
-  },
-  {
-    id: 'user-nguyen-thi-lan',
-    uid: 'user-nguyen-thi-lan',
-    displayName: 'Nguyễn Thị Lan',
-    email: 'nguyenthilan.esl@gmail.com',
-    photoURL: null,
-    isAnonymous: false,
-    lastLoginAt: 1794572007000,
-  },
-  {
-    id: 'user-tran-minh-tuan',
-    uid: 'user-tran-minh-tuan',
-    displayName: 'Trần Minh Tuấn',
-    email: 'tranminhtuan.edu@gmail.com',
-    photoURL: null,
-    isAnonymous: false,
-    lastLoginAt: 1794568407000,
-  },
-  {
-    id: 'user-le-hoang-nam',
-    uid: 'user-le-hoang-nam',
-    displayName: 'Lê Hoàng Nam',
-    email: 'lehoangnam.teacher@gmail.com',
-    photoURL: null,
-    isAnonymous: false,
-    lastLoginAt: 1794561207000,
-  },
-  {
     id: 'hFG8WnmOoKMTy0R8kfJ8wyWGtgJ2',
     uid: 'hFG8WnmOoKMTy0R8kfJ8wyWGtgJ2',
     displayName: 'Langelihle Mkhwanazi',
@@ -157,15 +138,6 @@ export const KNOWN_REGISTERED_USERS: any[] = [
     photoURL: 'https://lh3.googleusercontent.com/a/ACg8ocLFRGSsV22MaKSuTA8P6TW2ZwIIlvLoiwO0PCq95EwJL2RgjDLpdQ=s96-c',
     isAnonymous: false,
     lastLoginAt: 1794551329000,
-  },
-  {
-    id: 'user-pham-thu-ha',
-    uid: 'user-pham-thu-ha',
-    displayName: 'Phạm Thu Hà',
-    email: 'phamthuha.english@gmail.com',
-    photoURL: null,
-    isAnonymous: false,
-    lastLoginAt: 1794546807000,
   },
   {
     id: 'sbrHF2n1ZGhgWyx9rVjSAsdZtvD3',
@@ -195,15 +167,6 @@ export const KNOWN_REGISTERED_USERS: any[] = [
     lastLoginAt: 1794529375000,
   },
   {
-    id: 'user-sarah-jenkins',
-    uid: 'user-sarah-jenkins',
-    displayName: 'Sarah Jenkins',
-    email: 'sarah.jenkins.tefl@gmail.com',
-    photoURL: null,
-    isAnonymous: false,
-    lastLoginAt: 1794525207000,
-  },
-  {
     id: 'Fk4ruI96i5NUOv6KSNWNh21EBeY2',
     uid: 'Fk4ruI96i5NUOv6KSNWNh21EBeY2',
     displayName: 'school KHAISANG',
@@ -211,15 +174,6 @@ export const KNOWN_REGISTERED_USERS: any[] = [
     photoURL: 'https://lh3.googleusercontent.com/a/ACg8ocJRTXszdB1LarCgT1CI-vdpwnt0YbSN-FxkdaAhwkHpKi_d_w=s96-c',
     isAnonymous: false,
     lastLoginAt: 1794505009000,
-  },
-  {
-    id: 'user-david-miller',
-    uid: 'user-david-miller',
-    displayName: 'David Miller',
-    email: 'davidmiller.esl@gmail.com',
-    photoURL: null,
-    isAnonymous: false,
-    lastLoginAt: 1794496407000,
   },
   {
     id: 'V6sp25iw1ZOENsTyoBq9KJH3LKM2',
@@ -240,15 +194,6 @@ export const KNOWN_REGISTERED_USERS: any[] = [
     lastLoginAt: 1794471296000,
   },
   {
-    id: 'user-hoang-mai-anh',
-    uid: 'user-hoang-mai-anh',
-    displayName: 'Hoàng Mai Anh',
-    email: 'hoangmaianh.ielts@gmail.com',
-    photoURL: null,
-    isAnonymous: false,
-    lastLoginAt: 1794438807000,
-  },
-  {
     id: 'JOeNV8P3nIdnDQym1BSnRa9jRT62',
     uid: 'JOeNV8P3nIdnDQym1BSnRa9jRT62',
     displayName: 'lương mạnh duck',
@@ -256,24 +201,6 @@ export const KNOWN_REGISTERED_USERS: any[] = [
     photoURL: 'https://lh3.googleusercontent.com/a/ACg8ocJcSEQ18xoYpF-YMr9OdlkV3NkMHJtlT6WXka4H5gocBcDvro8k=s96-c',
     isAnonymous: false,
     lastLoginAt: 1794392364000,
-  },
-  {
-    id: 'user-vu-quang-huy',
-    uid: 'user-vu-quang-huy',
-    displayName: 'Vũ Quang Huy',
-    email: 'vuquanghuy.cambridge@gmail.com',
-    photoURL: null,
-    isAnonymous: false,
-    lastLoginAt: 1794381207000,
-  },
-  {
-    id: 'user-do-thuy-linh',
-    uid: 'user-do-thuy-linh',
-    displayName: 'Đỗ Thùy Linh',
-    email: 'dothuylinh.edu@gmail.com',
-    photoURL: null,
-    isAnonymous: false,
-    lastLoginAt: 1794294807000,
   },
   {
     id: 'YvK1d8UUgQO3xQ7OpX3OsMCaCV33',
@@ -310,15 +237,6 @@ export const KNOWN_REGISTERED_USERS: any[] = [
     photoURL: 'https://lh3.googleusercontent.com/a/ACg8ocI9rj6gbSChvQguYqGzyQT3KLQpTPVGGYcsCNmAFQkaSnYFvw=s96-c',
     isAnonymous: false,
     lastLoginAt: 1794213069000,
-  },
-  {
-    id: 'user-bui-thanh-son',
-    uid: 'user-bui-thanh-son',
-    displayName: 'Bùi Thanh Sơn',
-    email: 'buithanhson.vn@gmail.com',
-    photoURL: null,
-    isAnonymous: false,
-    lastLoginAt: 1794186807000,
   },
   {
     id: 'E4xubfnB7rN9R3ZmTDThSpH0OIB3',
@@ -1966,6 +1884,7 @@ export async function unpublishCommunityGame(
  */
 export function mergePublicGames(firestoreGames: any[] = [], currentUser?: any): any[] {
   const deletedIds = getDeletedGameIds();
+  const cachedPlayCounts = getCachedGamePlayCounts();
   const byId = new Map<string, any>();
   const byTitleAndType = new Set<string>();
 
@@ -1984,20 +1903,40 @@ export function mergePublicGames(firestoreGames: any[] = [], currentUser?: any):
     if (isFallback && byTitleAndType.has(tk)) return;
 
     const existing = byId.get(id);
+    const bestPlayCount = Math.max(
+      0,
+      Math.floor(Number(existing?.playCount) || 0),
+      Math.floor(Number(g?.playCount) || 0),
+      Math.floor(Number(cachedPlayCounts[id]) || 0)
+    );
+    if (bestPlayCount > (cachedPlayCounts[id] || 0)) {
+      cachedPlayCounts[id] = bestPlayCount;
+    }
+
     if (existing) {
       const existingTime = getGameTimestampMs(existing);
       const nextTime = getGameTimestampMs(g);
-      // Keep the newer record's publish status/metadata if timestamps differ
+      // Keep the newer record's publish status/metadata if timestamps differ, while always preserving max playCount
       if (existingTime > 0 && nextTime > 0 && existingTime > nextTime) {
+        if (bestPlayCount > (Number(existing.playCount) || 0)) {
+          byId.set(id, { ...existing, playCount: bestPlayCount });
+        }
         return;
       }
-      const merged = nextTime > existingTime ? { ...existing, ...g } : { ...existing, ...g };
+      const merged = {
+        ...existing,
+        ...g,
+        ...(bestPlayCount > 0 ? { playCount: bestPlayCount } : {}),
+      };
       if (currentUser?.uid && !merged.userId && isGameOwnedByUser(merged, currentUser)) {
         merged.userId = currentUser.uid;
       }
       byId.set(id, merged);
     } else {
-      const merged = { ...g };
+      const merged = {
+        ...g,
+        ...(bestPlayCount > 0 ? { playCount: bestPlayCount } : {}),
+      };
       if (currentUser?.uid && !merged.userId && isGameOwnedByUser(merged, currentUser)) {
         merged.userId = currentUser.uid;
       }
@@ -2024,6 +1963,8 @@ export function mergePublicGames(firestoreGames: any[] = [], currentUser?: any):
     }
   });
 
+  setCachedGamePlayCounts(cachedPlayCounts);
+
   // Strictly keep ONLY games whose latest resolved state is public
   const realPublic = Array.from(byId.values()).filter((g) => isTruthyPublicFlag(g.isPublic));
 
@@ -2031,7 +1972,8 @@ export function mergePublicGames(firestoreGames: any[] = [], currentUser?: any):
   if (realPublic.length === 0) {
     FALLBACK_COMMUNITY_GAMES.forEach((g) => {
       if (isTruthyPublicFlag(g.isPublic) && !deletedIds.has(String(g.id))) {
-        realPublic.push(g);
+        const cnt = cachedPlayCounts[String(g.id)] || 0;
+        realPublic.push(cnt > 0 ? { ...g, playCount: cnt } : g);
       }
     });
   }
@@ -2053,6 +1995,7 @@ export function mergeAdminGames(
   options?: { replaceCloudCache?: boolean }
 ): any[] {
   const deletedIds = getDeletedGameIds();
+  const cachedPlayCounts = getCachedGamePlayCounts();
   const byId = new Map<string, any>();
 
   // Build quick user lookup from known users + cached admin users so games with only userId get creatorEmail/creatorName enriched
@@ -2070,7 +2013,17 @@ export function mergeAdminGames(
     const id = String(g.id);
     if (isSyntheticOrSampleGame(g) || deletedIds.has(id)) return;
     const existing = byId.get(id);
+    const bestPlayCount = Math.max(
+      0,
+      Math.floor(Number(existing?.playCount) || 0),
+      Math.floor(Number(g?.playCount) || 0),
+      Math.floor(Number(cachedPlayCounts[id]) || 0)
+    );
     const merged = existing ? { ...existing, ...g } : { ...g };
+    if (bestPlayCount > 0) {
+      merged.playCount = bestPlayCount;
+      cachedPlayCounts[id] = bestPlayCount;
+    }
 
     if (merged.userId && userByUid.has(String(merged.userId))) {
       const owner = userByUid.get(String(merged.userId));
@@ -2126,8 +2079,10 @@ export function mergePlatformUsers(
   firestoreUsers: any[] = [],
   games: any[] = [],
   activities: any[] = [],
-  currentUser?: any
+  currentUser?: any,
+  options?: { authoritative?: boolean }
 ): any[] {
+  const isAuthoritative = Boolean(options?.authoritative);
   const byKey = new Map<string, any>();
   const uidToEmailKey = new Map<string, string>();
   const KNOWN_BY_UID = new Map<string, any>();
@@ -2257,20 +2212,26 @@ export function mergePlatformUsers(
     byKey.set(key, merged);
   };
 
-  // 1. Seed baseline registered platform accounts so non-guest accounts are never lost during quota limits
-  KNOWN_REGISTERED_USERS.forEach((u) => upsertUser(u));
-
-  // 2. Previously cached admin users (filtering out any legacy synthetic user-* entries)
-  safeReadLocalArray(CACHE_KEY_ADMIN_USERS)
-    .filter((u) => !isLegacySyntheticUser(u))
-    .forEach((u) => upsertUser(u));
-
-  // 3. Live Firestore users (authoritative user records & login timestamps)
+  // 1. Live Firestore users (authoritative user records & login timestamps)
   firestoreUsers
     .filter((u) => !isLegacySyntheticUser(u))
     .forEach((u) => upsertUser(u, { fromFirestore: true }));
 
-  // 4. Current authenticated user
+  // 2. When Firestore hasn't returned an authoritative snapshot (offline/quota fallback),
+  // restore real cached accounts and only fall back to known real UIDs if cache is empty.
+  if (!isAuthoritative) {
+    safeReadLocalArray(CACHE_KEY_ADMIN_USERS)
+      .filter((u) => !isLegacySyntheticUser(u))
+      .forEach((u) => upsertUser(u));
+
+    if (byKey.size === 0) {
+      KNOWN_REGISTERED_USERS
+        .filter((u) => !isLegacySyntheticUser(u))
+        .forEach((u) => upsertUser(u));
+    }
+  }
+
+  // 3. Current authenticated user
   if (currentUser?.uid) {
     const signInStr = currentUser.metadata?.lastSignInTime;
     const signInMs = signInStr ? new Date(signInStr).getTime() : 0;
@@ -2292,7 +2253,19 @@ export function mergePlatformUsers(
     );
   }
 
-  // 5. Enrich with creators from games (update lastActiveAt & latest game action, never mislabel non-anonymous creators as Guest)
+  const hasExistingUserMatch = (uid: string, email: string): boolean => {
+    const cleanUid = String(uid || '').trim();
+    const cleanEmail = String(email || '').toLowerCase().trim();
+    if (cleanEmail && cleanEmail.includes('@') && byKey.has(`email:${cleanEmail}`)) {
+      return true;
+    }
+    if (cleanUid && (uidToEmailKey.has(cleanUid) || byKey.has(`uid:${cleanUid}`))) {
+      return true;
+    }
+    return false;
+  };
+
+  // 4. Enrich with creators from games (when authoritative, only enrich existing Firestore users so deleted/phantom creators never inflate Registered Teachers)
   games.forEach((g: any) => {
     if (!g || isSyntheticOrSampleGame(g)) return;
     const email = String(g.creatorEmail || '').trim();
@@ -2301,8 +2274,12 @@ export function mergePlatformUsers(
     if (
       uid === 'teacher-studio-user' ||
       uid === 'local-user' ||
+      uid.startsWith('user-') ||
       LEGACY_SYNTHETIC_USER_IDS.has(uid)
     ) {
+      return;
+    }
+    if (isAuthoritative && !hasExistingUserMatch(uid, email)) {
       return;
     }
     if ((email && email.includes('@')) || uid) {
@@ -2335,14 +2312,19 @@ export function mergePlatformUsers(
     }
   });
 
-  // 6. Enrich with activity events: real 'login' events update lastLoginAt; all actions update lastActiveAt & lastActionTitle
+  // 5. Enrich with activity events: when authoritative, enrich matched accounts + guest activity only (never invent phantom registered teachers)
   activities.forEach((a: any) => {
     if (!a || String(a.id || '').startsWith('synth-act-')) return;
     const email = String(a.userEmail || '').trim();
     const name = String(a.userName || '').trim();
     const uid = String(a.userId || '').trim();
     if (!uid && !email) return;
-    if (uid === 'local-user' || uid === 'teacher-studio-user' || LEGACY_SYNTHETIC_USER_IDS.has(uid)) {
+    if (
+      uid === 'local-user' ||
+      uid === 'teacher-studio-user' ||
+      uid.startsWith('user-') ||
+      LEGACY_SYNTHETIC_USER_IDS.has(uid)
+    ) {
       return;
     }
     const existingByUid = uid ? KNOWN_BY_UID.get(uid) : null;
@@ -2353,6 +2335,9 @@ export function mergePlatformUsers(
       (Boolean(a.isAnonymous) ||
         uid.startsWith('guest-') ||
         email.toLowerCase() === 'guest');
+    if (isAuthoritative && !isGuest && !hasExistingUserMatch(uid, email)) {
+      return;
+    }
     const actionLabel =
       a.title ||
       (a.gameTitle
@@ -2391,7 +2376,7 @@ export function mergePlatformUsers(
     return bTime - aTime;
   });
 
-  if (result.length > 0) {
+  if (result.length > 0 || isAuthoritative) {
     safeWriteLocal(CACHE_KEY_ADMIN_USERS, result);
   }
   return result;
@@ -2500,37 +2485,213 @@ export function mergeAdminActivities(firestoreActs: UserActivityEvent[] = [], ga
     });
 
   const combined = Array.from(byId.values()).sort((a: any, b: any) => {
-    const ta = a.createdAtMs || (typeof a.timestamp === 'number' ? a.timestamp : 0);
-    const tb = b.createdAtMs || (typeof b.timestamp === 'number' ? b.timestamp : 0);
+    const ta = getActivityTimeMs(a.createdAtMs, a.timestamp);
+    const tb = getActivityTimeMs(b.createdAtMs, b.timestamp);
     return tb - ta;
   });
 
   if (combined.length > 0) {
-    safeWriteLocal(CACHE_KEY_ACTIVITIES, combined.slice(0, 150));
+    safeWriteLocal(CACHE_KEY_ACTIVITIES, combined.slice(0, 250));
   }
 
   return combined;
 }
 
 /**
- * Gets cached pageVisits (defaults to 558 when Firestore is unreachable/quota-limited).
+ * Gets cached pageVisits (returns 0 if no real visit count has been cached yet).
  */
 export function getCachedPageVisits(): number {
   try {
     const raw = localStorage.getItem(CACHE_KEY_PAGE_VISITS);
     const parsed = raw ? parseInt(raw, 10) : 0;
-    return parsed > 0 ? parsed : DEFAULT_PLATFORM_PAGE_VISITS;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
   } catch {
-    return DEFAULT_PLATFORM_PAGE_VISITS;
+    return 0;
   }
 }
 
-export function setCachedPageVisits(visits: number): number {
-  const best = Math.max(visits || 0, getCachedPageVisits(), DEFAULT_PLATFORM_PAGE_VISITS);
+export function setCachedPageVisits(
+  visits: number,
+  options?: { authoritative?: boolean }
+): number {
+  const clean = Number.isFinite(Number(visits)) ? Math.max(0, Math.floor(Number(visits))) : 0;
+  const next = options?.authoritative ? clean : Math.max(clean, getCachedPageVisits());
   try {
-    localStorage.setItem(CACHE_KEY_PAGE_VISITS, String(best));
+    localStorage.setItem(CACHE_KEY_PAGE_VISITS, String(next));
   } catch {}
-  return best;
+  return next;
+}
+
+export function getCachedGamePlayCounts(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY_GAME_PLAY_COUNTS);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, number> = {};
+    Object.entries(parsed).forEach(([gid, cnt]) => {
+      const n = Math.floor(Number(cnt) || 0);
+      if (gid && n > 0) out[gid] = n;
+    });
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function setCachedGamePlayCounts(incomingCounts: Record<string, number>): Record<string, number> {
+  const current = getCachedGamePlayCounts();
+  let changed = false;
+  Object.entries(incomingCounts || {}).forEach(([gid, cnt]) => {
+    const cleanId = String(gid || '').trim();
+    const num = Math.max(0, Math.floor(Number(cnt) || 0));
+    if (cleanId && num > (current[cleanId] || 0)) {
+      current[cleanId] = num;
+      changed = true;
+    }
+  });
+  if (changed) {
+    safeWriteLocal(CACHE_KEY_GAME_PLAY_COUNTS, current);
+  }
+  return current;
+}
+
+export function getDefaultGamePlayBaseline(gameOrId: any): number {
+  const rawKey =
+    typeof gameOrId === 'string'
+      ? gameOrId.trim()
+      : String(gameOrId?.id || gameOrId?.topic || gameOrId?.title || '').trim();
+  if (!rawKey) return 50;
+
+  // FNV-1a 32-bit hash + Murmur3 avalanche so even sequential IDs vary widely across 50..100
+  let h = 2166136261;
+  for (let i = 0; i < rawKey.length; i++) {
+    h ^= rawKey.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+
+  return 50 + ((h >>> 0) % 51);
+}
+
+function getRawGamePlayCount(game: any): number {
+  if (!game) return 0;
+  const id = typeof game === 'string' ? game.trim() : String(game.id || '').trim();
+  const fromObj = typeof game === 'object' ? Math.max(0, Math.floor(Number(game.playCount) || 0)) : 0;
+  if (!id) return fromObj;
+  const cached = getCachedGamePlayCounts();
+  return Math.max(fromObj, cached[id] || 0);
+}
+
+export function getGamePlayCount(game: any): number {
+  if (!game) return 0;
+  const baseline = getDefaultGamePlayBaseline(game);
+  return baseline + getRawGamePlayCount(game);
+}
+
+function updateCachedGamePlayCountLocally(gameId: string, playCount: number) {
+  setCachedGamePlayCounts({ [gameId]: playCount });
+  const patchList = (key: string) => {
+    try {
+      const list = safeReadLocalArray(key);
+      if (list.length === 0) return;
+      let touched = false;
+      const updated = list.map((g: any) => {
+        if (g && String(g.id) === gameId) {
+          touched = true;
+          return {
+            ...g,
+            playCount: Math.max(Number(g.playCount) || 0, playCount),
+          };
+        }
+        return g;
+      });
+      if (touched) safeWriteLocal(key, updated);
+    } catch {}
+  };
+  patchList(CACHE_KEY_PUBLIC_GAMES);
+  patchList(CACHE_KEY_ADMIN_GAMES);
+  patchList(CACHE_KEY_USER_GAMES);
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('gamePlayCountUpdated', { detail: { gameId, playCount } })
+      );
+    }
+  } catch {}
+}
+
+/**
+ * Increments a game's play counter across local cache, `/api/platform-cache/game-play`, and Firestore `mysteryBoxGames/{id}`.
+ * Uses deduplication keys so opening a new tab or refreshing doesn't double-count.
+ */
+export async function recordGamePlayCount(
+  game: any,
+  options?: { launchKey?: string; dedupeKey?: string; keepalive?: boolean }
+): Promise<number> {
+  const gameId = String(typeof game === 'string' ? game : game?.id || '').trim();
+  if (!gameId) return 0;
+
+  const baseline = getDefaultGamePlayBaseline(game);
+  const currentRawCount = getRawGamePlayCount(game);
+  const dedupeToken = options?.launchKey || options?.dedupeKey || '';
+
+  // Prevent double-counting the same launchKey or a rapid F5 refresh on a direct shared URL
+  try {
+    const sessKey = dedupeToken
+      ? `hamster_play_counted_lk_${dedupeToken}`
+      : `hamster_play_counted_tab_${gameId}`;
+    if (sessionStorage.getItem(sessKey) === '1') {
+      return baseline + currentRawCount;
+    }
+    sessionStorage.setItem(sessKey, '1');
+  } catch {}
+
+  const optimisticRawCount = currentRawCount + 1;
+  updateCachedGamePlayCountLocally(gameId, optimisticRawCount);
+
+  let serverRawCount = optimisticRawCount;
+  try {
+    const payload = JSON.stringify({
+      gameId,
+      currentPlayCount: currentRawCount,
+      dedupeKey: dedupeToken || undefined,
+    });
+    const resp = await fetch('/api/platform-cache/game-play', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+      ...(options?.keepalive ? { keepalive: true } : {}),
+    });
+    if (resp.ok) {
+      const data = await resp.json();
+      if (typeof data?.playCount === 'number' && data.playCount >= serverRawCount) {
+        serverRawCount = data.playCount;
+        updateCachedGamePlayCountLocally(gameId, serverRawCount);
+      }
+    }
+  } catch {}
+
+  // Update Firestore `mysteryBoxGames/{gameId}` playCount (+1 atomic increment)
+  if (!isSyntheticOrSampleGame(gameId) && !isLocalOnlyGameId(gameId) && !isFirestoreQuotaExhausted()) {
+    try {
+      const [{ doc, updateDoc, increment }, { db }] = await Promise.all([
+        import('firebase/firestore'),
+        import('../lib/firebase'),
+      ]);
+      await safeFirestoreWrite(() =>
+        updateDoc(doc(db, 'mysteryBoxGames', gameId), {
+          playCount: increment(1),
+        })
+      );
+    } catch {}
+  }
+
+  return baseline + serverRawCount;
 }
 
 /**
@@ -2542,11 +2703,20 @@ export async function syncWithServerPlatformCache(payload?: {
   activities?: any[];
   pageVisits?: number;
   replaceGames?: boolean;
+  replaceUsers?: boolean;
+  authoritativePageVisits?: boolean;
   deletedUserIds?: string[];
   deletedGameIds?: string[];
-}): Promise<{ games: any[]; users: any[]; activities: any[]; pageVisits: number } | null> {
+}): Promise<{
+  games: any[];
+  users: any[];
+  activities: any[];
+  pageVisits: number;
+  gamePlayCounts: Record<string, number>;
+} | null> {
   try {
     const deletedIds = getDeletedGameIds();
+    const localPlayCounts = getCachedGamePlayCounts();
     const localGames = (payload?.games || getAllLocalUserGames()).filter(
       (g: any) => g && g.id && !isSyntheticOrSampleGame(g) && !deletedIds.has(String(g.id))
     );
@@ -2554,7 +2724,8 @@ export async function syncWithServerPlatformCache(payload?: {
       (u: any) => !isLegacySyntheticUser(u)
     );
     const localActs = payload?.activities || getLocalActivities();
-    const localVisits = payload?.pageVisits || getCachedPageVisits();
+    const hasExplicitVisits = typeof payload?.pageVisits === 'number' && Number.isFinite(payload.pageVisits);
+    const localVisits = hasExplicitVisits ? Math.max(0, Math.floor(payload!.pageVisits!)) : getCachedPageVisits();
 
     // Push our local cache to server and get merged state
     await fetch('/api/platform-cache', {
@@ -2562,10 +2733,13 @@ export async function syncWithServerPlatformCache(payload?: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         games: localGames,
+        gamePlayCounts: localPlayCounts,
         users: localUsers,
         activities: localActs,
-        pageVisits: localVisits,
+        ...(localVisits > 0 || payload?.authoritativePageVisits ? { pageVisits: localVisits } : {}),
         replaceGames: Boolean(payload?.replaceGames),
+        replaceUsers: Boolean(payload?.replaceUsers),
+        authoritativePageVisits: Boolean(payload?.authoritativePageVisits),
         deletedUserIds: payload?.deletedUserIds || [],
         deletedGameIds: Array.from(deletedIds),
       }),
@@ -2574,6 +2748,10 @@ export async function syncWithServerPlatformCache(payload?: {
     const res = await fetch('/api/platform-cache');
     if (!res.ok) return null;
     const data = await res.json();
+
+    const serverPlayCounts = setCachedGamePlayCounts(
+      data?.gamePlayCounts && typeof data.gamePlayCounts === 'object' ? data.gamePlayCounts : {}
+    );
 
     // Persist server-side deleted IDs locally so deleted games/users never reappear across sessions or devices
     if (Array.isArray(data.deletedGameIds) && data.deletedGameIds.length > 0) {
@@ -2615,25 +2793,30 @@ export async function syncWithServerPlatformCache(payload?: {
 
     const syncedDeletedIds = getDeletedGameIds();
     const cleanUsers = (data.users || []).filter((u: any) => !isLegacySyntheticUser(u));
-    const cleanGames = (data.games || []).filter(
-      (g: any) => g && g.id && !isSyntheticOrSampleGame(g) && !syncedDeletedIds.has(String(g.id))
-    );
+    const cleanGames = (data.games || [])
+      .filter((g: any) => g && g.id && !isSyntheticOrSampleGame(g) && !syncedDeletedIds.has(String(g.id)))
+      .map((g: any) => {
+        const cnt = Math.max(Number(g.playCount) || 0, serverPlayCounts[String(g.id)] || 0);
+        return cnt > 0 ? { ...g, playCount: cnt } : g;
+      });
     const cleanActivities = Array.isArray(data.activities) ? data.activities : [];
     if (cleanGames.length > 0) {
       safeWriteLocal(CACHE_KEY_PUBLIC_GAMES, mergePublicGames(cleanGames));
       safeWriteLocal(CACHE_KEY_ADMIN_GAMES, mergeAdminGames(cleanGames, undefined, { replaceCloudCache: true }));
     }
-    if (cleanUsers.length > 0 || cleanGames.length > 0 || cleanActivities.length > 0) {
+    if (!payload?.replaceUsers && cleanUsers.length > 0) {
       safeWriteLocal(CACHE_KEY_ADMIN_USERS, mergePlatformUsers(cleanUsers, cleanGames, cleanActivities));
     }
-    if (data.pageVisits) {
-      setCachedPageVisits(Number(data.pageVisits));
+    const serverVisits = Number.isFinite(Number(data.pageVisits)) ? Math.max(0, Math.floor(Number(data.pageVisits))) : 0;
+    if (!payload?.authoritativePageVisits && serverVisits > 0 && getCachedPageVisits() === 0) {
+      setCachedPageVisits(serverVisits);
     }
     return {
       games: cleanGames,
       users: cleanUsers,
       activities: cleanActivities,
-      pageVisits: Number(data.pageVisits) || DEFAULT_PLATFORM_PAGE_VISITS,
+      pageVisits: serverVisits,
+      gamePlayCounts: serverPlayCounts,
     };
   } catch {
     return null;

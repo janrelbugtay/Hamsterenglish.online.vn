@@ -1845,6 +1845,37 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     [blueDisplayName, redDisplayName, flashTeamScoreDelta, triggerPowerCallout]
   );
 
+  // 1-Word Flashcard Combat: Wrong letter clicked or dropped -> -10 HP to offending character!
+  const handleFlashcardWrongLetter = useCallback(
+    (sideKey: 'left' | 'right', attemptedLetter: string, _expectedLetter: string) => {
+      const state = stateRef.current;
+      if (state.screen !== 'playing' || matchOverRef.current) return;
+
+      const isLeft = sideKey === 'left';
+      const setTeamState = isLeft ? setLeftTeam : setRightTeam;
+      const offenderName = (isLeft ? blueDisplayName : redDisplayName).toUpperCase();
+
+      setTeamState((prev: any) => ({
+        ...prev,
+        attempts: (prev.attempts || 0) + 1,
+        streak: 0,
+      }));
+
+      const knockedOut = applySelfHpDrain(
+        sideKey,
+        10,
+        'WRONG LETTER!',
+        `"${attemptedLetter}" is incorrect — -10 HP!`,
+        'wrong'
+      );
+
+      if (!knockedOut) {
+        triggerPowerCallout(`✖ ${offenderName} WRONG LETTER "${attemptedLetter}"! -10 HP`);
+      }
+    },
+    [blueDisplayName, redDisplayName, applySelfHpDrain, triggerPowerCallout]
+  );
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Disable keyboard answering in 1-Word Flashcard Drag-and-Drop mode (Tablet / Smart Board only)
@@ -3400,6 +3431,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 disabled={Boolean(winner) || Boolean(roundWinnerSide)}
                 onCorrectLetter={handleFlashcardCorrectLetter}
                 onCompleteWord={handleFlashcardCompleteWord}
+                onWrongLetter={handleFlashcardWrongLetter}
               />
             </div>
           ) : (

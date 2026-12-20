@@ -249,12 +249,30 @@ async function startServer() {
         Array.isArray(parsed.deletedUserIds) ? parsed.deletedUserIds.map(String) : []
       );
 
+      const SYNTHETIC_EMAILS = new Set([
+        "dangngocbich.esl@gmail.com",
+        "marissadelariarte@gmail.com",
+        "khietphamhuynh@gmail.com",
+        "nguyenthilan.esl@gmail.com",
+        "tranminhtuan.edu@gmail.com",
+        "lehoangnam.teacher@gmail.com",
+        "phamthuha.english@gmail.com",
+        "sarah.jenkins.tefl@gmail.com",
+        "davidmiller.esl@gmail.com",
+        "hoangmaianh.ielts@gmail.com",
+        "vuquanghuy.cambridge@gmail.com",
+        "dothuylinh.edu@gmail.com",
+        "buithanhson.vn@gmail.com",
+      ]);
+
       const isSyntheticUserRecord = (u: any) => {
         if (!u) return true;
         const uid = String(u.uid || u.id || "").trim();
+        const email = String(u.email || "").toLowerCase().trim();
         return (
           uid === "admin-teacher-jan" ||
-          uid === "user-dang-ngoc-bich" ||
+          uid.startsWith("user-") ||
+          SYNTHETIC_EMAILS.has(email) ||
           deletedUserIdsSet.has(uid)
         );
       };
@@ -419,7 +437,7 @@ async function startServer() {
         deletedHomeworkKeys: {},
         homeworkSubmissions: [],
         deletedGameIds: ["lbwoT7kdbBzxdxZF85nk"],
-        pageVisits: 558
+        pageVisits: 0
       };
     }
   }
@@ -490,7 +508,7 @@ async function startServer() {
   app.post("/api/platform-cache/visit", async (_req, res) => {
     try {
       const existing = await readPlatformCache();
-      const nextVisits = Math.max(Number(existing.pageVisits) || 558, 558) + 1;
+      const nextVisits = Math.max(0, Number(existing.pageVisits) || 0) + 1;
       await writePlatformCache({
         ...existing,
         pageVisits: nextVisits,
@@ -498,7 +516,73 @@ async function startServer() {
       });
       res.json({ success: true, pageVisits: nextVisits });
     } catch (err: any) {
-      res.json({ success: false, pageVisits: 558 });
+      res.json({ success: false, pageVisits: 0 });
+    }
+  });
+
+  const recentPlayDedupeKeys = new Map<string, number>();
+
+  app.post("/api/platform-cache/game-play", async (req, res) => {
+    try {
+      const gameId = String(req.body?.gameId || req.body?.game?.id || "").trim().slice(0, 128);
+      if (!gameId) {
+        return res.status(400).json({ ok: false, success: false, error: "Missing gameId" });
+      }
+      const dedupeKey = String(req.body?.dedupeKey || req.body?.launchKey || "").trim().slice(0, 160);
+      const now = Date.now();
+      for (const [k, ts] of recentPlayDedupeKeys.entries()) {
+        if (now - ts > 15 * 60 * 1000) recentPlayDedupeKeys.delete(k);
+      }
+
+      const existing = await readPlatformCache();
+      const existingCounts: Record<string, number> =
+        existing.gamePlayCounts && typeof existing.gamePlayCounts === "object"
+          ? { ...existing.gamePlayCounts }
+          : {};
+      const existingGames: any[] = Array.isArray(existing.games) ? [...existing.games] : [];
+      const matchedGameIdx = existingGames.findIndex((g: any) => g && String(g.id) === gameId);
+      const matchedCount =
+        matchedGameIdx >= 0 ? Math.max(0, Math.floor(Number(existingGames[matchedGameIdx]?.playCount) || 0)) : 0;
+      const clientHint = Math.max(
+        0,
+        Math.floor(Number(req.body?.currentPlayCount) || 0),
+        Math.floor(Number(req.body?.game?.playCount) || 0)
+      );
+      const baseCount = Math.max(
+        0,
+        Math.floor(Number(existingCounts[gameId]) || 0),
+        matchedCount,
+        clientHint
+      );
+
+      if (dedupeKey && recentPlayDedupeKeys.has(dedupeKey)) {
+        return res.json({ ok: true, success: true, gameId, playCount: baseCount, deduplicated: true });
+      }
+      if (dedupeKey) {
+        recentPlayDedupeKeys.set(dedupeKey, now);
+      }
+
+      const nextPlayCount = baseCount + 1;
+      existingCounts[gameId] = nextPlayCount;
+
+      if (matchedGameIdx >= 0) {
+        existingGames[matchedGameIdx] = {
+          ...existingGames[matchedGameIdx],
+          playCount: nextPlayCount,
+          lastPlayedAt: now,
+        };
+      }
+
+      await writePlatformCache({
+        ...existing,
+        games: existingGames,
+        gamePlayCounts: existingCounts,
+        updatedAt: now,
+      });
+
+      return res.json({ ok: true, success: true, gameId, playCount: nextPlayCount });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, success: false, error: err?.message || "Game play counter error" });
     }
   });
 
@@ -664,12 +748,30 @@ async function startServer() {
         ...(Array.isArray(incoming.deletedUserIds) ? incoming.deletedUserIds.map(String) : []),
       ]);
 
+      const SYNTHETIC_EMAILS = new Set([
+        "dangngocbich.esl@gmail.com",
+        "marissadelariarte@gmail.com",
+        "khietphamhuynh@gmail.com",
+        "nguyenthilan.esl@gmail.com",
+        "tranminhtuan.edu@gmail.com",
+        "lehoangnam.teacher@gmail.com",
+        "phamthuha.english@gmail.com",
+        "sarah.jenkins.tefl@gmail.com",
+        "davidmiller.esl@gmail.com",
+        "hoangmaianh.ielts@gmail.com",
+        "vuquanghuy.cambridge@gmail.com",
+        "dothuylinh.edu@gmail.com",
+        "buithanhson.vn@gmail.com",
+      ]);
+
       const isSyntheticUserRecord = (u: any) => {
         if (!u) return true;
         const uid = String(u.uid || u.id || "").trim();
+        const email = String(u.email || "").toLowerCase().trim();
         return (
           uid === "admin-teacher-jan" ||
-          uid === "user-dang-ngoc-bich" ||
+          uid.startsWith("user-") ||
+          SYNTHETIC_EMAILS.has(email) ||
           deletedUserIds.has(uid)
         );
       };
@@ -740,47 +842,90 @@ async function startServer() {
         id.startsWith("game-") ||
         id.startsWith("pq-");
 
-      // Merge users by uid/id/email without ever overwriting a valid lastLoginAt or photoURL with null
+      // Merge users by canonical email or uid without duplicates or overwriting valid lastLoginAt/photoURL with null
       const usersMap = new Map<string, any>();
-      if (Array.isArray(existing.users)) {
-        existing.users.forEach((u: any) => {
-          if (isSyntheticUserRecord(u)) return;
-          const key = String(u?.uid || u?.id || u?.email || "");
-          if (key && !deletedUserIds.has(key)) usersMap.set(key, u);
-        });
+      const usersByUid = new Map<string, any>();
+      const uidToCanonicalKey = new Map<string, string>();
+      const getUserCanonicalKey = (u: any): string => {
+        const uid = String(u?.uid || u?.id || "").trim();
+        if (uid && uidToCanonicalKey.has(uid)) {
+          return uidToCanonicalKey.get(uid)!;
+        }
+        const email = String(u?.email || "").toLowerCase().trim();
+        if (email && email.includes("@")) {
+          const eKey = `email:${email}`;
+          if (uid && !uid.startsWith("creator-") && !uid.startsWith("act-")) {
+            uidToCanonicalKey.set(uid, eKey);
+          }
+          return eKey;
+        }
+        return uid ? `uid:${uid}` : "";
+      };
+      const upsertServerUser = (u: any) => {
+        if (isSyntheticUserRecord(u)) return;
+        const uid = String(u?.uid || u?.id || "").trim();
+        const key = getUserCanonicalKey(u);
+        if (!key || (uid && deletedUserIds.has(uid))) return;
+        const prev = usersMap.get(key) || {};
+        const bestLogin = Math.max(getTimeMs(prev.lastLoginAt), getTimeMs(u.lastLoginAt));
+        const bestActive = Math.max(getTimeMs(prev.lastActiveAt), getTimeMs(u.lastActiveAt), bestLogin);
+        const prevActionAt = getTimeMs(prev.lastActionAt);
+        const nextActionAt = getTimeMs(u.lastActionAt);
+        const useNextAction = Boolean(u.lastActionTitle) && (nextActionAt >= prevActionAt || !prev.lastActionTitle);
+        const mergedUser = {
+          ...prev,
+          ...u,
+          photoURL: u.photoURL || prev.photoURL || null,
+          lastLoginAt: bestLogin > 0 ? bestLogin : (bestActive > 0 ? bestActive : prev.lastLoginAt || u.lastLoginAt || null),
+          ...(bestActive > 0 ? { lastActiveAt: bestActive, lastSeenAt: bestActive } : {}),
+          lastActionTitle: useNextAction ? u.lastActionTitle : (prev.lastActionTitle || u.lastActionTitle || null),
+          lastActionType: useNextAction ? (u.lastActionType || prev.lastActionType || null) : (prev.lastActionType || u.lastActionType || null),
+          lastActionAt: Math.max(prevActionAt, nextActionAt, bestActive) || null,
+        };
+        usersMap.set(key, mergedUser);
+        const resolvedUid = String(mergedUser.uid || mergedUser.id || "").trim();
+        if (resolvedUid) {
+          usersByUid.set(resolvedUid, mergedUser);
+          uidToCanonicalKey.set(resolvedUid, key);
+        }
+      };
+
+      if (!incoming.replaceUsers && Array.isArray(existing.users)) {
+        existing.users.forEach(upsertServerUser);
       }
       if (Array.isArray(incoming.users)) {
-        incoming.users.forEach((u: any) => {
-          if (isSyntheticUserRecord(u)) return;
-          const key = String(u?.uid || u?.id || u?.email || "");
-          if (!key || deletedUserIds.has(key)) return;
-          const prev = usersMap.get(key) || {};
-          const bestLogin = Math.max(getTimeMs(prev.lastLoginAt), getTimeMs(u.lastLoginAt));
-          const bestActive = Math.max(getTimeMs(prev.lastActiveAt), getTimeMs(u.lastActiveAt), bestLogin);
-          const prevActionAt = getTimeMs(prev.lastActionAt);
-          const nextActionAt = getTimeMs(u.lastActionAt);
-          const useNextAction = Boolean(u.lastActionTitle) && (nextActionAt >= prevActionAt || !prev.lastActionTitle);
-          usersMap.set(key, {
-            ...prev,
-            ...u,
-            photoURL: u.photoURL || prev.photoURL || null,
-            lastLoginAt: bestLogin > 0 ? bestLogin : (bestActive > 0 ? bestActive : prev.lastLoginAt || u.lastLoginAt || null),
-            ...(bestActive > 0 ? { lastActiveAt: bestActive, lastSeenAt: bestActive } : {}),
-            lastActionTitle: useNextAction ? u.lastActionTitle : (prev.lastActionTitle || u.lastActionTitle || null),
-            lastActionType: useNextAction ? (u.lastActionType || prev.lastActionType || null) : (prev.lastActionType || u.lastActionType || null),
-            lastActionAt: Math.max(prevActionAt, nextActionAt, bestActive) || null,
-          });
+        incoming.users.forEach(upsertServerUser);
+      }
+
+      // Preserve & merge gamePlayCounts across all updates
+      const playCountsMap: Record<string, number> = {
+        ...(existing.gamePlayCounts && typeof existing.gamePlayCounts === "object" ? existing.gamePlayCounts : {}),
+      };
+      if (incoming.gamePlayCounts && typeof incoming.gamePlayCounts === "object") {
+        Object.entries(incoming.gamePlayCounts).forEach(([gid, cnt]) => {
+          const cleanId = String(gid || "").trim();
+          const num = Math.max(0, Math.floor(Number(cnt) || 0));
+          if (cleanId && num > 0) {
+            playCountsMap[cleanId] = Math.max(Number(playCountsMap[cleanId]) || 0, num);
+          }
         });
       }
 
-      // Merge games by id and enrich with creatorEmail/creatorName
+      // Merge games by id and enrich with creatorEmail/creatorName + highest playCount
       const gamesMap = new Map<string, any>();
       if (Array.isArray(existing.games)) {
         existing.games.forEach((g: any) => {
           if (isInvalidGameRecord(g)) return;
           const id = String(g.id);
+          const prevCnt = Math.max(0, Math.floor(Number(g.playCount) || 0));
+          if (prevCnt > 0) {
+            playCountsMap[id] = Math.max(Number(playCountsMap[id]) || 0, prevCnt);
+          }
           if (incoming.replaceGames && !isLocalOnlyGameId(id)) return;
-          gamesMap.set(id, g);
+          gamesMap.set(id, {
+            ...g,
+            ...(playCountsMap[id] ? { playCount: playCountsMap[id] } : {}),
+          });
         });
       }
       if (Array.isArray(incoming.games)) {
@@ -788,15 +933,31 @@ async function startServer() {
           if (isInvalidGameRecord(g)) return;
           const id = String(g.id);
           const prev = gamesMap.get(id);
+          const nextCnt = Math.max(
+            0,
+            Math.floor(Number(g.playCount) || 0),
+            Math.floor(Number(prev?.playCount) || 0),
+            Math.floor(Number(playCountsMap[id]) || 0)
+          );
+          if (nextCnt > 0) {
+            playCountsMap[id] = nextCnt;
+          }
           if (prev) {
             const prevTime = getTimeMs(prev.updatedAt || prev.createdAt);
             const nextTime = getTimeMs(g.updatedAt || g.createdAt);
             if (prevTime > 0 && nextTime < prevTime) {
+              if (nextCnt > (Number(prev.playCount) || 0)) {
+                gamesMap.set(id, { ...prev, playCount: nextCnt });
+              }
               return;
             }
           }
-          const combined = { ...(prev || {}), ...g };
-          const owner = combined.userId ? usersMap.get(String(combined.userId)) : null;
+          const combined = {
+            ...(prev || {}),
+            ...g,
+            ...(nextCnt > 0 ? { playCount: nextCnt } : {}),
+          };
+          const owner = combined.userId ? usersByUid.get(String(combined.userId)) : null;
           if (owner) {
             combined.creatorEmail = combined.creatorEmail || owner.email || "";
             combined.creatorName = combined.creatorName || owner.displayName || "";
@@ -811,7 +972,7 @@ async function startServer() {
         if (!a || !a.id) return;
         const gid = String(a.gameId || "");
         if (gid && (gid.startsWith("comm-") || gid.startsWith("sample-") || deletedGameIds.has(gid))) return;
-        const owner = a.userId ? usersMap.get(String(a.userId)) : null;
+        const owner = a.userId ? usersByUid.get(String(a.userId)) : null;
         if (owner && String(a.userId) !== "wnxUHR2dywQqrTmD6LE5LPamkQI2") {
           actsMap.set(String(a.id), {
             ...a,
@@ -881,19 +1042,30 @@ async function startServer() {
       const merged = {
         ...existing,
         games: Array.from(gamesMap.values()),
+        gamePlayCounts: playCountsMap,
         folders: Array.from(foldersMap.values()),
         deletedFolderIds: Array.from(deletedFolderIds),
         users: Array.from(usersMap.values()).sort(
           (a: any, b: any) => getTimeMs(b.lastLoginAt) - getTimeMs(a.lastLoginAt)
         ),
-        activities: Array.from(actsMap.values()).slice(0, 300),
+        activities: Array.from(actsMap.values())
+          .sort((a: any, b: any) =>
+            Math.max(getTimeMs(b.createdAtMs), getTimeMs(b.timestamp)) -
+            Math.max(getTimeMs(a.createdAtMs), getTimeMs(a.timestamp))
+          )
+          .slice(0, 400),
         deletedGameIds: Array.from(deletedGameIds),
         deletedUserIds: Array.from(deletedUserIds),
-        pageVisits: Math.max(
-          Number(existing.pageVisits) || 0,
-          Number(incoming.pageVisits) || 0,
-          558
-        ),
+        pageVisits:
+          incoming.authoritativePageVisits === true &&
+          typeof incoming.pageVisits === "number" &&
+          Number.isFinite(incoming.pageVisits) &&
+          incoming.pageVisits >= 0
+            ? Math.floor(incoming.pageVisits)
+            : Math.max(
+                Number(existing.pageVisits) || 0,
+                Number(incoming.pageVisits) || 0
+              ),
         updatedAt: Date.now(),
       };
 
@@ -910,11 +1082,11 @@ async function startServer() {
   });
 
   // In-memory + platform-cache handoff for opening a game in a new browser tab from a cross-site iframe
-  const tabLaunchStore = new Map<string, { game: any; savedAt: number }>();
+  const tabLaunchStore = new Map<string, { game: any; source?: string; launchedBy?: any; savedAt: number }>();
 
   app.post("/api/platform-cache/tab-launch", (req, res) => {
     try {
-      const { launchKey, game } = req.body || {};
+      const { launchKey, game, source, launchedBy } = req.body || {};
       if (!game) {
         return res.status(400).json({ ok: false, error: "Missing game payload" });
       }
@@ -924,13 +1096,19 @@ async function startServer() {
           tabLaunchStore.delete(k);
         }
       }
+      const entry = {
+        game,
+        source: typeof source === "string" ? source : undefined,
+        launchedBy: launchedBy && typeof launchedBy === "object" ? launchedBy : undefined,
+        savedAt: now,
+      };
       if (launchKey) {
-        tabLaunchStore.set(String(launchKey), { game, savedAt: now });
+        tabLaunchStore.set(String(launchKey), entry);
       }
       if (game.id) {
-        tabLaunchStore.set(`game_${String(game.id)}`, { game, savedAt: now });
+        tabLaunchStore.set(`game_${String(game.id)}`, entry);
       }
-      tabLaunchStore.set("latest", { game, savedAt: now });
+      tabLaunchStore.set("latest", entry);
       return res.json({ ok: true });
     } catch (err: any) {
       return res.status(500).json({ ok: false, error: err?.message || "Tab launch save error" });
@@ -943,10 +1121,12 @@ async function startServer() {
       const playGame = String(req.query.playGame || "").trim();
 
       if (launchKey && tabLaunchStore.has(launchKey)) {
-        return res.json({ ok: true, game: tabLaunchStore.get(launchKey)!.game });
+        const hit = tabLaunchStore.get(launchKey)!;
+        return res.json({ ok: true, game: hit.game, source: hit.source, launchedBy: hit.launchedBy });
       }
       if (playGame && tabLaunchStore.has(`game_${playGame}`)) {
-        return res.json({ ok: true, game: tabLaunchStore.get(`game_${playGame}`)!.game });
+        const hit = tabLaunchStore.get(`game_${playGame}`)!;
+        return res.json({ ok: true, game: hit.game, source: hit.source, launchedBy: hit.launchedBy });
       }
 
       if (playGame) {
@@ -962,7 +1142,7 @@ async function startServer() {
       if (tabLaunchStore.has("latest")) {
         const latest = tabLaunchStore.get("latest")!;
         if (!playGame || String(latest.game?.id) === playGame) {
-          return res.json({ ok: true, game: latest.game });
+          return res.json({ ok: true, game: latest.game, source: latest.source, launchedBy: latest.launchedBy });
         }
       }
 
@@ -6669,7 +6849,8 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
   function broadcastPaintballWs(
     roomCode: string,
     payload: Record<string, any>,
-    excludeWs?: WebSocket
+    excludeWs?: WebSocket,
+    skipPeerIds?: Set<string>
   ) {
     const cleanCode = normalizeRoomCodeParam(roomCode);
     const clients = paintballWsRooms.get(cleanCode);
@@ -6682,6 +6863,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     }
     clients.forEach((client) => {
       if (excludeWs && client.ws === excludeWs) return;
+      if (skipPeerIds && client.playerId && skipPeerIds.has(client.playerId)) return;
       if (client.ws.readyState === WebSocket.OPEN && client.ws.bufferedAmount < 65536) {
         try {
           client.ws.send(serialized);
@@ -6701,6 +6883,9 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         : 0;
     return {
       id: p.id,
+      name: p.name || "Student",
+      role: p.role || "player",
+      skinIdx: typeof p.skinIdx === "number" ? p.skinIdx : 0,
       x: typeof p.x === "number" ? Math.round(p.x * 100) / 100 : 0,
       y: typeof p.y === "number" ? Math.round(p.y * 100) / 100 : 0,
       z: typeof p.z === "number" ? Math.round(p.z * 100) / 100 : 0,
@@ -6712,6 +6897,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       shield: p.shield,
       ammo: p.ammo,
       score: p.score,
+      kos: p.kos,
       eliminations: p.eliminations,
       deaths: p.deaths,
       team: p.team,
@@ -6741,7 +6927,8 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     dirtyMap.set(String(player.id), packCompactKinematicPlayer(player, now));
   }
 
-  // 18Hz server tick: flushes compact kinematic batches only for active dirty rooms
+  // 30Hz (33ms) ultra-low-latency server tick: flushes compact kinematic batches only for active dirty rooms
+  // and avoids self-echo when a single player moved to save mobile bandwidth & JSON parse CPU.
   const paintballWsTickTimer = setInterval(() => {
     if (paintballDirtyKinematics.size === 0) return;
     const now = Date.now();
@@ -6758,13 +6945,22 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       const players = Array.from(dirtyMap.values());
       dirtyMap.clear();
       paintballDirtyKinematics.delete(roomCode);
-      broadcastPaintballWs(roomCode, {
-        type: "kinematics",
-        serverNow: now,
-        players
-      });
+      const singleSenderSkip =
+        players.length === 1 && players[0]?.id && !players[0]?.isBot
+          ? new Set<string>([String(players[0].id)])
+          : undefined;
+      broadcastPaintballWs(
+        roomCode,
+        {
+          type: "kinematics",
+          serverNow: now,
+          players
+        },
+        undefined,
+        singleSenderSkip
+      );
     });
-  }, 55);
+  }, 33);
   paintballWsTickTimer.unref?.();
 
   const ROOM_ACTIVE_TTL_MS = 30 * 60 * 1000;
@@ -7263,11 +7459,13 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
 
     const hasExistingPlayer = Boolean(existing && existing.id);
 
-    // Block pre-match lobby heartbeats (`incomingEpoch < activeEpoch`) for already-synced players
-    // and brief out-of-order HTTP packets (<1.5s), while always allowing brand-new late-game joiners!
+    // Only guard against pre-match in-flight lobby packets during the first 2.0s after a Host match-start reset
+    // so clock skew or missed start packets NEVER permanently freeze a student's movement in the arena!
+    const withinMatchStartGrace = hostOverrideAt > 0 && now - hostOverrideAt < 2000;
     const isOlderMatchEpoch =
       !isHostAction &&
       hasExistingPlayer &&
+      withinMatchStartGrace &&
       activeEpoch > 1000 &&
       incomingEpoch > 0 &&
       incomingEpoch < activeEpoch;
@@ -7278,7 +7476,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       !isHostAction &&
       hasExistingPlayer &&
       sameMatchSession &&
-      recentExistingMs < 1500 &&
+      recentExistingMs < 900 &&
       incomingSeq > 0 &&
       existingSeq > 0 &&
       incomingSeq < existingSeq &&
@@ -7602,9 +7800,81 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
   });
 
   // Tic-Tac-Toe hosted room validation registry (authoritative check alongside Firestore `ttt_rooms`)
+  interface GenericRoomWsClient {
+    ws: WebSocket;
+    roomCode: string;
+    peerId: string;
+    isHost: boolean;
+    isAlive: boolean;
+  }
+
+  const sumoWsRooms = new Map<string, Set<GenericRoomWsClient>>();
+  const tttWsRooms = new Map<string, Set<GenericRoomWsClient>>();
+
+  function broadcastRoomWs(
+    roomMap: Map<string, Set<GenericRoomWsClient>>,
+    roomCode: string,
+    payload: Record<string, any>,
+    opts?: {
+      excludeWs?: WebSocket;
+      skipPeerIds?: Set<string>;
+      onlyHost?: boolean;
+      onlyStudents?: boolean;
+    }
+  ) {
+    const cleanCode = normalizeRoomCodeParam(roomCode);
+    const clients = roomMap.get(cleanCode);
+    if (!clients || clients.size === 0) return;
+    let serialized = "";
+    try {
+      serialized = JSON.stringify(payload);
+    } catch {
+      return;
+    }
+    clients.forEach((client) => {
+      if (opts?.excludeWs && client.ws === opts.excludeWs) return;
+      if (opts?.onlyHost && !client.isHost) return;
+      if (opts?.onlyStudents && client.isHost) return;
+      if (opts?.skipPeerIds && client.peerId && opts.skipPeerIds.has(client.peerId)) return;
+      if (client.ws.readyState === WebSocket.OPEN && client.ws.bufferedAmount < 131072) {
+        try {
+          client.ws.send(serialized);
+        } catch {
+          // ignore transient closed socket
+        }
+      }
+    });
+  }
+
+  function relayRoomRtcSignal(
+    roomMap: Map<string, Set<GenericRoomWsClient>>,
+    roomCode: string,
+    targetPeerId: string,
+    payload: Record<string, any>,
+    excludeWs?: WebSocket
+  ) {
+    const cleanCode = normalizeRoomCodeParam(roomCode);
+    const clients = roomMap.get(cleanCode);
+    if (!clients || !targetPeerId) return;
+    let serialized = "";
+    try {
+      serialized = JSON.stringify(payload);
+    } catch {
+      return;
+    }
+    clients.forEach((client) => {
+      if (excludeWs && client.ws === excludeWs) return;
+      if (client.peerId === targetPeerId && client.ws.readyState === WebSocket.OPEN) {
+        try {
+          client.ws.send(serialized);
+        } catch {}
+      }
+    });
+  }
+
   const tttRoomsMemory = new Map<
     string,
-    { roomCode: string; status: string; closed: boolean; updatedAt: number }
+    { roomCode: string; status: string; closed: boolean; state?: any; updatedAt: number }
   >();
 
   app.get("/api/tictactoe/room/:code", (req, res) => {
@@ -7626,18 +7896,30 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
   app.post("/api/tictactoe/room/:code", (req, res) => {
     const cleanCode = normalizeRoomCodeParam(req.params.code);
     if (!cleanCode) return res.status(400).json({ error: "Invalid room code" });
-    const { status, closed } = req.body || {};
+    const { status, closed, state } = req.body || {};
     if (closed) {
       tttRoomsMemory.delete(cleanCode);
+      broadcastRoomWs(tttWsRooms, cleanCode, { type: "ROOM_NOT_FOUND" }, { onlyStudents: true });
       return res.json({ exists: false, roomCode: cleanCode });
     }
-    const nextStatus = String(status || "LOBBY");
+    const existing = tttRoomsMemory.get(cleanCode);
+    const nextStatus = String(status || existing?.status || "LOBBY");
+    const nextState = state !== undefined ? state : existing?.state;
     tttRoomsMemory.set(cleanCode, {
       roomCode: cleanCode,
       status: nextStatus,
       closed: nextStatus === "SETUP",
+      state: nextState,
       updatedAt: Date.now(),
     });
+    if (nextState) {
+      broadcastRoomWs(
+        tttWsRooms,
+        cleanCode,
+        { type: "STATE_UPDATE", state: nextState, serverNow: Date.now() },
+        { onlyStudents: true }
+      );
+    }
     return res.json({ exists: nextStatus !== "SETUP", roomCode: cleanCode, status: nextStatus });
   });
 
@@ -7828,6 +8110,12 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
           hostClosed: true,
           updatedAt: now,
         };
+        broadcastRoomWs(
+          sumoWsRooms,
+          entry.room.roomCode,
+          { type: "room_state", exists: false, ...serializeSumoRoom(entry) },
+          { onlyStudents: true }
+        );
         return res.json({ exists: false, ...serializeSumoRoom(entry) });
       }
 
@@ -7948,7 +8236,15 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       });
     }
 
-    return res.json({ exists: isSumoRoomActive(entry), ...serializeSumoRoom(entry) });
+    const serializedSumo = serializeSumoRoom(entry);
+    const activeNow = isSumoRoomActive(entry);
+    broadcastRoomWs(
+      sumoWsRooms,
+      entry.room.roomCode,
+      { type: "room_state", exists: activeNow, ...serializedSumo },
+      { onlyStudents: true }
+    );
+    return res.json({ exists: activeNow, ...serializedSumo });
   });
 
   // POST /api/sumo/room/:code/player -> Student joins (including late-game join), heartbeats, or submits round answer
@@ -8148,6 +8444,18 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     };
 
     entry.players.set(playerId, merged);
+    broadcastRoomWs(
+      sumoWsRooms,
+      cleanCode,
+      {
+        type: "student_action",
+        serverNow: now,
+        player: merged,
+        isJoin: isExplicitJoin,
+        isHeartbeat,
+      },
+      { onlyHost: true }
+    );
     return res.json({ exists: true, ...serializeSumoRoom(entry) });
   });
 
@@ -8170,7 +8478,14 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         entry.players.delete(playerId);
       }
     }
-    return res.json({ exists: true, ...serializeSumoRoom(entry) });
+    const serializedAfterDelete = serializeSumoRoom(entry);
+    broadcastRoomWs(
+      sumoWsRooms,
+      entry.room.roomCode,
+      { type: "room_state", exists: true, ...serializedAfterDelete },
+      { onlyStudents: true }
+    );
+    return res.json({ exists: true, ...serializedAfterDelete });
   });
 
   app.post("/api/sumo/room/:code/player/:playerId/leave", (req, res) => {
@@ -10454,15 +10769,40 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     }
   });
 
-  // Attach real-time WebSocket server for Hamster Paintball (/ws/paintball)
-  const paintballWss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 });
+  // Attach ultra-low-latency WebSocket servers (perMessageDeflate: false + TCP_NODELAY)
+  // for Hamster Paintball (/ws/paintball), Hamster Combat (/ws/sumo), and Tic-Tac-Toe (/ws/tictactoe)
+  const paintballWss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 512 * 1024,
+    perMessageDeflate: false,
+  });
+  const sumoWss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 1024 * 1024,
+    perMessageDeflate: false,
+  });
+  const tttWss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 512 * 1024,
+    perMessageDeflate: false,
+  });
 
   httpServer.on("upgrade", (request, socket, head) => {
     try {
+      // Disable Nagle's algorithm so tiny game packets flush immediately with 0ms TCP buffer delay
+      (socket as any)?.setNoDelay?.(true);
       const reqUrl = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`);
       if (reqUrl.pathname === "/ws/paintball") {
         paintballWss.handleUpgrade(request, socket, head, (ws) => {
           paintballWss.emit("connection", ws, request, reqUrl);
+        });
+      } else if (reqUrl.pathname === "/ws/sumo") {
+        sumoWss.handleUpgrade(request, socket, head, (ws) => {
+          sumoWss.emit("connection", ws, request, reqUrl);
+        });
+      } else if (reqUrl.pathname === "/ws/tictactoe") {
+        tttWss.handleUpgrade(request, socket, head, (ws) => {
+          tttWss.emit("connection", ws, request, reqUrl);
         });
       }
     } catch {
@@ -10470,31 +10810,38 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     }
   });
 
-  const paintballWsHeartbeat = setInterval(() => {
-    paintballWsRooms.forEach((clients, roomCode) => {
-      clients.forEach((client) => {
-        if (!client.isAlive) {
-          clients.delete(client);
+  const allWsHeartbeat = setInterval(() => {
+    const sweepRoomMap = <T extends { ws: WebSocket; isAlive: boolean }>(
+      map: Map<string, Set<T>>
+    ) => {
+      map.forEach((clients, roomCode) => {
+        clients.forEach((client) => {
+          if (!client.isAlive) {
+            clients.delete(client);
+            try {
+              client.ws.terminate();
+            } catch {
+              // ignore
+            }
+            return;
+          }
+          client.isAlive = false;
           try {
-            client.ws.terminate();
+            client.ws.ping();
           } catch {
             // ignore
           }
-          return;
-        }
-        client.isAlive = false;
-        try {
-          client.ws.ping();
-        } catch {
-          // ignore
+        });
+        if (clients.size === 0) {
+          map.delete(roomCode);
         }
       });
-      if (clients.size === 0) {
-        paintballWsRooms.delete(roomCode);
-      }
-    });
+    };
+    sweepRoomMap(paintballWsRooms);
+    sweepRoomMap(sumoWsRooms);
+    sweepRoomMap(tttWsRooms);
   }, 25000);
-  paintballWsHeartbeat.unref?.();
+  allWsHeartbeat.unref?.();
 
   paintballWss.on("connection", (ws: WebSocket, _req: any, reqUrl?: URL) => {
     const client: PaintballWsClient = {
@@ -10507,13 +10854,45 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
 
     const detachClient = () => {
       if (client.roomCode) {
-        const set = paintballWsRooms.get(client.roomCode);
+        const leftRoom = client.roomCode;
+        const leftId = client.playerId;
+        const set = paintballWsRooms.get(leftRoom);
         if (set) {
           set.delete(client);
           if (set.size === 0) {
-            paintballWsRooms.delete(client.roomCode);
+            paintballWsRooms.delete(leftRoom);
+          } else if (leftId) {
+            broadcastPaintballWs(leftRoom, { type: "peer_left", peerId: leftId }, ws);
           }
         }
+      }
+    };
+
+    const notifyPaintballLanDiscovery = (cleanCode: string) => {
+      const set = paintballWsRooms.get(cleanCode);
+      if (!set) return;
+      if (client.isHost) {
+        const studentIds: string[] = [];
+        set.forEach((c) => {
+          if (!c.isHost && c.playerId && c.playerId !== client.playerId) {
+            studentIds.push(c.playerId);
+          }
+        });
+        if (studentIds.length > 0 && ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: "peer_list", peerIds: studentIds }));
+          } catch {}
+        }
+      } else if (client.playerId) {
+        set.forEach((c) => {
+          if (c.isHost && c.ws.readyState === WebSocket.OPEN) {
+            try {
+              c.ws.send(
+                JSON.stringify({ type: "peer_joined", peerId: client.playerId, isHost: false })
+              );
+            } catch {}
+          }
+        });
       }
     };
 
@@ -10532,6 +10911,7 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
         paintballWsRooms.set(cleanCode, set);
       }
       set.add(client);
+      notifyPaintballLanDiscovery(cleanCode);
       return cleanCode;
     };
 
@@ -10614,6 +10994,27 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
       const activeCode = normalizeRoomCodeParam(msg.roomCode || client.roomCode);
       if (!activeCode) return;
 
+      // Classroom LAN WebRTC signaling relay for Hamster Paintball
+      if (msgType === "rtc_offer" || msgType === "rtc_answer" || msgType === "rtc_ice") {
+        const targetPeerId = String(msg.targetPeerId || "").trim();
+        const set = paintballWsRooms.get(activeCode);
+        if (set && targetPeerId) {
+          const out = JSON.stringify({
+            ...msg,
+            roomCode: activeCode,
+            fromPeerId: client.playerId || msg.fromPeerId || "",
+          });
+          set.forEach((c) => {
+            if (c.ws !== ws && c.playerId === targetPeerId && c.ws.readyState === WebSocket.OPEN) {
+              try {
+                c.ws.send(out);
+              } catch {}
+            }
+          });
+        }
+        return;
+      }
+
       if (msgType === "kinematic" || msgType === "player_full") {
         const entry =
           getExistingPaintballRoom(activeCode) ||
@@ -10657,9 +11058,11 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
             ? pData.lastStartedAt
             : existingPlayerEpoch || activeEpoch;
 
+        const withinMatchStartGrace = hostOverrideAt > 0 && now - hostOverrideAt < 2000;
         const isOlderMatchEpoch =
           !isHostAction &&
           hasExisting &&
+          withinMatchStartGrace &&
           activeEpoch > 1000 &&
           incomingEpoch > 0 &&
           incomingEpoch < activeEpoch;
@@ -10670,7 +11073,7 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
           !isHostAction &&
           hasExisting &&
           sameMatchSession &&
-          recentExistingMs < 1500 &&
+          recentExistingMs < 900 &&
           incomingSeq > 0 &&
           existingSeq > 0 &&
           incomingSeq < existingSeq &&
@@ -10767,6 +11170,511 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
                     events: []
                   }
             )
+          );
+        }
+      }
+    });
+
+    ws.on("close", detachClient);
+    ws.on("error", detachClient);
+  });
+
+  // ============================================================================
+  // REAL-TIME WEBSOCKET + LAN SIGNALING HUB: HAMSTER COMBAT (/ws/sumo)
+  // ============================================================================
+  sumoWss.on("connection", (ws: WebSocket, _req: any, reqUrl?: URL) => {
+    const client: GenericRoomWsClient = {
+      ws,
+      roomCode: "",
+      peerId: "",
+      isHost: false,
+      isAlive: true,
+    };
+
+    const detachClient = () => {
+      if (!client.roomCode) return;
+      const leftRoom = client.roomCode;
+      const leftId = client.peerId;
+      const set = sumoWsRooms.get(leftRoom);
+      if (set) {
+        set.delete(client);
+        if (set.size === 0) {
+          sumoWsRooms.delete(leftRoom);
+        } else if (leftId) {
+          broadcastRoomWs(sumoWsRooms, leftRoom, { type: "peer_left", peerId: leftId }, { excludeWs: ws });
+        }
+      }
+      client.roomCode = "";
+    };
+
+    const attachClient = (rawCode: string, peerId: string, isHost: boolean) => {
+      const cleanCode = normalizeRoomCodeParam(rawCode);
+      if (!cleanCode) return null;
+      if (client.roomCode && client.roomCode !== cleanCode) {
+        detachClient();
+      }
+      client.roomCode = cleanCode;
+      client.peerId = String(peerId || "").trim();
+      client.isHost = Boolean(isHost);
+      let set = sumoWsRooms.get(cleanCode);
+      if (!set) {
+        set = new Set();
+        sumoWsRooms.set(cleanCode, set);
+      }
+      set.add(client);
+
+      if (client.isHost) {
+        const studentIds: string[] = [];
+        set.forEach((c) => {
+          if (!c.isHost && c.peerId && c.peerId !== client.peerId) {
+            studentIds.push(c.peerId);
+          }
+        });
+        if (studentIds.length > 0 && ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: "peer_list", peerIds: studentIds }));
+          } catch {}
+        }
+      } else if (client.peerId) {
+        broadcastRoomWs(
+          sumoWsRooms,
+          cleanCode,
+          { type: "peer_joined", peerId: client.peerId, isHost: false },
+          { onlyHost: true, excludeWs: ws }
+        );
+      }
+      return cleanCode;
+    };
+
+    const sendSnapshot = (cleanCode: string) => {
+      const entry = getExistingSumoRoom(cleanCode);
+      if (ws.readyState !== WebSocket.OPEN) return;
+      try {
+        ws.send(
+          JSON.stringify(
+            entry
+              ? { type: "snapshot", exists: isSumoRoomActive(entry), ...serializeSumoRoom(entry) }
+              : {
+                  type: "snapshot",
+                  exists: false,
+                  serverNow: Date.now(),
+                  room: { roomCode: cleanCode, isUninitialized: true, hostClosed: false },
+                  players: [],
+                }
+          )
+        );
+      } catch {}
+    };
+
+    if (reqUrl) {
+      const qRoom = reqUrl.searchParams.get("room") || "";
+      const qPeerId = reqUrl.searchParams.get("peerId") || "";
+      const qIsHost = reqUrl.searchParams.get("isHost") === "1";
+      const attached = attachClient(qRoom, qPeerId, qIsHost);
+      if (attached && !qIsHost) {
+        sendSnapshot(attached);
+      }
+    }
+
+    ws.on("pong", () => {
+      client.isAlive = true;
+    });
+
+    ws.on("message", (raw) => {
+      client.isAlive = true;
+      let msg: any = null;
+      try {
+        msg = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf8"));
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== "object") return;
+      const now = Date.now();
+      const msgType = String(msg.type || "");
+
+      if (msgType === "ping") {
+        if (ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: "pong", serverNow: now, clientTs: msg.clientTs || 0 }));
+          } catch {}
+        }
+        return;
+      }
+
+      if (msgType === "join") {
+        const cleanCode = attachClient(msg.roomCode, msg.peerId, Boolean(msg.isHost));
+        if (cleanCode && !msg.isHost) {
+          sendSnapshot(cleanCode);
+        }
+        return;
+      }
+
+      const activeCode = normalizeRoomCodeParam(msg.roomCode || client.roomCode);
+      if (!activeCode) return;
+
+      if (msgType === "rtc_offer" || msgType === "rtc_answer" || msgType === "rtc_ice") {
+        relayRoomRtcSignal(
+          sumoWsRooms,
+          activeCode,
+          String(msg.targetPeerId || "").trim(),
+          { ...msg, roomCode: activeCode, fromPeerId: client.peerId || msg.fromPeerId || "" },
+          ws
+        );
+        return;
+      }
+
+      if (msgType === "request_snapshot") {
+        sendSnapshot(activeCode);
+        return;
+      }
+
+      if (msgType === "host_state") {
+        const entry = getOrCreateSumoRoom(activeCode);
+        if (!entry) return;
+        const roomPatch = msg.room;
+        const playersPatch = msg.players;
+        const replacePlayers = Boolean(msg.replacePlayers);
+
+        if (roomPatch && typeof roomPatch === "object") {
+          if (roomPatch.hostClosed === true) {
+            entry.room = {
+              ...entry.room,
+              ...roomPatch,
+              roomCode: entry.room.roomCode,
+              isUninitialized: true,
+              hostClosed: true,
+              updatedAt: now,
+            };
+          } else {
+            const normalizedPatch = { ...roomPatch };
+            if (normalizedPatch.phase === "QUESTION" && entry.room.phase !== "QUESTION") {
+              normalizedPatch.roundServerStartedAt = now;
+            }
+            entry.room = {
+              ...entry.room,
+              ...normalizedPatch,
+              roomCode: entry.room.roomCode,
+              isUninitialized: false,
+              hostClosed: false,
+              hostHeartbeatAt: now,
+              updatedAt: now,
+            };
+          }
+        }
+
+        if (Array.isArray(playersPatch)) {
+          const prevPlayers = new Map(entry.players);
+          if (replacePlayers) {
+            const patchIds = new Set(
+              playersPatch.map((p: any) => (p && p.id ? String(p.id) : "")).filter(Boolean)
+            );
+            entry.players.clear();
+            prevPlayers.forEach((p, id) => {
+              if (p?.kicked && now - Number(p.kickedAt || p.updatedAt || 0) <= 12000) {
+                entry.players.set(id, p);
+              } else if (
+                p &&
+                !p.kicked &&
+                !p.isBot &&
+                !patchIds.has(id) &&
+                now - Number(p.lastClientSeenAt || p.updatedAt || 0) <= 25000
+              ) {
+                entry.players.set(id, p);
+              }
+            });
+          }
+
+          const currentRound = Number(entry.room.roundNumber || 0);
+          const isQuestionPhase = entry.room.phase === "QUESTION";
+          playersPatch.forEach((pPatch: any) => {
+            if (!pPatch || !pPatch.id) return;
+            const existing = prevPlayers.get(pPatch.id) || {};
+            const isBot = Boolean(pPatch.isBot ?? existing.isBot);
+            const existingCharTs = Number(existing.characterUpdatedAt || 0);
+            const patchCharTs = Number(pPatch.characterUpdatedAt || 0);
+            const keepExistingIdentity = !isBot && existing.character && existingCharTs > patchCharTs;
+            const sameRoundActive =
+              !replacePlayers &&
+              !isBot &&
+              isQuestionPhase &&
+              existing.answeredRound === currentRound &&
+              pPatch.answeredRound === currentRound;
+            const existingPushes = Number(existing.roundPushes || 0);
+            const patchPushes = Number(pPatch.roundPushes || 0);
+            const mergedPlayer: Record<string, any> = {
+              ...existing,
+              ...pPatch,
+              kicked: false,
+              kickedAt: 0,
+              name: keepExistingIdentity && existing.name ? existing.name : (pPatch.name ?? existing.name),
+              character: keepExistingIdentity ? existing.character : (pPatch.character ?? existing.character),
+              characterUpdatedAt: Math.max(existingCharTs, patchCharTs),
+              joinedAt: Number(existing.joinedAt || pPatch.joinedAt || now),
+              lastClientSeenAt: Number(existing.lastClientSeenAt || pPatch.lastClientSeenAt || now),
+              updatedAt: now,
+            };
+            if (sameRoundActive) {
+              mergedPlayer.roundPushes = Math.max(existingPushes, patchPushes);
+              mergedPlayer.roundWrong = Math.max(
+                Number(existing.roundWrong || 0),
+                Number(pPatch.roundWrong || 0)
+              );
+              mergedPlayer.lastPushAt = Math.max(
+                Number(existing.lastPushAt || 0),
+                Number(pPatch.lastPushAt || 0)
+              );
+            }
+            entry.players.set(pPatch.id, mergedPlayer);
+          });
+        }
+
+        const skipPeerIds =
+          Array.isArray(msg.skipPeerIds) && msg.skipPeerIds.length > 0
+            ? new Set<string>(msg.skipPeerIds.map((x: any) => String(x)))
+            : undefined;
+        const serialized = serializeSumoRoom(entry);
+        broadcastRoomWs(
+          sumoWsRooms,
+          activeCode,
+          { type: "room_state", exists: isSumoRoomActive(entry), ...serialized },
+          { onlyStudents: true, excludeWs: ws, skipPeerIds }
+        );
+        return;
+      }
+
+      if (msgType === "student_action" && msg.player && msg.player.id) {
+        const entry = getExistingSumoRoom(activeCode);
+        const rawPlayer = msg.player;
+        const playerId = String(rawPlayer.id).trim();
+        let merged: Record<string, any> = { ...rawPlayer, id: playerId, updatedAt: now };
+        if (entry) {
+          const existing = entry.players.get(playerId) || {};
+          const currentRound = Number(entry.room.roundNumber || 0);
+          const sameRound =
+            entry.room.phase === "QUESTION" &&
+            rawPlayer.answeredRound === currentRound &&
+            existing.answeredRound === currentRound;
+          merged = {
+            ...existing,
+            ...rawPlayer,
+            id: playerId,
+            roundPushes: sameRound
+              ? Math.max(Number(existing.roundPushes || 0), Number(rawPlayer.roundPushes || 0))
+              : rawPlayer.roundPushes ?? existing.roundPushes ?? 0,
+            roundWrong: sameRound
+              ? Math.max(Number(existing.roundWrong || 0), Number(rawPlayer.roundWrong || 0))
+              : rawPlayer.roundWrong ?? existing.roundWrong ?? 0,
+            lastPushAt: sameRound
+              ? Math.max(Number(existing.lastPushAt || 0), Number(rawPlayer.lastPushAt || 0))
+              : rawPlayer.lastPushAt ?? existing.lastPushAt ?? 0,
+            lastClientSeenAt: now,
+            updatedAt: now,
+          };
+          entry.players.set(playerId, merged);
+        }
+        if (!msg.skipHostRelay) {
+          broadcastRoomWs(
+            sumoWsRooms,
+            activeCode,
+            {
+              type: "student_action",
+              serverNow: now,
+              player: merged,
+              isJoin: Boolean(msg.isJoin),
+              isHeartbeat: Boolean(msg.isHeartbeat),
+            },
+            { onlyHost: true, excludeWs: ws }
+          );
+        }
+      }
+    });
+
+    ws.on("close", detachClient);
+    ws.on("error", detachClient);
+  });
+
+  // ============================================================================
+  // REAL-TIME WEBSOCKET + LAN SIGNALING HUB: TIC-TAC-TOE (/ws/tictactoe)
+  // ============================================================================
+  tttWss.on("connection", (ws: WebSocket, _req: any, reqUrl?: URL) => {
+    const client: GenericRoomWsClient = {
+      ws,
+      roomCode: "",
+      peerId: "",
+      isHost: false,
+      isAlive: true,
+    };
+
+    const detachClient = () => {
+      if (!client.roomCode) return;
+      const leftRoom = client.roomCode;
+      const leftId = client.peerId;
+      const set = tttWsRooms.get(leftRoom);
+      if (set) {
+        set.delete(client);
+        if (set.size === 0) {
+          tttWsRooms.delete(leftRoom);
+        } else if (leftId) {
+          broadcastRoomWs(tttWsRooms, leftRoom, { type: "peer_left", peerId: leftId }, { excludeWs: ws });
+        }
+      }
+      client.roomCode = "";
+    };
+
+    const attachClient = (rawCode: string, peerId: string, isHost: boolean) => {
+      const cleanCode = normalizeRoomCodeParam(rawCode);
+      if (!cleanCode) return null;
+      if (client.roomCode && client.roomCode !== cleanCode) {
+        detachClient();
+      }
+      client.roomCode = cleanCode;
+      client.peerId = String(peerId || "").trim();
+      client.isHost = Boolean(isHost);
+      let set = tttWsRooms.get(cleanCode);
+      if (!set) {
+        set = new Set();
+        tttWsRooms.set(cleanCode, set);
+      }
+      set.add(client);
+
+      if (client.isHost) {
+        const studentIds: string[] = [];
+        set.forEach((c) => {
+          if (!c.isHost && c.peerId && c.peerId !== client.peerId) {
+            studentIds.push(c.peerId);
+          }
+        });
+        if (studentIds.length > 0 && ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: "peer_list", peerIds: studentIds }));
+          } catch {}
+        }
+      } else if (client.peerId) {
+        broadcastRoomWs(
+          tttWsRooms,
+          cleanCode,
+          { type: "peer_joined", peerId: client.peerId, isHost: false },
+          { onlyHost: true, excludeWs: ws }
+        );
+        const existing = tttRoomsMemory.get(cleanCode);
+        if (existing && !existing.closed && existing.state && ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(
+              JSON.stringify({
+                type: "STATE_UPDATE",
+                state: existing.state,
+                serverNow: Date.now(),
+              })
+            );
+          } catch {}
+        }
+      }
+      return cleanCode;
+    };
+
+    if (reqUrl) {
+      const qRoom = reqUrl.searchParams.get("room") || "";
+      const qPeerId = reqUrl.searchParams.get("peerId") || "";
+      const qIsHost = reqUrl.searchParams.get("isHost") === "1";
+      attachClient(qRoom, qPeerId, qIsHost);
+    }
+
+    ws.on("pong", () => {
+      client.isAlive = true;
+    });
+
+    ws.on("message", (raw) => {
+      client.isAlive = true;
+      let msg: any = null;
+      try {
+        msg = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf8"));
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== "object") return;
+      const now = Date.now();
+      const msgType = String(msg.type || "");
+
+      if (msgType === "ping") {
+        if (ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: "pong", serverNow: now, clientTs: msg.clientTs || 0 }));
+          } catch {}
+        }
+        return;
+      }
+
+      if (msgType === "join") {
+        attachClient(msg.roomCode, msg.peerId, Boolean(msg.isHost));
+        return;
+      }
+
+      const activeCode = normalizeRoomCodeParam(msg.roomCode || client.roomCode);
+      if (!activeCode) return;
+
+      if (msgType === "rtc_offer" || msgType === "rtc_answer" || msgType === "rtc_ice") {
+        relayRoomRtcSignal(
+          tttWsRooms,
+          activeCode,
+          String(msg.targetPeerId || "").trim(),
+          { ...msg, roomCode: activeCode, fromPeerId: client.peerId || msg.fromPeerId || "" },
+          ws
+        );
+        return;
+      }
+
+      if (msgType === "STATE_UPDATE" && msg.state) {
+        const nextStatus = String(msg.state?.status || "LOBBY");
+        const isClosed = nextStatus === "SETUP";
+        if (isClosed) {
+          tttRoomsMemory.delete(activeCode);
+        } else {
+          tttRoomsMemory.set(activeCode, {
+            roomCode: activeCode,
+            status: nextStatus,
+            closed: false,
+            state: msg.state,
+            updatedAt: now,
+          });
+        }
+        const skipPeerIds =
+          Array.isArray(msg.skipPeerIds) && msg.skipPeerIds.length > 0
+            ? new Set<string>(msg.skipPeerIds.map((x: any) => String(x)))
+            : undefined;
+        broadcastRoomWs(
+          tttWsRooms,
+          activeCode,
+          isClosed
+            ? { type: "ROOM_NOT_FOUND", serverNow: now }
+            : { type: "STATE_UPDATE", state: msg.state, serverNow: now },
+          { onlyStudents: true, excludeWs: ws, skipPeerIds }
+        );
+        return;
+      }
+
+      if (msgType === "ROOM_CLOSED") {
+        tttRoomsMemory.delete(activeCode);
+        broadcastRoomWs(
+          tttWsRooms,
+          activeCode,
+          { type: "ROOM_NOT_FOUND", serverNow: now },
+          { onlyStudents: true, excludeWs: ws }
+        );
+        return;
+      }
+
+      if (msgType === "PLAYER_ACTION" && msg.action) {
+        if (!msg.skipHostRelay) {
+          broadcastRoomWs(
+            tttWsRooms,
+            activeCode,
+            {
+              type: "PLAYER_ACTION",
+              action: msg.action,
+              fromPeerId: client.peerId,
+              serverNow: now,
+            },
+            { onlyHost: true, excludeWs: ws }
           );
         }
       }

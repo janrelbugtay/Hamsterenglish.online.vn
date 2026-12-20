@@ -60,6 +60,7 @@ import {
 import {
   getAllLocalUserGames,
   getDeletedGameIds,
+  getGamePlayCount,
   isGameOwnedByUser,
   isLocalOnlyGameId,
   isSyntheticOrSampleGame,
@@ -1412,7 +1413,7 @@ export const GamesLibrary = ({
                         e.dataTransfer.effectAllowed = 'move';
                       }}
                       onClick={() => {
-                        openGameInNewTab(game);
+                        openGameInNewTab(game, undefined, { source: 'my-games', launchedBy: user });
                       }}
                       className={`perf-card group bg-white dark:bg-slate-900 rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.05)] hover:shadow-lg hover:-translate-y-0.5 transition-all duration-150 border border-slate-200/90 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-500/60 flex flex-col relative cursor-pointer ${
                         openMenuId === game.id ? 'z-50' : 'z-10'
@@ -1464,6 +1465,16 @@ export const GamesLibrary = ({
                                   <Lock size={12} className="shrink-0" />
                                   <span>{t('gamesLib.private')}</span>
                                 </span>
+                              )}
+
+                              {getGamePlayCount(game) > 0 && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300 font-semibold tabular-nums">
+                                    <Play size={10} className="fill-current text-indigo-500 shrink-0" />
+                                    <span>{getGamePlayCount(game).toLocaleString()} {getGamePlayCount(game) === 1 ? 'play' : 'plays'}</span>
+                                  </span>
+                                </>
                               )}
 
                               {folderLabel && !selectedFolderId && (
@@ -1529,7 +1540,7 @@ export const GamesLibrary = ({
                             onClick={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
-                              openGameInNewTab(game);
+                              openGameInNewTab(game, undefined, { source: 'my-games', launchedBy: user });
                             }}
                             className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-2 px-3.5 rounded-xl shadow-2xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                           >
@@ -2020,7 +2031,7 @@ export const GamesLibrary = ({
         onClose={() => setInterchangeableGameModal(null)}
         onSelectMode={(mode, adaptedData) => {
           setInterchangeableGameModal(null);
-          openGameInNewTab(adaptedData, mode);
+          openGameInNewTab(adaptedData, mode, { source: 'my-games', launchedBy: user });
         }}
       />
 

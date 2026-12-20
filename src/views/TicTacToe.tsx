@@ -5,6 +5,7 @@ import { db, safeFirestoreWrite, isFirestoreQuotaError, isFirestoreQuotaExhauste
 import { doc, setDoc, getDoc, onSnapshot, collection, addDoc, query, orderBy, deleteDoc } from 'firebase/firestore';
 import { QRCodeSVG } from 'qrcode.react';
 import { UnifiedGameSetup } from '../components/UnifiedGameSetup';
+import { ClassroomRealtimeClient } from '../utils/classroomRealtime';
 
 
 /**
@@ -54,11 +55,15 @@ import { UnifiedGameSetup } from '../components/UnifiedGameSetup';
  * ============================================================================
  */
 
-// --- Network Simulator (Replaces Firebase for local multi-tab testing) ---
+// --- Ultra-Low-Ping Classroom Network Manager (WebRTC LAN P2P -> /ws/tictactoe WebSocket -> Firestore Fallback) ---
 const NetworkManager = {
     isHost: false,
     roomId: null as string | null,
     playerId: null as string | null,
+    realtimeClient: null as ClassroomRealtimeClient | null,
+    isRealtimeHealthy: false,
+    seenActionIds: new Set<string>(),
+    lastHttpStatus: null as string | null,
     unsubscribeState: null as any,
     unsubscribeActions: null as any,
     hostBroadcastChannel: null as BroadcastChannel | null,
@@ -66,11 +71,55 @@ const NetworkManager = {
     broadcastTimeout: null as any,
     pendingState: null as any,
     lastBroadcastTime: 0,
+    dispatchHostActionOnce: (action: any) => {
+        if (!action || !NetworkManager.messageCallback) return;
+        const netId = typeof action._netId === 'string' ? action._netId : null;
+        if (netId) {
+            if (NetworkManager.seenActionIds.has(netId)) return;
+            NetworkManager.seenActionIds.add(netId);
+            if (NetworkManager.seenActionIds.size > 400) {
+                const first = NetworkManager.seenActionIds.values().next().value;
+                if (first) NetworkManager.seenActionIds.delete(first);
+            }
+        }
+        NetworkManager.messageCallback({ type: 'PLAYER_ACTION', action });
+    },
     init: (room: string, isHostRole: boolean, id: string) => {
         NetworkManager.roomId = room;
         NetworkManager.isHost = isHostRole;
         NetworkManager.playerId = id;
         NetworkManager.cleanup();
+
+        // Primary Ultra-Low-Ping Transport: Classroom LAN P2P (~2-10ms) + TCP_NODELAY WebSocket (~20-40ms)
+        const rtClient = new ClassroomRealtimeClient({
+            wsPath: '/ws/tictactoe',
+            roomCode: room,
+            peerId: id,
+            isHost: isHostRole,
+            onMessage: (msg) => {
+                if (!msg || typeof msg !== 'object' || !NetworkManager.messageCallback) return;
+                if (isHostRole) {
+                    if (msg.type === 'PLAYER_ACTION' && msg.action) {
+                        NetworkManager.dispatchHostActionOnce(msg.action);
+                    }
+                } else {
+                    if (msg.type === 'STATE_UPDATE' && msg.state) {
+                        if (msg.state.status === 'SETUP') {
+                            NetworkManager.messageCallback({ type: 'ROOM_NOT_FOUND' });
+                        } else {
+                            NetworkManager.messageCallback({ type: 'STATE_UPDATE', state: msg.state });
+                        }
+                    } else if (msg.type === 'ROOM_NOT_FOUND') {
+                        NetworkManager.messageCallback({ type: 'ROOM_NOT_FOUND' });
+                    }
+                }
+            },
+            onConnectionChange: (st) => {
+                NetworkManager.isRealtimeHealthy = st.wsOpen || st.lanPeers > 0;
+            }
+        });
+        NetworkManager.realtimeClient = rtClient;
+        rtClient.connect();
 
         if (isHostRole) {
             if (typeof BroadcastChannel !== 'undefined') {
@@ -85,29 +134,32 @@ const NetworkManager = {
                 } catch {}
             }
 
-            const actionsRef = collection(db, 'ttt_rooms', room, 'actions');
-            const q = query(actionsRef, orderBy('timestamp', 'asc'));
-            
-            NetworkManager.unsubscribeActions = onSnapshot(q, (snapshot) => {
-                snapshot.docChanges().forEach((change) => {
-                    if (change.type === 'added') {
-                        const data = change.doc.data();
-                        if (NetworkManager.messageCallback) {
-                            NetworkManager.messageCallback({ type: 'PLAYER_ACTION', action: data.action });
+            if (!isFirestoreQuotaExhausted()) {
+                const actionsRef = collection(db, 'ttt_rooms', room, 'actions');
+                const q = query(actionsRef, orderBy('timestamp', 'asc'));
+
+                NetworkManager.unsubscribeActions = onSnapshot(q, (snapshot) => {
+                    snapshot.docChanges().forEach((change) => {
+                        if (change.type === 'added') {
+                            const data = change.doc.data();
+                            NetworkManager.dispatchHostActionOnce(data.action);
+                            safeFirestoreWrite(() => deleteDoc(change.doc.ref));
                         }
-                        safeFirestoreWrite(() => deleteDoc(change.doc.ref));
-                    }
+                    });
+                }, (err) => {
+                    if (isFirestoreQuotaError(err)) markFirestoreQuotaExhausted(err);
+                    console.warn("TicTacToe action listener notice:", err?.message || err);
                 });
-            }, (err) => {
-                if (isFirestoreQuotaError(err)) markFirestoreQuotaExhausted(err);
-                console.warn("TicTacToe action listener notice:", err?.message || err);
-            });
-        } else {
+            }
+        } else if (!isFirestoreQuotaExhausted()) {
             const roomRef = doc(db, 'ttt_rooms', room);
             NetworkManager.unsubscribeState = onSnapshot(roomRef, (docSnap) => {
                 if (!NetworkManager.messageCallback) return;
+                // When LAN P2P or WebSocket is live, let realtime stream drive updates unless Firestore signals closed
                 if (!docSnap.exists()) {
-                    NetworkManager.messageCallback({ type: 'ROOM_NOT_FOUND' });
+                    if (!NetworkManager.isRealtimeHealthy) {
+                        NetworkManager.messageCallback({ type: 'ROOM_NOT_FOUND' });
+                    }
                     return;
                 }
                 const data = docSnap.data();
@@ -115,31 +167,49 @@ const NetworkManager = {
                     NetworkManager.messageCallback({ type: 'ROOM_NOT_FOUND' });
                     return;
                 }
-                NetworkManager.messageCallback({ type: 'STATE_UPDATE', state: data.state });
+                if (!NetworkManager.isRealtimeHealthy) {
+                    NetworkManager.messageCallback({ type: 'STATE_UPDATE', state: data.state });
+                }
             }, (err) => {
                 if (isFirestoreQuotaError(err)) markFirestoreQuotaExhausted(err);
                 console.warn("TicTacToe state listener notice:", err?.message || err);
             });
         }
     },
-    // Host broadcasts state to all players
+    // Host broadcasts state to all players immediately (0ms throttle over LAN P2P + WebSocket!)
     broadcastState: (state: any) => {
         if (!NetworkManager.isHost || !NetworkManager.roomId) return;
         const activeRoomId = NetworkManager.roomId;
         const nextStatus = state?.status || 'LOBBY';
         const isClosed = nextStatus === 'SETUP';
-
-        fetch(`/api/tictactoe/room/${encodeURIComponent(activeRoomId)}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: nextStatus, closed: isClosed })
-        }).catch(() => {});
-
         const now = Date.now();
-        const timeSinceLast = now - (NetworkManager.lastBroadcastTime || 0);
-        const THROTTLE_MS = 500; // max 2 updates per second
 
-        if (timeSinceLast >= THROTTLE_MS) {
+        // 1. Instant 0ms Classroom LAN P2P + TCP_NODELAY WebSocket broadcast
+        const sentRealtime = Boolean(
+            NetworkManager.realtimeClient?.broadcastFromHost({
+                type: 'STATE_UPDATE',
+                roomCode: activeRoomId,
+                state,
+                serverNow: now
+            })
+        );
+
+        // 2. Keep Express HTTP room validation registry fresh on status changes or when realtime is offline
+        if (!sentRealtime || NetworkManager.lastHttpStatus !== nextStatus || isClosed) {
+            NetworkManager.lastHttpStatus = nextStatus;
+            fetch(`/api/tictactoe/room/${encodeURIComponent(activeRoomId)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status: nextStatus, closed: isClosed, state })
+            }).catch(() => {});
+        }
+
+        // 3. Background Firestore persistence (throttled gently when realtime is healthy to save quota & latency)
+        if (isFirestoreQuotaExhausted()) return;
+        const timeSinceLast = now - (NetworkManager.lastBroadcastTime || 0);
+        const THROTTLE_MS = sentRealtime ? 1500 : 500;
+
+        if (timeSinceLast >= THROTTLE_MS || isClosed) {
             NetworkManager.lastBroadcastTime = now;
             const roomRef = doc(db, 'ttt_rooms', activeRoomId);
             safeFirestoreWrite(() => setDoc(roomRef, { state, closed: isClosed, updatedAt: now }));
@@ -163,19 +233,38 @@ const NetworkManager = {
     closeRoom: (room?: string | null) => {
         const target = String(room || NetworkManager.roomId || '').trim().toUpperCase();
         if (!target) return;
+        NetworkManager.realtimeClient?.broadcastFromHost({
+            type: 'ROOM_CLOSED',
+            roomCode: target
+        });
         fetch(`/api/tictactoe/room/${encodeURIComponent(target)}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ status: 'SETUP', closed: true })
         }).catch(() => {});
-        const roomRef = doc(db, 'ttt_rooms', target);
-        safeFirestoreWrite(() => setDoc(roomRef, { state: { roomId: target, status: 'SETUP' }, closed: true, updatedAt: Date.now() }));
+        if (!isFirestoreQuotaExhausted()) {
+            const roomRef = doc(db, 'ttt_rooms', target);
+            safeFirestoreWrite(() => setDoc(roomRef, { state: { roomId: target, status: 'SETUP' }, closed: true, updatedAt: Date.now() }));
+        }
     },
-    // Player sends action to host
+    // Player sends action to host immediately over LAN P2P -> WebSocket (Firestore fallback only if offline)
     sendActionToHost: (action: any) => {
         if (NetworkManager.isHost || !NetworkManager.roomId) return;
-        const actionsRef = collection(db, 'ttt_rooms', NetworkManager.roomId, 'actions');
-        safeFirestoreWrite(() => addDoc(actionsRef, { action, timestamp: Date.now() }));
+        const taggedAction = {
+            ...action,
+            _netId: `${NetworkManager.playerId || 'p'}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+        };
+        const sentRealtime = Boolean(
+            NetworkManager.realtimeClient?.sendFromStudent({
+                type: 'PLAYER_ACTION',
+                roomCode: NetworkManager.roomId,
+                action: taggedAction
+            })
+        );
+        if (!sentRealtime && !isFirestoreQuotaExhausted()) {
+            const actionsRef = collection(db, 'ttt_rooms', NetworkManager.roomId, 'actions');
+            safeFirestoreWrite(() => addDoc(actionsRef, { action: taggedAction, timestamp: Date.now() }));
+        }
     },
     // Listeners
     onMessage: (callback: (data: any) => void) => {
@@ -186,6 +275,13 @@ const NetworkManager = {
             clearTimeout(NetworkManager.broadcastTimeout);
             NetworkManager.broadcastTimeout = null;
         }
+        if (NetworkManager.realtimeClient) {
+            NetworkManager.realtimeClient.destroy();
+            NetworkManager.realtimeClient = null;
+        }
+        NetworkManager.isRealtimeHealthy = false;
+        NetworkManager.lastHttpStatus = null;
+        NetworkManager.seenActionIds.clear();
         if (NetworkManager.hostBroadcastChannel) {
             try {
                 NetworkManager.hostBroadcastChannel.close();

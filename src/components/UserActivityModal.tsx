@@ -1,11 +1,18 @@
 import React, { useState, useMemo } from 'react';
 import {
-  X, Gamepad2, Clock, Calendar, CheckCircle2, AlertCircle,
-  Play, Eye, EyeOff, Search, Sparkles, ExternalLink, ShieldCheck,
-  User, Mail, Copy, Check, ChevronDown, ChevronUp, Layers, HelpCircle
+  X, Gamepad2, Clock, Calendar, CheckCircle2,
+  Play, Eye, EyeOff, Search, ShieldCheck,
+  Mail, Copy, Check, ChevronDown, ChevronUp, HelpCircle,
+  Wrench, Users
 } from 'lucide-react';
-import { getGameTypeMeta, formatRelativeTime, UserActivityEvent } from '../utils/activityTracker';
-import { isGameOwnedByUser, getUserCreatedGames } from '../utils/platformCache';
+import {
+  getGameTypeMeta,
+  formatRelativeTime,
+  formatExactDateTime,
+  getActivityTimeMs,
+  UserActivityEvent,
+} from '../utils/activityTracker';
+import { getUserCreatedGames, getGamePlayCount } from '../utils/platformCache';
 
 interface UserActivityModalProps {
   user: any;
@@ -22,16 +29,18 @@ export function UserActivityModal({
   onClose,
   onLaunchGame
 }: UserActivityModalProps) {
-  const [activeTab, setActiveTab] = useState<'games' | 'activity'>('games');
+  const userGames = useMemo(() => {
+    return getUserCreatedGames(user, games, activities);
+  }, [games, activities, user]);
+
+  const [activeTab, setActiveTab] = useState<'games' | 'activity'>(() =>
+    getUserCreatedGames(user, games, activities).length > 0 ? 'games' : 'activity'
+  );
+  const [activityFilter, setActivityFilter] = useState<'all' | 'play' | 'create' | 'tool' | 'login'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedGameType, setSelectedGameType] = useState<string>('all');
   const [expandedGameId, setExpandedGameId] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState(false);
-
-  // Filter games by user (including public, private, local computer saves, and activity-tracked games)
-  const userGames = useMemo(() => {
-    return getUserCreatedGames(user, games, activities);
-  }, [games, activities, user]);
 
   // Filtered games based on search and type filter
   const filteredGames = useMemo(() => {
@@ -107,22 +116,57 @@ export function UserActivityModal({
       combined.push(loginEvent);
     }
 
-    // Sort descending by timestamp
+    // Sort descending by exact createdAtMs / timestamp
     combined.sort((a, b) => {
-      const getMs = (val: any) => {
-        if (!val) return 0;
-        if (val.toMillis) return val.toMillis();
-        if (val.seconds) return val.seconds * 1000;
-        if (typeof val === 'number') return val;
-        if (typeof val === 'string') return new Date(val).getTime();
-        if (val instanceof Date) return val.getTime();
-        return 0;
-      };
-      return getMs(b.timestamp) - getMs(a.timestamp);
+      const tb = getActivityTimeMs(b.createdAtMs, b.timestamp);
+      const ta = getActivityTimeMs(a.createdAtMs, a.timestamp);
+      return tb - ta;
     });
 
-    return combined;
+    // Collapse noisy legacy duplicate sign-in events within 15 minutes of each other
+    const deduped: UserActivityEvent[] = [];
+    let lastKeptLoginMs = 0;
+    combined.forEach((evt) => {
+      const act = evt.action || evt.actionType;
+      const ms = getActivityTimeMs(evt.createdAtMs, evt.timestamp);
+      if (act === 'login') {
+        if (lastKeptLoginMs && Math.abs(lastKeptLoginMs - ms) < 15 * 60 * 1000) {
+          return;
+        }
+        lastKeptLoginMs = ms;
+      }
+      deduped.push(evt);
+    });
+
+    return deduped;
   }, [activities, user, userGames]);
+
+  const activityCounts = useMemo(() => {
+    let play = 0;
+    let create = 0;
+    let tool = 0;
+    let login = 0;
+    userActivities.forEach((act) => {
+      const a = act.action || act.actionType;
+      if (a === 'play_game' || a === 'host_multiplayer' || a === 'join_multiplayer') play++;
+      else if (a === 'create_game' || a === 'edit_game') create++;
+      else if (a === 'open_tool' || a === 'create_class') tool++;
+      else if (a === 'login') login++;
+    });
+    return { total: userActivities.length, play, create, tool, login };
+  }, [userActivities]);
+
+  const filteredActivities = useMemo(() => {
+    if (activityFilter === 'all') return userActivities;
+    return userActivities.filter((act) => {
+      const a = act.action || act.actionType;
+      if (activityFilter === 'play') return a === 'play_game' || a === 'host_multiplayer' || a === 'join_multiplayer';
+      if (activityFilter === 'create') return a === 'create_game' || a === 'edit_game';
+      if (activityFilter === 'tool') return a === 'open_tool' || a === 'create_class';
+      if (activityFilter === 'login') return a === 'login';
+      return true;
+    });
+  }, [userActivities, activityFilter]);
 
   // Unique game types created by user for filtering
   const availableGameTypes = useMemo(() => {
@@ -355,15 +399,21 @@ export function UserActivityModal({
                           </div>
 
                           {/* Created info */}
-                          <div className="flex items-center justify-between text-[11px] text-slate-400 mb-3">
+                          <div className="flex items-center justify-between text-[11px] text-slate-400 mb-3 tabular-nums">
                             <span className="flex items-center gap-1">
                               <Calendar size={13} />
                               {game.createdAt ? new Date(game.createdAt).toLocaleDateString() : 'Earlier'}
                             </span>
-                            <span className="flex items-center gap-1 font-semibold text-indigo-600 dark:text-indigo-400">
-                              <HelpCircle size={13} />
-                              {qCount} question{qCount === 1 ? '' : 's'}
-                            </span>
+                            <div className="flex items-center gap-3">
+                              <span className="flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
+                                <Play size={11} className="fill-current" />
+                                {getGamePlayCount(game).toLocaleString()} {getGamePlayCount(game) === 1 ? 'play' : 'plays'}
+                              </span>
+                              <span className="flex items-center gap-1 font-semibold text-indigo-600 dark:text-indigo-400">
+                                <HelpCircle size={13} />
+                                {qCount} question{qCount === 1 ? '' : 's'}
+                              </span>
+                            </div>
                           </div>
                         </div>
 
@@ -469,29 +519,60 @@ export function UserActivityModal({
           {/* TAB 2: USER ACTIVITY TIMELINE */}
           {activeTab === 'activity' && (
             <div className="space-y-4">
-              <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex items-center justify-between">
-                <div>
-                  <h4 className="font-bold text-sm text-slate-800 dark:text-slate-100">
-                    Session & Action History
-                  </h4>
-                  <p className="text-xs text-slate-400">
-                    Logged timestamps for authentication, game creations, and interactions.
-                  </p>
+              <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="font-bold text-sm text-slate-800 dark:text-slate-100">
+                      Detailed Session &amp; Gameplay History
+                    </h4>
+                    <p className="text-xs text-slate-400">
+                      Shows exact games played, modes used, studio tools opened, creations, and sign-ins.
+                    </p>
+                  </div>
+                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 self-start sm:self-auto tabular-nums">
+                    {filteredActivities.length} {filteredActivities.length === 1 ? 'Event' : 'Events'}
+                  </span>
                 </div>
-                <span className="px-3 py-1 rounded-full text-xs font-bold bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400">
-                  {userActivities.length} Events Recorded
-                </span>
+
+                {/* Activity Filter Bar */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-700/70">
+                  {[
+                    { id: 'all' as const, label: `All (${activityCounts.total})` },
+                    { id: 'play' as const, label: `Games Played (${activityCounts.play})` },
+                    { id: 'create' as const, label: `Created / Edited (${activityCounts.create})` },
+                    { id: 'tool' as const, label: `Class Tools (${activityCounts.tool})` },
+                    { id: 'login' as const, label: `Sign-ins (${activityCounts.login})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      onClick={() => setActivityFilter(tab.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer tabular-nums ${
+                        activityFilter === tab.id
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              {userActivities.length > 0 ? (
-                <div className="relative pl-6 space-y-4 before:absolute before:left-2.5 before:top-3 before:bottom-3 before:w-0.5 before:bg-indigo-200 dark:before:bg-indigo-900/60">
-                  {userActivities.map((act, idx) => {
-                    const isGameCreation = act.action === 'create_game';
-                    const isLogin = act.action === 'login';
-                    const isPlay = act.action === 'play_game';
+              {filteredActivities.length > 0 ? (
+                <div className="relative pl-6 space-y-3.5 before:absolute before:left-2.5 before:top-3 before:bottom-3 before:w-0.5 before:bg-indigo-200 dark:before:bg-indigo-900/60">
+                  {filteredActivities.map((act, idx) => {
+                    const actionType = act.action || act.actionType || 'play_game';
+                    const isGameCreation = actionType === 'create_game' || actionType === 'edit_game';
+                    const isLogin = actionType === 'login';
+                    const isPlay = actionType === 'play_game';
+                    const isMultiplayer = actionType === 'host_multiplayer' || actionType === 'join_multiplayer';
+                    const isTool = actionType === 'open_tool' || actionType === 'create_class';
+                    const modeMeta = act.gameType || act.playMode ? getGameTypeMeta(act.gameType || act.playMode) : null;
+                    const relativeStr = formatRelativeTime(act.createdAtMs, act.timestamp);
+                    const exactStr = formatExactDateTime(act.createdAtMs, act.timestamp);
 
                     return (
-                      <div key={idx} className="relative group">
+                      <div key={act.id || idx} className="relative group">
                         {/* Timeline node */}
                         <div className={`absolute -left-6 top-1 w-5 h-5 rounded-full flex items-center justify-center ring-4 ring-white dark:ring-slate-900 ${
                           isGameCreation
@@ -500,12 +581,22 @@ export function UserActivityModal({
                             ? 'bg-emerald-600 text-white'
                             : isPlay
                             ? 'bg-blue-600 text-white'
+                            : isMultiplayer
+                            ? 'bg-teal-600 text-white'
+                            : isTool
+                            ? 'bg-amber-600 text-white'
                             : 'bg-indigo-600 text-white'
                         }`}>
                           {isGameCreation ? (
                             <Gamepad2 size={11} />
                           ) : isLogin ? (
                             <CheckCircle2 size={11} />
+                          ) : isPlay ? (
+                            <Play size={10} className="fill-current ml-0.5" />
+                          ) : isMultiplayer ? (
+                            <Users size={11} />
+                          ) : isTool ? (
+                            <Wrench size={10} />
                           ) : (
                             <Clock size={11} />
                           )}
@@ -515,10 +606,10 @@ export function UserActivityModal({
                         <div className="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/70 shadow-sm">
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1">
                             <h5 className="font-bold text-sm text-slate-800 dark:text-slate-100">
-                              {act.title || act.action}
+                              {act.title || (act.gameTitle ? `Played "${act.gameTitle}"` : actionType)}
                             </h5>
-                            <span className="text-xs font-medium text-slate-400">
-                              {formatRelativeTime(act.timestamp)}
+                            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+                              {relativeStr}
                             </span>
                           </div>
 
@@ -528,19 +619,26 @@ export function UserActivityModal({
                             </p>
                           )}
 
-                          <div className="flex items-center gap-3 mt-2 text-[11px] text-slate-400 font-mono">
-                            <span>
-                              {act.timestamp?.toMillis 
-                                ? new Date(act.timestamp.toMillis()).toLocaleString()
-                                : act.timestamp?.seconds
-                                ? new Date(act.timestamp.seconds * 1000).toLocaleString()
-                                : typeof act.timestamp === 'string'
-                                ? new Date(act.timestamp).toLocaleString()
-                                : 'Recorded Time'}
-                            </span>
-                            {act.gameType && (
+                          <div className="flex flex-wrap items-center gap-2 mt-2.5 text-[11px] text-slate-400 font-mono">
+                            <span className="tabular-nums">{exactStr}</span>
+                            {modeMeta && (
+                              <span className={`px-2 py-0.5 rounded font-sans font-semibold text-[10px] ${modeMeta.badgeBg}`}>
+                                {modeMeta.icon} {modeMeta.name}
+                              </span>
+                            )}
+                            {act.source && (
                               <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-sans font-semibold text-[10px]">
-                                {getGameTypeMeta(act.gameType).name}
+                                {act.source}
+                              </span>
+                            )}
+                            {act.classLevel && (
+                              <span className="px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 font-sans font-semibold text-[10px]">
+                                {act.classLevel}
+                              </span>
+                            )}
+                            {act.roomCode && (
+                              <span className="px-2 py-0.5 rounded bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 font-mono font-bold text-[10px]">
+                                Room {act.roomCode}
                               </span>
                             )}
                           </div>
@@ -556,7 +654,9 @@ export function UserActivityModal({
                     No Activity Recorded
                   </h4>
                   <p className="text-xs text-slate-400 max-w-sm mx-auto mt-1">
-                    No session or creation events have been logged for this account yet.
+                    {activityFilter === 'all'
+                      ? 'No session, gameplay, or creation events have been logged for this account yet.'
+                      : 'No events match this activity filter.'}
                   </p>
                 </div>
               )}
