@@ -30,6 +30,7 @@ import { db } from '../lib/firebase';
 import { GameCategoryId } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
 import { CreateHomeworkModal } from './CreateHomeworkModal';
+import { UnifiedStudyMode } from './UnifiedStudyMode';
 import {
   extractSingleWordFlashcardItems,
   isOneWordFlashcardPlayableInSumo,
@@ -53,6 +54,7 @@ export type PlayableGameMode =
   | 'shark-attack'
   | 'yoga-quiz'
   | 'sumo'
+  | 'push-wars'
   | 'bubble-sentence-pro'
   | 'mystery-box'
   | 'tic-tac-toe'
@@ -269,6 +271,24 @@ export const PLAYABLE_GAME_OPTIONS: GameOptionConfig[] = [
     accentText: 'text-rose-600 dark:text-rose-400',
   },
   {
+    id: 'push-wars',
+    title: 'Push Wars',
+    shortAction: 'Play Push Wars',
+    tagline: '3D Color Territory Push · Team Blue vs Team Pink',
+    description: 'Pick your 3D character and answer fast to push your team color across the entire screen until you conquer 100%!',
+    players: '2 Teams · Full-Screen Color Push',
+    category: 'board-trivia',
+    emoji: '💥',
+    image: '/images/push-wars-card.jpg',
+    fallbackImage: '/images/hamster-combat-card.jpg',
+    gradient: 'from-blue-600 via-fuchsia-500 to-pink-500',
+    cardBg: 'bg-pink-50/70 dark:bg-pink-950/25 hover:bg-pink-100/80 dark:hover:bg-pink-900/35',
+    cardBorder: 'border-pink-200 dark:border-pink-800/70',
+    btnBg: 'bg-pink-600 hover:bg-pink-700',
+    btnShadow: 'shadow-[0_4px_0_#9d174d]',
+    accentText: 'text-pink-600 dark:text-pink-400',
+  },
+  {
     id: 'mystery-box',
     title: 'Mystery Box',
     shortAction: 'Play in Mystery Box',
@@ -460,6 +480,7 @@ const EXPLICIT_NON_MYSTERY_BOX_MODES = new Set([
   'sumo',
   'sumotags',
   'sumoshowdown',
+  'pushwars',
   'yoga',
   'yogaquiz',
   'bubbleisland',
@@ -533,6 +554,7 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
     if (normalized === 'slapandchop' || normalized === 'slapchop' || normalized === 'mosquitoslap') return 'slap-and-chop';
     if (normalized === 'sharkattack' || normalized === 'sharkstairs') return 'shark-attack';
     if (normalized === 'sumo' || normalized === 'sumotags' || normalized === 'sumoshowdown' || normalized === 'hamstercombat') return 'sumo';
+    if (normalized === 'pushwars') return 'push-wars';
     if (normalized === 'yoga' || normalized === 'yogaquiz') return 'yoga-quiz';
     if (normalized === 'mysterybox') return 'mystery-box';
     if (normalized === 'bubbleisland' || normalized === 'bubblesentencepro') return 'bubble-sentence-pro';
@@ -557,6 +579,7 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
   if (title.includes('slap') || title.includes('chop') || title.includes('mosquito')) return 'slap-and-chop';
   if (title.includes('shark')) return 'shark-attack';
   if (title.includes('sumo') || title.includes('hamster combat')) return 'sumo';
+  if (title.includes('push wars') || title.includes('pushwars')) return 'push-wars';
   if (title.includes('yoga')) return 'yoga-quiz';
   if (title.includes('bubble island')) return 'bubble-sentence-pro';
   if (title.includes('tic tac toe') || title.includes('tic-tac-toe')) return 'tic-tac-toe';
@@ -575,6 +598,9 @@ export function isGameModePublished(
   if (!publishedMap || Object.keys(publishedMap).length === 0) return true;
   if (publishedMap[modeId] === false) return false;
   if (modeId === 'sumo' && (publishedMap['sumo-tags'] === false || publishedMap['sumo-showdown'] === false)) {
+    return false;
+  }
+  if (modeId === 'push-wars' && publishedMap['pushwars'] === false) {
     return false;
   }
   if (modeId === 'bubble-sentence-pro' && (publishedMap['bubble-island'] === false || publishedMap['bubblesentencepro'] === false)) {
@@ -842,14 +868,14 @@ export function GameModeModal({
       return PLAYABLE_GAME_OPTIONS.filter(
         (opt) =>
           opt.id === 'flashcards-match' ||
-          (isOneWordFlashcardForSumo && opt.id === 'sumo')
+          (isOneWordFlashcardForSumo && (opt.id === 'sumo' || opt.id === 'push-wars'))
       );
     }
     if (isSingleAnswerOnly) {
       return PLAYABLE_GAME_OPTIONS.filter(
         (opt) =>
           opt.id === 'mystery-box' ||
-          (isOneWordFlashcardForSumo && opt.id === 'sumo')
+          (isOneWordFlashcardForSumo && (opt.id === 'sumo' || opt.id === 'push-wars'))
       );
     }
     return PLAYABLE_GAME_OPTIONS.filter(
@@ -874,23 +900,41 @@ export function GameModeModal({
         : Array.isArray(gameData.questions) && gameData.questions.length > 0
         ? gameData.questions
         : Array.isArray(gameData.cards) && gameData.cards.length > 0
-        ? gameData.cards.map((c: any, idx: number) => ({
-            id: c.id || idx + 1,
-            text: c.frontText || c.front || `Card ${idx + 1}`,
-            options: [c.backText || c.back || 'Answer', 'Option B', 'Option C', 'Option D'],
-            answerIndex: 0,
-            image: c.frontMedia || c.image || '',
-          }))
+        ? gameData.cards.map((c: any, idx: number) => {
+            const frontText = c.frontText || c.front || '';
+            const backText = c.backText || c.back || '';
+            const frontImg = c.frontMedia || c.frontImage || c.image || c.imageUrl || '';
+            const backImg = c.backMedia || c.backImage || '';
+            const rawBackOpt = backText && backImg ? `${backText}|||${backImg}` : backImg || backText;
+            return {
+              id: c.id || idx + 1,
+              text: frontText || (frontImg ? '' : `Card ${idx + 1}`),
+              options: rawBackOpt ? [rawBackOpt] : [],
+              optionImages: backImg ? [backImg] : [],
+              answerIndex: 0,
+              image: frontImg,
+              frontMedia: frontImg,
+              backMedia: backImg,
+            };
+          })
         : []) || [];
 
     const mapped = (Array.isArray(rawQuestions) ? rawQuestions : []).map((q: any, idx: number) => {
-      const rawPrompt = q.text || q.question || q.frontText || q.front || `Question ${idx + 1}`;
+      const rawPrompt = q.text || q.question || q.frontText || q.front || '';
       const parsedPrompt = splitEmbeddedMediaValue(rawPrompt);
-      const text = parsedPrompt.text || `Question ${idx + 1}`;
+      const image =
+        q.image ||
+        q.imageUrl ||
+        q.mediaUrl ||
+        q.gifUrl ||
+        q.frontMedia ||
+        parsedPrompt.media ||
+        '';
+      const text = parsedPrompt.text || (image ? '' : `Question ${idx + 1}`);
 
       let options = Array.isArray(q.options)
         ? q.options
-            .map((o: any) => (typeof o === 'string' ? o : o?.text || ''))
+            .map((o: any) => (typeof o === 'string' ? o : o?.text || o?.image || o?.imageUrl || ''))
             .filter((s: string) => s.trim() !== '')
         : Array.isArray(q.answers)
         ? q.answers
@@ -917,7 +961,12 @@ export function GameModeModal({
         const singleFallback = String(
           q.answer || q.correctAnswerText || q.correctAnswer || q.backText || q.back || ''
         ).trim();
-        options = singleFallback ? [singleFallback] : [''];
+        const backImgFallback = String(q.backMedia || q.backImage || '').trim();
+        const combinedFallback =
+          singleFallback && backImgFallback && !singleFallback.includes(backImgFallback)
+            ? `${singleFallback}|||${backImgFallback}`
+            : singleFallback || backImgFallback;
+        options = combinedFallback ? [combinedFallback] : [];
         answerIndex = 0;
       } else if (options.length === 1) {
         answerIndex = 0;
@@ -927,14 +976,18 @@ export function GameModeModal({
         answerIndex = 0;
       }
 
+      const derivedOptionImages: string[] = Array.isArray(q.optionImages)
+        ? q.optionImages.map((img: any) => (typeof img === 'string' ? img : ''))
+        : options.map((opt: string) => splitEmbeddedMediaValue(opt).media || '');
+
       const cleanOptions = options
         .map((opt: string) => {
           const parsedOpt = splitEmbeddedMediaValue(opt);
-          return parsedOpt.text || opt;
-        })
-        .filter((s: string) => s.trim() !== '');
+          return parsedOpt.text || '';
+        });
 
-      const primaryAnswer = cleanOptions[answerIndex] || cleanOptions[0] || '';
+      const nonEmptyCleanOptions = cleanOptions.filter((s: string) => s.trim() !== '');
+      const primaryAnswer = nonEmptyCleanOptions[answerIndex] || nonEmptyCleanOptions[0] || '';
 
       const feudAnswers =
         Array.isArray(q.answers) && q.answers.some((a: any) => a?.text)
@@ -942,7 +995,7 @@ export function GameModeModal({
           : primaryAnswer
           ? [
               { text: primaryAnswer, points: 50, aliases: [primaryAnswer.toLowerCase()] },
-              ...cleanOptions
+              ...nonEmptyCleanOptions
                 .filter((_: string, i: number) => i !== answerIndex)
                 .map((optText: string, i: number) => ({
                   text: optText,
@@ -952,27 +1005,30 @@ export function GameModeModal({
             ]
           : [];
 
-      const image =
-        q.image ||
-        q.imageUrl ||
-        q.mediaUrl ||
-        q.gifUrl ||
-        parsedPrompt.media ||
-        '';
+      const safeBackMedia =
+        typeof q.backMedia === 'string' && q.backMedia.trim()
+          ? q.backMedia.trim()
+          : derivedOptionImages[answerIndex] || '';
 
       return {
         id: q.id || idx + 1,
         text,
         question: text,
-        options: cleanOptions,
+        options: options.map((opt: string) => {
+          const parsed = splitEmbeddedMediaValue(opt);
+          return parsed.text || (parsed.media ? parsed.media : opt);
+        }),
         rawOptions: options,
         answerIndex,
         correct: answerIndex,
-        correctAnswerText: cleanOptions[answerIndex] || cleanOptions[0] || '',
+        correctAnswerText:
+          splitEmbeddedMediaValue(options[answerIndex] || '').text || primaryAnswer || '',
         points: Number(q.points || q.xp || 15),
         answers: feudAnswers,
         image,
         imageUrl: image,
+        ...(q.frontMedia ? { frontMedia: q.frontMedia } : {}),
+        ...(safeBackMedia ? { backMedia: safeBackMedia } : {}),
         ...(typeof q.timeTrigger === 'number' ? { timeTrigger: q.timeTrigger } : {}),
         ...(q.type ? { type: q.type } : {}),
         ...(q.questionFormat ? { questionFormat: q.questionFormat } : {}),
@@ -986,7 +1042,7 @@ export function GameModeModal({
         ...(q.explanation ? { explanation: q.explanation } : {}),
         ...(q.word ? { word: q.word } : {}),
         ...(q.pronunciation ? { pronunciation: q.pronunciation } : {}),
-        ...(Array.isArray(q.optionImages) ? { optionImages: q.optionImages } : {}),
+        ...(derivedOptionImages.some(Boolean) ? { optionImages: derivedOptionImages } : {}),
       };
     });
 
@@ -1199,12 +1255,12 @@ export function GameModeModal({
     flashcardSubMode?: FlashcardPlayMode
   ) => {
     const canLaunchOneWordSumo =
-      targetType === 'sumo' && isOneWordFlashcardForSumo;
+      (targetType === 'sumo' || targetType === 'push-wars') && isOneWordFlashcardForSumo;
 
     const effectiveTarget: PlayableGameMode = isVideoQuizOnly
       ? 'hamster-pop-quiz'
       : canLaunchOneWordSumo
-      ? 'sumo'
+      ? targetType
       : isFlashcardsOnly
       ? 'flashcards-match'
       : isSingleAnswerOnly
@@ -1348,7 +1404,8 @@ export function GameModeModal({
         });
 
     const oneWordFlashcardItems =
-      effectiveTarget === 'sumo' && (isFlashcardsOnly || isSingleAnswerOnly || isOneWordFlashcardForSumo)
+      (effectiveTarget === 'sumo' || effectiveTarget === 'push-wars') &&
+      (isFlashcardsOnly || isSingleAnswerOnly || isOneWordFlashcardForSumo)
         ? extractSingleWordFlashcardItems({ ...gameData, cards: flashcardPairs })
         : [];
 
@@ -1370,7 +1427,7 @@ export function GameModeModal({
       cards: flashcardPairs,
       editMode: false,
       ...(flashcardSubMode ? { initialPlayMode: flashcardSubMode } : {}),
-      ...(effectiveTarget === 'sumo' &&
+      ...((effectiveTarget === 'sumo' || effectiveTarget === 'push-wars') &&
       (isFlashcardsOnly || isSingleAnswerOnly) &&
       oneWordFlashcardItems.length > 0
         ? {
@@ -1401,8 +1458,10 @@ export function GameModeModal({
   );
 
   const renderGameCard = (option: GameOptionConfig, isPrimaryBuiltFor: boolean = false) => {
-    const isFlashcardTouchSumo = isFlashcardsOnly && option.id === 'sumo';
-    const cardTitle = isFlashcardTouchSumo ? 'Hamster Combat · Touch Mode' : option.title;
+    const isFlashcardTouchSumo = isFlashcardsOnly && (option.id === 'sumo' || option.id === 'push-wars');
+    const cardTitle = isFlashcardTouchSumo
+      ? `${option.title} · Touch Mode`
+      : option.title;
     const cardSubtitle = isFlashcardTouchSumo
       ? 'Drag & Drop Letters · Tablet / Smart Board'
       : option.players;
@@ -1797,411 +1856,19 @@ export function GameModeModal({
         </div>
       )}
 
-      {/* Full-Screen Interactive Study Mode (Identical to Game Setup Study Screen) */}
+      {/* Full-Screen Synchronized Study Mode */}
       {isStudyModeOpen && (
-        <div className="fixed inset-0 z-[125] flex flex-col bg-gradient-to-br from-indigo-950 via-purple-900 to-slate-950 text-white select-none overflow-hidden">
-          {(() => {
-            const studyTotalAnswered = Object.keys(studyHistory).length;
-            const studyCorrectCount = Object.values(studyHistory).filter((h) => h.isCorrect).length;
-            const studyAccuracy =
-              studyTotalAnswered > 0 ? Math.round((studyCorrectCount / studyTotalAnswered) * 100) : 0;
-            const currentStudyQ = normalizedQuestions[studyIndex];
-            const studyNonEmptyOptions = Array.isArray(currentStudyQ?.options)
-              ? currentStudyQ.options.filter((o: string) => o && o.trim() !== '')
-              : [];
-            const isCurrentSingleAnswer = studyNonEmptyOptions.length <= 1;
-
-            const handleStudyOptionClick = (optIdx: number) => {
-              if (studySelectedOption !== null || !currentStudyQ || isCurrentSingleAnswer) return;
-              setStudySelectedOption(optIdx);
-              const isCorrect = optIdx === currentStudyQ.answerIndex;
-              setStudyHistory((prev) => ({
-                ...prev,
-                [studyIndex]: { selected: optIdx, isCorrect },
-              }));
-            };
-
-            const handleStudyRetry = () => {
-              setStudySelectedOption(null);
-              setStudyPlacedIndices([]);
-              setStudyHistory((prev) => {
-                const next = { ...prev };
-                delete next[studyIndex];
-                return next;
-              });
-            };
-
-            const handleStudyNext = () => {
-              if (studyIndex < normalizedQuestions.length - 1) {
-                const nextIdx = studyIndex + 1;
-                setStudyIndex(nextIdx);
-                setStudyPlacedIndices([]);
-                setStudySelectedOption(studyHistory[nextIdx]?.selected ?? null);
-              } else {
-                setIsStudyModeOpen(false);
-              }
-            };
-
-            const handleStudyPrev = () => {
-              if (studyIndex > 0) {
-                const prevIdx = studyIndex - 1;
-                setStudyIndex(prevIdx);
-                setStudyPlacedIndices([]);
-                setStudySelectedOption(studyHistory[prevIdx]?.selected ?? null);
-              }
-            };
-
-            const isAnagramStudy =
-              currentStudyQ?.questionFormat === 'anagram' &&
-              Array.isArray(currentStudyQ?.scrambledLetters) &&
-              currentStudyQ.scrambledLetters.length > 0;
-            const isArrangeStudy =
-              currentStudyQ?.questionFormat === 'arrange-words' &&
-              Array.isArray(currentStudyQ?.scrambledWords) &&
-              currentStudyQ.scrambledWords.length > 0;
-            const builderSourceTokens: string[] = isAnagramStudy
-              ? currentStudyQ.scrambledLetters
-              : isArrangeStudy
-              ? currentStudyQ.scrambledWords
-              : [];
-
-            const handleToggleBuilderTile = (tileIdx: number) => {
-              if (studySelectedOption !== null) return;
-              setStudyPlacedIndices((prev) => {
-                const next = prev.includes(tileIdx)
-                  ? prev.filter((i) => i !== tileIdx)
-                  : [...prev, tileIdx];
-
-                if (next.length === builderSourceTokens.length && builderSourceTokens.length > 0) {
-                  const builtStr = next
-                    .map((idx) => builderSourceTokens[idx])
-                    .join(isAnagramStudy ? '' : ' ')
-                    .trim();
-                  const targetStr = (
-                    isAnagramStudy
-                      ? (currentStudyQ.anagramWord || currentStudyQ.correctAnswerText || '').replace(/\s+/g, '')
-                      : currentStudyQ.targetSentence || currentStudyQ.correctAnswerText || ''
-                  ).trim();
-                  const isMatch = builtStr.toLowerCase() === targetStr.toLowerCase();
-                  const chosenOpt = isMatch
-                    ? currentStudyQ.answerIndex
-                    : (currentStudyQ.answerIndex + 1) % Math.max(2, currentStudyQ.options.length);
-                  setStudySelectedOption(chosenOpt);
-                  setStudyHistory((h) => ({
-                    ...h,
-                    [studyIndex]: { selected: chosenOpt, isCorrect: isMatch },
-                  }));
-                }
-                return next;
-              });
-            };
-
-            return (
-              <>
-                <div className="w-full h-2 bg-white/10 relative z-20">
-                  <div
-                    className="h-full bg-gradient-to-r from-amber-400 via-orange-500 to-emerald-400 transition-all duration-500"
-                    style={{
-                      width: `${((studyIndex + 1) / Math.max(1, normalizedQuestions.length)) * 100}%`,
-                    }}
-                  />
-                </div>
-
-                <header className="px-6 py-4 bg-white/10 backdrop-blur-md border-b border-white/10 flex justify-between items-center z-20 relative shrink-0">
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setIsStudyModeOpen(false)}
-                      className="flex items-center gap-2 px-4 py-2 bg-white/15 hover:bg-white/25 rounded-xl font-bold text-white transition-all cursor-pointer"
-                    >
-                      <ArrowLeft className="w-5 h-5" /> Back
-                    </button>
-                    <span className="text-amber-300 font-extrabold text-sm hidden sm:inline">
-                      📖 Study Mode
-                    </span>
-                  </div>
-
-                  <div className="font-black text-lg text-white">
-                    Question <span className="text-amber-300 font-black text-xl">{studyIndex + 1}</span> /{' '}
-                    {normalizedQuestions.length}
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    {!isSingleAnswerOnly && !isCurrentSingleAnswer && (
-                      <div className="hidden md:flex items-center gap-2 text-emerald-300 font-bold text-sm">
-                        Score:{' '}
-                        <span className="font-black text-white">
-                          {studyCorrectCount}/{studyTotalAnswered}
-                        </span>{' '}
-                        ({studyAccuracy}%)
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextMuted = !isStudyMuted;
-                        setIsStudyMuted(nextMuted);
-                        if (!nextMuted && currentStudyQ) {
-                          speakQuestionAloud(
-                            currentStudyQ,
-                            !isCurrentSingleAnswer && studySelectedOption !== null
-                          );
-                        } else if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-                          window.speechSynthesis.cancel();
-                        }
-                      }}
-                      className="p-2.5 bg-white/15 hover:bg-white/25 text-white rounded-xl transition-colors cursor-pointer"
-                      title="Toggle Audio"
-                    >
-                      {isStudyMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-                    </button>
-                  </div>
-                </header>
-
-                <main className="flex-1 flex flex-col justify-center items-center p-6 md:p-10 max-w-5xl mx-auto w-full z-10 overflow-y-auto custom-scrollbar">
-                  {currentStudyQ ? (
-                    <div className="w-full flex flex-col items-center my-auto">
-                      <span className="text-amber-400 font-black text-sm uppercase tracking-widest mb-3">
-                        Question {studyIndex + 1}
-                      </span>
-
-                      <div className="w-full flex flex-col items-center mb-6 max-w-4xl">
-                        {currentStudyQ.image && (
-                          <div className="mb-4 max-h-56 sm:max-h-72 w-full flex items-center justify-center">
-                            <img
-                              src={currentStudyQ.image}
-                              alt={currentStudyQ.text || `Question ${studyIndex + 1}`}
-                              referrerPolicy="no-referrer"
-                              className="max-h-52 sm:max-h-64 max-w-full rounded-2xl object-contain shadow-lg bg-white/10 p-2 border border-white/20"
-                            />
-                          </div>
-                        )}
-                        {currentStudyQ.text && (
-                          <h2
-                            className="text-2xl sm:text-4xl lg:text-5xl font-black text-white text-center leading-tight break-words"
-                            data-no-translate="true"
-                          >
-                            {currentStudyQ.text}
-                          </h2>
-                        )}
-                      </div>
-
-                      {/* Interactive Anagram / Arrange-the-Words Tile Builder */}
-                      {(isAnagramStudy || isArrangeStudy) && (
-                        <div className="w-full max-w-3xl mb-6 bg-white/10 border border-white/20 rounded-3xl p-5 flex flex-col items-center gap-4">
-                          <div className="text-xs font-extrabold uppercase tracking-wider text-amber-300">
-                            {isAnagramStudy
-                              ? '🔤 Click letter tiles in order to spell the word:'
-                              : '🧩 Click word tiles in order to build the sentence:'}
-                          </div>
-
-                          {/* Answer Slot Strip */}
-                          <div className="min-h-14 w-full rounded-2xl bg-slate-950/60 border-2 border-dashed border-white/25 p-3 flex flex-wrap items-center justify-center gap-2">
-                            {studyPlacedIndices.length === 0 ? (
-                              <span className="text-white/40 text-sm font-bold">
-                                Tap tiles below...
-                              </span>
-                            ) : (
-                              studyPlacedIndices.map((tileIdx, orderIdx) => (
-                                <button
-                                  key={`placed_${tileIdx}_${orderIdx}`}
-                                  type="button"
-                                  onClick={() => handleToggleBuilderTile(tileIdx)}
-                                  className="px-3.5 py-2 rounded-xl bg-amber-400 text-slate-950 font-black text-base sm:text-lg shadow-md cursor-pointer hover:bg-amber-300 transition-transform active:scale-95"
-                                >
-                                  {builderSourceTokens[tileIdx]}
-                                </button>
-                              ))
-                            )}
-                          </div>
-
-                          {/* Available Scrambled Tiles */}
-                          <div className="flex flex-wrap items-center justify-center gap-2">
-                            {builderSourceTokens.map((token, tileIdx) => {
-                              const isUsed = studyPlacedIndices.includes(tileIdx);
-                              return (
-                                <button
-                                  key={`pool_${token}_${tileIdx}`}
-                                  type="button"
-                                  disabled={isUsed || studySelectedOption !== null}
-                                  onClick={() => handleToggleBuilderTile(tileIdx)}
-                                  className={`px-4 py-2.5 rounded-xl font-black text-base sm:text-lg border-2 border-b-4 transition-all cursor-pointer ${
-                                    isUsed
-                                      ? 'opacity-20 bg-white/5 border-white/10 text-white scale-95'
-                                      : 'bg-white text-slate-900 border-indigo-300 hover:-translate-y-0.5 active:translate-y-0 shadow-md'
-                                  }`}
-                                >
-                                  {token}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-
-                      {!isCurrentSingleAnswer && (
-                        <>
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full max-w-4xl mb-8">
-                            {currentStudyQ.options.map((opt: string, i: number) => {
-                              if (!opt || opt.trim() === '') return null;
-                              const letter = ['A', 'B', 'C', 'D', 'E', 'F'][i] || i + 1;
-                              const isSelected = studySelectedOption === i;
-                              const isCorrectAnswer = i === currentStudyQ.answerIndex;
-                              const hasAnswered = studySelectedOption !== null;
-
-                              let btnStyle =
-                                'bg-white/10 hover:bg-white/20 border-white/20 text-white hover:border-amber-400';
-
-                              if (hasAnswered) {
-                                if (isCorrectAnswer) {
-                                  btnStyle =
-                                    'bg-emerald-500 border-emerald-300 text-white shadow-[0_0_30px_rgba(16,185,129,0.5)] scale-[1.02] z-10';
-                                } else if (isSelected && !isCorrectAnswer) {
-                                  btnStyle = 'bg-rose-500 border-rose-300 text-white';
-                                } else {
-                                  btnStyle = 'bg-white/5 border-white/10 text-white/40 opacity-40';
-                                }
-                              }
-
-                              return (
-                                <button
-                                  key={i}
-                                  type="button"
-                                  onClick={() => handleStudyOptionClick(i)}
-                                  disabled={hasAnswered}
-                                  className={`p-5 sm:p-6 rounded-2xl text-lg sm:text-2xl font-bold border-2 transition-all duration-300 flex items-center justify-between text-left gap-4 cursor-pointer ${btnStyle}`}
-                                >
-                                  <div className="flex items-center gap-3.5 flex-1">
-                                    <span
-                                      className={`w-10 h-10 rounded-xl flex items-center justify-center font-black text-lg shrink-0 ${
-                                        hasAnswered && isCorrectAnswer
-                                          ? 'bg-white text-emerald-600'
-                                          : hasAnswered && isSelected && !isCorrectAnswer
-                                          ? 'bg-white text-rose-600'
-                                          : 'bg-white/15 text-white'
-                                      }`}
-                                    >
-                                      {letter}
-                                    </span>
-                                    <span className="flex-1 break-words" data-no-translate="true">
-                                      {opt}
-                                    </span>
-                                  </div>
-                                  {hasAnswered && isCorrectAnswer && (
-                                    <span className="flex items-center gap-1 bg-white text-emerald-600 px-3 py-1 rounded-xl font-black text-xs shrink-0">
-                                      <Check size={16} strokeWidth={3} /> CORRECT
-                                    </span>
-                                  )}
-                                  {hasAnswered && isSelected && !isCorrectAnswer && (
-                                    <span className="flex items-center gap-1 bg-white text-rose-600 px-3 py-1 rounded-xl font-black text-xs shrink-0">
-                                      <X size={16} strokeWidth={3} /> WRONG
-                                    </span>
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          {studySelectedOption !== null && (
-                            <div className="w-full max-w-4xl flex flex-col sm:flex-row items-center justify-between gap-4 p-4 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20">
-                              <div>
-                                {studySelectedOption === currentStudyQ.answerIndex ? (
-                                  <div className="text-emerald-300 font-black text-lg">
-                                    🎉 Spot On! Correct Answer!
-                                  </div>
-                                ) : (
-                                  <div className="text-rose-200 font-bold text-base">
-                                    Correct Answer:{' '}
-                                    <span
-                                      className="font-black text-emerald-300 underline"
-                                      data-no-translate="true"
-                                    >
-                                      {currentStudyQ.options[currentStudyQ.answerIndex]}
-                                    </span>
-                                  </div>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-3">
-                                {studySelectedOption !== currentStudyQ.answerIndex && (
-                                  <button
-                                    type="button"
-                                    onClick={handleStudyRetry}
-                                    className="px-5 py-2.5 bg-white/15 hover:bg-white/25 rounded-xl font-bold text-white transition-all cursor-pointer flex items-center gap-2"
-                                  >
-                                    <RefreshCw size={16} /> Retry
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={handleStudyNext}
-                                  className="px-6 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-xl font-black text-base shadow-lg transition-all cursor-pointer"
-                                >
-                                  {studyIndex < normalizedQuestions.length - 1
-                                    ? 'Next Question →'
-                                    : 'Finish Study 🏆'}
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="text-slate-400 font-bold text-2xl">
-                      No questions found in this quiz!
-                    </div>
-                  )}
-                </main>
-
-                <footer className="px-6 py-3.5 bg-white/5 backdrop-blur-md border-t border-white/10 flex justify-between items-center z-20 relative shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleStudyPrev}
-                    disabled={studyIndex === 0}
-                    className="px-5 py-2.5 bg-white/15 hover:bg-white/25 disabled:opacity-20 rounded-xl font-bold text-white transition-all cursor-pointer"
-                  >
-                    ← Previous
-                  </button>
-
-                  <div className="flex items-center gap-1.5 overflow-x-auto max-w-[60vw] py-1 px-2 custom-scrollbar">
-                    {normalizedQuestions.map((_, dotIdx) => {
-                      const historyItem = studyHistory[dotIdx];
-                      let dotClass = 'bg-white/15 text-white/60';
-                      if (dotIdx === studyIndex) {
-                        dotClass = 'bg-amber-400 text-slate-900 scale-110 font-black';
-                      } else if (historyItem && !isSingleAnswerOnly) {
-                        dotClass = historyItem.isCorrect
-                          ? 'bg-emerald-500 text-white'
-                          : 'bg-rose-500 text-white';
-                      }
-                      return (
-                        <button
-                          key={dotIdx}
-                          type="button"
-                          onClick={() => {
-                            setStudyIndex(dotIdx);
-                            setStudySelectedOption(studyHistory[dotIdx]?.selected ?? null);
-                          }}
-                          className={`w-8 h-8 rounded-lg font-bold text-xs flex items-center justify-center transition-all cursor-pointer shrink-0 ${dotClass}`}
-                        >
-                          {dotIdx + 1}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleStudyNext}
-                    className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-xl font-black transition-all cursor-pointer"
-                  >
-                    {studyIndex < normalizedQuestions.length - 1 ? 'Next →' : 'Finish 🏆'}
-                  </button>
-                </footer>
-              </>
-            );
-          })()}
-        </div>
+        <UnifiedStudyMode
+          questions={normalizedQuestions}
+          onClose={() => setIsStudyModeOpen(false)}
+          backLabel="Back"
+          title="Study Mode"
+          itemLabel="Question"
+          initialIndex={studyIndex}
+          containerId="modal-study-fullscreen-container"
+          zIndexClass="z-[125]"
+          autoGenerateChoices={true}
+        />
       )}
 
       {/* Simplified Top Action Bar: Big Question Preview & Study Buttons Only */}

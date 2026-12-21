@@ -488,6 +488,9 @@ export function getGameTypeMeta(gameType: string = ''): { name: string; icon: st
   if (norm.includes('sumo') || norm.includes('hamstercombat')) {
     return { name: 'Hamster Combat', icon: '⚔️', color: 'text-red-600', badgeBg: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300' };
   }
+  if (norm.includes('pushwar')) {
+    return { name: 'Push Wars', icon: '💥', color: 'text-pink-600', badgeBg: 'bg-pink-100 text-pink-700 dark:bg-pink-900/40 dark:text-pink-300' };
+  }
   if (norm.includes('hamsterpop') || norm.includes('videoquiz')) {
     return { name: 'Video Quiz', icon: '🎬', color: 'text-pink-600', badgeBg: 'bg-pink-100 text-pink-700 dark:bg-pink-900/40 dark:text-pink-300' };
   }

@@ -16,6 +16,7 @@ export type ViewState =
   | "bubble-sentence-pro"
   | "family-feud"
   | "sumo"
+  | "push-wars"
   | "hamster-pop-quiz"
   | "student-race"
   | "letter-lock"

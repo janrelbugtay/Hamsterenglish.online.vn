@@ -566,6 +566,8 @@ export const GameThumbnail = React.memo(({
     'sumo': '/images/hamster-combat-card.jpg?v=4',
     'sumo-tags': '/images/hamster-combat-card.jpg?v=4',
     'hamster-combat': '/images/hamster-combat-card.jpg?v=4',
+    'push-wars': '/images/push-wars-card.jpg',
+    'pushwars': '/images/push-wars-card.jpg',
     'hamster-paintball': '/images/hamster-paintball-card.jpg?v=3',
     'tic-tac-toe': '/images/tic-tac-toe-card.jpg?v=3',
     'sleeping-hamster': noiseControlCardImg,
@@ -894,6 +896,72 @@ export const GameThumbnail = React.memo(({
             <span className="w-4 h-4 rounded bg-red-100 text-[#cc0000] font-black text-[9px] flex items-center justify-center shrink-0">
               ↑
             </span>
+            <span className="text-[10px] font-black text-white truncate">{rightOpt}</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 2B. PUSH WARS (push-wars)
+  if (normalizedType === 'push-wars' || normalizedType === 'pushwars') {
+    const leftOpt = options[0] || 'Option A';
+    const rightOpt = options[1] || 'Option B';
+
+    return (
+      <div className="absolute inset-0 w-full h-full overflow-hidden flex flex-col justify-between p-3 pointer-events-none select-none bg-[#0f172a]">
+        {/* Split Blue vs Pink Territory Backdrop */}
+        <div className="absolute inset-0 flex">
+          <div className="w-[54%] h-full bg-gradient-to-br from-[#2563eb] via-[#1d4ed8] to-[#1e3a8a]" />
+          <div className="w-[46%] h-full bg-gradient-to-bl from-[#f43f8e] via-[#ec4899] to-[#be185d]" />
+        </div>
+        <div className="absolute inset-y-0 left-[54%] -translate-x-1/2 w-[3px] bg-white shadow-[0_0_12px_rgba(255,255,255,0.95)]" />
+
+        {/* Header */}
+        <div className="relative z-10 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 bg-white/95 border border-pink-400/50 px-2.5 py-0.5 rounded-full shadow-sm">
+            <span className="text-xs leading-none">💥</span>
+            <span className="text-[10px] font-black text-slate-900 uppercase tracking-wider">Push Wars</span>
+          </div>
+          <span className="text-[10px] font-black text-slate-900 bg-white/90 px-2 py-0.5 rounded-full">
+            {totalCount} Qs
+          </span>
+        </div>
+
+        {/* Question Card */}
+        <div className="relative z-10 bg-white/95 border-2 border-white rounded-xl px-2.5 py-1.5 shadow-sm">
+          <div className="flex items-center justify-between gap-1 text-[9px] font-black text-slate-500 uppercase tracking-wider">
+            <span data-no-translate="true" data-game-topic="true" className="truncate">{cleanTitle}</span>
+            <span>{emojis[0]}</span>
+          </div>
+          <p data-quiz-question="true" className="text-[11px] font-black text-slate-900 line-clamp-1 leading-snug">
+            {firstQuestion}
+          </p>
+        </div>
+
+        {/* Center Push Clash Indicator */}
+        <div className="relative z-10 flex items-center justify-between px-2 my-0.5">
+          <div className="flex items-center gap-1 bg-blue-950/60 border border-white/40 px-2 py-1 rounded-full">
+            <span className="text-sm">🐹</span>
+            <span className="text-[10px] font-black text-white uppercase">Blue 54%</span>
+          </div>
+          <div className="w-7 h-7 rounded-full bg-white text-slate-900 font-black text-[9px] flex items-center justify-center shadow-[0_0_12px_rgba(255,255,255,0.95)] border-2 border-amber-300">
+            VS
+          </div>
+          <div className="flex items-center gap-1 bg-pink-950/60 border border-white/40 px-2 py-1 rounded-full">
+            <span className="text-[10px] font-black text-white uppercase">46% Pink</span>
+            <span className="text-sm">🐹</span>
+          </div>
+        </div>
+
+        {/* Blue & Pink Option Preview */}
+        <div data-quiz-question="true" className="relative z-10 grid grid-cols-2 gap-1.5">
+          <div className="bg-[#1d4ed8] rounded-lg p-1 border border-white/40 flex items-center gap-1.5">
+            <span className="w-4 h-4 rounded bg-blue-100 text-[#1d4ed8] font-black text-[9px] flex items-center justify-center shrink-0">A</span>
+            <span className="text-[10px] font-black text-white truncate">{leftOpt}</span>
+          </div>
+          <div className="bg-[#db2777] rounded-lg p-1 border border-white/40 flex items-center gap-1.5">
+            <span className="w-4 h-4 rounded bg-pink-100 text-[#db2777] font-black text-[9px] flex items-center justify-center shrink-0">B</span>
             <span className="text-[10px] font-black text-white truncate">{rightOpt}</span>
           </div>
         </div>

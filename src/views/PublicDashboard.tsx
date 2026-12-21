@@ -542,6 +542,7 @@ export function PublicDashboard({
 
   const allGameTemplates = [
     { id: "sumo", title: "Hamster Combat", color: "text-red-600", icon: "/images/hamster-combat-card.jpg?v=4" },
+    { id: "push-wars", title: "Push Wars", color: "text-pink-600", icon: "/images/push-wars-card.jpg" },
     { id: "mystery-box", title: "Mystery Box", color: "text-orange-600", icon: "/images/mystery-box-card.jpg?v=3" },
     { id: "bubble-pop", title: "Bubble Pop", color: "text-blue-600", icon: "/images/bubble-pop-card.jpg?v=3" },
     { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", color: "text-amber-600", icon: "/images/roller-coaster-quiz-card.jpg?v=3" },
@@ -567,6 +568,7 @@ export function PublicDashboard({
     if (clean === "mysterybox") return "mystery-box";
     if (clean === "sharkattack") return "shark-attack";
     if (clean === "sumo" || clean === "sumotags" || clean === "hamstercombat") return "sumo";
+    if (clean === "pushwars") return "push-wars";
     if (clean === "yoga" || clean === "yogaquiz") return "yoga-quiz";
     if (clean === "bubbleisland" || clean === "bubblesentencepro") return "bubble-sentence-pro";
     if (clean === "familyfeud") return "family-feud";
@@ -619,13 +621,13 @@ export function PublicDashboard({
       return false;
     }
 
-    if (['bubblepop', 'rollercoasterquiz', 'hamsterpaintball', 'slapandchop', 'sharkattack', 'sumo', 'sumotags', 'hamstercombat', 'yoga', 'yogaquiz', 'mysterybox', 'tictactoe', 'flashcardsmatch', 'familyfeud'].includes(normalized)) {
+    if (['bubblepop', 'rollercoasterquiz', 'hamsterpaintball', 'slapandchop', 'sharkattack', 'sumo', 'sumotags', 'hamstercombat', 'pushwars', 'yoga', 'yogaquiz', 'mysterybox', 'tictactoe', 'flashcardsmatch', 'familyfeud'].includes(normalized)) {
       return true;
     }
 
     if (typeof game === 'object') {
       const title = (game.topic || game.name || game.title || '').toLowerCase();
-      if (title.includes('paintball') || title.includes('bubble pop') || title.includes('slap') || title.includes('shark') || title.includes('sumo') || title.includes('hamster combat') || title.includes('yoga') || title.includes('mystery box') || title.includes('family feud')) {
+      if (title.includes('paintball') || title.includes('bubble pop') || title.includes('slap') || title.includes('shark') || title.includes('sumo') || title.includes('hamster combat') || title.includes('push wars') || title.includes('yoga') || title.includes('mystery box') || title.includes('family feud')) {
         return true;
       }
       const questions = game.customQuestions || game.questions;

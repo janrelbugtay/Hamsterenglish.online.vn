@@ -9,6 +9,7 @@ import { collection, query, where, getDocs, doc, addDoc, updateDoc } from "fireb
 import { db } from "../lib/firebase";
 import { useAuth } from "../contexts/AuthContext";
 import { GameModeModal } from "../components/GameModeModal";
+import { UnifiedStudyMode } from "../components/UnifiedStudyMode";
 import { logUserActivity } from "../utils/activityTracker";
 import { SetupCurriculumHeader, SmartOptionInput, SmartQuestionInput, convertQuestionsContentMode } from "../components/SetupSmartControls";
 import { OptionContentMode, parseOptionContent, formatOptionContent, getInstantCartoonPng } from "../utils/mediaAndPresets";
@@ -1045,24 +1046,6 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
       }, readDelayMs);
     }
   };
-
-  // Keyboard navigation in Study Mode
-  useEffect(() => {
-    if (screen !== 'study') return;
-    const validQs = (activeQuiz.questions || []).filter(q => q && q.text && q.text.trim());
-    const total = validQs.length || activeQuiz.questions.length || 1;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowRight') {
-        setStudyIndex(prev => (prev + 1) % total);
-        setStudySelectedOption(null);
-      } else if (e.key === 'ArrowLeft') {
-        setStudyIndex(prev => (prev - 1 + total) % total);
-        setStudySelectedOption(null);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [screen, activeQuiz.questions]);
 
   // Helper to initialize players
   const createPlayerEngine = (id: number, name: string, isP2: boolean, totalPlayers: number = numPlayers) => {
@@ -9192,266 +9175,25 @@ export function SlapAndChop({ onViewChange, initialGame }: { onViewChange: (view
         );
       })()}
 
-      {/* Screen 6: Interactive Bright Light 3D Study Mode (Flashcard Practice + Full Question List) */}
-      {screen === 'study' && (() => {
-        const totalQs = activeQuiz.questions.length;
-        const safeStudyIdx = Math.min(Math.max(0, studyIndex), Math.max(0, totalQs - 1));
-        const studyQ = activeQuiz.questions[safeStudyIdx] || activeQuiz.questions[0];
-
-        return (
-          <div className="absolute inset-0 z-40 bg-gradient-to-b from-sky-50 via-white to-sky-50 flex flex-col justify-between w-full h-full p-4 sm:p-6 md:p-8 overflow-y-auto select-none">
-            {/* Top Navigation Header: Edge-to-Edge */}
-            <div className="w-full flex items-center justify-between gap-4 pb-3 sm:pb-4 border-b-2 border-slate-200/80 shrink-0">
-              <button
-                type="button"
-                onClick={() => setScreen('setup')}
-                className="flex items-center gap-2.5 px-5 py-2.5 rounded-2xl bg-white hover:bg-slate-100 border-2 border-slate-200 border-b-4 border-b-slate-300 text-slate-800 font-black text-sm sm:text-base transition cursor-pointer shadow-sm active:translate-y-0.5"
-              >
-                <ArrowLeft size={20} className="text-sky-600" />
-                <span>Back to Setup</span>
-              </button>
-
-              {/* Center Stepper and Question Numbers */}
-              <div className="flex items-center gap-3">
-                <span className="px-4 py-2 rounded-2xl bg-sky-100 border-2 border-sky-300 text-sky-900 text-sm sm:text-base font-black shadow-xs whitespace-nowrap">
-                  Question {safeStudyIdx + 1} / {totalQs}
-                </span>
-
-                <div className="hidden md:flex items-center gap-1.5 overflow-x-auto max-w-sm lg:max-w-md xl:max-w-xl py-1 px-1 custom-scrollbar">
-                  {activeQuiz.questions.map((qItem, idx) => (
-                    <button
-                      key={qItem.id || idx}
-                      type="button"
-                      onClick={() => {
-                        setStudyIndex(idx);
-                        setStudySelectedOption(null);
-                      }}
-                      className={`min-w-[2.5rem] h-10 px-2 rounded-xl font-black text-xs sm:text-sm border-b-4 transition cursor-pointer shrink-0 ${
-                        idx === safeStudyIdx
-                          ? 'bg-amber-400 border-amber-600 text-slate-900 scale-105 shadow-md ring-2 ring-amber-300/60'
-                          : 'bg-white border-slate-200 text-slate-600 hover:bg-sky-50'
-                      }`}
-                    >
-                      {idx + 1}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Right Controls: Read Aloud + Full Screen Toggle */}
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const qParsed = parseOptionContent(studyQ.text || '');
-                    speakText(qParsed.text || studyQ.text);
-                  }}
-                  className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-sky-100 hover:bg-sky-200 border-2 border-sky-300 text-sky-800 text-xs sm:text-sm font-black cursor-pointer transition active:scale-95 shadow-sm"
-                >
-                  <span>🔊 Read Aloud</span>
-                </button>
-
-                <FullscreenButton
-                  targetId="slap-and-chop-container"
-                  showLabel={true}
-                  className="px-5 py-2.5 rounded-2xl !bg-white hover:!bg-slate-100 border-2 border-slate-300 border-b-4 border-b-slate-400 !text-black font-black text-sm sm:text-base transition cursor-pointer shadow-sm active:translate-y-0.5 flex items-center gap-2"
-                />
-              </div>
-            </div>
-
-            {studyQ && (
-              <div className="w-full flex-1 flex flex-col justify-between py-4 sm:py-6 gap-4 min-h-0">
-                {/* Question Prompt - GIGANTIC Full Screen Typography & Media */}
-                {(() => {
-                  const qParsed = parseOptionContent(studyQ.text || '');
-                  const qImg = studyQ.image || qParsed.imageUrl;
-                  const qDisplayText = qParsed.text || studyQ.text;
-                  return (
-                    <div className="flex-1 flex flex-col items-center justify-center text-center px-4 my-auto min-h-[140px] sm:min-h-[180px]">
-                      {qImg && (
-                        <img
-                          src={qImg}
-                          alt="Question"
-                          className="max-h-[30vh] sm:max-h-[38vh] md:max-h-[44vh] max-w-full rounded-3xl object-contain bg-white border-2 border-sky-200 p-4 shadow-lg mb-4"
-                        />
-                      )}
-                      {qDisplayText && (
-                        <h2 className="text-3xl sm:text-5xl md:text-6xl lg:text-7xl font-black text-slate-900 tracking-tight leading-tight max-w-7xl">
-                          {qDisplayText}
-                        </h2>
-                      )}
-                    </div>
-                  );
-                })()}
-
-                {/* Options - SQUARE 2x2 ABCD GRID LAYOUT (Never a single straight line; double width, zero overlapping!) */}
-                <div className={`w-full max-w-5xl mx-auto grid gap-4 sm:gap-6 ${
-                  studyQ.options.length === 2
-                    ? 'grid-cols-1 sm:grid-cols-2'
-                    : 'grid-cols-1 sm:grid-cols-2'
-                }`}>
-                  {studyQ.options.map((opt, oIdx) => {
-                    const isPicked = studySelectedOption === oIdx;
-                    const isCorrectAnswer = oIdx === studyQ.answerIndex;
-                    const showResult = studySelectedOption !== null;
-
-                    let btnStyle = 'bg-white hover:bg-sky-50 border-sky-200 border-b-sky-300 text-slate-800 shadow-md hover:shadow-lg';
-                    if (showResult) {
-                      if (isCorrectAnswer) {
-                        btnStyle = 'bg-emerald-50 border-emerald-400 border-b-emerald-600 text-emerald-950 shadow-xl ring-4 ring-emerald-300/50 scale-[1.01]';
-                      } else if (isPicked && !isCorrectAnswer) {
-                        btnStyle = 'bg-rose-50 border-rose-400 border-b-rose-600 text-rose-950 shadow-md';
-                      } else {
-                        btnStyle = 'bg-slate-50 border-slate-200 border-b-slate-300 text-slate-400 opacity-60';
-                      }
-                    }
-
-                    const parsedOpt = parseOptionContent(opt);
-
-                    return (
-                      <button
-                        key={oIdx}
-                        type="button"
-                        onClick={() => {
-                          setStudySelectedOption(oIdx);
-                          if (oIdx === studyQ.answerIndex) {
-                            playSoundEffect('correct');
-                          } else {
-                            playSoundEffect('freeze');
-                          }
-                        }}
-                        className={`p-4 sm:p-5 md:p-6 rounded-3xl border-3 border-b-[6px] sm:border-b-[8px] text-left font-black transition-all cursor-pointer min-h-[90px] sm:min-h-[110px] md:min-h-[120px] flex items-center gap-3 sm:gap-4 active:translate-y-1 ${btnStyle}`}
-                      >
-                        <span className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-2xl sm:rounded-3xl flex items-center justify-center text-xl sm:text-2xl md:text-3xl font-black shrink-0 shadow-md ${
-                          showResult && isCorrectAnswer
-                            ? 'bg-emerald-500 text-white'
-                            : showResult && isPicked && !isCorrectAnswer
-                            ? 'bg-rose-500 text-white'
-                            : 'bg-sky-100 border-2 border-sky-300 text-sky-800'
-                        }`}>
-                          {OPTION_LETTERS[oIdx]}
-                        </span>
-
-                        <div className="flex-1 flex items-center gap-3 min-w-0 overflow-hidden">
-                          {parsedOpt.imageUrl && (
-                            <img
-                              src={parsedOpt.imageUrl}
-                              alt={parsedOpt.text || `Option ${OPTION_LETTERS[oIdx]}`}
-                              className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 rounded-2xl object-contain bg-white p-2 border-2 border-sky-200 shrink-0 shadow-md"
-                            />
-                          )}
-                          {parsedOpt.text ? (
-                            <span className="text-xl sm:text-2xl md:text-3xl font-black text-slate-900 break-words leading-snug line-clamp-3">
-                              {parsedOpt.text}
-                            </span>
-                          ) : !parsedOpt.imageUrl ? (
-                            <span className="text-xl sm:text-2xl md:text-3xl font-black text-slate-900 break-words leading-snug line-clamp-3">
-                              {opt}
-                            </span>
-                          ) : null}
-                        </div>
-
-                        {showResult && isCorrectAnswer && (
-                          <span className="text-xs sm:text-sm md:text-base font-black px-3.5 py-1.5 rounded-xl bg-emerald-500 text-white shrink-0 shadow-md">
-                            ✓ +5 PTS
-                          </span>
-                        )}
-                        {showResult && isPicked && !isCorrectAnswer && (
-                          <span className="text-xs sm:text-sm md:text-base font-black px-3.5 py-1.5 rounded-xl bg-rose-500 text-white shrink-0 shadow-md">
-                            ✗ -5 PTS
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Instant Practice Feedback Banner - No "Careful!", No "freezes"/"free" */}
-                {studySelectedOption !== null && (() => {
-                  const isCorrect = studySelectedOption === studyQ.answerIndex;
-                  const correctOptRaw = studyQ.options[studyQ.answerIndex] || '';
-                  const correctParsed = parseOptionContent(correctOptRaw);
-                  const correctLetter = OPTION_LETTERS[studyQ.answerIndex];
-
-                  return (
-                    <div className={`w-full max-w-7xl mx-auto p-4 sm:p-5 rounded-3xl border-2 text-center font-black animate-in fade-in duration-150 flex items-center justify-center flex-wrap gap-3 shadow-md ${
-                      isCorrect
-                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                        : 'bg-rose-50 border-rose-300 text-rose-900'
-                    }`}>
-                      {isCorrect ? (
-                        <>
-                          <span className="text-lg sm:text-2xl">
-                            🎉 Awesome! Option {correctLetter}{correctParsed.text ? `: "${correctParsed.text}"` : ""} is the correct answer (+5 points)!
-                          </span>
-                          {correctParsed.imageUrl && (
-                            <img
-                              src={correctParsed.imageUrl}
-                              alt="Correct answer"
-                              className="w-12 h-12 rounded-xl object-contain bg-white border-2 border-emerald-300 p-1 shadow-sm inline-block"
-                            />
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          <span className="text-lg sm:text-2xl">
-                            Incorrect (-5 points). The correct answer is {correctLetter}{correctParsed.text ? `: "${correctParsed.text}"` : ""}.
-                          </span>
-                          {correctParsed.imageUrl && (
-                            <img
-                              src={correctParsed.imageUrl}
-                              alt="Correct answer"
-                              className="w-12 h-12 rounded-xl object-contain bg-white border-2 border-rose-300 p-1 shadow-sm inline-block"
-                            />
-                          )}
-                        </>
-                      )}
-                    </div>
-                  );
-                })()}
-
-                {/* Bottom Navigation Bar: Edge-to-Edge and High Contrast */}
-                <div className="w-full flex items-center justify-between gap-4 pt-3 sm:pt-4 border-t-2 border-slate-200/80 shrink-0 flex-wrap">
-                  <button
-                    type="button"
-                    disabled={safeStudyIdx === 0}
-                    onClick={() => {
-                      setStudyIndex(Math.max(0, safeStudyIdx - 1));
-                      setStudySelectedOption(null);
-                    }}
-                    className="px-8 py-4 rounded-2xl bg-sky-100 hover:bg-sky-200 disabled:opacity-40 text-sky-900 border-b-4 border-sky-300 font-black text-base sm:text-lg transition cursor-pointer active:translate-y-0.5 shadow-sm"
-                  >
-                    ← Previous Question
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setStudySelectedOption(studyQ.answerIndex)}
-                    className="px-7 py-3.5 rounded-2xl bg-amber-100 hover:bg-amber-200 text-amber-900 border-2 border-amber-300 font-black text-sm sm:text-base transition cursor-pointer active:scale-95 shadow-sm"
-                  >
-                    💡 Reveal Answer
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (safeStudyIdx + 1 < totalQs) {
-                        setStudyIndex(safeStudyIdx + 1);
-                        setStudySelectedOption(null);
-                      } else {
-                        setScreen('setup');
-                      }
-                    }}
-                    className="px-8 py-4 rounded-2xl bg-sky-500 hover:bg-sky-400 text-white border-b-4 border-sky-700 font-black text-base sm:text-lg transition cursor-pointer shadow-lg active:translate-y-0.5"
-                  >
-                    {safeStudyIdx + 1 < totalQs ? 'Next Question →' : '✓ Done (Back to Setup)'}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      })()}
+      {/* Screen 6: Synchronized Study Mode */}
+      {screen === 'study' && (
+        <UnifiedStudyMode
+          questions={activeQuiz.questions}
+          onClose={() => setScreen('setup')}
+          backLabel="Back to Setup"
+          title="Study Mode"
+          itemLabel="Question"
+          initialIndex={studyIndex}
+          containerId="slap-and-chop-study-container"
+          zIndexClass="z-40"
+          defaultTheme="classroom"
+          autoGenerateChoices={true}
+          onPlaySound={(kind) => {
+            if (kind === 'correct') playSoundEffect('correct');
+            else if (kind === 'wrong') playSoundEffect('freeze');
+          }}
+        />
+      )}
 
       {/* Mode Switcher Modal */}
       {showModeModal && (

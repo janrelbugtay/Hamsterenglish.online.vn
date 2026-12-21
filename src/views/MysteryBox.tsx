@@ -8,6 +8,7 @@ import treasureChestBlankShield from "../assets/images/treasure_chest_blank_shie
 import { MediaPickerModal } from "../components/MediaPickerModal";
 import { BulkPasteVideoModal } from "../components/BulkPasteVideoModal";
 import { GameModeModal } from "../components/GameModeModal";
+import { UnifiedStudyMode } from "../components/UnifiedStudyMode";
 import { SetupCurriculumHeader, SmartOptionInput, SmartQuestionInput, convertQuestionsContentMode } from "../components/SetupSmartControls";
 import { OptionContentMode, parseOptionContent, formatOptionContent } from "../utils/mediaAndPresets";
 import { 
@@ -2844,242 +2845,19 @@ export function MysteryBox({
             />
           )}
 
-      {/* 3. FULL SCREEN INTERACTIVE STUDY MODE */}
+      {/* 3. FULL SCREEN SYNCHRONIZED STUDY MODE */}
       {screen === 'study' && (
-        <div 
-          id="study-fullscreen-container"
-          className={`fixed inset-0 z-50 flex flex-col ${getThemeGameBg()} text-white select-none overflow-hidden`}
-        >
-          <div className="w-full h-2 bg-white/10 relative z-20">
-            <div 
-              className="h-full bg-gradient-to-r from-amber-400 via-orange-500 to-emerald-400 transition-all duration-500"
-              style={{ width: `${((studyIndex + 1) / Math.max(1, activeQuiz.questions.length)) * 100}%` }}
-            />
-          </div>
-
-          <header className="px-6 py-4 bg-white/10 backdrop-blur-md border-b border-white/10 flex justify-between items-center z-20 relative shrink-0">
-            <div className="flex items-center gap-3">
-              <button 
-                onClick={() => setScreen('setup')} 
-                className="flex items-center gap-2 px-4 py-2 bg-white/15 hover:bg-white/25 rounded-xl font-bold text-white transition-all cursor-pointer"
-              >
-                <ArrowLeft className="w-5 h-5" /> Back to Setup
-              </button>
-              <span className="text-amber-300 font-extrabold text-sm hidden sm:inline">
-                📖 Study Mode
-              </span>
-            </div>
-
-            <div className="font-black text-lg text-white">
-              Question <span className="text-amber-300 font-black text-xl">{studyIndex + 1}</span> / {activeQuiz.questions.length}
-            </div>
-
-            <div className="flex items-center gap-3">
-              {!activeQuiz.questions.some(
-                (q) => (q?.options || []).filter((o) => o && o.trim() !== '').length <= 1
-              ) && (
-                <div className="hidden md:flex items-center gap-2 text-emerald-300 font-bold text-sm">
-                  Score: <span className="font-black text-white">{studyCorrectCount}/{studyTotalAnswered}</span> ({studyAccuracy}%)
-                </div>
-              )}
-              <button 
-                onClick={() => setIsMuted(!isMuted)} 
-                className="p-2.5 bg-white/15 hover:bg-white/25 text-white rounded-xl transition-colors cursor-pointer"
-              >
-                {isMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-              </button>
-              <FullscreenButton targetId="study-fullscreen-container" />
-            </div>
-          </header>
-
-          <main className="flex-1 flex flex-col justify-center items-center p-6 md:p-10 max-w-5xl mx-auto w-full z-10 overflow-y-auto custom-scrollbar">
-            {activeQuiz.questions.length > 0 ? (
-              <div className="w-full flex flex-col items-center my-auto">
-                <span className="text-amber-400 font-black text-sm uppercase tracking-widest mb-3">
-                  Question {studyIndex + 1}
-                </span>
-
-                {(() => {
-                  const currentStudyQ = activeQuiz.questions[studyIndex];
-                  const qParsed = parseOptionContent(currentStudyQ?.text || '');
-                  const qImg = currentStudyQ?.image || qParsed.imageUrl;
-                  const qDisplayText = qParsed.text || currentStudyQ?.text;
-                  return (
-                    <div className="w-full flex flex-col items-center mb-8 max-w-4xl">
-                      {qImg && (
-                        <div className="mb-4 max-h-56 sm:max-h-72 w-full flex items-center justify-center">
-                          <img
-                            src={qImg}
-                            alt={qDisplayText || `Question ${studyIndex + 1}`}
-                            className="max-h-52 sm:max-h-64 max-w-full rounded-2xl object-contain shadow-lg bg-white/10 p-2 border border-white/20"
-                          />
-                        </div>
-                      )}
-                      {qDisplayText && (
-                        <h2 className="text-2xl sm:text-4xl lg:text-5xl font-black text-white text-center leading-tight break-words">
-                          {qDisplayText}
-                        </h2>
-                      )}
-                    </div>
-                  );
-                })()}
-
-                {(() => {
-                  const studyQ = activeQuiz.questions[studyIndex];
-                  const studyNonEmptyIndices = (studyQ?.options || [])
-                    .map((o, idx) => (o && o.trim() !== '' ? idx : -1))
-                    .filter((idx) => idx !== -1);
-                  const isSingleStudyQ = studyNonEmptyIndices.length <= 1;
-                  const studyEffectiveAnswerIdx = isSingleStudyQ ? (studyNonEmptyIndices[0] ?? 0) : (studyQ?.answerIndex ?? 0);
-
-                  if (isSingleStudyQ) {
-                    return null;
-                  }
-
-                  return (
-                    <div className="grid grid-cols-1 md:grid-cols-2 max-w-4xl gap-4 w-full mb-8">
-                      {studyQ?.options.map((opt, i) => {
-                        if (!opt || opt.trim() === '') return null;
-                        const letter = ['A', 'B', 'C', 'D', 'E', 'F'][i] || (i + 1);
-                        const isSelected = studySelectedOption === i;
-                        const isCorrectAnswer = i === studyEffectiveAnswerIdx;
-                        const hasAnswered = studySelectedOption !== null;
-
-                        let btnStyle = "bg-white/10 hover:bg-white/20 border-white/20 text-white hover:border-amber-400";
-
-                        if (hasAnswered) {
-                          if (isCorrectAnswer) {
-                            btnStyle = "bg-emerald-500 border-emerald-300 text-white shadow-[0_0_30px_rgba(16,185,129,0.5)] scale-[1.02] z-10";
-                          } else if (isSelected && !isCorrectAnswer) {
-                            btnStyle = "bg-rose-500 border-rose-300 text-white animate-shake";
-                          } else {
-                            btnStyle = "bg-white/5 border-white/10 text-white/40 opacity-40";
-                          }
-                        }
-
-                        return (
-                          <button
-                            key={i}
-                            onClick={() => handleStudyOptionClick(i)}
-                            disabled={hasAnswered}
-                            className={`p-5 sm:p-6 rounded-2xl text-lg sm:text-2xl font-bold border-2 transition-all duration-300 flex items-center justify-between text-left gap-4 cursor-pointer ${btnStyle}`}
-                          >
-                            <div className="flex items-center gap-3.5 flex-1">
-                              <span className={`w-10 h-10 rounded-xl flex items-center justify-center font-black text-lg shrink-0 ${
-                                hasAnswered && isCorrectAnswer
-                                  ? 'bg-white text-emerald-600'
-                                  : hasAnswered && isSelected && !isCorrectAnswer
-                                  ? 'bg-white text-rose-600'
-                                  : 'bg-white/15 text-white'
-                              }`}>
-                                {letter}
-                              </span>
-                              <span className="flex-1 break-words">{opt}</span>
-                            </div>
-                            {hasAnswered && isCorrectAnswer && (
-                              <span className="flex items-center gap-1 bg-white text-emerald-600 px-3 py-1 rounded-xl font-black text-xs shrink-0">
-                                <Check size={16} strokeWidth={3} /> CORRECT
-                              </span>
-                            )}
-                            {hasAnswered && isSelected && !isCorrectAnswer && (
-                              <span className="flex items-center gap-1 bg-white text-rose-600 px-3 py-1 rounded-xl font-black text-xs shrink-0">
-                                <X size={16} strokeWidth={3} /> WRONG
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
-
-                {studySelectedOption !== null && (() => {
-                  const studyQ = activeQuiz.questions[studyIndex];
-                  const studyNonEmpty = (studyQ?.options || [])
-                    .map((o, idx) => (o && o.trim() !== '' ? idx : -1))
-                    .filter((idx) => idx !== -1);
-                  if (studyNonEmpty.length <= 1) return null;
-                  const effAnsIdx = studyQ?.answerIndex ?? 0;
-                  const wasCorrect = studySelectedOption === effAnsIdx;
-                  return (
-                    <div className="w-full max-w-4xl flex flex-col sm:flex-row items-center justify-between gap-4 p-4 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20 animate-pop-in">
-                      <div>
-                        {wasCorrect ? (
-                          <div className="text-emerald-300 font-black text-lg">
-                            🎉 Spot On! Correct Answer!
-                          </div>
-                        ) : (
-                          <div className="text-rose-200 font-bold text-base">
-                            Correct Answer: <span className="font-black text-emerald-300 underline">{studyQ?.options[effAnsIdx]}</span>
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-3">
-                        {!wasCorrect && (
-                          <button
-                            onClick={handleStudyRetry}
-                            className="px-5 py-2.5 bg-white/15 hover:bg-white/25 rounded-xl font-bold text-white transition-all cursor-pointer flex items-center gap-2"
-                          >
-                            <RefreshCw size={16} /> Retry
-                          </button>
-                        )}
-                        <button
-                          onClick={handleStudyNext}
-                          className="px-6 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-xl font-black text-base shadow-lg transition-all cursor-pointer"
-                        >
-                          {studyIndex < activeQuiz.questions.length - 1 ? 'Next Question →' : 'Finish Study 🏆'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-            ) : (
-              <div className="text-slate-400 font-bold text-2xl">No questions found in this quiz!</div>
-            )}
-          </main>
-
-          <footer className="px-6 py-3.5 bg-white/5 backdrop-blur-md border-t border-white/10 flex justify-between items-center z-20 relative shrink-0">
-            <button
-              onClick={handleStudyPrev}
-              disabled={studyIndex === 0}
-              className="px-5 py-2.5 bg-white/15 hover:bg-white/25 disabled:opacity-20 rounded-xl font-bold text-white transition-all cursor-pointer"
-            >
-              ← Previous
-            </button>
-
-            <div className="flex items-center gap-1.5 overflow-x-auto max-w-[60vw] py-1 px-2 custom-scrollbar">
-              {activeQuiz.questions.map((_, dotIdx) => {
-                const historyItem = studyHistory[dotIdx];
-                let dotClass = "bg-white/15 text-white/60";
-                if (dotIdx === studyIndex) {
-                  dotClass = "bg-amber-400 text-slate-900 scale-110 font-black";
-                } else if (historyItem) {
-                  dotClass = historyItem.isCorrect ? "bg-emerald-500 text-white" : "bg-rose-500 text-white";
-                }
-                return (
-                  <button
-                    key={dotIdx}
-                    onClick={() => {
-                      setStudyIndex(dotIdx);
-                      setStudySelectedOption(studyHistory[dotIdx]?.selected ?? null);
-                    }}
-                    className={`w-8 h-8 rounded-lg font-bold text-xs flex items-center justify-center transition-all cursor-pointer shrink-0 ${dotClass}`}
-                  >
-                    {dotIdx + 1}
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              onClick={handleStudyNext}
-              className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-xl font-black transition-all cursor-pointer"
-            >
-              {studyIndex < activeQuiz.questions.length - 1 ? 'Next →' : 'Finish 🏆'}
-            </button>
-          </footer>
-        </div>
+        <UnifiedStudyMode
+          questions={activeQuiz.questions}
+          onClose={() => setScreen('setup')}
+          backLabel="Back to Setup"
+          title="Study Mode"
+          itemLabel="Question"
+          initialIndex={studyIndex}
+          containerId="study-fullscreen-container"
+          zIndexClass="z-50"
+          autoGenerateChoices={true}
+        />
       )}
 
       {/* 4. MAIN GAMEPLAY SCREEN (MYSTERY BOX 3D – PREMIUM TREASURE ADVENTURE GAME UI) */}

@@ -224,6 +224,23 @@ export const STUDIO_GAMES: Game[] = [
     category: "board-trivia",
   },
   {
+    id: "push-wars",
+    title: "Push Wars",
+    description:
+      "3D Split-Color Territory Tug-of-War! Answer fast to push Team Blue across Team Pink — fill the entire screen with your color to win!",
+    difficulty: "Medium",
+    players: "2 Teams",
+    time: "10m",
+    subject: "Grammar",
+    grade: "All",
+    imageUrl: "/images/push-wars-card.jpg",
+    isNew: true,
+    isAI: false,
+    color: "from-sky-500 to-pink-500",
+    icon: "💥",
+    category: "board-trivia",
+  },
+  {
     id: "mystery-box",
     title: "Mystery Box",
     description:

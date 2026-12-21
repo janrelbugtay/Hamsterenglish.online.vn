@@ -14,6 +14,7 @@ import { fetchAllAvailableFolders, mergeAllFolders } from "../lib/gameStore";
 import { persistUserGameToCloudAndCache } from "../utils/platformCache";
 import { MysteryBox3DLobby, BoxDifficultyMode, ArenaThemeId, CUTE_HAMSTER_ICONS } from "../components/MysteryBox3DLobby";
 import { GameModeModal } from "../components/GameModeModal";
+import { UnifiedStudyMode } from "../components/UnifiedStudyMode";
 import bubbleIslandHamsterHeader from "../assets/images/bubble_island_wide_banner_1795688558867.jpg";
 
 type GameScreen = 'editor' | 'setup' | 'loading' | 'game' | 'study';
@@ -361,121 +362,27 @@ export function BubbleSentencePro({ onViewChange, initialGame }: { onViewChange:
       )}
 
       {screen === 'study' && (
-        <div 
-            className="absolute inset-0 z-50 flex flex-col bg-white dark:bg-slate-900 overflow-hidden cursor-pointer select-none" 
-            id="study-container"
-            onClick={(e) => {
-                if ((e.target as HTMLElement).closest('button')) return;
-                const totalCount = activeGame.mode === 'multiple-choice' ? (activeGame.questions?.length || 1) : (activeGame.sentences.length || 1);
-                setStudyIndex(Math.min(totalCount - 1, studyIndex + 1));
-            }}
-            tabIndex={0}
-            onKeyDown={(e) => {
-                const totalCount = activeGame.mode === 'multiple-choice' ? (activeGame.questions?.length || 1) : (activeGame.sentences.length || 1);
-                if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'Enter') {
-                    setStudyIndex(Math.min(totalCount - 1, studyIndex + 1));
-                } else if (e.key === 'ArrowLeft') {
-                    setStudyIndex(Math.max(0, studyIndex - 1));
-                }
-            }}
-            ref={el => {
-                if (el) el.focus();
-            }}
-        >
-            <div className="absolute top-4 left-4 z-20">
-                <button 
-                    onClick={(e) => { e.stopPropagation(); setScreen('setup'); }}
-                    className="flex items-center gap-2 px-6 py-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-full shadow-sm text-slate-600 dark:text-slate-300 font-bold transition-colors cursor-pointer"
-                >
-                    <ArrowLeft size={24} /> Back
-                </button>
-            </div>
-            <div className="absolute top-4 right-4 z-20 text-slate-600 [&>button]:bg-slate-100 [&>button]:hover:bg-slate-200">
-                <FullscreenButton targetId="study-container" />
-            </div>
-
-            <div className="absolute top-4 left-1/2 transform -translate-x-1/2 text-slate-500 dark:text-slate-300 font-bold text-xl bg-slate-100 dark:bg-slate-800 px-6 py-2 rounded-full z-10 pointer-events-none">
-                {studyIndex + 1} / {activeGame.mode === 'multiple-choice' ? (activeGame.questions?.length || 1) : (activeGame.sentences.length || 1)}
-            </div>
-
-            <div className="flex-1 flex flex-col items-center justify-center p-4 sm:p-12 relative w-full h-full">
-                {activeGame.mode === 'multiple-choice' ? (
-                  activeGame.questions && activeGame.questions.length > 0 ? (
-                    <div className="max-w-3xl w-full flex flex-col items-center gap-6 px-4">
-                      <span className="text-sm font-extrabold uppercase tracking-widest text-cyan-600 dark:text-cyan-400 bg-cyan-50 dark:bg-cyan-950/60 px-4 py-1.5 rounded-full border border-cyan-200 dark:border-cyan-800">
-                        Question {studyIndex + 1}
-                      </span>
-                      {(() => {
-                        const studyQ = activeGame.questions[studyIndex];
-                        const parsedQ = parseOptionContent(studyQ?.text || '');
-                        const qImg = studyQ?.image || parsedQ.imageUrl;
-                        const qText = studyQ?.image ? studyQ?.text : (parsedQ.text || studyQ?.text);
-                        return (
-                          <>
-                            {qImg && (
-                              <img
-                                src={qImg}
-                                alt="Question"
-                                className="max-h-40 sm:max-h-52 object-contain rounded-2xl border-2 border-slate-200 dark:border-slate-700 bg-white p-2 shadow-md"
-                              />
-                            )}
-                            {qText && (
-                              <h2 className="text-3xl sm:text-5xl font-black text-slate-800 dark:text-white text-center tracking-tight leading-tight">
-                                {qText}
-                              </h2>
-                            )}
-                          </>
-                        );
-                      })()}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full mt-4">
-                        {activeGame.questions[studyIndex]?.options.map((opt, oIdx) => {
-                          const isCorrect = (activeGame.questions![studyIndex]?.answerIndex === oIdx);
-                          const parsedOpt = parseOptionContent(opt || '');
-                          return (
-                            <div 
-                              key={oIdx}
-                              className={`p-4 rounded-2xl flex items-center gap-3 font-bold border-2 transition-all ${isCorrect ? 'bg-green-500/10 border-green-500 text-green-700 dark:text-green-300 shadow-sm' : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'}`}
-                            >
-                              <span className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-black shrink-0 ${isCorrect ? 'bg-green-500 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400'}`}>
-                                {isCorrect ? '✓' : String.fromCharCode(65 + oIdx)}
-                              </span>
-                              {parsedOpt.imageUrl && (
-                                <img src={parsedOpt.imageUrl} alt="Option" className="w-12 h-12 rounded-xl object-contain bg-white border border-slate-200 p-0.5 shrink-0" />
-                              )}
-                              <span className="flex-1 text-base sm:text-lg">{parsedOpt.text || (!parsedOpt.imageUrl ? `(Option ${oIdx + 1})` : '')}</span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="text-slate-500 text-3xl font-bold pointer-events-none">No questions to study!</div>
-                  )
-                ) : (
-                  activeGame.sentences.length > 0 ? (
-                      <div className="flex flex-col items-center gap-6 max-w-full px-8">
-                        {activeGame.sentences[studyIndex]?.image && (
-                          <img
-                            src={activeGame.sentences[studyIndex]?.image}
-                            alt="Sentence"
-                            className="max-h-48 sm:max-h-64 object-contain rounded-2xl border-2 border-slate-200 dark:border-slate-700 bg-white p-2 shadow-md"
-                          />
-                        )}
-                        <h1 className="text-[10vw] sm:text-[8vw] font-black text-slate-800 dark:text-white tracking-tight leading-[1.1] text-center max-w-full break-words drop-shadow-sm pointer-events-none w-full">
-                            {activeGame.sentences[studyIndex]?.text}
-                        </h1>
-                      </div>
-                  ) : (
-                      <div className="text-slate-500 text-3xl font-bold pointer-events-none">No words/sentences to study!</div>
-                  )
-                )}
-            </div>
-            
-            {/* Visual hint for interaction */}
-            <div className="absolute bottom-6 left-0 right-0 flex justify-center pointer-events-none opacity-40">
-                <p className="text-slate-400 font-medium tracking-wide">Click anywhere or use ← → arrows to navigate</p>
-            </div>
-        </div>
+        <UnifiedStudyMode
+          questions={
+            activeGame.mode === 'multiple-choice' && activeGame.questions && activeGame.questions.length > 0
+              ? activeGame.questions
+              : activeGame.sentences.map((s, idx) => ({
+                  id: s.id || idx + 1,
+                  text: s.text,
+                  image: s.image,
+                  options: s.options || [],
+                  answerIndex: typeof s.answerIndex === 'number' ? s.answerIndex : 0,
+                }))
+          }
+          onClose={() => setScreen('setup')}
+          backLabel="Back"
+          title="Study Mode"
+          itemLabel={activeGame.mode === 'multiple-choice' ? 'Question' : 'Item'}
+          initialIndex={studyIndex}
+          containerId="study-container"
+          zIndexClass="z-50"
+          autoGenerateChoices={true}
+        />
       )}
 
       {screen === 'game' && (

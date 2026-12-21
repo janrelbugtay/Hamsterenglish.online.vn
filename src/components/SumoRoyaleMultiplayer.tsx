@@ -41,6 +41,14 @@ import {
   SumoCharacterType,
   ArenaTeamMember
 } from './SumoStadiumEnvironment';
+import {
+  PushWarsEnvironment,
+  PushWarsArena3D,
+  PushWarsEvent,
+  PUSH_WARS_CHARACTER_OPTIONS,
+  PushWarsAvatarIcon,
+  preloadPushWarsSprites
+} from './PushWarsArena3D';
 import { preloadSumoModels, resolveSumoFighterKey } from './Sumo3DCharacter';
 import {
   detectIsMobileDevice,
@@ -58,6 +66,10 @@ import {
   setFightingAudioMuted,
   unlockFightingAudio
 } from '../utils/fightingAudio';
+import {
+  playPushWarsSFX,
+  setPushWarsAudioMuted
+} from '../utils/pushWarsAudio';
 import { parseOptionContent } from '../utils/mediaAndPresets';
 import {
   db,
@@ -519,13 +531,41 @@ function buildTeamPresetAtIndex(index: number) {
 }
 
 let sharedRoyaleAudioCtx: AudioContext | null = null;
+let activeRoyaleIsPushWars = false;
 
 function playRoyaleSFX(
   type: 'horn' | 'taiko' | 'clash' | 'shatter' | 'lock' | 'victory' | 'stun' | 'combo' | 'heavy' | 'shield',
   muted: boolean
 ) {
   setFightingAudioMuted(muted);
+  setPushWarsAudioMuted(muted);
   if (muted) return;
+
+  if (activeRoyaleIsPushWars) {
+    if (type === 'horn') {
+      playPushWarsSFX('round_start');
+      return;
+    }
+    if (type === 'heavy') {
+      playPushWarsSFX('mega_push');
+      return;
+    }
+    if (type === 'taiko' || type === 'clash' || type === 'combo') {
+      playPushWarsSFX('push');
+      return;
+    }
+    if (type === 'stun' || type === 'shatter') {
+      playPushWarsSFX('slip');
+      return;
+    }
+    if (type === 'victory') {
+      playPushWarsSFX('win_celebrate');
+      return;
+    }
+    playPushWarsSFX('select');
+    return;
+  }
+
   unlockFightingAudio();
 
   try {
@@ -788,7 +828,8 @@ function SinglePlayerTekkenHud({
   secondsLeft = 60,
   arenaLabel,
   compact = false,
-  matchType = 'solo'
+  matchType = 'solo',
+  isPushWars = false
 }: {
   leftName: string;
   rightName: string;
@@ -816,6 +857,7 @@ function SinglePlayerTekkenHud({
   arenaLabel?: string;
   compact?: boolean;
   matchType?: 'solo' | 'teams';
+  isPushWars?: boolean;
 }) {
   const computedLeftHp =
     typeof leftHpProp === 'number'
@@ -828,13 +870,154 @@ function SinglePlayerTekkenHud({
 
   const leftHp = rightWon ? 0 : computedLeftHp;
   const rightHp = leftWon ? 0 : computedRightHp;
-  void battlePos;
 
   const leftRageVal = Math.max(0, Math.min(100, (leftStreak || 0) * 35));
   const rightRageVal = Math.max(0, Math.min(100, (rightStreak || 0) * 35));
   const leftRageReady = leftRageVal >= 100 || (leftHp > 0 && leftHp <= 25) || (leftStreak || 0) >= 3;
   const rightRageReady = rightRageVal >= 100 || (rightHp > 0 && rightHp <= 25) || (rightStreak || 0) >= 3;
   const isUrgent = secondsLeft <= 15 && !leftWon && !rightWon;
+
+  // Push Wars HUD: clean skewed Blue vs Pink header plates — NO health bars!
+  if (isPushWars) {
+    const pushBluePct = Math.round(
+      battlePosToPushPercent(battlePos, leftWon ? 'left' : rightWon ? 'right' : null)
+    );
+    const pushPinkPct = 100 - pushBluePct;
+    const roundPushGoal = 4 + Math.max(1, roundNumber);
+    const formatPushCount = (v: number) => {
+      const rounded = Math.round((v || 0) * 10) / 10;
+      return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+    };
+    const leftPushFmt = formatPushCount(leftPushes);
+    const rightPushFmt = formatPushCount(rightPushes);
+    return (
+      <div
+        className={`w-full ${
+          compact ? 'max-w-full px-1 sm:px-2 py-1' : 'max-w-[1320px] mx-auto px-1 sm:px-3 pt-0.5'
+        } grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-4 z-30`}
+      >
+        {/* LEFT TEAM (BLUE) SKEWED TERRITORY PLATE */}
+        <div className="flex items-center justify-start gap-1.5 sm:gap-2.5 min-w-0">
+          <div
+            className={`shrink-0 ${
+              compact ? 'w-7 h-7 sm:w-10 sm:h-10' : 'w-9 h-9 sm:w-13 sm:h-13'
+            } rounded-xl bg-gradient-to-br from-[#6cc2ff] via-[#2f96ff] to-[#1d4ed8] border-2 ${
+              leftWon ? 'border-amber-300 ring-2 ring-amber-300' : 'border-white'
+            } shadow-[0_4px_12px_rgba(29,78,216,0.4)] flex items-center justify-center overflow-hidden p-0.5`}
+          >
+            <PushWarsAvatarIcon
+              character={leftCharacter}
+              fallbackSide="left"
+              pose={leftWon ? 'win' : 'push'}
+              size={compact ? 36 : 48}
+              className="w-full h-full"
+            />
+          </div>
+          <div className="flex flex-col items-start gap-0.5 min-w-0">
+            <div className="inline-flex items-stretch -skew-x-12 border-2 border-slate-950 shadow-[3px_3px_0_rgba(15,23,42,0.85)] overflow-hidden rounded-sm">
+              <div
+                className={`bg-slate-950 text-white ${
+                  compact ? 'px-1.5 sm:px-2.5 py-0.5 text-[11px] sm:text-sm' : 'px-2 sm:px-3 py-1 text-xs sm:text-lg'
+                } font-black tabular-nums leading-none flex items-center`}
+              >
+                <span className="skew-x-12">{pushBluePct}%</span>
+              </div>
+              <div
+                className={`bg-[#6cc2ff] text-slate-950 ${
+                  compact ? 'px-2 sm:px-3 py-0.5 text-[11px] sm:text-sm max-w-[95px] sm:max-w-[150px]' : 'px-2.5 sm:px-4 py-1 text-xs sm:text-base max-w-[125px] sm:max-w-[210px]'
+                } font-black uppercase tracking-wide leading-none flex items-center`}
+              >
+                <span className="skew-x-12 truncate">
+                  {leftWon ? '👑 ' : ''}
+                  {leftName}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 pl-1 text-[9px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
+              <span className="px-1.5 py-0.5 rounded bg-slate-950/65 text-amber-300 leading-none">
+                ⚡{leftEnergy}
+              </span>
+              <span>
+                {leftPushFmt}/{roundPushGoal} Pushes
+              </span>
+              {leftStreak >= 2 && <span className="text-yellow-200">· {leftStreak}x</span>}
+            </div>
+          </div>
+        </div>
+
+        {/* CENTER PUSH WARS ROUND & TIMER PILL */}
+        <div
+          className={`${
+            compact
+              ? 'px-2.5 sm:px-3.5 py-0.5 min-w-[66px] sm:min-w-[96px]'
+              : 'px-3 sm:px-5 py-1 min-w-[80px] sm:min-w-[132px]'
+          } rounded-full border-2 border-white shadow-[0_6px_16px_rgba(15,23,42,0.35)] flex flex-col items-center justify-center ${
+            isUrgent ? 'bg-gradient-to-r from-[#f43f5e] to-[#db2777] text-white' : 'bg-slate-950/88 text-white'
+          }`}
+        >
+          <span className="text-[7px] sm:text-[9px] font-black uppercase tracking-widest text-amber-300 leading-none whitespace-nowrap">
+            {arenaLabel ? arenaLabel : `R${roundNumber} · ${roundPushGoal} PUSHES`}
+          </span>
+          <span
+            className={`font-black tabular-nums ${
+              compact ? 'text-xs sm:text-sm' : 'text-sm sm:text-xl'
+            } leading-tight tracking-tight`}
+          >
+            {leftWon || rightWon ? 'WIN!' : formatMatchTimer(secondsLeft)}
+          </span>
+        </div>
+
+        {/* RIGHT TEAM (PINK) SKEWED TERRITORY PLATE */}
+        <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 min-w-0">
+          <div className="flex flex-col items-end gap-0.5 min-w-0">
+            <div className="inline-flex items-stretch skew-x-12 border-2 border-slate-950 shadow-[-3px_3px_0_rgba(15,23,42,0.85)] overflow-hidden rounded-sm">
+              <div
+                className={`bg-[#ff70b8] text-slate-950 ${
+                  compact ? 'px-2 sm:px-3 py-0.5 text-[11px] sm:text-sm max-w-[95px] sm:max-w-[150px]' : 'px-2.5 sm:px-4 py-1 text-xs sm:text-base max-w-[125px] sm:max-w-[210px]'
+                } font-black uppercase tracking-wide leading-none flex items-center`}
+              >
+                <span className="-skew-x-12 truncate">
+                  {rightWon ? '👑 ' : ''}
+                  {rightName}
+                </span>
+              </div>
+              <div
+                className={`bg-slate-950 text-white ${
+                  compact ? 'px-1.5 sm:px-2.5 py-0.5 text-[11px] sm:text-sm' : 'px-2 sm:px-3 py-1 text-xs sm:text-lg'
+                } font-black tabular-nums leading-none flex items-center`}
+              >
+                <span className="-skew-x-12">{pushPinkPct}%</span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 pr-1 text-[9px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
+              {rightStreak >= 2 && <span className="text-yellow-200">{rightStreak}x ·</span>}
+              <span>
+                {rightPushFmt}/{roundPushGoal} Pushes
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-slate-950/65 text-amber-300 leading-none">
+                ⚡{rightEnergy}
+              </span>
+            </div>
+          </div>
+          <div
+            className={`shrink-0 ${
+              compact ? 'w-7 h-7 sm:w-10 sm:h-10' : 'w-9 h-9 sm:w-13 sm:h-13'
+            } rounded-xl bg-gradient-to-br from-[#ff8cc5] via-[#ff58a8] to-[#db2777] border-2 ${
+              rightWon ? 'border-amber-300 ring-2 ring-amber-300' : 'border-white'
+            } shadow-[0_4px_12px_rgba(219,39,119,0.4)] flex items-center justify-center overflow-hidden p-0.5`}
+          >
+            <PushWarsAvatarIcon
+              character={rightCharacter}
+              fallbackSide="right"
+              pose={rightWon ? 'win' : 'push'}
+              size={compact ? 36 : 48}
+              className="w-full h-full"
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -1074,22 +1257,95 @@ function SinglePlayerTekkenHud({
   );
 }
 
+function battlePosToPushPercent(
+  battlePos?: number,
+  winnerSide?: 'left' | 'right' | null
+): number {
+  if (winnerSide === 'left') return 100;
+  if (winnerSide === 'right') return 0;
+  const pos = battlePos ?? 50;
+  return Math.max(0, Math.min(100, Math.round(((pos - 15) / 70) * 100)));
+}
+
+function RoyaleArenaEnvironment({
+  isPushWars,
+  battlePos,
+  winner,
+  winnerSide,
+  isRumbling = false,
+  leftCharacter,
+  rightCharacter,
+  containerRef,
+  children,
+}: {
+  isPushWars: boolean;
+  battlePos: number;
+  winner: string | null;
+  winnerSide?: 'left' | 'right' | null;
+  isRumbling?: boolean;
+  leftCharacter?: SumoCharacterType | string | number | null;
+  rightCharacter?: SumoCharacterType | string | number | null;
+  containerRef?: React.RefObject<HTMLDivElement | null>;
+  children: React.ReactNode;
+}) {
+  if (isPushWars) {
+    return (
+      <PushWarsEnvironment
+        pushPos={battlePosToPushPercent(battlePos, winnerSide)}
+        winner={winner}
+        isRumbling={isRumbling}
+        leftCharacter={leftCharacter}
+        rightCharacter={rightCharacter}
+        containerRef={containerRef}
+      >
+        {children}
+      </PushWarsEnvironment>
+    );
+  }
+  return (
+    <SumoStadiumEnvironment
+      battlePos={battlePos}
+      winner={winner}
+      isRumbling={isRumbling}
+    >
+      {children}
+    </SumoStadiumEnvironment>
+  );
+}
+
 export function SumoRoyaleMultiplayer({
   role: initialRole,
   initialRoomCode,
   gameTitle,
   questions,
-  onExit
+  onExit,
+  gameVariant = 'hamster-combat'
 }: {
   role: 'host' | 'student';
   initialRoomCode?: string;
   gameTitle: string;
   questions: SumoRoyaleQuestion[];
   onExit: () => void;
+  gameVariant?: 'hamster-combat' | 'push-wars';
 }) {
   const role = initialRole;
+  const isPushWars = gameVariant === 'push-wars';
+  activeRoyaleIsPushWars = isPushWars;
+  const brandName = isPushWars ? 'Push Wars' : 'Hamster Combat';
+  const brandBannerSrc = isPushWars
+    ? '/images/mb3d/push-wars-banner-cutout.jpg'
+    : '/images/mb3d/hamster-combat-banner-cutout.png';
+  const gameQueryParam = isPushWars ? 'push-wars' : 'sumo';
+  const pushEnvContainerRef = useRef<HTMLDivElement | null>(null);
   const [soundMuted, setSoundMuted] = useState(false);
   const hostBattleMusicRef = useRef<YouTubeBgmHandle | null>(null);
+
+  useEffect(() => {
+    activeRoyaleIsPushWars = isPushWars;
+    return () => {
+      activeRoyaleIsPushWars = false;
+    };
+  }, [isPushWars]);
 
   // ============================================================================
   // HOST SETTINGS & ROOM STATE
@@ -1099,7 +1355,7 @@ export function SumoRoyaleMultiplayer({
     return String(Math.floor(100000 + Math.random() * 900000));
   });
 
-  const [matchType, setMatchType] = useState<'solo' | 'teams'>('solo');
+  const [matchType, setMatchType] = useState<'solo' | 'teams'>(isPushWars ? 'teams' : 'solo');
   const [startingEnergy, setStartingEnergy] = useState<number>(5);
   const [questionOrder, setQuestionOrder] = useState<'random' | 'ordered'>('random');
   const [phase, setPhase] = useState<SumoRoyalePhase>(
@@ -1127,6 +1383,7 @@ export function SumoRoyaleMultiplayer({
 
   useEffect(() => {
     setFightingAudioMuted(soundMuted);
+    setPushWarsAudioMuted(soundMuted);
   }, [soundMuted]);
 
   useEffect(() => {
@@ -1167,7 +1424,7 @@ export function SumoRoyaleMultiplayer({
     }
   });
   const [studentCharacter, setStudentCharacter] = useState<SumoCharacterType>(
-    SUMO_CHARACTER_OPTIONS[0].id
+    isPushWars ? 'warrior_mouse' : SUMO_CHARACTER_OPTIONS[0].id
   );
   const studentCharUpdatedAtRef = useRef<number>(0);
   const sumoRealtimeRef = useRef<ClassroomRealtimeClient | null>(null);
@@ -1185,7 +1442,8 @@ export function SumoRoyaleMultiplayer({
     clearActiveSumoStudentSession();
     try {
       const url = new URL(window.location.href);
-      if (url.searchParams.get('game') === 'sumo') {
+      const gParam = url.searchParams.get('game');
+      if (gParam === 'sumo' || gParam === 'push-wars') {
         url.searchParams.delete('game');
         url.searchParams.delete('room');
         window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
@@ -1217,17 +1475,22 @@ export function SumoRoyaleMultiplayer({
     };
   }, [role, hasJoinedRoom, phase]);
 
-  // Avoid downloading all 13 GLB models into phone RAM on mount; only warm the player's own fighter on mobile
+  // Avoid downloading all 13 GLB models into phone RAM on mount; Push Wars uses lightweight 2D PNG sprites
   useEffect(() => {
+    if (isPushWars) {
+      preloadPushWarsSprites();
+      return;
+    }
     if (isMobileClient) {
       preloadSumoModels([studentCharacter]);
     } else {
       preloadSumoModels();
     }
-  }, [isMobileClient]);
+  }, [isPushWars, isMobileClient]);
 
   // On mobile, lazily warm only the active matchup's fighters so arenas load fast without memory bloat
   useEffect(() => {
+    if (isPushWars) return;
     if (!isMobileClient || role !== 'student' || !hasJoinedRoom || matchups.length === 0) return;
     const me = players.find((p) => p.id === studentId);
     const myContenderId = matchType === 'solo' ? studentId : me?.teamId || null;
@@ -1243,7 +1506,7 @@ export function SumoRoyaleMultiplayer({
       addContenderChar(mine.rightId);
     }
     preloadSumoModels(Array.from(activeChars));
-  }, [isMobileClient, role, hasJoinedRoom, matchups, studentId, matchType, studentCharacter]);
+  }, [isPushWars, isMobileClient, role, hasJoinedRoom, matchups, studentId, matchType, studentCharacter]);
 
   useEffect(() => {
     if (initialRoomCode && !hasJoinedRoom) {
@@ -1268,6 +1531,25 @@ export function SumoRoyaleMultiplayer({
   const [studentAnswerHistory, setStudentAnswerHistory] = useState<SumoRoyaleAnswerRecord[]>([]);
   const [resultTab, setResultTab] = useState<'leaderboard' | 'questions'>('leaderboard');
   const [expandedResultId, setExpandedResultId] = useState<string | null>(null);
+
+  // Push Wars Multiplayer: 3-correct Push-Hold charge modal (student) & live pushing VFX (host)
+  const [studentPushCharge, setStudentPushCharge] = useState<number>(0);
+  const [showPushHoldModal, setShowPushHoldModal] = useState<boolean>(false);
+  const [pushHoldProgress, setPushHoldProgress] = useState<number>(0);
+  const [isHoldingPushBtn, setIsHoldingPushBtn] = useState<boolean>(false);
+  const [pushHoldCompleteFlash, setPushHoldCompleteFlash] = useState<boolean>(false);
+  const pushHoldProgressRef = useRef<number>(0);
+  const pushHoldStageSentRef = useRef<number>(0);
+  const isHoldingPushBtnRef = useRef<boolean>(false);
+
+  const [hostPushEvent, setHostPushEvent] = useState<PushWarsEvent | null>(null);
+  const [hostPusherBanner, setHostPusherBanner] = useState<{
+    name: string;
+    side: 'left' | 'right';
+    id: number;
+  } | null>(null);
+  const hostLastPushAtRef = useRef<number>(0);
+  const hostPushIdRef = useRef<number>(1);
 
   // Refs for host loop, race-free sync sequencing, & question deck
   const playersRef = useRef<SumoRoyalePlayer[]>(players);
@@ -1692,6 +1974,12 @@ export function SumoRoyaleMultiplayer({
   // ============================================================================
   const syncTeamCaptains = useCallback(
     (teamList: SumoRoyaleTeam[], playerList: SumoRoyalePlayer[]): SumoRoyaleTeam[] => {
+      if (isPushWars) {
+        return teamList.map((team, idx) => ({
+          ...team,
+          character: idx % 2 === 0 ? 'warrior_mouse' : 'ninja_mouse'
+        }));
+      }
       return teamList.map((team) => {
         const members = playerList.filter((p) => !p.kicked && p.teamId === team.id);
         const captain = members.find((m) => !m.isBot) || members[0];
@@ -1703,7 +1991,7 @@ export function SumoRoyaleMultiplayer({
         };
       });
     },
-    []
+    [isPushWars]
   );
 
   const ensurePairedTeams = useCallback(
@@ -1712,6 +2000,40 @@ export function SumoRoyaleMultiplayer({
       energyPerTeam: number,
       targetEvenCount?: number
     ): SumoRoyaleTeam[] => {
+      if (isPushWars) {
+        const blueExisting = existingTeams[0];
+        const pinkExisting = existingTeams[1];
+        return [
+          {
+            id: blueExisting?.id || 'team_blue',
+            name: blueExisting?.name || 'Blue Team',
+            character: 'warrior_mouse',
+            colorHex: '#2f96ff',
+            bgClass: 'from-sky-500 to-blue-600',
+            borderClass: 'border-sky-400',
+            energy:
+              typeof blueExisting?.energy === 'number' ? blueExisting.energy : energyPerTeam,
+            maxEnergy:
+              typeof blueExisting?.maxEnergy === 'number' ? blueExisting.maxEnergy : energyPerTeam,
+            eliminated: Boolean(blueExisting?.eliminated),
+            wins: blueExisting?.wins || 0
+          },
+          {
+            id: pinkExisting?.id || 'team_pink',
+            name: pinkExisting?.name || 'Pink Team',
+            character: 'ninja_mouse',
+            colorHex: '#ff58a8',
+            bgClass: 'from-pink-500 to-rose-500',
+            borderClass: 'border-pink-400',
+            energy:
+              typeof pinkExisting?.energy === 'number' ? pinkExisting.energy : energyPerTeam,
+            maxEnergy:
+              typeof pinkExisting?.maxEnergy === 'number' ? pinkExisting.maxEnergy : energyPerTeam,
+            eliminated: Boolean(pinkExisting?.eliminated),
+            wins: pinkExisting?.wins || 0
+          }
+        ];
+      }
       let desired =
         typeof targetEvenCount === 'number'
           ? targetEvenCount
@@ -1749,7 +2071,7 @@ export function SumoRoyaleMultiplayer({
       }
       return next;
     },
-    []
+    [isPushWars]
   );
 
   const assignUnassignedPlayersToTeams = useCallback(
@@ -1915,6 +2237,46 @@ export function SumoRoyaleMultiplayer({
           };
         }
 
+        if (isPushWars) {
+          // Push Wars escalating rounds: Round 1 = 5 pushes, Round 2 = 6 pushes, Round 3 = 7 pushes (+1 per round)
+          const roundTargetPushes = 4 + Math.max(1, currentRound);
+          const pushStep = 35 / roundTargetPushes;
+          const netDiff = leftStats.pushes - rightStats.pushes;
+          const rawPos = 50 + netDiff * pushStep;
+          const clampedPos =
+            rawPos >= 84.9 ? 85 : rawPos <= 15.1 ? 15 : Math.max(15, Math.min(85, rawPos));
+
+          let ringOutWinnerId: string | null = null;
+          if (clampedPos >= 85) {
+            ringOutWinnerId = m.leftId;
+          } else if (clampedPos <= 15) {
+            ringOutWinnerId = m.rightId;
+          }
+
+          let lastPusher: 'left' | 'right' | null = m.lastPusher || null;
+          let lastPushAt = m.lastPushAt || 0;
+          if (leftStats.lastPushAt > rightStats.lastPushAt && leftStats.lastPushAt > 0) {
+            lastPusher = 'left';
+            lastPushAt = leftStats.lastPushAt;
+          } else if (rightStats.lastPushAt > leftStats.lastPushAt && rightStats.lastPushAt > 0) {
+            lastPusher = 'right';
+            lastPushAt = rightStats.lastPushAt;
+          }
+
+          const bluePct = Math.round(((clampedPos - 15) / 70) * 100);
+          return {
+            ...m,
+            battlePos: ringOutWinnerId ? (ringOutWinnerId === m.leftId ? 85 : 15) : clampedPos,
+            leftHp: ringOutWinnerId === m.rightId ? 0 : Math.max(0, Math.min(100, bluePct)),
+            rightHp: ringOutWinnerId === m.leftId ? 0 : Math.max(0, Math.min(100, 100 - bluePct)),
+            leftPushes: Math.round(leftStats.pushes * 10) / 10,
+            rightPushes: Math.round(rightStats.pushes * 10) / 10,
+            lastPusher,
+            lastPushAt,
+            ringOutWinnerId
+          };
+        }
+
         // Direct per-hit HP deduction: 10 hits = 0 HP K.O. (-10 HP per hit)
         const leftHp = computeRemainingHp(rightStats.pushes, matchType);
         const rightHp = computeRemainingHp(leftStats.pushes, matchType);
@@ -1962,7 +2324,7 @@ export function SumoRoyaleMultiplayer({
         };
       });
     },
-    [matchType]
+    [matchType, isPushWars]
   );
 
   // ============================================================================
@@ -1980,7 +2342,7 @@ export function SumoRoyaleMultiplayer({
       const pushNowMs = Date.now();
       const roomPayload: SumoRoyaleRoomState = {
         roomCode,
-        title: gameTitle || 'Hamster Combat Royale',
+        title: gameTitle || (isPushWars ? 'Push Wars Royale' : 'Hamster Combat Royale'),
         matchType,
         startingEnergy,
         questionOrder,
@@ -2243,7 +2605,7 @@ export function SumoRoyaleMultiplayer({
           roomCode,
           room: {
             roomCode,
-            title: gameTitle || 'Hamster Combat Royale',
+            title: gameTitle || (isPushWars ? 'Push Wars Royale' : 'Hamster Combat Royale'),
             matchType,
             startingEnergy,
             questionOrder,
@@ -2989,8 +3351,63 @@ export function SumoRoyaleMultiplayer({
       setStudentStunned(false);
       setStudentPushingAnim(false);
       setStudentLastFeedback(null);
+      setStudentPushCharge(0);
+      setShowPushHoldModal(false);
+      setPushHoldProgress(0);
+      setIsHoldingPushBtn(false);
+      setPushHoldCompleteFlash(false);
+      pushHoldProgressRef.current = 0;
+      pushHoldStageSentRef.current = 0;
+      isHoldingPushBtnRef.current = false;
     }
   }, [phase, roundNumber, studentActiveRoundTracker]);
+
+  // Host Push Wars live VFX & SFX listener: whenever any student pushes, fire push animation + pusher banner on Host!
+  useEffect(() => {
+    if (!isPushWars || role !== 'host' || phase !== 'QUESTION') return;
+    const primary = matchups[0];
+    if (!primary || !primary.lastPushAt || !primary.lastPusher) return;
+    if (primary.lastPushAt <= hostLastPushAtRef.current) return;
+    hostLastPushAtRef.current = primary.lastPushAt;
+
+    const pusherSide = primary.lastPusher;
+    const pushingTeamId = pusherSide === 'left' ? primary.leftId : primary.rightId;
+    const recentPlayer = players
+      .filter((p) => !p.kicked && p.teamId === pushingTeamId && (p.lastPushAt || 0) > 0)
+      .sort((a, b) => (b.lastPushAt || 0) - (a.lastPushAt || 0))[0];
+
+    const roundTargetPushes = 4 + Math.max(1, roundNumber);
+    const deltaPct = Math.max(6, Math.round((50 / roundTargetPushes) * 0.45));
+
+    setHostPushEvent({
+      id: hostPushIdRef.current++,
+      pusher: pusherSide,
+      delta: deltaPct,
+      isSuper: Boolean(recentPlayer && (recentPlayer.streak || 0) >= 3)
+    });
+
+    if (!soundMuted) {
+      playPushWarsSFX(
+        primary.ringOutWinnerId
+          ? 'win_celebrate'
+          : recentPlayer && (recentPlayer.streak || 0) >= 3
+          ? 'mega_push'
+          : 'push'
+      );
+    }
+
+    const who = recentPlayer?.name || (pusherSide === 'left' ? 'Blue Team' : 'Pink Team');
+    const bannerId = hostPushIdRef.current++;
+    setHostPusherBanner({
+      name: who.toUpperCase(),
+      side: pusherSide,
+      id: bannerId
+    });
+    const bannerTimer = window.setTimeout(() => {
+      setHostPusherBanner((prev) => (prev?.id === bannerId ? null : prev));
+    }, 1450);
+    return () => window.clearTimeout(bannerTimer);
+  }, [isPushWars, role, phase, matchups, players, roundNumber, soundMuted]);
 
   // ============================================================================
   // HOST ROUND ENGINE: START ROUND -> VS_INTRO -> 1-MIN LIVE ARENA -> WINNER SHOWCASE
@@ -3172,7 +3589,7 @@ export function SumoRoyaleMultiplayer({
       setTeams(finalTeams);
       setPhase('VS_INTRO');
       playRoyaleSFX('horn', soundMuted);
-      if (role === 'host' && !soundMuted) {
+      if (role === 'host' && !soundMuted && !isPushWars) {
         unlockFightingAudio();
         playFightingSFX('round_start');
         announceTekkenVoice(`Round ${nextRound}!`, 'round');
@@ -3193,7 +3610,7 @@ export function SumoRoyaleMultiplayer({
         true
       );
     },
-    [buildRoundQuestionDeck, normalizedQuestions, matchType, role, soundMuted, pushHostStateToServer]
+    [buildRoundQuestionDeck, normalizedQuestions, matchType, role, soundMuted, isPushWars, pushHostStateToServer]
   );
 
   // Transition from VS_INTRO -> 1-Minute Live Dohyo Arena (QUESTION) after 3.4s
@@ -3207,10 +3624,14 @@ export function SumoRoyaleMultiplayer({
       setRoundStartedAt(now);
       setSecondsLeft(Math.ceil(roundDurationMs / 1000));
       setPhase('QUESTION');
-      playRoyaleSFX('taiko', soundMuted);
-      if (!soundMuted) {
-        playFightingSFX('round_start');
-        announceTekkenVoice(`Round ${roundNumberRef.current}... Fight!`, 'round');
+      if (isPushWars) {
+        playPushWarsSFX('round_start');
+      } else {
+        playRoyaleSFX('taiko', soundMuted);
+        if (!soundMuted) {
+          playFightingSFX('round_start');
+          announceTekkenVoice(`Round ${roundNumberRef.current}... Fight!`, 'round');
+        }
       }
       pushHostStateToServer(
         {
@@ -3457,32 +3878,36 @@ export function SumoRoyaleMultiplayer({
       setResultEndsAt(autoContinueAt);
       setResultSecondsLeft(Math.ceil(RESULT_AUTO_CONTINUE_MS / 1000));
       setPhase('CLASH_RESULT');
-      playRoyaleSFX('clash', soundMuted);
-      window.setTimeout(() => playRoyaleSFX('shatter', soundMuted), 240);
-      if (role === 'host' && !soundMuted) {
-        const activeResolved = resolvedMatchups.filter((m) => !m.isBye && m.rightId);
-        const anyKo = activeResolved.some((m) => m.reason === 'ring_out');
-        const allDraw = activeResolved.length > 0 && activeResolved.every((m) => m.isDraw);
-        const singleWinnerName =
-          activeResolved.length === 1 && activeResolved[0].winnerId
-            ? playerMap.get(activeResolved[0].winnerId)?.name || null
-            : null;
-        if (anyKo) {
-          announceTekkenVoice(
-            singleWinnerName
-              ? `K. O.! ${singleWinnerName} wins Round ${activeRound}!`
-              : `K. O.! Round ${activeRound} complete!`,
-            'ko'
-          );
-        } else if (allDraw) {
-          announceTekkenVoice(`Time over! Round ${activeRound} is a draw!`, 'win');
-        } else {
-          announceTekkenVoice(
-            singleWinnerName
-              ? `Time over! ${singleWinnerName} wins Round ${activeRound}!`
-              : `Time over! Round ${activeRound} complete!`,
-            'win'
-          );
+      if (isPushWars) {
+        playPushWarsSFX('win_celebrate');
+      } else {
+        playRoyaleSFX('clash', soundMuted);
+        window.setTimeout(() => playRoyaleSFX('shatter', soundMuted), 240);
+        if (role === 'host' && !soundMuted) {
+          const activeResolved = resolvedMatchups.filter((m) => !m.isBye && m.rightId);
+          const anyKo = activeResolved.some((m) => m.reason === 'ring_out');
+          const allDraw = activeResolved.length > 0 && activeResolved.every((m) => m.isDraw);
+          const singleWinnerName =
+            activeResolved.length === 1 && activeResolved[0].winnerId
+              ? playerMap.get(activeResolved[0].winnerId)?.name || null
+              : null;
+          if (anyKo) {
+            announceTekkenVoice(
+              singleWinnerName
+                ? `K. O.! ${singleWinnerName} wins Round ${activeRound}!`
+                : `K. O.! Round ${activeRound} complete!`,
+              'ko'
+            );
+          } else if (allDraw) {
+            announceTekkenVoice(`Time over! Round ${activeRound} is a draw!`, 'win');
+          } else {
+            announceTekkenVoice(
+              singleWinnerName
+                ? `Time over! ${singleWinnerName} wins Round ${activeRound}!`
+                : `Time over! Round ${activeRound} complete!`,
+              'win'
+            );
+          }
         }
       }
 
@@ -3632,32 +4057,36 @@ export function SumoRoyaleMultiplayer({
       setResultEndsAt(autoContinueAt);
       setResultSecondsLeft(Math.ceil(RESULT_AUTO_CONTINUE_MS / 1000));
       setPhase('CLASH_RESULT');
-      playRoyaleSFX('clash', soundMuted);
-      window.setTimeout(() => playRoyaleSFX('shatter', soundMuted), 240);
-      if (role === 'host' && !soundMuted) {
-        const activeResolved = resolvedMatchups.filter((m) => !m.isBye && m.rightId);
-        const anyKo = activeResolved.some((m) => m.reason === 'ring_out');
-        const allDraw = activeResolved.length > 0 && activeResolved.every((m) => m.isDraw);
-        const singleWinnerName =
-          activeResolved.length === 1 && activeResolved[0].winnerId
-            ? teamMap.get(activeResolved[0].winnerId)?.name || null
-            : null;
-        if (anyKo) {
-          announceTekkenVoice(
-            singleWinnerName
-              ? `K. O.! ${singleWinnerName} wins Round ${activeRound}!`
-              : `K. O.! Round ${activeRound} complete!`,
-            'ko'
-          );
-        } else if (allDraw) {
-          announceTekkenVoice(`Time over! Round ${activeRound} is a draw!`, 'win');
-        } else {
-          announceTekkenVoice(
-            singleWinnerName
-              ? `Time over! ${singleWinnerName} wins Round ${activeRound}!`
-              : `Time over! Round ${activeRound} complete!`,
-            'win'
-          );
+      if (isPushWars) {
+        playPushWarsSFX('win_celebrate');
+      } else {
+        playRoyaleSFX('clash', soundMuted);
+        window.setTimeout(() => playRoyaleSFX('shatter', soundMuted), 240);
+        if (role === 'host' && !soundMuted) {
+          const activeResolved = resolvedMatchups.filter((m) => !m.isBye && m.rightId);
+          const anyKo = activeResolved.some((m) => m.reason === 'ring_out');
+          const allDraw = activeResolved.length > 0 && activeResolved.every((m) => m.isDraw);
+          const singleWinnerName =
+            activeResolved.length === 1 && activeResolved[0].winnerId
+              ? teamMap.get(activeResolved[0].winnerId)?.name || null
+              : null;
+          if (anyKo) {
+            announceTekkenVoice(
+              singleWinnerName
+                ? `K. O.! ${singleWinnerName} wins Round ${activeRound}!`
+                : `K. O.! Round ${activeRound} complete!`,
+              'ko'
+            );
+          } else if (allDraw) {
+            announceTekkenVoice(`Time over! Round ${activeRound} is a draw!`, 'win');
+          } else {
+            announceTekkenVoice(
+              singleWinnerName
+                ? `Time over! ${singleWinnerName} wins Round ${activeRound}!`
+                : `Time over! Round ${activeRound} complete!`,
+              'win'
+            );
+          }
         }
       }
 
@@ -3713,7 +4142,7 @@ export function SumoRoyaleMultiplayer({
         setResultEndsAt(0);
         setPhase('CHAMPION');
         playRoyaleSFX('victory', soundMuted);
-        if (!soundMuted) {
+        if (!soundMuted && !isPushWars) {
           const champName = alive[0]?.name;
           announceTekkenVoice(
             champName ? `${champName} is the Grand Champion!` : 'Tournament complete!',
@@ -3744,7 +4173,7 @@ export function SumoRoyaleMultiplayer({
         setResultEndsAt(0);
         setPhase('CHAMPION');
         playRoyaleSFX('victory', soundMuted);
-        if (!soundMuted) {
+        if (!soundMuted && !isPushWars) {
           const champTeamName = aliveTeams[0]?.name;
           announceTekkenVoice(
             champTeamName ? `${champTeamName} are the Grand Champions!` : 'Tournament complete!',
@@ -4339,10 +4768,10 @@ export function SumoRoyaleMultiplayer({
         const url = new URL(window.location.href);
         if (!url.searchParams.has('launchView') && !url.searchParams.has('hwPin')) {
           if (
-            url.searchParams.get('game') !== 'sumo' ||
+            url.searchParams.get('game') !== gameQueryParam ||
             (url.searchParams.get('room') || '').toUpperCase() !== cleanCode
           ) {
-            url.searchParams.set('game', 'sumo');
+            url.searchParams.set('game', gameQueryParam);
             url.searchParams.set('room', cleanCode);
             window.history.replaceState(
               window.history.state,
@@ -4488,6 +4917,190 @@ export function SumoRoyaleMultiplayer({
     }
   };
 
+  // Push Wars Multiplayer: send incremental live push surge (+0.3 / +0.3 / +0.4 = 1.0 full Push) while holding
+  const sendStudentPushIncrement = useCallback(
+    async (deltaPush: number, isMega = false) => {
+      const now = Date.now();
+      const nextPushes = Math.round((studentLocalPushesRef.current + deltaPush) * 10) / 10;
+      studentLocalPushesRef.current = nextPushes;
+      setStudentLocalPushes(nextPushes);
+      touchActiveSumoStudentSession();
+
+      const meNow = playersRef.current.find((p) => p.id === studentId);
+      const myCid = matchType === 'solo' ? studentId : meNow?.teamId || null;
+      const roundTargetPushes = 4 + Math.max(1, roundNumberRef.current);
+      const pushStep = 35 / roundTargetPushes;
+
+      if (myCid) {
+        setMatchups((prev) =>
+          prev.map((m) => {
+            if (m.isBye || m.ringOutWinnerId) return m;
+            if (m.leftId !== myCid && m.rightId !== myCid) return m;
+            const isLeftInBout = m.leftId === myCid;
+            const nextLeft = Math.round(((m.leftPushes || 0) + (isLeftInBout ? deltaPush : 0)) * 10) / 10;
+            const nextRight = Math.round(((m.rightPushes || 0) + (!isLeftInBout ? deltaPush : 0)) * 10) / 10;
+            const rawPos = 50 + (nextLeft - nextRight) * pushStep;
+            const clamped = rawPos >= 84.9 ? 85 : rawPos <= 15.1 ? 15 : Math.max(15, Math.min(85, rawPos));
+            const ringOutWinnerId = clamped >= 85 ? m.leftId : clamped <= 15 ? m.rightId : null;
+            return {
+              ...m,
+              leftPushes: nextLeft,
+              rightPushes: nextRight,
+              battlePos: ringOutWinnerId ? (ringOutWinnerId === m.leftId ? 85 : 15) : clamped,
+              lastPusher: isLeftInBout ? 'left' : 'right',
+              lastPushAt: now,
+              ringOutWinnerId
+            };
+          })
+        );
+      }
+
+      const pushPlayerPayload = {
+        id: studentId,
+        name: studentNameRef.current.trim(),
+        character: resolveSumoFighterKey(studentCharacterRef.current),
+        characterUpdatedAt: studentCharUpdatedAtRef.current,
+        answeredRound: roundNumberRef.current,
+        roundPushes: nextPushes,
+        roundWrong: studentLocalWrongRef.current,
+        lastPushAt: now,
+        streak: isMega ? Math.max(3, studentStreakRef.current) : studentStreakRef.current,
+        shield: studentShieldRef.current,
+        answerHistory: studentAnswerHistoryRef.current
+      };
+
+      try {
+        broadcastChannelRef.current?.postMessage({
+          type: 'student_join',
+          player: pushPlayerPayload
+        });
+      } catch {}
+
+      const sentRealtime = Boolean(
+        sumoRealtimeRef.current?.sendFromStudent(
+          { type: 'student_action', roomCode: roomCodeRef.current, player: pushPlayerPayload },
+          { mirrorToServer: true }
+        )
+      );
+      if (!sentRealtime) {
+        mirrorStudentActionToFirestore(roomCodeRef.current, pushPlayerPayload).catch(() => {});
+        try {
+          await fetchSumoApi(
+            `/api/sumo/room/${encodeURIComponent(roomCodeRef.current)}/player`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                verifiedFirestoreHost: verifiedFirestoreHostRef.current,
+                roomState: verifiedFirestoreRoomRef.current || undefined,
+                player: pushPlayerPayload
+              })
+            },
+            3500
+          );
+        } catch {}
+      }
+    },
+    [studentId, matchType, mirrorStudentActionToFirestore]
+  );
+
+  // Push Wars Student 60fps PUSH & HOLD loop: holding fills 0%->100% and streams live pushes (+0.3, +0.3, +0.4) to Host!
+  useEffect(() => {
+    if (!isPushWars || role !== 'student' || phase !== 'QUESTION' || !showPushHoldModal) {
+      isHoldingPushBtnRef.current = false;
+      setIsHoldingPushBtn(false);
+      return;
+    }
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    let lastPulseBucket = -1;
+    let finished = false;
+    let finishTimer = 0;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' || e.code === 'Enter') {
+        e.preventDefault();
+        if (!isHoldingPushBtnRef.current) {
+          isHoldingPushBtnRef.current = true;
+          setIsHoldingPushBtn(true);
+        }
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space' || e.code === 'Enter') {
+        e.preventDefault();
+        isHoldingPushBtnRef.current = false;
+        setIsHoldingPushBtn(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
+    const step = (nowTs: number) => {
+      const dt = Math.min(0.05, Math.max(0.004, (nowTs - lastTs) / 1000));
+      lastTs = nowTs;
+
+      if (!finished) {
+        if (isHoldingPushBtnRef.current) {
+          pushHoldProgressRef.current = Math.min(100, pushHoldProgressRef.current + dt * 69);
+          const pct = pushHoldProgressRef.current;
+
+          const bucket = Math.floor(pct / 16);
+          if (bucket > lastPulseBucket && pct < 100) {
+            lastPulseBucket = bucket;
+            if (!soundMuted) {
+              playPushWarsSFX('hold_pulse', 0.8 + (pct / 100) * 0.75);
+            }
+          }
+
+          if (pct >= 30 && pushHoldStageSentRef.current < 1) {
+            pushHoldStageSentRef.current = 1;
+            sendStudentPushIncrement(0.3, false);
+          }
+          if (pct >= 65 && pushHoldStageSentRef.current < 2) {
+            pushHoldStageSentRef.current = 2;
+            sendStudentPushIncrement(0.3, false);
+          }
+          if (pct >= 100 && pushHoldStageSentRef.current < 3) {
+            pushHoldStageSentRef.current = 3;
+            finished = true;
+            isHoldingPushBtnRef.current = false;
+            setIsHoldingPushBtn(false);
+            setPushHoldProgress(100);
+            setPushHoldCompleteFlash(true);
+            if (!soundMuted) playPushWarsSFX('mega_push');
+            sendStudentPushIncrement(0.4, true);
+
+            finishTimer = window.setTimeout(() => {
+              setStudentPushCharge(0);
+              setShowPushHoldModal(false);
+              setPushHoldProgress(0);
+              setPushHoldCompleteFlash(false);
+              pushHoldProgressRef.current = 0;
+              pushHoldStageSentRef.current = 0;
+            }, 460);
+            return;
+          }
+        } else if (pushHoldProgressRef.current > 0) {
+          pushHoldProgressRef.current = Math.max(0, pushHoldProgressRef.current - dt * 28);
+        }
+
+        setPushHoldProgress(Math.round(pushHoldProgressRef.current));
+      }
+
+      rafId = window.requestAnimationFrame(step);
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      if (finishTimer) window.clearTimeout(finishTimer);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [isPushWars, role, phase, showPushHoldModal, soundMuted, sendStudentPushIncrement]);
+
   // Continuous 1-minute tug-of-war answer handler on Student Arena screen
   const handleStudentArenaAnswer = async (
     optIndex: number,
@@ -4501,6 +5114,7 @@ export function SumoRoyaleMultiplayer({
     if (
       phase !== 'QUESTION' ||
       studentStunned ||
+      (isPushWars && showPushHoldModal) ||
       !canPlay ||
       !myContenderId ||
       !hasOpenBout
@@ -4524,6 +5138,111 @@ export function SumoRoyaleMultiplayer({
     const nextAnswerHistory = mergePlayerAnswerHistory(studentAnswerHistoryRef.current, [answerRecord]);
     studentAnswerHistoryRef.current = nextAnswerHistory;
     setStudentAnswerHistory(nextAnswerHistory);
+
+    // PUSH WARS MULTIPLAYER: Answer 3 correct questions -> open interactive PUSH & HOLD modal to push on Host!
+    if (isPushWars) {
+      if (isCorrect) {
+        const nextStreak = studentStreak + 1;
+        const nextCharge = Math.min(3, studentPushCharge + 1);
+        setStudentStreak(nextStreak);
+        setStudentPushCharge(nextCharge);
+        setStudentLastFeedback('correct');
+        setStudentQuestionIdx((idx) => idx + 1);
+
+        if (nextCharge >= 3) {
+          if (!soundMuted) playPushWarsSFX('charge_ready');
+          pushHoldProgressRef.current = 0;
+          pushHoldStageSentRef.current = 0;
+          isHoldingPushBtnRef.current = false;
+          setPushHoldProgress(0);
+          setIsHoldingPushBtn(false);
+          setPushHoldCompleteFlash(false);
+          setShowPushHoldModal(true);
+          setStudentPowerCallout('🔥 3/3 CHARGED! PRESS & HOLD TO PUSH!');
+        } else {
+          if (!soundMuted) playPushWarsSFX('charge_tick');
+          setStudentPowerCallout(
+            `⚡ PUSH CHARGE ${nextCharge}/3 — ${3 - nextCharge} MORE TO PUSH!`
+          );
+        }
+
+        window.setTimeout(() => {
+          setStudentLastFeedback(null);
+        }, 420);
+
+        const chargePlayerPayload = {
+          id: studentId,
+          name: studentName.trim(),
+          character: resolveSumoFighterKey(studentCharacter),
+          characterUpdatedAt: studentCharUpdatedAtRef.current,
+          answeredRound: roundNumber,
+          roundPushes: studentLocalPushesRef.current,
+          roundWrong: studentLocalWrong,
+          streak: nextStreak,
+          shield: studentShield,
+          answerHistory: nextAnswerHistory
+        };
+        try {
+          broadcastChannelRef.current?.postMessage({
+            type: 'student_join',
+            player: chargePlayerPayload
+          });
+        } catch {}
+        const sentRealtime = Boolean(
+          sumoRealtimeRef.current?.sendFromStudent(
+            { type: 'student_action', roomCode, player: chargePlayerPayload },
+            { mirrorToServer: true }
+          )
+        );
+        if (!sentRealtime) {
+          mirrorStudentActionToFirestore(roomCode, chargePlayerPayload).catch(() => {});
+        }
+        return;
+      } else {
+        const nextWrong = studentLocalWrong + 1;
+        setStudentLocalWrong(nextWrong);
+        setStudentStreak(0);
+        setStudentStunned(true);
+        setStudentLastFeedback('wrong');
+        setStudentPowerCallout('❌ Wrong! Try the next question!');
+        if (!soundMuted) playPushWarsSFX('slip');
+
+        window.setTimeout(() => {
+          setStudentStunned(false);
+          setStudentLastFeedback(null);
+          setStudentQuestionIdx((idx) => idx + 1);
+        }, 950);
+
+        const wrongPayload = {
+          id: studentId,
+          name: studentName.trim(),
+          character: resolveSumoFighterKey(studentCharacter),
+          characterUpdatedAt: studentCharUpdatedAtRef.current,
+          answeredRound: roundNumber,
+          roundPushes: studentLocalPushesRef.current,
+          roundWrong: nextWrong,
+          streak: 0,
+          shield: false,
+          answerHistory: nextAnswerHistory
+        };
+        try {
+          broadcastChannelRef.current?.postMessage({
+            type: 'student_join',
+            player: wrongPayload
+          });
+        } catch {}
+        const sentRealtime = Boolean(
+          sumoRealtimeRef.current?.sendFromStudent(
+            { type: 'student_action', roomCode, player: wrongPayload },
+            { mirrorToServer: true }
+          )
+        );
+        if (!sentRealtime) {
+          mirrorStudentActionToFirestore(roomCode, wrongPayload).catch(() => {});
+        }
+        return;
+      }
+    }
 
     if (isCorrect) {
       const nextStreak = studentStreak + 1;
@@ -4723,8 +5442,8 @@ export function SumoRoyaleMultiplayer({
   // Construct join link for QR code and Copy button
   const joinUrl =
     typeof window !== 'undefined'
-      ? `${window.location.origin}${window.location.pathname}?game=sumo&room=${roomCode}`
-      : `https://play.eslgamestudio.com/?game=sumo&room=${roomCode}`;
+      ? `${window.location.origin}${window.location.pathname}?game=${gameQueryParam}&room=${roomCode}`
+      : `https://play.eslgamestudio.com/?game=${gameQueryParam}&room=${roomCode}`;
 
   const displayHostDomain =
     typeof window !== 'undefined' ? window.location.host : 'play.eslgamestudio.com';
@@ -4862,7 +5581,7 @@ export function SumoRoyaleMultiplayer({
     // 1A. Student Pre-Join Screen (Blue Single-Player Hamster Combat Design — Compact & Always Visible Enter Button)
     if (!hasJoinedRoom) {
       return (
-        <GameBackground>
+        <GameBackground themeVariant={isPushWars ? 'push-wars' : 'default'}>
           {/* Top Bar */}
           <div className="relative z-30 w-full sm:w-[92%] max-w-[920px] mx-auto px-2 sm:px-0 pt-2 sm:pt-2.5 flex items-center justify-between gap-2">
             <button
@@ -4876,15 +5595,16 @@ export function SumoRoyaleMultiplayer({
 
             <div className="px-3 sm:px-4 py-1.5 rounded-full bg-gradient-to-b from-[#38bdf8] via-[#0284c7] to-[#0369a1] text-white font-black text-[11px] sm:text-sm border-[2.5px] border-[#bae6fd] shadow-[0_4px_0_#075985] flex items-center gap-1.5">
               <Swords className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              <span>Hamster Combat</span>
+              <span>{brandName}</span>
             </div>
           </div>
 
           <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center py-1.5 sm:py-2 px-2 sm:px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-            <div className="w-full max-w-[240px] sm:max-w-[440px] -mb-2 sm:-mb-3">
+            <div className="w-full max-w-[260px] sm:max-w-[440px] -mb-2 sm:-mb-3">
               <GameLogo
-                src="/images/mb3d/hamster-combat-banner-cutout.png"
-                alt="Hamster Combat"
+                src={brandBannerSrc}
+                alt={brandName}
+                framed={false}
               />
             </div>
 
@@ -4939,41 +5659,90 @@ export function SumoRoyaleMultiplayer({
 
                 <div>
                   <label className="block text-[11px] sm:text-xs font-black uppercase tracking-wider text-[#0c2d57] mb-1.5 text-center">
-                    Pick Your Fighter
+                    {isPushWars ? 'Pick Your Push Wars Character (12 Colors)' : 'Pick Your Fighter'}
                   </label>
-                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 sm:gap-2.5">
-                    {SUMO_CHARACTER_OPTIONS.map((opt) => {
-                      const selected = studentCharacter === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            unlockFightingAudio();
-                            setStudentCharacter(opt.id);
-                          }}
-                          className={`p-1 sm:p-2 rounded-xl sm:rounded-2xl border-[2.5px] sm:border-[3px] flex flex-col items-center justify-between transition-all cursor-pointer touch-manipulation ${
-                            selected
-                              ? 'bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] text-white border-[#0c2d57] ring-2 ring-[#fde047] shadow-[0_4px_0_#0c2d57] -translate-y-0.5'
-                              : 'bg-white/95 hover:bg-sky-50 text-[#0c2d57] border-[#7dd3fc] shadow-[0_3px_0_#38bdf8]'
-                          }`}
-                        >
-                          <div className="h-16 sm:h-24 flex items-center justify-center overflow-visible">
-                            <div className="scale-[0.65] sm:scale-75">
-                              <SumoCharacter team="left" character={opt.id} size="card" />
-                            </div>
-                          </div>
-                          <span
-                            className={`text-[10px] sm:text-xs font-black uppercase truncate w-full text-center mt-0.5 ${
-                              selected ? 'text-white drop-shadow-[0_1px_0_#0c2d57]' : 'text-[#0c2d57]'
+                  {isPushWars ? (
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-[260px] overflow-y-auto px-0.5 py-0.5">
+                      {PUSH_WARS_CHARACTER_OPTIONS.map((opt) => {
+                        const selected = studentCharacter === opt.id;
+                        return (
+                          <button
+                            key={opt.pwId}
+                            type="button"
+                            onClick={() => {
+                              setStudentCharacter(opt.id);
+                              if (!soundMuted) playPushWarsSFX('select');
+                            }}
+                            style={
+                              selected
+                                ? {
+                                    background: `linear-gradient(180deg, ${opt.color} 0%, ${opt.accent} 100%)`,
+                                    borderColor: '#0f172a',
+                                    boxShadow: '0 4px 0 #0f172a',
+                                  }
+                                : undefined
+                            }
+                            className={`p-1.5 sm:p-2 rounded-xl sm:rounded-2xl border-[2.5px] sm:border-[3px] flex flex-col items-center justify-between transition-all cursor-pointer touch-manipulation ${
+                              selected
+                                ? 'text-white ring-2 ring-[#fde047] -translate-y-0.5'
+                                : 'bg-white/95 hover:bg-sky-50 text-[#0c2d57] border-[#7dd3fc] shadow-[0_3px_0_#38bdf8]'
                             }`}
                           >
-                            {opt.name}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                            <div className="h-16 sm:h-20 flex items-center justify-center">
+                              <PushWarsAvatarIcon
+                                character={opt.id}
+                                fallbackSide={opt.pwId === 'girl' ? 'right' : 'left'}
+                                pose="ready"
+                                fill
+                                className="h-full w-auto"
+                              />
+                            </div>
+                            <span
+                              className={`text-[11px] sm:text-xs font-black uppercase text-center mt-1 truncate w-full ${
+                                selected ? 'text-white drop-shadow-[0_1px_0_rgba(0,0,0,0.5)]' : 'text-[#0c2d57]'
+                              }`}
+                            >
+                              {opt.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 sm:gap-2.5">
+                      {SUMO_CHARACTER_OPTIONS.map((opt) => {
+                        const selected = studentCharacter === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              unlockFightingAudio();
+                              setStudentCharacter(opt.id);
+                            }}
+                            className={`p-1 sm:p-2 rounded-xl sm:rounded-2xl border-[2.5px] sm:border-[3px] flex flex-col items-center justify-between transition-all cursor-pointer touch-manipulation ${
+                              selected
+                                ? 'bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] text-white border-[#0c2d57] ring-2 ring-[#fde047] shadow-[0_4px_0_#0c2d57] -translate-y-0.5'
+                                : 'bg-white/95 hover:bg-sky-50 text-[#0c2d57] border-[#7dd3fc] shadow-[0_3px_0_#38bdf8]'
+                            }`}
+                          >
+                            <div className="h-16 sm:h-24 flex items-center justify-center overflow-visible">
+                              <div className="scale-[0.65] sm:scale-75">
+                                <SumoCharacter team="left" character={opt.id} size="card" />
+                              </div>
+                            </div>
+                            <span
+                              className={`text-[10px] sm:text-xs font-black uppercase truncate w-full text-center mt-0.5 ${
+                                selected ? 'text-white drop-shadow-[0_1px_0_#0c2d57]' : 'text-[#0c2d57]'
+                              }`}
+                            >
+                              {opt.name}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 <div className="pt-1 flex justify-center">
@@ -5004,7 +5773,7 @@ export function SumoRoyaleMultiplayer({
           : null;
 
       return (
-        <GameBackground>
+        <GameBackground themeVariant={isPushWars ? 'push-wars' : 'default'}>
           <div className="relative z-30 w-full sm:w-[92%] max-w-[920px] mx-auto px-2 sm:px-0 pt-2 sm:pt-3 flex items-center justify-between gap-2">
             <div className="px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-full bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white font-black text-xs sm:text-sm border-[2.5px] border-white shadow-[0_4px_0_rgba(12,45,87,0.35)] flex items-center gap-2">
               <span>ROOM: {roomCode}</span>
@@ -5051,12 +5820,20 @@ export function SumoRoyaleMultiplayer({
               )}
 
               <div className="my-1 p-2.5 sm:p-3 rounded-2xl sm:rounded-3xl bg-white/90 border-[3px] border-[#7dd3fc] shadow-inner">
-                <SumoCharacter
-                  team="left"
-                  character={studentCharacter}
-                  compact={!isMobileClient}
-                  size={isMobileClient ? 'card' : undefined}
-                />
+                {isPushWars ? (
+                  <PushWarsAvatarIcon
+                    character={studentCharacter}
+                    fallbackSide={myTeam?.id === teams[1]?.id ? 'right' : 'left'}
+                    size={120}
+                  />
+                ) : (
+                  <SumoCharacter
+                    team="left"
+                    character={studentCharacter}
+                    compact={!isMobileClient}
+                    size={isMobileClient ? 'card' : undefined}
+                  />
+                )}
               </div>
 
               <div className="my-1.5 sm:my-2">
@@ -5069,27 +5846,62 @@ export function SumoRoyaleMultiplayer({
               </div>
 
               <p className="text-[11px] sm:text-xs font-extrabold text-[#0369a1] mb-1.5 sm:mb-2">
-                Switch your Fighter while waiting:
+                {isPushWars ? 'Switch Your Push Wars Character:' : 'Switch your Fighter while waiting:'}
               </p>
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 sm:gap-2 w-full">
-                {SUMO_CHARACTER_OPTIONS.map((opt) => {
-                  const active = studentCharacter === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => handleStudentCharacterChange(opt.id)}
-                      className={`px-2 py-2 min-h-[42px] rounded-xl border-[2.5px] font-black text-[11px] uppercase truncate cursor-pointer transition-all touch-manipulation ${
-                        active
-                          ? 'bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] text-white border-[#0c2d57] shadow-[0_3px_0_#0c2d57]'
-                          : 'bg-white hover:bg-sky-50 text-[#0c2d57] border-[#7dd3fc]'
-                      }`}
-                    >
-                      {opt.name}
-                    </button>
-                  );
-                })}
-              </div>
+              {isPushWars ? (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 sm:gap-2 w-full max-h-[180px] overflow-y-auto px-0.5 py-0.5">
+                  {PUSH_WARS_CHARACTER_OPTIONS.map((opt) => {
+                    const active = studentCharacter === opt.id;
+                    return (
+                      <button
+                        key={opt.pwId}
+                        type="button"
+                        onClick={() => {
+                          handleStudentCharacterChange(opt.id);
+                          if (!soundMuted) playPushWarsSFX('select');
+                        }}
+                        style={
+                          active
+                            ? {
+                                background: `linear-gradient(180deg, ${opt.color} 0%, ${opt.accent} 100%)`,
+                                borderColor: '#0f172a',
+                                boxShadow: '0 3px 0 #0f172a',
+                              }
+                            : undefined
+                        }
+                        className={`px-2 py-1.5 min-h-[44px] rounded-xl border-[2.5px] font-black text-[11px] uppercase cursor-pointer transition-all touch-manipulation flex items-center justify-center gap-1.5 ${
+                          active
+                            ? 'text-white'
+                            : 'bg-white hover:bg-sky-50 text-[#0c2d57] border-[#7dd3fc]'
+                        }`}
+                      >
+                        <PushWarsAvatarIcon character={opt.id} pose="ready" size={28} />
+                        <span className="truncate">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 sm:gap-2 w-full">
+                  {SUMO_CHARACTER_OPTIONS.map((opt) => {
+                    const active = studentCharacter === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleStudentCharacterChange(opt.id)}
+                        className={`px-2 py-2 min-h-[42px] rounded-xl border-[2.5px] font-black text-[11px] uppercase truncate cursor-pointer transition-all touch-manipulation ${
+                          active
+                            ? 'bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] text-white border-[#0c2d57] shadow-[0_3px_0_#0c2d57]'
+                            : 'bg-white hover:bg-sky-50 text-[#0c2d57] border-[#7dd3fc]'
+                        }`}
+                      >
+                        {opt.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="mt-3 sm:mt-4 px-4 sm:px-5 py-2 rounded-full bg-white/90 border-2 border-[#7dd3fc] text-[#0c2d57] font-black text-xs sm:text-base shadow text-center">
@@ -5105,7 +5917,7 @@ export function SumoRoyaleMultiplayer({
       const isMyBye = Boolean(myMatchup?.isBye);
       const isLateSoloSpectator = canStudentPlay && !myMatchup && matchType === 'solo';
       return (
-        <GameBackground>
+        <GameBackground themeVariant={isPushWars ? 'push-wars' : 'default'}>
           <div className="relative z-20 w-full flex-1 flex flex-col justify-between p-2 sm:p-6 select-none">
             <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 pt-0.5 sm:pt-1">
               <div className="px-2.5 sm:px-3 py-1 rounded-full bg-slate-950/85 border-2 border-white/80 text-white font-black text-[11px] sm:text-xs tracking-wider shadow-md tabular-nums">
@@ -5426,20 +6238,323 @@ export function SumoRoyaleMultiplayer({
             label: 'BLUE SIDE (YOU)'
           }
         : {
-            deckBg: 'bg-[#cc0000] border-[#990000]',
-            btnHover: 'hover:bg-red-50',
-            label: 'RED SIDE (YOU)'
-          };
+          deckBg: isPushWars ? 'bg-[#e11d74] border-[#9d174d]' : 'bg-[#cc0000] border-[#990000]',
+          btnHover: isPushWars ? 'hover:bg-pink-50' : 'hover:bg-red-50',
+          label: isPushWars ? 'PINK SIDE (YOU)' : 'RED SIDE (YOU)'
+        };
+
+      const displayWinnerSide: 'left' | 'right' | null = displayMatchup?.ringOutWinnerId
+        ? displayMatchup.ringOutWinnerId === displayMatchup.leftId
+          ? 'left'
+          : 'right'
+        : null;
+
+      // PUSH WARS MULTIPLAYER STUDENT SCREEN: ONLY Questions + 3-Correct Charge Bar + Interactive PUSH & HOLD Pop-Up!
+      // Characters & pushing live strictly on the Host screen.
+      if (isPushWars) {
+        const myTeamObj = teams.find((t) => t.id === myContenderId) || null;
+        const isBlueTeam = amILeftInDisplay;
+        const teamCharacterId: SumoCharacterType = isBlueTeam ? 'warrior_mouse' : 'ninja_mouse';
+        const teamAccentGrad = isBlueTeam
+          ? 'from-[#4daeff] via-[#2f96ff] to-[#1d4ed8]'
+          : 'from-[#ff7bc0] via-[#ff58a8] to-[#db2777]';
+        const teamRingColor = isBlueTeam ? 'border-sky-300' : 'border-pink-300';
+        const teamLabel = myTeamObj?.name || (isBlueTeam ? 'Blue Team' : 'Pink Team');
+        const roundPushGoal = 4 + Math.max(1, roundNumber);
+        const optionLetters = ['A', 'B', 'C', 'D'];
+
+        return (
+          <div
+            id="sumo-royale-container"
+            className={`w-full h-[100dvh] max-h-[100dvh] flex-1 relative overflow-hidden select-none flex flex-col bg-gradient-to-b ${teamAccentGrad}`}
+          >
+            {/* Compact Top Team & Round Status Strip */}
+            <div className="w-full max-w-3xl mx-auto px-3 pt-2.5 pb-1.5 flex items-center justify-between gap-2 z-20 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={handleSafeStudentExit}
+                  className="p-2 rounded-xl bg-slate-950/75 hover:bg-slate-900 text-white border border-white/25 cursor-pointer touch-manipulation shrink-0"
+                  title="Leave Game"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <div className="flex items-center gap-2 px-3 py-1 rounded-xl bg-slate-950/75 border border-white/30 text-white min-w-0">
+                  <PushWarsAvatarIcon
+                    character={teamCharacterId}
+                    fallbackSide={isBlueTeam ? 'left' : 'right'}
+                    size={28}
+                  />
+                  <span className="font-black text-xs sm:text-sm uppercase truncate">
+                    {teamLabel}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <div className="px-3 py-1 rounded-full bg-slate-950/85 border-2 border-white text-white font-black text-xs sm:text-sm tabular-nums flex items-center gap-1.5 shadow">
+                  <span className="text-amber-300">
+                    R{roundNumber} · {roundPushGoal}P
+                  </span>
+                  <span className="text-white/40">|</span>
+                  <span>{formatMatchTimer(secondsLeft)}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSoundMuted((m) => !m)}
+                  className="p-2 rounded-xl bg-slate-950/75 hover:bg-slate-900 text-white border border-white/25 cursor-pointer touch-manipulation"
+                >
+                  {soundMuted ? <VolumeX className="w-4 h-4 text-rose-300" /> : <Volume2 className="w-4 h-4 text-emerald-300" />}
+                </button>
+              </div>
+            </div>
+
+            {/* 3-Correct Push Power Charge Bar */}
+            <div className="w-full max-w-2xl mx-auto px-3 pb-2 z-20 shrink-0">
+              <div className="rounded-2xl bg-slate-950/75 border-2 border-white/35 px-3.5 py-2 flex items-center justify-between gap-3 text-white shadow-lg">
+                <div className="flex items-center gap-2">
+                  <Zap className={`w-5 h-5 ${studentPushCharge >= 3 ? 'text-amber-300 animate-bounce' : 'text-amber-300'}`} />
+                  <span className="font-black text-xs sm:text-sm uppercase tracking-wide">
+                    Push Power
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 flex-1 max-w-[240px]">
+                  {[1, 2, 3].map((slot) => {
+                    const filled = studentPushCharge >= slot;
+                    return (
+                      <div
+                        key={slot}
+                        className={`h-4 flex-1 rounded-full border-2 transition-all duration-200 ${
+                          filled
+                            ? isBlueTeam
+                              ? 'bg-gradient-to-r from-sky-300 to-amber-300 border-white shadow-[0_0_12px_rgba(253,224,71,0.8)] scale-105'
+                              : 'bg-gradient-to-r from-pink-300 to-amber-300 border-white shadow-[0_0_12px_rgba(253,224,71,0.8)] scale-105'
+                            : 'bg-white/15 border-white/30'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                <span className="font-black text-xs sm:text-sm tabular-nums text-amber-300 shrink-0">
+                  {studentPushCharge}/3
+                </span>
+              </div>
+              {studentPowerCallout && !showPushHoldModal && (
+                <div className="mt-1.5 text-center">
+                  <span
+                    className={`inline-block px-3 py-0.5 rounded-full text-xs font-black uppercase tracking-wide border ${
+                      studentLastFeedback === 'wrong'
+                        ? 'bg-rose-600 text-white border-white'
+                        : 'bg-amber-300 text-slate-950 border-slate-950'
+                    }`}
+                  >
+                    {studentPowerCallout}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* MAIN QUESTIONS-ONLY BODY */}
+            <div className="flex-1 w-full max-w-2xl mx-auto px-3 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col justify-center gap-3 min-h-0 overflow-y-auto z-10">
+              {!canStudentPlay || allMyArenasFinished ? (
+                <div className="rounded-3xl bg-white/95 border-4 border-white shadow-2xl p-6 text-center text-slate-900">
+                  <Trophy className="w-12 h-12 text-amber-500 mx-auto mb-2" />
+                  <h2 className="text-2xl font-black uppercase">
+                    {allMyArenasFinished ? 'Round Complete!' : 'Watch the Host Screen!'}
+                  </h2>
+                  <p className="text-sm font-bold text-slate-600 mt-1">
+                    {allMyArenasFinished
+                      ? 'Look at the big screen for the celebration & next round!'
+                      : 'Get ready for the next pushing round!'}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {/* Question Card */}
+                  <div className={`rounded-3xl bg-white border-4 ${teamRingColor} shadow-[0_10px_28px_rgba(15,23,42,0.28)] p-4 sm:p-6 text-center flex flex-col items-center justify-center gap-2.5`}>
+                    <div className="text-[11px] font-black uppercase tracking-widest text-slate-400">
+                      Answer 3 Correct to Push on the Big Screen!
+                    </div>
+                    {qImg && (
+                      <img
+                        src={qImg}
+                        alt="Question"
+                        className="max-h-36 sm:max-h-48 w-auto rounded-2xl object-contain border-2 border-slate-100 shadow-sm"
+                      />
+                    )}
+                    {qText && (
+                      <div className="text-xl sm:text-3xl font-black text-slate-900 leading-snug break-words">
+                        {qText}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 4 Multiple-Choice Answer Buttons */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
+                    {safeOptions.map((optRaw, optIdx) => {
+                      const parsedOpt = parseOptionContent(optRaw);
+                      return (
+                        <button
+                          key={`${activeQ?.id || studentQuestionIdx}-${optIdx}`}
+                          type="button"
+                          disabled={studentStunned || showPushHoldModal}
+                          onClick={() =>
+                            handleStudentArenaAnswer(
+                              optIdx,
+                              activeQ,
+                              myMatchups,
+                              myContenderId,
+                              canStudentPlay
+                            )
+                          }
+                          className={`group relative w-full min-h-[64px] sm:min-h-[82px] rounded-2xl border-[3px] border-slate-900 bg-white hover:bg-amber-50 active:translate-y-0.5 shadow-[0_5px_0_rgba(15,23,42,0.85)] active:shadow-[0_2px_0_rgba(15,23,42,0.85)] px-3.5 py-2.5 flex items-center gap-3 text-left transition-all cursor-pointer touch-manipulation ${
+                            studentStunned ? 'opacity-60 pointer-events-none' : ''
+                          }`}
+                        >
+                          <span
+                            className={`w-9 h-9 rounded-xl font-black text-base flex items-center justify-center shrink-0 text-white shadow-inner ${
+                              isBlueTeam ? 'bg-[#2f96ff]' : 'bg-[#ff58a8]'
+                            }`}
+                          >
+                            {optionLetters[optIdx] || optIdx + 1}
+                          </span>
+                          <div className="flex-1 min-w-0 flex items-center gap-2">
+                            {parsedOpt.imageUrl && (
+                              <img
+                                src={parsedOpt.imageUrl}
+                                alt=""
+                                className="w-12 h-12 rounded-lg object-cover shrink-0 border border-slate-200"
+                              />
+                            )}
+                            <span className="font-black text-base sm:text-lg text-slate-900 leading-tight break-words">
+                              {parsedOpt.text || (parsedOpt.imageUrl ? '' : optRaw)}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* INTERACTIVE PUSH & HOLD POP-UP MODAL (Triggers after 3 Correct Answers!) */}
+            {showPushHoldModal && (
+              <div className="fixed inset-0 z-[120] bg-slate-950/80 flex items-center justify-center p-4 animate-in fade-in zoom-in-95 duration-150">
+                <div
+                  className={`w-full max-w-md rounded-[32px] border-4 border-white shadow-[0_24px_60px_rgba(0,0,0,0.55)] p-5 sm:p-6 flex flex-col items-center text-center text-white bg-gradient-to-b ${teamAccentGrad}`}
+                >
+                  <div className="px-4 py-1 rounded-full bg-amber-300 text-slate-950 font-black text-xs uppercase tracking-widest border-2 border-slate-950 shadow mb-2">
+                    3/3 READY · POWER PUSH!
+                  </div>
+                  <h2 className="text-2xl sm:text-3xl font-black uppercase tracking-tight drop-shadow-[0_3px_0_rgba(15,23,42,0.75)]">
+                    {pushHoldCompleteFlash
+                      ? '💥 MEGA PUSH SENT!'
+                      : isHoldingPushBtn
+                      ? 'KEEP HOLDING!!'
+                      : 'PRESS & HOLD TO PUSH!'}
+                  </h2>
+                  <p className="text-xs sm:text-sm font-bold text-white/95 mt-1 mb-4">
+                    Hold the button so your {isBlueTeam ? 'Blue Boy' : 'Pink Girl'} pushes on the Host screen!
+                  </p>
+
+                  {/* Moving Power Bar with Sliding 2D Character Icon */}
+                  <div className="w-full mb-5 px-1">
+                    <div className="relative h-10 w-full rounded-full bg-slate-950/75 border-[3px] border-white shadow-inner overflow-visible">
+                      <div
+                        className="h-full rounded-full transition-[width] duration-75"
+                        style={{
+                          width: `${pushHoldProgress}%`,
+                          background: isBlueTeam
+                            ? 'linear-gradient(90deg, #38bdf8 0%, #fde047 100%)'
+                            : 'linear-gradient(90deg, #f472b6 0%, #fde047 100%)'
+                        }}
+                      />
+                      {/* Sliding 2D Team Character Icon along the Bar */}
+                      <div
+                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 transition-[left] duration-75 pointer-events-none"
+                        style={{ left: `${Math.max(8, Math.min(94, pushHoldProgress))}%` }}
+                      >
+                        <div className="w-14 h-14 rounded-full bg-white border-[3px] border-slate-950 shadow-lg flex items-center justify-center p-1">
+                          <PushWarsAvatarIcon
+                            character={teamCharacterId}
+                            fallbackSide={isBlueTeam ? 'left' : 'right'}
+                            pose={pushHoldCompleteFlash ? 'win' : 'push'}
+                            size={44}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-black uppercase text-white/90 mt-2 px-1 tabular-nums">
+                      <span>0%</span>
+                      <span className="text-amber-300 text-sm">{pushHoldProgress}% POWER</span>
+                      <span>100% MAX</span>
+                    </div>
+                  </div>
+
+                  {/* BIG TACTILE HOLD BUTTON */}
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      isHoldingPushBtnRef.current = true;
+                      setIsHoldingPushBtn(true);
+                    }}
+                    onPointerUp={() => {
+                      isHoldingPushBtnRef.current = false;
+                      setIsHoldingPushBtn(false);
+                    }}
+                    onPointerLeave={() => {
+                      isHoldingPushBtnRef.current = false;
+                      setIsHoldingPushBtn(false);
+                    }}
+                    onPointerCancel={() => {
+                      isHoldingPushBtnRef.current = false;
+                      setIsHoldingPushBtn(false);
+                    }}
+                    onContextMenu={(e) => e.preventDefault()}
+                    className={`w-44 h-44 sm:w-48 sm:h-48 rounded-full border-[6px] border-white flex flex-col items-center justify-center gap-1 select-none touch-none cursor-pointer transition-transform duration-100 ${
+                      pushHoldCompleteFlash
+                        ? 'bg-emerald-400 scale-110 shadow-[0_0_45px_rgba(52,211,153,0.95)]'
+                        : isHoldingPushBtn
+                        ? 'bg-amber-300 scale-95 shadow-[0_0_40px_rgba(253,224,71,0.95)]'
+                        : 'bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 shadow-[0_10px_0_#9a3412,0_18px_30px_rgba(0,0,0,0.45)] active:scale-95'
+                    }`}
+                  >
+                    <PushWarsAvatarIcon
+                      character={teamCharacterId}
+                      fallbackSide={isBlueTeam ? 'left' : 'right'}
+                      pose={pushHoldCompleteFlash ? 'win' : 'push'}
+                      size={88}
+                      className={isHoldingPushBtn ? 'animate-pulse' : ''}
+                    />
+                    <span className="font-black text-lg sm:text-xl uppercase tracking-wider text-slate-950 leading-none">
+                      {pushHoldCompleteFlash ? 'BOOM!' : isHoldingPushBtn ? 'PUSHING!' : 'HOLD!'}
+                    </span>
+                  </button>
+
+                  <div className="mt-4 text-[11px] font-bold text-white/85">
+                    Tip: Press &amp; hold button (or hold Spacebar) until 100%!
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      }
 
       return (
         <div
           id="sumo-royale-container"
           className="w-full h-[100dvh] max-h-[100dvh] flex-1 relative overflow-hidden select-none flex flex-col"
         >
-          <SumoStadiumEnvironment
+          <RoyaleArenaEnvironment
+            isPushWars={isPushWars}
             battlePos={liveBattlePos}
             winner={isDoubleArena ? null : ringOutWinnerName}
+            winnerSide={isDoubleArena ? null : displayWinnerSide}
             isRumbling={isLeftPushingNow || isRightPushingNow}
+            containerRef={pushEnvContainerRef}
           >
             {/* TOP FIGHTING ARENA HUD: Single-Player Tekken Dual Slanted Health Bars, Portraits & Timer */}
             <div className="w-full flex flex-col gap-0.5 sm:gap-1 shrink-0 z-50 relative px-0.5 sm:px-2">
@@ -5514,6 +6629,7 @@ export function SumoRoyaleMultiplayer({
                 roundNumber={roundNumber}
                 secondsLeft={secondsLeft}
                 matchType={matchType}
+                isPushWars={isPushWars}
               />
             </div>
 
@@ -5555,41 +6671,90 @@ export function SumoRoyaleMultiplayer({
                             {bRight?.name || 'Red'} ({m.rightPushes || 0})
                           </div>
                         </div>
-                        <CircularSumoArena
-                          battlePos={bPos}
-                          leftHp={m.leftHp}
-                          rightHp={m.rightHp}
-                          winner={bRingOutName}
-                          roundWinnerSide={
-                            m.ringOutWinnerId
-                              ? m.ringOutWinnerId === m.leftId
-                                ? 'left'
-                                : 'right'
-                              : null
-                          }
-                          isRumbling={bLeftPushing || bRightPushing}
-                          leftPushing={bLeftPushing}
-                          rightPushing={bRightPushing}
-                          leftStunned={bLeftIsMe && studentStunned}
-                          rightStunned={!bLeftIsMe && studentStunned}
-                          leftCharacter={bLeft?.character || 'warrior_mouse'}
-                          rightCharacter={bRight?.character || 'fighter'}
-                          leftName={bLeft?.name || 'Blue Team'}
-                          rightName={bRight?.name || 'Red Team'}
-                          leftTeamMembers={matchType === 'teams' ? bLeft?.members : undefined}
-                          rightTeamMembers={matchType === 'teams' ? bRight?.members : undefined}
-                          leftStreak={bLeft?.streak || 0}
-                          rightStreak={bRight?.streak || 0}
-                          leftShield={Boolean(bLeft?.shield)}
-                          rightShield={Boolean(bRight?.shield)}
-                          powerCallout={idx === 0 ? studentPowerCallout : null}
-                          compact
-                          mini
-                        />
+                        {isPushWars ? (
+                          <PushWarsArena3D
+                            pushPos={battlePosToPushPercent(
+                              bPos,
+                              m.ringOutWinnerId
+                                ? m.ringOutWinnerId === m.leftId
+                                  ? 'left'
+                                  : 'right'
+                                : null
+                            )}
+                            winner={bRingOutName}
+                            leftPushing={bLeftPushing}
+                            rightPushing={bRightPushing}
+                            leftStunned={bLeftIsMe && studentStunned}
+                            rightStunned={!bLeftIsMe && studentStunned}
+                            leftCharacter={bLeft?.character || 'warrior_mouse'}
+                            rightCharacter={bRight?.character || 'mia'}
+                            leftName={bLeft?.name || 'Blue Team'}
+                            rightName={bRight?.name || 'Pink Team'}
+                            leftTeamMembers={matchType === 'teams' ? bLeft?.members : undefined}
+                            rightTeamMembers={matchType === 'teams' ? bRight?.members : undefined}
+                            leftStreak={bLeft?.streak || 0}
+                            rightStreak={bRight?.streak || 0}
+                            powerCallout={idx === 0 ? studentPowerCallout : null}
+                            compact
+                            mini
+                          />
+                        ) : (
+                          <CircularSumoArena
+                            battlePos={bPos}
+                            leftHp={m.leftHp}
+                            rightHp={m.rightHp}
+                            winner={bRingOutName}
+                            roundWinnerSide={
+                              m.ringOutWinnerId
+                                ? m.ringOutWinnerId === m.leftId
+                                  ? 'left'
+                                  : 'right'
+                                : null
+                            }
+                            isRumbling={bLeftPushing || bRightPushing}
+                            leftPushing={bLeftPushing}
+                            rightPushing={bRightPushing}
+                            leftStunned={bLeftIsMe && studentStunned}
+                            rightStunned={!bLeftIsMe && studentStunned}
+                            leftCharacter={bLeft?.character || 'warrior_mouse'}
+                            rightCharacter={bRight?.character || 'fighter'}
+                            leftName={bLeft?.name || 'Blue Team'}
+                            rightName={bRight?.name || 'Red Team'}
+                            leftTeamMembers={matchType === 'teams' ? bLeft?.members : undefined}
+                            rightTeamMembers={matchType === 'teams' ? bRight?.members : undefined}
+                            leftStreak={bLeft?.streak || 0}
+                            rightStreak={bRight?.streak || 0}
+                            leftShield={Boolean(bLeft?.shield)}
+                            rightShield={Boolean(bRight?.shield)}
+                            powerCallout={idx === 0 ? studentPowerCallout : null}
+                            compact
+                            mini
+                          />
+                        )}
                       </div>
                     );
                   })}
                 </div>
+              ) : isPushWars ? (
+                <PushWarsArena3D
+                  pushPos={battlePosToPushPercent(liveBattlePos, displayWinnerSide)}
+                  winner={ringOutWinnerName}
+                  leftPushing={isLeftPushingNow}
+                  rightPushing={isRightPushingNow}
+                  leftStunned={isFightingInDisplay && amILeftInDisplay && studentStunned}
+                  rightStunned={isFightingInDisplay && !amILeftInDisplay && studentStunned}
+                  leftCharacter={arenaLeft?.character || 'warrior_mouse'}
+                  rightCharacter={arenaRight?.character || 'mia'}
+                  leftName={arenaLeft?.name || 'Blue Team'}
+                  rightName={arenaRight?.name || 'Pink Team'}
+                  leftTeamMembers={matchType === 'teams' ? arenaLeft?.members : undefined}
+                  rightTeamMembers={matchType === 'teams' ? arenaRight?.members : undefined}
+                  leftStreak={arenaLeft?.streak || 0}
+                  rightStreak={arenaRight?.streak || 0}
+                  powerCallout={studentPowerCallout}
+                  envContainerRef={pushEnvContainerRef}
+                  compact
+                />
               ) : (
                 <CircularSumoArena
                   battlePos={liveBattlePos}
@@ -5788,7 +6953,7 @@ export function SumoRoyaleMultiplayer({
                 </div>
               )}
             </div>
-          </SumoStadiumEnvironment>
+          </RoyaleArenaEnvironment>
         </div>
       );
     }
@@ -5816,15 +6981,26 @@ export function SumoRoyaleMultiplayer({
         ? getContenderDisplay(showcaseMatchup.loserId)
         : null;
 
+      const showcaseWinnerSide: 'left' | 'right' | null = showcaseMatchup?.winnerId
+        ? showcaseMatchup.winnerId === showcaseMatchup.leftId
+          ? 'left'
+          : showcaseMatchup.winnerId === showcaseMatchup.rightId
+          ? 'right'
+          : null
+        : null;
+
       return (
         <div
           id="sumo-royale-container"
           className="w-full h-[100dvh] max-h-[100dvh] flex-1 relative overflow-hidden select-none flex flex-col"
         >
-          <SumoStadiumEnvironment
+          <RoyaleArenaEnvironment
+            isPushWars={isPushWars}
             battlePos={showcaseMatchup?.battlePos ?? 50}
             winner={isDoubleArena ? null : winnerDisplay?.name || null}
+            winnerSide={isDoubleArena ? null : showcaseWinnerSide}
             isRumbling={false}
+            containerRef={pushEnvContainerRef}
           >
             {/* Top Status Header + Single-Player Tekken Dual Fighter HUD */}
             <div className="w-full flex flex-col gap-0.5 sm:gap-1 shrink-0 z-30 px-0.5 sm:px-2">
@@ -5882,6 +7058,7 @@ export function SumoRoyaleMultiplayer({
                 roundNumber={roundNumber}
                 secondsLeft={0}
                 matchType={matchType}
+                isPushWars={isPushWars}
               />
             </div>
 
@@ -5902,36 +7079,76 @@ export function SumoRoyaleMultiplayer({
                           Arena {idx + 1} •{' '}
                           {bWin ? `Winner: ${bWin.name}` : 'Draw Match'}
                         </div>
-                        <CircularSumoArena
-                          battlePos={m.battlePos ?? 50}
-                          leftHp={m.leftHp}
-                          rightHp={m.rightHp}
-                          winner={bWin?.name || null}
-                          roundWinnerSide={
-                            m.winnerId
-                              ? m.winnerId === m.leftId
-                                ? 'left'
-                                : m.winnerId === m.rightId
-                                ? 'right'
+                        {isPushWars ? (
+                          <PushWarsArena3D
+                            pushPos={battlePosToPushPercent(
+                              m.battlePos ?? 50,
+                              m.winnerId
+                                ? m.winnerId === m.leftId
+                                  ? 'left'
+                                  : m.winnerId === m.rightId
+                                  ? 'right'
+                                  : null
                                 : null
-                              : null
-                          }
-                          isRumbling={false}
-                          leftPushing={false}
-                          rightPushing={false}
-                          leftCharacter={bLeft?.character || 'warrior_mouse'}
-                          rightCharacter={bRight?.character || 'fighter'}
-                          leftName={bLeft?.name || 'Blue Fighter'}
-                          rightName={bRight?.name || 'Red Fighter'}
-                          leftTeamMembers={matchType === 'teams' ? bLeft?.members : undefined}
-                          rightTeamMembers={matchType === 'teams' ? bRight?.members : undefined}
-                          compact
-                          mini
-                        />
+                            )}
+                            winner={bWin?.name || null}
+                            leftCharacter={bLeft?.character || 'warrior_mouse'}
+                            rightCharacter={bRight?.character || 'mia'}
+                            leftName={bLeft?.name || 'Blue Fighter'}
+                            rightName={bRight?.name || 'Pink Fighter'}
+                            leftTeamMembers={matchType === 'teams' ? bLeft?.members : undefined}
+                            rightTeamMembers={matchType === 'teams' ? bRight?.members : undefined}
+                            compact
+                            mini
+                          />
+                        ) : (
+                          <CircularSumoArena
+                            battlePos={m.battlePos ?? 50}
+                            leftHp={m.leftHp}
+                            rightHp={m.rightHp}
+                            winner={bWin?.name || null}
+                            roundWinnerSide={
+                              m.winnerId
+                                ? m.winnerId === m.leftId
+                                  ? 'left'
+                                  : m.winnerId === m.rightId
+                                  ? 'right'
+                                  : null
+                                : null
+                            }
+                            isRumbling={false}
+                            leftPushing={false}
+                            rightPushing={false}
+                            leftCharacter={bLeft?.character || 'warrior_mouse'}
+                            rightCharacter={bRight?.character || 'fighter'}
+                            leftName={bLeft?.name || 'Blue Fighter'}
+                            rightName={bRight?.name || 'Red Fighter'}
+                            leftTeamMembers={matchType === 'teams' ? bLeft?.members : undefined}
+                            rightTeamMembers={matchType === 'teams' ? bRight?.members : undefined}
+                            compact
+                            mini
+                          />
+                        )}
                       </div>
                     );
                   })}
                 </div>
+              ) : isPushWars ? (
+                <PushWarsArena3D
+                  pushPos={battlePosToPushPercent(
+                    showcaseMatchup?.battlePos ?? 50,
+                    showcaseWinnerSide
+                  )}
+                  winner={winnerDisplay?.name || null}
+                  leftCharacter={showcaseLeft?.character || 'warrior_mouse'}
+                  rightCharacter={showcaseRight?.character || 'mia'}
+                  leftName={showcaseLeft?.name || 'Blue Fighter'}
+                  rightName={showcaseRight?.name || 'Pink Fighter'}
+                  leftTeamMembers={matchType === 'teams' ? showcaseLeft?.members : undefined}
+                  rightTeamMembers={matchType === 'teams' ? showcaseRight?.members : undefined}
+                  envContainerRef={pushEnvContainerRef}
+                  compact
+                />
               ) : (
                 <CircularSumoArena
                   battlePos={showcaseMatchup?.battlePos ?? 50}
@@ -6123,7 +7340,7 @@ export function SumoRoyaleMultiplayer({
             </div>
 
             <div className="h-2" />
-          </SumoStadiumEnvironment>
+          </RoyaleArenaEnvironment>
         </div>
       );
     }
@@ -6162,7 +7379,7 @@ export function SumoRoyaleMultiplayer({
           : 'bg-rose-500';
 
       return (
-        <GameBackground>
+        <GameBackground themeVariant={isPushWars ? 'push-wars' : 'default'}>
           <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center p-2.5 sm:p-6 select-none">
             <div
               className="max-w-xl w-full rounded-2xl sm:rounded-[36px] p-5 sm:p-7 text-center border-4 sm:border-[6px] border-white ring-2 sm:ring-4 ring-[#6bc2ff] shadow-[0_26px_65px_rgba(7,48,94,0.46),0_10px_0_#4ca6ee]"
@@ -6177,7 +7394,7 @@ export function SumoRoyaleMultiplayer({
               </h1>
               <p className="text-xs sm:text-sm font-extrabold text-[#0369a1] mb-3">
                 {isGrandChampion
-                  ? 'You conquered the Hamster Combat Arena!'
+                  ? `You conquered the ${brandName} Arena!`
                   : `You won ${me?.wins || 0} arena match${(me?.wins || 0) === 1 ? '' : 'es'}!`}
               </p>
 
@@ -6313,7 +7530,7 @@ export function SumoRoyaleMultiplayer({
 
     return (
       <div id="sumo-royale-container" className="w-full min-h-screen flex-1 flex flex-col select-none">
-        <GameBackground>
+        <GameBackground themeVariant={isPushWars ? 'push-wars' : 'default'}>
           {/* Top Utility Controls (Matches Blue Single-Player Lobby) */}
           <div className="relative z-30 w-[95%] sm:w-[92%] max-w-[1080px] mx-auto pt-3 flex items-center justify-between gap-2">
             <button
@@ -6341,13 +7558,14 @@ export function SumoRoyaleMultiplayer({
           {/* Main Centered Tropical Adventure Stage */}
           <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center pb-4 sm:pb-6 pt-1">
             <GameLogo
-              src="/images/mb3d/hamster-combat-banner-cutout.png"
-              alt="Hamster Combat"
+              src={brandBannerSrc}
+              alt={brandName}
+              framed={false}
             />
 
-            <MainGamePanel>
+            <MainGamePanel themeVariant={isPushWars ? 'push-wars' : 'default'}>
               <div className="w-full max-w-3xl mx-auto flex flex-col gap-3.5 sm:gap-4 py-1 sm:py-2">
-                {/* ROW 1: MATCH FORMAT (SOLO 1v1 vs COMBAT TEAMS) */}
+                {/* ROW 1: MATCH FORMAT (Locked to 2 Groups for Push Wars, Solo/Teams for Hamster Combat) */}
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6">
                   <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
                     <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
@@ -6358,38 +7576,52 @@ export function SumoRoyaleMultiplayer({
                         FORMAT
                       </span>
                       <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#0284c7]/15 text-[#0369a1] border border-[#0284c7]/30 font-extrabold text-xs tracking-wide mt-1 w-fit">
-                        {matchType === 'solo' ? '1v1 Free-For-All' : 'Squads'}
+                        {isPushWars
+                          ? '2 Groups · Push & Hold'
+                          : matchType === 'solo'
+                          ? '1v1 Free-For-All'
+                          : 'Squads'}
                       </span>
                     </div>
                   </div>
 
-                  <div className="flex-1 grid grid-cols-2 gap-3 px-2 sm:px-5">
-                    {([
-                      { id: 'solo', label: 'Solo (1v1)', icon: Swords },
-                      { id: 'teams', label: 'Combat Teams', icon: Users }
-                    ] as const).map((item) => {
-                      const Icon = item.icon;
-                      const active = matchType === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            unlockFightingAudio();
-                            setMatchType(item.id);
-                          }}
-                          className={`py-2.5 px-4 rounded-2xl font-black text-sm sm:text-base border-[3px] flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                            active
-                              ? 'bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white border-white shadow-[0_5px_0_rgba(12,45,87,0.32),0_8px_16px_rgba(12,45,87,0.2)] -translate-y-0.5'
-                              : 'bg-white/90 hover:bg-white text-[#0c2d57] border-[#7dd3fc] shadow-[0_4px_0_#38bdf8]'
-                          }`}
-                        >
-                          <Icon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-                          <span>{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {isPushWars ? (
+                    <div className="flex-1 px-2 sm:px-5">
+                      <div className="py-2.5 px-4 rounded-2xl border-[3px] border-white bg-gradient-to-r from-[#2f96ff] via-[#6366f1] to-[#ff58a8] text-white font-black text-xs sm:text-sm shadow-[0_5px_0_rgba(12,45,87,0.3)] flex items-center justify-center gap-2.5 text-center">
+                        <PushWarsAvatarIcon character="warrior_mouse" fallbackSide="left" size={30} />
+                        <span>2 GROUPS: BLUE BOY vs PINK GIRL · 3 CORRECT = PUSH &amp; HOLD!</span>
+                        <PushWarsAvatarIcon character="ninja_mouse" fallbackSide="right" size={30} />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex-1 grid grid-cols-2 gap-3 px-2 sm:px-5">
+                      {([
+                        { id: 'solo', label: 'Solo (1v1)', icon: Swords },
+                        { id: 'teams', label: 'Combat Teams', icon: Users }
+                      ] as const).map((item) => {
+                        const Icon = item.icon;
+                        const active = matchType === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              unlockFightingAudio();
+                              setMatchType(item.id);
+                            }}
+                            className={`py-2.5 px-4 rounded-2xl font-black text-sm sm:text-base border-[3px] flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                              active
+                                ? 'bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white border-white shadow-[0_5px_0_rgba(12,45,87,0.32),0_8px_16px_rgba(12,45,87,0.2)] -translate-y-0.5'
+                                : 'bg-white/90 hover:bg-white text-[#0c2d57] border-[#7dd3fc] shadow-[0_4px_0_#38bdf8]'
+                            }`}
+                          >
+                            <Icon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
+                            <span>{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 {/* ROW 2: QUESTION FLOW (RANDOM vs ORDERED) */}
@@ -6470,9 +7702,25 @@ export function SumoRoyaleMultiplayer({
                     onClick={() => {
                       unlockFightingAudio();
                       hostSyncSeqRef.current++;
+                      let seededTeams = teamsRef.current;
+                      if (isPushWars) {
+                        setMatchType('teams');
+                        seededTeams = ensurePairedTeams(teamsRef.current, startingEnergy, 2);
+                        teamsRef.current = seededTeams;
+                        setTeams(seededTeams);
+                      }
                       phaseRef.current = 'LOBBY';
                       setPhase('LOBBY');
-                      pushHostStateToServer({ phase: 'LOBBY' }, undefined, false, true);
+                      pushHostStateToServer(
+                        {
+                          phase: 'LOBBY',
+                          matchType: isPushWars ? 'teams' : matchType,
+                          teams: isPushWars ? seededTeams : undefined
+                        },
+                        undefined,
+                        false,
+                        true
+                      );
                       playRoyaleSFX('lock', soundMuted);
                     }}
                     className="min-w-[230px] sm:min-w-[260px]"
@@ -6512,7 +7760,7 @@ export function SumoRoyaleMultiplayer({
         id="sumo-royale-container"
         className="w-full min-h-screen flex-1 flex flex-col select-none relative"
       >
-        <GameBackground>
+        <GameBackground themeVariant={isPushWars ? 'push-wars' : 'default'}>
           {/* Top Glossy Blue Join Header Bar */}
           <div className="relative z-30 w-[96%] max-w-[1280px] mx-auto mt-3 rounded-[28px] bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] border-[4px] border-white shadow-[0_8px_0_#0c2d57,0_16px_32px_rgba(12,45,87,0.3)] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4 text-white">
             <div className="flex items-center gap-4">
@@ -6585,7 +7833,7 @@ export function SumoRoyaleMultiplayer({
                 type="button"
                 onClick={() => setPhase('SETTINGS')}
                 className="p-2.5 rounded-2xl bg-[#0c2d57]/60 hover:bg-[#0c2d57]/80 border-2 border-white/50 text-white cursor-pointer"
-                title="Hamster Combat Settings"
+                title={`${brandName} Settings`}
               >
                 <Settings className="w-5 h-5" />
               </button>
@@ -6633,22 +7881,24 @@ export function SumoRoyaleMultiplayer({
 
                   {matchType === 'teams' && (
                     <>
-                      <button
-                        type="button"
-                        onClick={handleAddTeamPair}
-                        disabled={activePairedTeams.length >= MAX_DOJO_TEAMS}
-                        className={`px-3.5 py-2.5 rounded-2xl border-[3px] font-black text-xs sm:text-sm flex items-center gap-1.5 transition ${
-                          activePairedTeams.length >= MAX_DOJO_TEAMS
-                            ? 'bg-slate-200 border-slate-300 text-slate-400 cursor-not-allowed'
-                            : 'bg-gradient-to-b from-emerald-400 to-emerald-600 hover:brightness-105 text-white border-[#064e3b] shadow-[0_4px_0_#064e3b] cursor-pointer'
-                        }`}
-                        title="Add a new paired match (2 teams: Left Side vs Right Side)"
-                      >
-                        <Plus className="w-4 h-4 stroke-[3]" />
-                        <span>Add Team Pair (+2)</span>
-                      </button>
+                      {!isPushWars && (
+                        <button
+                          type="button"
+                          onClick={handleAddTeamPair}
+                          disabled={activePairedTeams.length >= MAX_DOJO_TEAMS}
+                          className={`px-3.5 py-2.5 rounded-2xl border-[3px] font-black text-xs sm:text-sm flex items-center gap-1.5 transition ${
+                            activePairedTeams.length >= MAX_DOJO_TEAMS
+                              ? 'bg-slate-200 border-slate-300 text-slate-400 cursor-not-allowed'
+                              : 'bg-gradient-to-b from-emerald-400 to-emerald-600 hover:brightness-105 text-white border-[#064e3b] shadow-[0_4px_0_#064e3b] cursor-pointer'
+                          }`}
+                          title="Add a new paired match (2 teams: Left Side vs Right Side)"
+                        >
+                          <Plus className="w-4 h-4 stroke-[3]" />
+                          <span>Add Team Pair (+2)</span>
+                        </button>
+                      )}
 
-                      {activePairedTeams.length > 2 && (
+                      {!isPushWars && activePairedTeams.length > 2 && (
                         <button
                           type="button"
                           onClick={() => handleRemoveTeamPair()}
@@ -6676,7 +7926,7 @@ export function SumoRoyaleMultiplayer({
 
                 <div className="text-center">
                   <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-[#0c2d57] uppercase drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
-                    {gameTitle || 'Hamster Combat'}
+                    {gameTitle || brandName}
                   </h1>
                   <div className="text-xs font-extrabold uppercase tracking-widest text-[#0369a1]">
                     {matchType === 'solo'
@@ -6856,13 +8106,23 @@ export function SumoRoyaleMultiplayer({
                                       className={`bg-gradient-to-r ${team.bgClass} text-white px-3.5 py-2.5 flex items-center justify-between gap-2`}
                                     >
                                       <div className="flex items-center gap-2 min-w-0">
-                                        <div className="scale-75 -my-4 -ml-2 shrink-0">
-                                          <SumoCharacter
-                                            team={sideIdx === 0 ? 'left' : 'right'}
-                                            character={teamDisplayChar}
-                                            size="card"
-                                          />
-                                        </div>
+                                        {isPushWars ? (
+                                          <div className="w-12 h-12 rounded-xl bg-white/20 border border-white/50 flex items-center justify-center shrink-0 p-1">
+                                            <PushWarsAvatarIcon
+                                              character={sideIdx === 0 ? 'warrior_mouse' : 'ninja_mouse'}
+                                              fallbackSide={sideIdx === 0 ? 'left' : 'right'}
+                                              size={42}
+                                            />
+                                          </div>
+                                        ) : (
+                                          <div className="scale-75 -my-4 -ml-2 shrink-0">
+                                            <SumoCharacter
+                                              team={sideIdx === 0 ? 'left' : 'right'}
+                                              character={teamDisplayChar}
+                                              size="card"
+                                            />
+                                          </div>
+                                        )}
                                         <div className="min-w-0">
                                           <div className="flex items-center gap-1.5 flex-wrap">
                                             <span
@@ -6995,7 +8255,7 @@ export function SumoRoyaleMultiplayer({
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="text-xs font-black uppercase tracking-widest text-[#0284c7] mb-1">
-                  Scan to Enter Hamster Combat
+                  Scan to Enter {brandName}
                 </div>
                 <div className="text-4xl font-black text-[#0c2d57] mb-4 tabular-nums">
                   ID: {roomCode}
@@ -7073,10 +8333,23 @@ export function SumoRoyaleMultiplayer({
         id="sumo-royale-container"
         className="w-full h-screen max-h-screen select-none overflow-hidden font-sans relative flex flex-col"
       >
-        <SumoStadiumEnvironment
+        <RoyaleArenaEnvironment
+          isPushWars={isPushWars}
           battlePos={primaryBout?.battlePos ?? 50}
           winner={isSingleFullArena ? primaryWinnerName : null}
+          winnerSide={
+            isSingleFullArena
+              ? primaryLeftWon
+                ? 'left'
+                : primaryRightWon
+                ? 'right'
+                : null
+              : null
+          }
           isRumbling={primaryLeftPushing || primaryRightPushing}
+          leftCharacter={primaryLeft?.character}
+          rightCharacter={primaryRight?.character}
+          containerRef={pushEnvContainerRef}
         >
           {/* TOP FIGHTING ARENA HUD: Single-Player Corner Controls Strip + Tekken Slanted Dual Health Bars */}
           <div className="w-full flex flex-col gap-1.5 shrink-0 z-50 relative px-1 sm:px-2">
@@ -7295,6 +8568,7 @@ export function SumoRoyaleMultiplayer({
                 roundNumber={roundNumber}
                 secondsLeft={secondsLeft}
                 matchType={matchType}
+                isPushWars={isPushWars}
               />
             )}
           </div>
@@ -7303,46 +8577,71 @@ export function SumoRoyaleMultiplayer({
           {isSingleFullArena && primaryBout && primaryLeft && primaryRight ? (
             <>
               {/* 3D TROPICAL BEACH FIGHTING ARENA: EXACT SINGLE-PLAYER FULL-SCREEN STAGE */}
-              <div className="flex-1 w-full max-w-[1440px] mx-auto flex items-center justify-center -mt-2 -mb-1 relative min-h-0 overflow-visible">
-                <CircularSumoArena
-                  battlePos={primaryBout.battlePos ?? 50}
-                  leftHp={primaryBout.leftHp}
-                  rightHp={primaryBout.rightHp}
-                  winner={primaryWinnerName}
-                  roundWinnerSide={primaryLeftWon ? 'left' : primaryRightWon ? 'right' : null}
-                  isRumbling={primaryLeftPushing || primaryRightPushing}
-                  leftPushing={primaryLeftPushing}
-                  rightPushing={primaryRightPushing}
-                  leftCharacter={primaryLeft.character}
-                  rightCharacter={primaryRight.character}
-                  leftName={primaryLeft.name}
-                  rightName={primaryRight.name}
-                  leftTeamMembers={matchType === 'teams' ? primaryLeft.members : undefined}
-                  rightTeamMembers={matchType === 'teams' ? primaryRight.members : undefined}
-                  leftStreak={primaryLeft.streak || 0}
-                  rightStreak={primaryRight.streak || 0}
-                  leftShield={Boolean(primaryLeft.shield)}
-                  rightShield={Boolean(primaryRight.shield)}
-                  leftRage={Math.min(100, (primaryLeft.streak || 0) * 35)}
-                  rightRage={Math.min(100, (primaryRight.streak || 0) * 35)}
-                  leftRageActive={(primaryLeft.streak || 0) >= 3}
-                  rightRageActive={(primaryRight.streak || 0) >= 3}
-                  currentRound={roundNumber}
-                />
+              <div className={`flex-1 w-full ${isPushWars ? '' : 'max-w-[1440px] mx-auto'} flex items-center justify-center -mt-2 -mb-1 relative min-h-0 overflow-visible`}>
+                {isPushWars ? (
+                  <PushWarsArena3D
+                    pushPos={battlePosToPushPercent(
+                      primaryBout.battlePos ?? 50,
+                      primaryLeftWon ? 'left' : primaryRightWon ? 'right' : null
+                    )}
+                    winner={primaryWinnerName}
+                    leftPushing={primaryLeftPushing}
+                    rightPushing={primaryRightPushing}
+                    leftCharacter={primaryLeft.character}
+                    rightCharacter={primaryRight.character}
+                    leftName={primaryLeft.name}
+                    rightName={primaryRight.name}
+                    leftTeamMembers={matchType === 'teams' ? primaryLeft.members : undefined}
+                    rightTeamMembers={matchType === 'teams' ? primaryRight.members : undefined}
+                    leftStreak={primaryLeft.streak || 0}
+                    rightStreak={primaryRight.streak || 0}
+                    pushEvent={hostPushEvent}
+                    lastPusherBanner={hostPusherBanner}
+                    envContainerRef={pushEnvContainerRef}
+                  />
+                ) : (
+                  <CircularSumoArena
+                    battlePos={primaryBout.battlePos ?? 50}
+                    leftHp={primaryBout.leftHp}
+                    rightHp={primaryBout.rightHp}
+                    winner={primaryWinnerName}
+                    roundWinnerSide={primaryLeftWon ? 'left' : primaryRightWon ? 'right' : null}
+                    isRumbling={primaryLeftPushing || primaryRightPushing}
+                    leftPushing={primaryLeftPushing}
+                    rightPushing={primaryRightPushing}
+                    leftCharacter={primaryLeft.character}
+                    rightCharacter={primaryRight.character}
+                    leftName={primaryLeft.name}
+                    rightName={primaryRight.name}
+                    leftTeamMembers={matchType === 'teams' ? primaryLeft.members : undefined}
+                    rightTeamMembers={matchType === 'teams' ? primaryRight.members : undefined}
+                    leftStreak={primaryLeft.streak || 0}
+                    rightStreak={primaryRight.streak || 0}
+                    leftShield={Boolean(primaryLeft.shield)}
+                    rightShield={Boolean(primaryRight.shield)}
+                    leftRage={Math.min(100, (primaryLeft.streak || 0) * 35)}
+                    rightRage={Math.min(100, (primaryRight.streak || 0) * 35)}
+                    leftRageActive={(primaryLeft.streak || 0) >= 3}
+                    rightRageActive={(primaryRight.streak || 0) >= 3}
+                    currentRound={roundNumber}
+                  />
+                )}
 
                 {phase === 'VS_INTRO' && (
                   <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-none animate-in fade-in zoom-in-75 duration-150">
                     <div
-                      className="font-black italic uppercase tracking-tight leading-none text-5xl sm:text-7xl md:text-8xl text-amber-300 drop-shadow-[0_6px_0_rgba(15,23,42,0.95)]"
+                      className="font-black italic uppercase tracking-tight leading-none text-center px-4 text-4xl sm:text-6xl md:text-7xl text-amber-300 drop-shadow-[0_6px_0_rgba(15,23,42,0.95)]"
                       style={{ WebkitTextStroke: '3.5px #991b1b' }}
                     >
-                      ROUND {roundNumber} · FIGHT!
+                      {isPushWars
+                        ? `ROUND ${roundNumber} · ${4 + Math.max(1, roundNumber)} PUSHES TO WIN!`
+                        : `ROUND ${roundNumber} · FIGHT!`}
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* BOTTOM SINGLE-PLAYER-STYLED LIVE ARENA STATUS / CONTINUE BAR */}
+              {/* BOTTOM SINGLE-PLAYER-STYLED LIVE ARENA STATUS / CONTINUE BAR (Hidden during Push Wars QUESTION so Host shows ONLY characters pushing!) */}
               <div className="w-full max-w-5xl mx-auto pb-1.5 px-2 sm:px-4 z-30 shrink-0">
                 {phase === 'CLASH_RESULT' ? (
                   <div className="bg-slate-950/95 border-2 border-amber-400 rounded-2xl sm:rounded-3xl px-4 py-2.5 shadow-2xl flex flex-col gap-2">
@@ -7359,11 +8658,17 @@ export function SumoRoyaleMultiplayer({
                             </span>
                             <span className="text-xs sm:text-sm font-bold text-amber-100">
                               {primaryBout.reason === 'ring_out'
-                                ? `Oshidashi Knockout! (${
-                                    primaryBout.loserId === primaryLeft.id
-                                      ? primaryLeft.name
-                                      : primaryRight.name
-                                  } -1⚡)`
+                                ? isPushWars
+                                  ? `Full-Screen Push Victory! (${
+                                      primaryBout.loserId === primaryLeft.id
+                                        ? primaryLeft.name
+                                        : primaryRight.name
+                                    } -1⚡)`
+                                  : `Oshidashi Knockout! (${
+                                      primaryBout.loserId === primaryLeft.id
+                                        ? primaryLeft.name
+                                        : primaryRight.name
+                                    } -1⚡)`
                                 : `1-Minute Arena Dominance (${
                                     primaryBout.loserId === primaryLeft.id
                                       ? primaryLeft.name
@@ -7386,6 +8691,8 @@ export function SumoRoyaleMultiplayer({
                         <span>
                           {aliveCount <= 1
                             ? `🏆 Crowning Champion in ${resultSecondsLeft}s`
+                            : isPushWars
+                            ? `Round ${roundNumber + 1} (${5 + roundNumber} Pushes) in ${resultSecondsLeft}s`
                             : `Auto-Starting Round ${roundNumber + 1} in ${resultSecondsLeft}s`}
                         </span>
                         <ArrowRight className="w-4 h-4" />
@@ -7436,7 +8743,7 @@ export function SumoRoyaleMultiplayer({
                       </div>
                     )}
                   </div>
-                ) : (
+                ) : isPushWars ? null : (
                   <div className="w-full grid grid-cols-2 gap-2 sm:gap-4">
                     <div className="bg-[#0055fe]/95 border-b-4 border-[#0038b3] rounded-2xl px-4 py-2 text-white shadow-xl flex items-center justify-between">
                       <div className="flex items-center gap-2 min-w-0">
@@ -7555,37 +8862,60 @@ export function SumoRoyaleMultiplayer({
                           arenaLabel={`ARENA ${idx + 1}`}
                           compact
                           matchType={matchType}
+                          isPushWars={isPushWars}
                         />
                       </div>
 
                       {/* 3D Fighting Stage */}
                       <div className="flex-1 flex items-center justify-center py-1 px-1 relative min-h-0">
-                        <CircularSumoArena
-                          battlePos={m.battlePos ?? 50}
-                          leftHp={m.leftHp}
-                          rightHp={m.rightHp}
-                          winner={winnerName}
-                          roundWinnerSide={leftWon ? 'left' : rightWon ? 'right' : null}
-                          isRumbling={leftPushingNow || rightPushingNow}
-                          leftPushing={leftPushingNow}
-                          rightPushing={rightPushingNow}
-                          leftCharacter={left.character}
-                          rightCharacter={right.character}
-                          leftName={left.name}
-                          rightName={right.name}
-                          leftTeamMembers={matchType === 'teams' ? left.members : undefined}
-                          rightTeamMembers={matchType === 'teams' ? right.members : undefined}
-                          leftStreak={left.streak || 0}
-                          rightStreak={right.streak || 0}
-                          leftShield={Boolean(left.shield)}
-                          rightShield={Boolean(right.shield)}
-                          leftRage={Math.min(100, (left.streak || 0) * 35)}
-                          rightRage={Math.min(100, (right.streak || 0) * 35)}
-                          leftRageActive={(left.streak || 0) >= 3}
-                          rightRageActive={(right.streak || 0) >= 3}
-                          compact
-                          mini={displayedBouts.length > 4}
-                        />
+                        {isPushWars ? (
+                          <PushWarsArena3D
+                            pushPos={battlePosToPushPercent(
+                              m.battlePos ?? 50,
+                              leftWon ? 'left' : rightWon ? 'right' : null
+                            )}
+                            winner={winnerName}
+                            leftPushing={leftPushingNow}
+                            rightPushing={rightPushingNow}
+                            leftCharacter={left.character}
+                            rightCharacter={right.character}
+                            leftName={left.name}
+                            rightName={right.name}
+                            leftTeamMembers={matchType === 'teams' ? left.members : undefined}
+                            rightTeamMembers={matchType === 'teams' ? right.members : undefined}
+                            leftStreak={left.streak || 0}
+                            rightStreak={right.streak || 0}
+                            compact
+                            mini={displayedBouts.length > 4}
+                          />
+                        ) : (
+                          <CircularSumoArena
+                            battlePos={m.battlePos ?? 50}
+                            leftHp={m.leftHp}
+                            rightHp={m.rightHp}
+                            winner={winnerName}
+                            roundWinnerSide={leftWon ? 'left' : rightWon ? 'right' : null}
+                            isRumbling={leftPushingNow || rightPushingNow}
+                            leftPushing={leftPushingNow}
+                            rightPushing={rightPushingNow}
+                            leftCharacter={left.character}
+                            rightCharacter={right.character}
+                            leftName={left.name}
+                            rightName={right.name}
+                            leftTeamMembers={matchType === 'teams' ? left.members : undefined}
+                            rightTeamMembers={matchType === 'teams' ? right.members : undefined}
+                            leftStreak={left.streak || 0}
+                            rightStreak={right.streak || 0}
+                            leftShield={Boolean(left.shield)}
+                            rightShield={Boolean(right.shield)}
+                            leftRage={Math.min(100, (left.streak || 0) * 35)}
+                            rightRage={Math.min(100, (right.streak || 0) * 35)}
+                            leftRageActive={(left.streak || 0) >= 3}
+                            rightRageActive={(right.streak || 0) >= 3}
+                            compact
+                            mini={displayedBouts.length > 4}
+                          />
+                        )}
                       </div>
 
                       {/* Bottom Arena Status Strip */}
@@ -7697,7 +9027,7 @@ export function SumoRoyaleMultiplayer({
               )}
             </div>
           )}
-        </SumoStadiumEnvironment>
+        </RoyaleArenaEnvironment>
 
         {showLargeQR && (
           <div
@@ -7870,7 +9200,7 @@ export function SumoRoyaleMultiplayer({
 
   return (
     <div id="sumo-royale-container" className="w-full min-h-screen flex-1 flex flex-col select-none">
-      <GameBackground>
+      <GameBackground themeVariant={isPushWars ? 'push-wars' : 'default'}>
         <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center p-3 sm:p-6">
           <div
             className="max-w-5xl w-full rounded-[32px] sm:rounded-[38px] p-5 sm:p-8 border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_26px_65px_rgba(7,48,94,0.46),0_10px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] text-center"
@@ -7893,7 +9223,7 @@ export function SumoRoyaleMultiplayer({
                 )}
                 <div className="min-w-0">
                   <div className="text-xs font-extrabold uppercase tracking-wider text-[#0284c7] mb-1">
-                    Hamster Combat · Final Match Results
+                    {brandName} · Final Match Results
                   </div>
                   <h1 className="text-2xl sm:text-4xl font-black text-[#0c2d57] tracking-tight drop-shadow-[0_2px_0_rgba(255,255,255,0.95)] truncate">
                     {grandChampion ? `🏆 ${grandChampion.name}` : 'Tournament Complete'}

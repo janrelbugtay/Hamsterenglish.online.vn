@@ -81,6 +81,7 @@ export const WHATS_NEW_DESTINATION_OPTIONS: Array<{ value: ViewState | ''; label
   { value: '', label: 'No launch button' },
   { value: 'flashcards-match', label: "Flashcard Games (What's Missing / Memory Grid)" },
   { value: 'sumo', label: 'Hamster Combat 3D' },
+  { value: 'push-wars', label: 'Push Wars 3D' },
   { value: 'hamscan', label: 'HamScan Classroom AR' },
   { value: 'ai-3d-character-studio', label: 'AI 3D Character Studio' },
   { value: 'my-slides', label: 'My Slides' },

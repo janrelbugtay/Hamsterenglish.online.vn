@@ -10,10 +10,337 @@ import {
   VolumeX,
   Eye,
   BookOpen,
+  Palette,
+  ImageOff,
+  ListChecks,
+  Layers,
 } from 'lucide-react';
 import { parseOptionContent } from '../utils/mediaAndPresets';
 import { isGifMediaUrl } from '../utils/gamePreviewMedia';
 import { FullscreenButton } from './FullscreenButton';
+
+export type StudyThemeId =
+  | 'indigo'
+  | 'ocean'
+  | 'emerald'
+  | 'sunset'
+  | 'classroom'
+  | 'chalkboard';
+
+const STUDY_THEME_STORAGE_KEY = 'esl_study_mode_theme';
+const STUDY_THEME_EVENT = 'esl-study-theme-changed';
+
+interface StudyThemeConfig {
+  id: StudyThemeId;
+  label: string;
+  isLight: boolean;
+  swatch: string;
+  shellBg: string;
+  progressTrack: string;
+  progressFill: string;
+  barBg: string;
+  barBorder: string;
+  textPrimary: string;
+  textMuted: string;
+  accentText: string;
+  controlBg: string;
+  controlHover: string;
+  controlBorder: string;
+  cardBg: string;
+  cardHover: string;
+  cardBorder: string;
+  cardText: string;
+  cardHoverBorder: string;
+  badgeBg: string;
+  badgeText: string;
+  correctCard: string;
+  correctBadge: string;
+  wrongCard: string;
+  wrongBadge: string;
+  dimCard: string;
+  primaryBtn: string;
+  activeDot: string;
+  idleDot: string;
+  feedbackBg: string;
+  feedbackBorder: string;
+  imgFrameBg: string;
+  imgFrameBorder: string;
+  builderBg: string;
+  builderSlotBg: string;
+  builderTileBg: string;
+  popoverBg: string;
+  popoverBorder: string;
+}
+
+const STUDY_THEMES: Record<StudyThemeId, StudyThemeConfig> = {
+  indigo: {
+    id: 'indigo',
+    label: 'Royal Indigo',
+    isLight: false,
+    swatch: 'linear-gradient(135deg, #4338ca, #7e22ce, #1e1b4b)',
+    shellBg: 'bg-gradient-to-br from-[#1b164d] via-[#3b1b8c] to-[#121036] text-white',
+    progressTrack: 'bg-white/15',
+    progressFill: 'bg-gradient-to-r from-amber-400 via-orange-400 to-emerald-400',
+    barBg: 'bg-slate-950/35',
+    barBorder: 'border-white/15',
+    textPrimary: 'text-white',
+    textMuted: 'text-white/65',
+    accentText: 'text-amber-300',
+    controlBg: 'bg-white/12',
+    controlHover: 'hover:bg-white/22',
+    controlBorder: 'border-white/20',
+    cardBg: 'bg-white/12',
+    cardHover: 'hover:bg-white/20',
+    cardBorder: 'border-white/25',
+    cardText: 'text-white',
+    cardHoverBorder: 'hover:border-amber-300',
+    badgeBg: 'bg-white/18',
+    badgeText: 'text-white',
+    correctCard: 'bg-emerald-500/92 border-emerald-300 text-white shadow-[0_0_28px_rgba(16,185,129,0.45)] z-10',
+    correctBadge: 'bg-white text-emerald-700',
+    wrongCard: 'bg-rose-500/92 border-rose-300 text-white',
+    wrongBadge: 'bg-white text-rose-700',
+    dimCard: 'bg-white/6 border-white/10 text-white/40 opacity-50',
+    primaryBtn: 'bg-amber-400 hover:bg-amber-300 text-slate-950',
+    activeDot: 'bg-amber-400 text-slate-950 font-black scale-105 shadow-md',
+    idleDot: 'bg-white/14 text-white/75 hover:bg-white/24',
+    feedbackBg: 'bg-white/12',
+    feedbackBorder: 'border-white/20',
+    imgFrameBg: 'bg-white/95',
+    imgFrameBorder: 'border-white/30',
+    builderBg: 'bg-white/10 border-white/20',
+    builderSlotBg: 'bg-slate-950/50 border-white/25',
+    builderTileBg: 'bg-white text-slate-900 border-indigo-200',
+    popoverBg: 'bg-[#1a1545]/96',
+    popoverBorder: 'border-white/20',
+  },
+  ocean: {
+    id: 'ocean',
+    label: 'Ocean Abyss',
+    isLight: false,
+    swatch: 'linear-gradient(135deg, #0e7490, #0369a1, #082f49)',
+    shellBg: 'bg-gradient-to-br from-[#062038] via-[#0b3c5d] to-[#04182b] text-white',
+    progressTrack: 'bg-cyan-100/15',
+    progressFill: 'bg-gradient-to-r from-cyan-300 via-sky-400 to-emerald-400',
+    barBg: 'bg-slate-950/40',
+    barBorder: 'border-cyan-200/15',
+    textPrimary: 'text-white',
+    textMuted: 'text-cyan-100/70',
+    accentText: 'text-cyan-300',
+    controlBg: 'bg-cyan-400/14',
+    controlHover: 'hover:bg-cyan-400/24',
+    controlBorder: 'border-cyan-300/25',
+    cardBg: 'bg-white/10',
+    cardHover: 'hover:bg-cyan-400/18',
+    cardBorder: 'border-cyan-200/25',
+    cardText: 'text-white',
+    cardHoverBorder: 'hover:border-cyan-300',
+    badgeBg: 'bg-cyan-400/22',
+    badgeText: 'text-cyan-100',
+    correctCard: 'bg-emerald-500/92 border-emerald-300 text-white shadow-[0_0_28px_rgba(16,185,129,0.45)] z-10',
+    correctBadge: 'bg-white text-emerald-700',
+    wrongCard: 'bg-rose-500/92 border-rose-300 text-white',
+    wrongBadge: 'bg-white text-rose-700',
+    dimCard: 'bg-white/5 border-white/10 text-white/40 opacity-50',
+    primaryBtn: 'bg-cyan-400 hover:bg-cyan-300 text-slate-950',
+    activeDot: 'bg-cyan-400 text-slate-950 font-black scale-105 shadow-md',
+    idleDot: 'bg-white/12 text-cyan-50/75 hover:bg-cyan-400/25',
+    feedbackBg: 'bg-cyan-950/55',
+    feedbackBorder: 'border-cyan-300/25',
+    imgFrameBg: 'bg-white/95',
+    imgFrameBorder: 'border-cyan-300/35',
+    builderBg: 'bg-cyan-950/45 border-cyan-300/25',
+    builderSlotBg: 'bg-slate-950/55 border-cyan-300/30',
+    builderTileBg: 'bg-white text-slate-900 border-cyan-200',
+    popoverBg: 'bg-[#082640]/96',
+    popoverBorder: 'border-cyan-300/25',
+  },
+  emerald: {
+    id: 'emerald',
+    label: 'Forest Mint',
+    isLight: false,
+    swatch: 'linear-gradient(135deg, #047857, #0f766e, #052e23)',
+    shellBg: 'bg-gradient-to-br from-[#062c22] via-[#0b4b3b] to-[#052019] text-white',
+    progressTrack: 'bg-emerald-100/15',
+    progressFill: 'bg-gradient-to-r from-lime-300 via-emerald-400 to-teal-300',
+    barBg: 'bg-slate-950/38',
+    barBorder: 'border-emerald-200/15',
+    textPrimary: 'text-white',
+    textMuted: 'text-emerald-100/70',
+    accentText: 'text-lime-300',
+    controlBg: 'bg-emerald-300/14',
+    controlHover: 'hover:bg-emerald-300/24',
+    controlBorder: 'border-emerald-200/25',
+    cardBg: 'bg-white/10',
+    cardHover: 'hover:bg-emerald-300/18',
+    cardBorder: 'border-emerald-200/25',
+    cardText: 'text-white',
+    cardHoverBorder: 'hover:border-lime-300',
+    badgeBg: 'bg-emerald-300/20',
+    badgeText: 'text-emerald-50',
+    correctCard: 'bg-emerald-500/95 border-lime-300 text-white shadow-[0_0_28px_rgba(52,211,153,0.45)] z-10',
+    correctBadge: 'bg-white text-emerald-700',
+    wrongCard: 'bg-rose-500/92 border-rose-300 text-white',
+    wrongBadge: 'bg-white text-rose-700',
+    dimCard: 'bg-white/5 border-white/10 text-white/40 opacity-50',
+    primaryBtn: 'bg-lime-300 hover:bg-lime-200 text-slate-950',
+    activeDot: 'bg-lime-300 text-slate-950 font-black scale-105 shadow-md',
+    idleDot: 'bg-white/12 text-emerald-50/75 hover:bg-emerald-300/25',
+    feedbackBg: 'bg-emerald-950/55',
+    feedbackBorder: 'border-emerald-300/25',
+    imgFrameBg: 'bg-white/95',
+    imgFrameBorder: 'border-emerald-200/35',
+    builderBg: 'bg-emerald-950/45 border-emerald-300/25',
+    builderSlotBg: 'bg-slate-950/55 border-emerald-300/30',
+    builderTileBg: 'bg-white text-slate-900 border-emerald-200',
+    popoverBg: 'bg-[#073026]/96',
+    popoverBorder: 'border-emerald-300/25',
+  },
+  sunset: {
+    id: 'sunset',
+    label: 'Sunset Berry',
+    isLight: false,
+    swatch: 'linear-gradient(135deg, #be185d, #9a3412, #3b0764)',
+    shellBg: 'bg-gradient-to-br from-[#3b0b3f] via-[#7c1d4c] to-[#4c1d24] text-white',
+    progressTrack: 'bg-amber-100/15',
+    progressFill: 'bg-gradient-to-r from-amber-300 via-orange-400 to-pink-400',
+    barBg: 'bg-slate-950/35',
+    barBorder: 'border-pink-200/15',
+    textPrimary: 'text-white',
+    textMuted: 'text-rose-100/70',
+    accentText: 'text-amber-300',
+    controlBg: 'bg-white/12',
+    controlHover: 'hover:bg-white/22',
+    controlBorder: 'border-white/22',
+    cardBg: 'bg-white/12',
+    cardHover: 'hover:bg-white/20',
+    cardBorder: 'border-white/25',
+    cardText: 'text-white',
+    cardHoverBorder: 'hover:border-amber-300',
+    badgeBg: 'bg-white/20',
+    badgeText: 'text-white',
+    correctCard: 'bg-emerald-500/95 border-emerald-200 text-white shadow-[0_0_28px_rgba(16,185,129,0.45)] z-10',
+    correctBadge: 'bg-white text-emerald-700',
+    wrongCard: 'bg-rose-600/95 border-rose-200 text-white',
+    wrongBadge: 'bg-white text-rose-700',
+    dimCard: 'bg-white/6 border-white/10 text-white/40 opacity-50',
+    primaryBtn: 'bg-amber-300 hover:bg-amber-200 text-slate-950',
+    activeDot: 'bg-amber-300 text-slate-950 font-black scale-105 shadow-md',
+    idleDot: 'bg-white/14 text-white/75 hover:bg-white/24',
+    feedbackBg: 'bg-slate-950/40',
+    feedbackBorder: 'border-white/20',
+    imgFrameBg: 'bg-white/95',
+    imgFrameBorder: 'border-amber-200/35',
+    builderBg: 'bg-slate-950/30 border-white/20',
+    builderSlotBg: 'bg-slate-950/50 border-white/25',
+    builderTileBg: 'bg-white text-slate-900 border-pink-200',
+    popoverBg: 'bg-[#3d0e3c]/96',
+    popoverBorder: 'border-white/22',
+  },
+  classroom: {
+    id: 'classroom',
+    label: 'Bright Classroom',
+    isLight: true,
+    swatch: 'linear-gradient(135deg, #f8fafc, #dbeafe, #e0f2fe)',
+    shellBg: 'bg-gradient-to-br from-sky-50 via-white to-indigo-50 text-slate-900',
+    progressTrack: 'bg-slate-200',
+    progressFill: 'bg-gradient-to-r from-sky-500 via-indigo-500 to-emerald-500',
+    barBg: 'bg-white/90',
+    barBorder: 'border-slate-200',
+    textPrimary: 'text-slate-900',
+    textMuted: 'text-slate-500',
+    accentText: 'text-indigo-600',
+    controlBg: 'bg-slate-100',
+    controlHover: 'hover:bg-slate-200',
+    controlBorder: 'border-slate-300',
+    cardBg: 'bg-white',
+    cardHover: 'hover:bg-sky-50',
+    cardBorder: 'border-slate-300 shadow-sm',
+    cardText: 'text-slate-900',
+    cardHoverBorder: 'hover:border-indigo-500',
+    badgeBg: 'bg-indigo-100',
+    badgeText: 'text-indigo-700',
+    correctCard: 'bg-emerald-500 border-emerald-600 text-white shadow-lg z-10',
+    correctBadge: 'bg-white text-emerald-700',
+    wrongCard: 'bg-rose-500 border-rose-600 text-white shadow-md',
+    wrongBadge: 'bg-white text-rose-700',
+    dimCard: 'bg-slate-100 border-slate-200 text-slate-400 opacity-55',
+    primaryBtn: 'bg-indigo-600 hover:bg-indigo-500 text-white',
+    activeDot: 'bg-indigo-600 text-white font-black scale-105 shadow-md',
+    idleDot: 'bg-slate-200 text-slate-700 hover:bg-slate-300',
+    feedbackBg: 'bg-white',
+    feedbackBorder: 'border-slate-200 shadow-sm',
+    imgFrameBg: 'bg-white',
+    imgFrameBorder: 'border-slate-200',
+    builderBg: 'bg-indigo-50/80 border-indigo-200',
+    builderSlotBg: 'bg-white border-indigo-300',
+    builderTileBg: 'bg-white text-slate-900 border-indigo-300',
+    popoverBg: 'bg-white',
+    popoverBorder: 'border-slate-200 shadow-xl',
+  },
+  chalkboard: {
+    id: 'chalkboard',
+    label: 'Chalkboard Dark',
+    isLight: false,
+    swatch: 'linear-gradient(135deg, #1e293b, #0f172a, #334155)',
+    shellBg: 'bg-gradient-to-br from-[#0f172a] via-[#172132] to-[#0b1120] text-white',
+    progressTrack: 'bg-slate-800',
+    progressFill: 'bg-gradient-to-r from-amber-400 via-yellow-300 to-emerald-400',
+    barBg: 'bg-slate-950/65',
+    barBorder: 'border-slate-700/80',
+    textPrimary: 'text-slate-50',
+    textMuted: 'text-slate-400',
+    accentText: 'text-amber-300',
+    controlBg: 'bg-slate-800/85',
+    controlHover: 'hover:bg-slate-700',
+    controlBorder: 'border-slate-600/70',
+    cardBg: 'bg-slate-800/80',
+    cardHover: 'hover:bg-slate-700/90',
+    cardBorder: 'border-slate-600/80',
+    cardText: 'text-slate-50',
+    cardHoverBorder: 'hover:border-amber-400',
+    badgeBg: 'bg-slate-700',
+    badgeText: 'text-amber-200',
+    correctCard: 'bg-emerald-600 border-emerald-300 text-white shadow-[0_0_24px_rgba(16,185,129,0.4)] z-10',
+    correctBadge: 'bg-white text-emerald-700',
+    wrongCard: 'bg-rose-600 border-rose-300 text-white',
+    wrongBadge: 'bg-white text-rose-700',
+    dimCard: 'bg-slate-900/60 border-slate-800 text-slate-500 opacity-50',
+    primaryBtn: 'bg-amber-400 hover:bg-amber-300 text-slate-950',
+    activeDot: 'bg-amber-400 text-slate-950 font-black scale-105 shadow-md',
+    idleDot: 'bg-slate-800 text-slate-300 hover:bg-slate-700',
+    feedbackBg: 'bg-slate-900/90',
+    feedbackBorder: 'border-slate-700',
+    imgFrameBg: 'bg-white/95',
+    imgFrameBorder: 'border-slate-600',
+    builderBg: 'bg-slate-800/70 border-slate-700',
+    builderSlotBg: 'bg-slate-950/70 border-slate-600',
+    builderTileBg: 'bg-slate-100 text-slate-900 border-slate-300',
+    popoverBg: 'bg-slate-900/98',
+    popoverBorder: 'border-slate-700',
+  },
+};
+
+const THEME_LIST: StudyThemeConfig[] = [
+  STUDY_THEMES.indigo,
+  STUDY_THEMES.ocean,
+  STUDY_THEMES.emerald,
+  STUDY_THEMES.sunset,
+  STUDY_THEMES.classroom,
+  STUDY_THEMES.chalkboard,
+];
+
+function readSavedStudyTheme(fallback: StudyThemeId = 'indigo'): StudyThemeId {
+  try {
+    const saved = localStorage.getItem(STUDY_THEME_STORAGE_KEY);
+    if (saved && saved in STUDY_THEMES) {
+      return saved as StudyThemeId;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
 
 export interface UnifiedStudyQuestion {
   id?: string | number;
@@ -30,6 +357,8 @@ export interface UnifiedStudyQuestion {
   mediaUrl?: string | null;
   gifUrl?: string | null;
   gif?: string | null;
+  frontMedia?: string | null;
+  backMedia?: string | null;
   questionFormat?: string;
   anagramWord?: string;
   scrambledLetters?: string[];
@@ -48,6 +377,8 @@ export interface UnifiedStudyModeProps {
   containerId?: string;
   zIndexClass?: string;
   showScore?: boolean;
+  defaultTheme?: StudyThemeId;
+  autoGenerateChoices?: boolean;
   onPlaySound?: (kind: 'correct' | 'wrong' | 'nav') => void;
 }
 
@@ -67,7 +398,9 @@ interface NormalizedStudyItem {
   options: NormalizedStudyOption[];
   answerIndex: number;
   correctAnswerText: string;
+  correctAnswerImage: string | null;
   isSingleAnswer: boolean;
+  isAutoGeneratedMcq: boolean;
   questionFormat?: string;
   anagramWord?: string;
   scrambledLetters?: string[];
@@ -78,24 +411,135 @@ interface NormalizedStudyItem {
 
 const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 
+const MEDIA_EXT_RE = /\.(gif|png|jpg|jpeg|webp|svg|avif|bmp|ico)(\?|#|$)/i;
+const KNOWN_MEDIA_HOST_RE =
+  /(giphy\.com|tenor\.com|gfycat\.com|klipy\.com|imgur\.com|wikimedia\.org|unsplash\.com|pexels\.com|pixabay\.com|arasaac\.org|twemoji|jsdelivr\.net\/gh\/twitter\/twemoji|googleusercontent\.com|firebasestorage\.googleapis\.com|cloudinary\.com|imgix\.net|static\.wikia\.nocookie\.net)/i;
+const EMBEDDED_URL_RE = /(https?:\/\/[^\s<>"')\]}]+|data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)/i;
+const MARKDOWN_IMG_RE = /!\[([^\]]*)\]\(([^)\s]+)\)/i;
+const BRACKET_IMG_RE = /\[(?:img|image|gif):\s*([^\]]+)\]/i;
+const PLACEHOLDER_OPTION_RE = /^(option\s+[a-h]|choice\s+[a-h]|answer\s+[a-h])$/i;
+
 function stripLeadingOptionPrefix(raw: string): string {
   return raw.replace(/^\s*[A-H][).:\-]\s+/i, '').trim();
 }
 
-function normalizeStudyItems(rawQuestions: UnifiedStudyQuestion[]): NormalizedStudyItem[] {
+function isLikelyImageUrl(url: string): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('data:image/')) return true;
+  if (lower.startsWith('/assets/') || lower.startsWith('/images/')) return true;
+  if (MEDIA_EXT_RE.test(trimmed)) return true;
+  if (KNOWN_MEDIA_HOST_RE.test(lower)) return true;
+  if (isGifMediaUrl(trimmed)) return true;
+  return false;
+}
+
+function extractMediaAndText(
+  rawInput: unknown,
+  explicitImageUrl?: string | null
+): { text: string; imageUrl: string | null; isGif: boolean } {
+  const raw = typeof rawInput === 'string' ? rawInput.trim() : '';
+  const explicit =
+    typeof explicitImageUrl === 'string' && explicitImageUrl.trim().length > 0
+      ? explicitImageUrl.trim()
+      : null;
+
+  if (!raw) {
+    return {
+      text: '',
+      imageUrl: explicit,
+      isGif: explicit ? isGifMediaUrl(explicit) : false,
+    };
+  }
+
+  let text = raw;
+  let foundUrl: string | null = explicit;
+
+  const parsed = parseOptionContent(raw);
+  if (parsed.imageUrl) {
+    foundUrl = foundUrl || parsed.imageUrl.trim();
+    text = parsed.text || '';
+  }
+
+  const mdMatch = text.match(MARKDOWN_IMG_RE);
+  if (mdMatch && mdMatch[2]) {
+    if (!foundUrl) foundUrl = mdMatch[2].trim();
+    text = text.replace(mdMatch[0], mdMatch[1] || '').trim();
+  }
+
+  const brMatch = text.match(BRACKET_IMG_RE);
+  if (brMatch && brMatch[1]) {
+    if (!foundUrl) foundUrl = brMatch[1].trim();
+    text = text.replace(brMatch[0], '').trim();
+  }
+
+  let guard = 0;
+  while (guard < 4) {
+    guard += 1;
+    const urlMatch = text.match(EMBEDDED_URL_RE);
+    if (!urlMatch || !urlMatch[1]) break;
+    const candidate = urlMatch[1].replace(/[.,;]+$/, '');
+    const isOnlyUrl = text.replace(urlMatch[0], '').trim() === '';
+    if (isLikelyImageUrl(candidate) || isOnlyUrl) {
+      if (!foundUrl) foundUrl = candidate;
+      text = text.replace(urlMatch[0], '').trim();
+    } else {
+      break;
+    }
+  }
+
+  text = text.replace(/\|\|\|/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  if (/^https?:\/\/\S+$/i.test(text)) {
+    if (!foundUrl) foundUrl = text;
+    text = '';
+  }
+
+  return {
+    text,
+    imageUrl: foundUrl,
+    isGif: foundUrl ? isGifMediaUrl(foundUrl) : false,
+  };
+}
+
+function hashSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function seededShuffle<T>(arr: T[], seed: number): T[] {
+  const copy = [...arr];
+  let s = seed || 1337;
+  for (let i = copy.length - 1; i > 0; i--) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    const j = s % (i + 1);
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function makeOptionKey(opt: { text: string; imageUrl: string | null }): string {
+  return `${opt.text.trim().toLowerCase()}|${(opt.imageUrl || '').trim().toLowerCase()}`;
+}
+
+function normalizeStudyItems(
+  rawQuestions: UnifiedStudyQuestion[],
+  autoGenerateChoices: boolean
+): NormalizedStudyItem[] {
   if (!Array.isArray(rawQuestions)) return [];
 
-  return rawQuestions
+  const rawParsed = rawQuestions
     .filter((q) => q && typeof q === 'object')
     .map((q, idx) => {
       const rawPrompt = String(q.text ?? q.question ?? '').trim();
-      const parsedPrompt = parseOptionContent(rawPrompt);
-
-      const directImg = [q.gifUrl, q.gif, q.image, q.imageUrl, q.mediaUrl, parsedPrompt.imageUrl].find(
+      const directPromptImg = [q.gifUrl, q.gif, q.frontMedia, q.image, q.imageUrl, q.mediaUrl].find(
         (v) => typeof v === 'string' && v.trim().length > 0
       );
-      const imageUrl = directImg ? directImg.trim() : null;
-      const text = (parsedPrompt.text || (parsedPrompt.imageUrl ? '' : rawPrompt)).trim();
+      const parsedPrompt = extractMediaAndText(rawPrompt, directPromptImg);
 
       const sourceOpts: string[] =
         Array.isArray(q.rawOptions) && q.rawOptions.length > 0
@@ -116,11 +560,15 @@ function normalizeStudyItems(rawQuestions: UnifiedStudyQuestion[]): NormalizedSt
       let mappedAnswerIdx = 0;
 
       sourceOpts.forEach((rawOpt, optIdx) => {
-        const str = typeof rawOpt === 'string' ? rawOpt.trim() : '';
-        const explicitImg = typeof optImages[optIdx] === 'string' ? optImages[optIdx]!.trim() : '';
-        const parsed = parseOptionContent(str);
+        const explicitImg =
+          typeof optImages[optIdx] === 'string' && optImages[optIdx]!.trim().length > 0
+            ? optImages[optIdx]!.trim()
+            : optIdx === rawAnswerIdx && typeof q.backMedia === 'string' && q.backMedia.trim().length > 0
+            ? q.backMedia.trim()
+            : null;
+        const parsed = extractMediaAndText(rawOpt, explicitImg);
         const cleanOptText = parsed.text ? stripLeadingOptionPrefix(parsed.text) : '';
-        const finalImg = parsed.imageUrl || explicitImg || null;
+        const finalImg = parsed.imageUrl;
 
         if (!cleanOptText && !finalImg) return;
 
@@ -133,27 +581,38 @@ function normalizeStudyItems(rawQuestions: UnifiedStudyQuestion[]): NormalizedSt
           letter: OPTION_LETTERS[parsedOptions.length] || String(parsedOptions.length + 1),
           text: cleanOptText,
           imageUrl: finalImg,
-          isGif: finalImg ? isGifMediaUrl(finalImg) : false,
+          isGif: parsed.isGif,
         });
       });
 
       const safeAnswerIdx =
         parsedOptions.length > 0 ? Math.min(Math.max(0, mappedAnswerIdx), parsedOptions.length - 1) : 0;
 
-      const isSingleAnswer = parsedOptions.length <= 1;
-      const correctAnswerText =
-        parsedOptions[safeAnswerIdx]?.text ||
-        (typeof q.correctAnswerText === 'string' ? q.correctAnswerText.trim() : '') ||
-        '';
+      const nonAnswerOptions = parsedOptions.filter((_, i) => i !== safeAnswerIdx);
+      const hasOnlyPlaceholderDistractors =
+        parsedOptions.length > 1 &&
+        nonAnswerOptions.length > 0 &&
+        nonAnswerOptions.every((o) => !o.imageUrl && PLACEHOLDER_OPTION_RE.test(o.text));
+
+      const baseCorrectOpt = parsedOptions[safeAnswerIdx];
+      const fallbackCorrect = extractMediaAndText(
+        q.correctAnswerText || '',
+        q.backMedia || null
+      );
+
+      const correctText = baseCorrectOpt?.text || fallbackCorrect.text || '';
+      const correctImg = baseCorrectOpt?.imageUrl || fallbackCorrect.imageUrl || null;
+      const isSingleAnswer = parsedOptions.length <= 1 || hasOnlyPlaceholderDistractors;
 
       return {
         id: q.id ?? idx + 1,
-        text,
-        imageUrl,
-        isGif: imageUrl ? isGifMediaUrl(imageUrl) : false,
-        options: parsedOptions,
-        answerIndex: safeAnswerIdx,
-        correctAnswerText,
+        text: parsedPrompt.text,
+        imageUrl: parsedPrompt.imageUrl,
+        isGif: parsedPrompt.isGif,
+        options: hasOnlyPlaceholderDistractors && baseCorrectOpt ? [baseCorrectOpt] : parsedOptions,
+        answerIndex: hasOnlyPlaceholderDistractors ? 0 : safeAnswerIdx,
+        correctAnswerText: correctText,
+        correctAnswerImage: correctImg,
         isSingleAnswer,
         questionFormat: q.questionFormat,
         anagramWord: q.anagramWord,
@@ -163,13 +622,171 @@ function normalizeStudyItems(rawQuestions: UnifiedStudyQuestion[]): NormalizedSt
         explanation: q.explanation,
       };
     })
-    .filter((item) => Boolean(item.text || item.imageUrl || item.options.length > 0));
+    .filter(
+      (item) =>
+        Boolean(
+          item.text ||
+            item.imageUrl ||
+            item.options.length > 0 ||
+            item.correctAnswerText ||
+            item.correctAnswerImage
+        )
+    );
+
+  const answerPool: { text: string; imageUrl: string | null; isGif: boolean }[] = [];
+  const answerPoolKeys = new Set<string>();
+  const promptPool: { text: string; imageUrl: string | null; isGif: boolean }[] = [];
+  const promptPoolKeys = new Set<string>();
+
+  rawParsed.forEach((item) => {
+    if (item.correctAnswerText || item.correctAnswerImage) {
+      const k = makeOptionKey({ text: item.correctAnswerText, imageUrl: item.correctAnswerImage });
+      if (!answerPoolKeys.has(k)) {
+        answerPoolKeys.add(k);
+        answerPool.push({
+          text: item.correctAnswerText,
+          imageUrl: item.correctAnswerImage,
+          isGif: item.correctAnswerImage ? isGifMediaUrl(item.correctAnswerImage) : false,
+        });
+      }
+    }
+    if (item.text || item.imageUrl) {
+      const k = makeOptionKey({ text: item.text, imageUrl: item.imageUrl });
+      if (!promptPoolKeys.has(k)) {
+        promptPoolKeys.add(k);
+        promptPool.push({
+          text: item.text,
+          imageUrl: item.imageUrl,
+          isGif: item.isGif,
+        });
+      }
+    }
+  });
+
+  return rawParsed.map((item, idx) => {
+    const canGenerateFromAnswers =
+      autoGenerateChoices &&
+      item.isSingleAnswer &&
+      (item.correctAnswerText || item.correctAnswerImage) &&
+      item.questionFormat !== 'anagram' &&
+      item.questionFormat !== 'arrange-words';
+
+    if (canGenerateFromAnswers) {
+      const correctEntry = {
+        text: item.correctAnswerText,
+        imageUrl: item.correctAnswerImage,
+        isGif: item.correctAnswerImage ? isGifMediaUrl(item.correctAnswerImage) : false,
+      };
+      const correctKey = makeOptionKey(correctEntry);
+      const promptKey = makeOptionKey({ text: item.text, imageUrl: item.imageUrl });
+
+      const correctIsMediaOnly = Boolean(correctEntry.imageUrl) && !correctEntry.text;
+      let candidates = answerPool.filter((c) => {
+        const ck = makeOptionKey(c);
+        return ck !== correctKey && ck !== promptKey;
+      });
+
+      if (correctIsMediaOnly) {
+        const mediaCandidates = candidates.filter((c) => Boolean(c.imageUrl));
+        if (mediaCandidates.length >= 1) {
+          candidates = mediaCandidates;
+        }
+      }
+
+      if (candidates.length === 0) {
+        candidates = promptPool.filter((c) => {
+          const ck = makeOptionKey(c);
+          return ck !== correctKey && ck !== promptKey;
+        });
+      }
+
+      if (candidates.length >= 1) {
+        const seed = hashSeed(`${idx}_${item.id}_${item.text}_${correctEntry.text}_${correctEntry.imageUrl || ''}`);
+        const pickedDistractors = seededShuffle(candidates, seed).slice(0, 3);
+        const combined = seededShuffle([correctEntry, ...pickedDistractors], seed ^ 0x9e3779b9);
+
+        const newOptions: NormalizedStudyOption[] = combined.map((c, optIdx) => ({
+          index: optIdx,
+          letter: OPTION_LETTERS[optIdx] || String(optIdx + 1),
+          text: c.text,
+          imageUrl: c.imageUrl,
+          isGif: c.isGif,
+        }));
+        const newAnswerIdx = Math.max(
+          0,
+          combined.findIndex((c) => makeOptionKey(c) === correctKey)
+        );
+
+        return {
+          ...item,
+          options: newOptions,
+          answerIndex: newAnswerIdx,
+          isAutoGeneratedMcq: true,
+        };
+      }
+    }
+
+    return {
+      ...item,
+      isAutoGeneratedMcq: false,
+    };
+  });
 }
 
-/**
- * Automatically sizes text as large as possible within its bounding box
- * without ever clipping, overflowing, or overlapping sibling elements.
- */
+interface StudyMediaImageProps {
+  src: string;
+  alt: string;
+  isGif: boolean;
+  frameClassName?: string;
+  imgClassName?: string;
+  badgeClassName?: string;
+}
+
+const StudyMediaImage: React.FC<StudyMediaImageProps> = ({
+  src,
+  alt,
+  isGif,
+  frameClassName = '',
+  imgClassName = '',
+  badgeClassName = '',
+}) => {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (failed) {
+    return (
+      <div
+        className={`flex items-center justify-center rounded-xl border border-dashed border-current/25 bg-black/10 p-3 ${frameClassName}`}
+        title="Image could not be loaded"
+      >
+        <ImageOff className="w-7 h-7 opacity-50" />
+      </div>
+    );
+  }
+
+  return (
+    <div className={`relative flex items-center justify-center min-h-0 min-w-0 overflow-hidden ${frameClassName}`}>
+      <img
+        src={src}
+        alt={alt}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className={`max-h-full max-w-full w-auto h-auto object-contain ${imgClassName}`}
+      />
+      {isGif && (
+        <span
+          className={`absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-slate-950/80 text-white text-[9px] font-extrabold uppercase tracking-wider leading-none ${badgeClassName}`}
+        >
+          GIF
+        </span>
+      )}
+    </div>
+  );
+};
+
 interface AutoFitTextProps {
   text: string;
   minPx: number;
@@ -206,7 +823,6 @@ const AutoFitText: React.FC<AutoFitTextProps> = ({
     let high = maxPx;
     let best = minPx;
 
-    // Binary search for the largest integer pixel size that fits cleanly
     while (low <= high) {
       const mid = Math.floor((low + high) / 2);
       textEl.style.fontSize = `${mid}px`;
@@ -272,7 +888,6 @@ const AutoFitText: React.FC<AutoFitTextProps> = ({
   );
 };
 
-// Lightweight Web Audio feedback fallback when caller does not supply a custom sound handler
 let sharedStudyAudioCtx: AudioContext | null = null;
 function playDefaultStudySound(kind: 'correct' | 'wrong' | 'nav') {
   try {
@@ -330,9 +945,57 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
   containerId = 'unified-study-fullscreen-container',
   zIndexClass = 'z-[125]',
   showScore = true,
+  defaultTheme = 'indigo',
+  autoGenerateChoices = true,
   onPlaySound,
 }) => {
-  const items = useMemo(() => normalizeStudyItems(questions), [questions]);
+  const [themeId, setThemeId] = useState<StudyThemeId>(() => readSavedStudyTheme(defaultTheme));
+  const [showThemeMenu, setShowThemeMenu] = useState<boolean>(false);
+  const [autoMcqEnabled, setAutoMcqEnabled] = useState<boolean>(autoGenerateChoices);
+
+  useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === STUDY_THEME_STORAGE_KEY && e.newValue && e.newValue in STUDY_THEMES) {
+        setThemeId(e.newValue as StudyThemeId);
+      }
+    };
+    const handleCustom = (e: Event) => {
+      const next = (e as CustomEvent<StudyThemeId>).detail;
+      if (next && next in STUDY_THEMES) {
+        setThemeId(next);
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener(STUDY_THEME_EVENT, handleCustom);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener(STUDY_THEME_EVENT, handleCustom);
+    };
+  }, []);
+
+  const handleSelectTheme = useCallback((nextId: StudyThemeId) => {
+    setThemeId(nextId);
+    setShowThemeMenu(false);
+    try {
+      localStorage.setItem(STUDY_THEME_STORAGE_KEY, nextId);
+      window.dispatchEvent(new CustomEvent<StudyThemeId>(STUDY_THEME_EVENT, { detail: nextId }));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const theme = STUDY_THEMES[themeId] || STUDY_THEMES.indigo;
+
+  const items = useMemo(
+    () => normalizeStudyItems(questions, autoMcqEnabled),
+    [questions, autoMcqEnabled]
+  );
+  const hasAutoMcqEligible = useMemo(() => {
+    if (!autoGenerateChoices) return false;
+    const generated = normalizeStudyItems(questions, true);
+    return generated.some((it) => it.isAutoGeneratedMcq);
+  }, [questions, autoGenerateChoices]);
+
   const total = items.length;
 
   const [currentIndex, setCurrentIndex] = useState<number>(() =>
@@ -354,14 +1017,12 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  // Clamp index if question list shrinks
   useEffect(() => {
     if (total > 0 && currentIndex >= total) {
       setCurrentIndex(total - 1);
     }
   }, [total, currentIndex]);
 
-  // Smoothly keep the active question dot centered in the bottom nav strip
   useEffect(() => {
     activeDotRef.current?.scrollIntoView({
       behavior: 'smooth',
@@ -370,7 +1031,6 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
     });
   }, [currentIndex]);
 
-  // Cancel speech synthesis when exiting Study Mode
   useEffect(() => {
     return () => {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -383,6 +1043,7 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
   const currentQ = items[safeIndex] || null;
   const currentAnswerRecord = history[safeIndex] ?? null;
   const selectedOption = currentAnswerRecord ? currentAnswerRecord.selected : null;
+  const showAsMcq = Boolean(currentQ && (!currentQ.isSingleAnswer || currentQ.isAutoGeneratedMcq) && currentQ.options.length >= 2);
 
   const triggerSound = useCallback(
     (kind: 'correct' | 'wrong' | 'nav') => {
@@ -444,7 +1105,7 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
 
   const handleSelectOption = useCallback(
     (optIdx: number) => {
-      if (!currentQ || currentQ.isSingleAnswer || selectedOption !== null) return;
+      if (!currentQ || !showAsMcq || selectedOption !== null) return;
       if (optIdx < 0 || optIdx >= currentQ.options.length) return;
       const isCorrect = optIdx === currentQ.answerIndex;
       triggerSound(isCorrect ? 'correct' : 'wrong');
@@ -453,7 +1114,7 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
         [safeIndex]: { selected: optIdx, isCorrect },
       }));
     },
-    [currentQ, selectedOption, safeIndex, triggerSound]
+    [currentQ, showAsMcq, selectedOption, safeIndex, triggerSound]
   );
 
   const handleRetry = useCallback(() => {
@@ -510,31 +1171,57 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
     });
   };
 
-  // Unified Keyboard Navigation: Left/Right arrows for Previous/Next, A-D / 1-4 to answer, R to read aloud, Esc to exit
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-      if (e.key === 'ArrowRight') {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (showThemeMenu) {
+          setShowThemeMenu(false);
+        } else {
+          onClose();
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ']') {
         e.preventDefault();
         if (safeIndex < total - 1) {
           goToIndex(safeIndex + 1);
         }
-      } else if (e.key === 'ArrowLeft') {
+        return;
+      }
+
+      if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === '[') {
         e.preventDefault();
         if (safeIndex > 0) {
           goToIndex(safeIndex - 1);
         }
-      } else if (e.key === 'Escape') {
+        return;
+      }
+
+      if ((e.key === ' ' || e.key === 'Enter') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (tag === 'BUTTON') return;
         e.preventDefault();
-        onClose();
-      } else if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (!showAsMcq && currentQ && (currentQ.correctAnswerText || currentQ.correctAnswerImage)) {
+          setSingleAnswerRevealed((prev) => !prev);
+        } else if (selectedOption !== null) {
+          handleNext();
+        }
+        return;
+      }
+
+      if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         speakCurrentQuestion(true);
-      } else if (
+        return;
+      }
+
+      if (
         currentQ &&
-        !currentQ.isSingleAnswer &&
+        showAsMcq &&
         !isAnagram &&
         !isArrange &&
         selectedOption === null &&
@@ -547,6 +1234,8 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
           '2': 1, b: 1, B: 1,
           '3': 2, c: 2, C: 2,
           '4': 3, d: 3, D: 3,
+          '5': 4, e: 4, E: 4,
+          '6': 5, f: 5, F: 5,
         };
         const mapped = keyMap[e.key];
         if (mapped !== undefined && mapped < currentQ.options.length) {
@@ -562,122 +1251,223 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
     safeIndex,
     total,
     goToIndex,
+    handleNext,
     onClose,
     speakCurrentQuestion,
     currentQ,
+    showAsMcq,
     isAnagram,
     isArrange,
     selectedOption,
     handleSelectOption,
+    showThemeMenu,
   ]);
 
   const totalAnswered = Object.keys(history).length;
   const correctCount = Object.values(history).filter((h) => h.isCorrect).length;
   const accuracy = totalAnswered > 0 ? Math.round((correctCount / totalAnswered) * 100) : 0;
-  const allSingleAnswer = items.length > 0 && items.every((it) => it.isSingleAnswer);
+  const allFlashcardReveal =
+    items.length > 0 && items.every((it) => it.isSingleAnswer && !it.isAutoGeneratedMcq);
 
-  // Dynamic sizing parameters based on viewport width and current question content
   const isCompactViewport = viewportWidth < 768;
   const hasQuestionImg = Boolean(currentQ?.imageUrl);
   const hasQuestionText = Boolean(currentQ?.text);
-  const optCount = currentQ?.options.length ?? 0;
-  const anyOptionHasImage = Boolean(currentQ?.options.some((o) => Boolean(o.imageUrl)));
+  const optCount = showAsMcq ? currentQ?.options.length ?? 0 : 0;
+  const anyOptionHasImage = Boolean(showAsMcq && currentQ?.options.some((o) => Boolean(o.imageUrl)));
+  const allOptionsImageOnly = Boolean(
+    showAsMcq &&
+      currentQ &&
+      currentQ.options.length > 0 &&
+      currentQ.options.every((o) => Boolean(o.imageUrl) && !o.text)
+  );
   const hasBuilder = isAnagram || isArrange;
 
-  // Smart question font ceiling — huge when text-only, balanced when paired with media or builder
   const questionMaxPx = useMemo(() => {
     if (!currentQ) return 56;
-    if (currentQ.isSingleAnswer) {
-      return isCompactViewport ? 48 : hasQuestionImg ? 64 : 88;
+    if (!showAsMcq) {
+      return isCompactViewport ? 44 : hasQuestionImg ? 58 : 80;
     }
     if (hasBuilder) {
-      return isCompactViewport ? 32 : 46;
+      return isCompactViewport ? 30 : 42;
     }
     if (hasQuestionImg) {
-      return isCompactViewport ? 36 : 56;
+      return isCompactViewport ? 34 : 50;
     }
-    return isCompactViewport ? 44 : optCount <= 2 ? 78 : 68;
-  }, [currentQ, isCompactViewport, hasQuestionImg, hasBuilder, optCount]);
+    if (allOptionsImageOnly) {
+      return isCompactViewport ? 38 : 62;
+    }
+    return isCompactViewport ? 40 : optCount <= 2 ? 72 : 60;
+  }, [currentQ, showAsMcq, isCompactViewport, hasQuestionImg, hasBuilder, allOptionsImageOnly, optCount]);
 
-  // Smart option font ceiling — huge for 2-option screens, spacious for 4-option 2x2 grids
   const optionMaxPx = useMemo(() => {
     if (anyOptionHasImage) {
-      return isCompactViewport ? 24 : optCount <= 2 ? 36 : 28;
+      return isCompactViewport ? 22 : optCount <= 2 ? 34 : 26;
     }
     if (optCount <= 2) {
-      return isCompactViewport ? 32 : 48;
+      return isCompactViewport ? 30 : 44;
     }
     if (optCount <= 4) {
-      return isCompactViewport ? 26 : 38;
+      return isCompactViewport ? 24 : 36;
     }
-    return isCompactViewport ? 22 : 30;
+    return isCompactViewport ? 20 : 28;
   }, [anyOptionHasImage, isCompactViewport, optCount]);
 
-  // Smart responsive grid classes for options so they fill the viewport cleanly without scrolling
   const optionsGridClass = useMemo(() => {
     if (optCount <= 2) {
       return 'grid-cols-1 sm:grid-cols-2 grid-rows-2 sm:grid-rows-1';
     }
     if (optCount <= 4) {
-      return 'grid-cols-1 sm:grid-cols-2 grid-rows-4 sm:grid-rows-2';
+      return allOptionsImageOnly
+        ? 'grid-cols-2 grid-rows-2'
+        : 'grid-cols-1 sm:grid-cols-2 grid-rows-4 sm:grid-rows-2';
     }
     return 'grid-cols-2 lg:grid-cols-3 grid-rows-3 lg:grid-rows-2';
-  }, [optCount]);
+  }, [optCount, allOptionsImageOnly]);
 
   const progressPct = total > 0 ? ((safeIndex + 1) / total) * 100 : 0;
+  const correctOpt = currentQ && currentQ.options[currentQ.answerIndex];
 
   return (
     <div
       id={containerId}
-      className={`fixed inset-0 ${zIndexClass} h-[100dvh] w-screen flex flex-col bg-gradient-to-br from-[#131136] via-[#211554] to-[#0f1029] text-white select-none overflow-hidden`}
+      className={`fixed inset-0 ${zIndexClass} h-[100dvh] w-screen flex flex-col select-none overflow-hidden transition-colors duration-300 ${theme.shellBg}`}
     >
-      {/* Top Progress Bar */}
-      <div className="w-full h-1.5 bg-white/10 shrink-0">
+      <div className={`w-full h-1.5 shrink-0 ${theme.progressTrack}`}>
         <div
-          className="h-full bg-gradient-to-r from-amber-400 via-orange-400 to-emerald-400 transition-all duration-300"
+          className={`h-full transition-all duration-300 ${theme.progressFill}`}
           style={{ width: `${progressPct}%` }}
         />
       </div>
 
-      {/* Unified Compact Header */}
-      <header className="px-4 sm:px-6 py-2.5 sm:py-3 bg-slate-950/35 backdrop-blur-md border-b border-white/10 flex items-center justify-between gap-3 shrink-0 z-20">
-        <div className="flex items-center gap-3 min-w-0">
+      <header
+        className={`px-3 sm:px-5 py-2 backdrop-blur-md border-b flex items-center justify-between gap-2 sm:gap-3 shrink-0 z-30 ${theme.barBg} ${theme.barBorder}`}
+      >
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             type="button"
             onClick={onClose}
-            className="flex items-center gap-2 px-3.5 py-2 bg-white/12 hover:bg-white/22 border border-white/15 rounded-xl font-bold text-sm text-white transition-colors cursor-pointer shrink-0"
+            className={`flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 border rounded-xl font-bold text-xs sm:text-sm transition-colors cursor-pointer shrink-0 ${theme.controlBg} ${theme.controlHover} ${theme.controlBorder} ${theme.textPrimary}`}
+            title="Exit Study Mode (Esc)"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>{backLabel}</span>
           </button>
 
-          <div className="hidden sm:flex items-center gap-1.5 text-amber-300 font-bold text-sm truncate">
+          <div className={`hidden sm:flex items-center gap-1.5 font-bold text-sm truncate ${theme.accentText}`}>
             <BookOpen className="w-4 h-4 shrink-0" />
             <span className="truncate">{title}</span>
           </div>
         </div>
 
-        {/* Center Question Counter */}
-        <div className="font-extrabold text-base sm:text-lg text-white tabular-nums whitespace-nowrap">
+        <div className={`font-extrabold text-sm sm:text-lg tabular-nums whitespace-nowrap ${theme.textPrimary}`}>
           {itemLabel}{' '}
-          <span className="text-amber-300 font-black text-lg sm:text-xl">
+          <span className={`font-black text-base sm:text-xl ${theme.accentText}`}>
             {total > 0 ? safeIndex + 1 : 0}
           </span>{' '}
-          <span className="text-white/50">/</span> {total}
+          <span className={theme.textMuted}>/</span> {total}
         </div>
 
-        {/* Right Controls: Clean inline Score + Audio + Fullscreen */}
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-          {showScore && !allSingleAnswer && (
-            <div className="hidden md:flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-white/75 tabular-nums">
-              <span className="text-emerald-300 font-bold">Score</span>
-              <span className="font-black text-white">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {showScore && !allFlashcardReveal && (
+            <div className={`hidden lg:flex items-center gap-1.5 text-xs sm:text-sm font-semibold tabular-nums mr-1 ${theme.textMuted}`}>
+              <span className={theme.isLight ? 'text-emerald-600 font-bold' : 'text-emerald-300 font-bold'}>
+                Score
+              </span>
+              <span className={`font-black ${theme.textPrimary}`}>
                 {correctCount}/{totalAnswered}
               </span>
-              <span className="text-white/40" aria-hidden="true">·</span>
-              <span className="text-emerald-300 font-bold">{accuracy}%</span>
+              <span aria-hidden="true">·</span>
+              <span className={theme.isLight ? 'text-emerald-600 font-bold' : 'text-emerald-300 font-bold'}>
+                {accuracy}%
+              </span>
             </div>
           )}
+
+          {hasAutoMcqEligible && (
+            <button
+              type="button"
+              onClick={() => {
+                setAutoMcqEnabled((prev) => !prev);
+                setHistory({});
+                setSingleAnswerRevealed(false);
+                setPlacedIndices([]);
+              }}
+              className={`flex items-center gap-1.5 h-9 px-2.5 sm:px-3 border rounded-xl text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${theme.controlBg} ${theme.controlHover} ${theme.controlBorder} ${theme.textPrimary}`}
+              title={
+                autoMcqEnabled
+                  ? 'Switch to Flashcard Reveal mode'
+                  : 'Auto-generate Multiple Choices from flashcards'
+              }
+            >
+              {autoMcqEnabled ? (
+                <>
+                  <ListChecks className={`w-4 h-4 ${theme.accentText}`} />
+                  <span className="hidden sm:inline">MCQ</span>
+                </>
+              ) : (
+                <>
+                  <Layers className={`w-4 h-4 ${theme.accentText}`} />
+                  <span className="hidden sm:inline">Cards</span>
+                </>
+              )}
+            </button>
+          )}
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowThemeMenu((prev) => !prev)}
+              className={`flex items-center gap-1.5 h-9 px-2.5 sm:px-3 border rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${theme.controlBg} ${theme.controlHover} ${theme.controlBorder} ${theme.textPrimary}`}
+              title="Change Study Mode Theme"
+            >
+              <span
+                className="w-3.5 h-3.5 rounded-full border border-white/50 shrink-0"
+                style={{ background: theme.swatch }}
+              />
+              <Palette className="w-3.5 h-3.5 hidden sm:block" />
+              <span className="hidden md:inline">Theme</span>
+            </button>
+
+            {showThemeMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setShowThemeMenu(false)}
+                />
+                <div
+                  className={`absolute right-0 mt-2 w-52 rounded-2xl border p-2 z-50 backdrop-blur-xl shadow-2xl ${theme.popoverBg} ${theme.popoverBorder}`}
+                >
+                  <div className={`px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider ${theme.textMuted}`}>
+                    Study Theme
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    {THEME_LIST.map((opt) => {
+                      const active = opt.id === themeId;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectTheme(opt.id)}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                            active
+                              ? `${theme.primaryBtn} shadow-sm`
+                              : `${theme.textPrimary} ${theme.controlHover}`
+                          }`}
+                        >
+                          <span
+                            className="w-4 h-4 rounded-full border border-white/50 shrink-0"
+                            style={{ background: opt.swatch }}
+                          />
+                          <span className="flex-1 text-left truncate">{opt.label}</span>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
 
           <button
             type="button"
@@ -690,72 +1480,66 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
                 window.speechSynthesis.cancel();
               }
             }}
-            className="w-9 h-9 sm:w-10 sm:h-10 bg-white/12 hover:bg-white/22 border border-white/15 text-white rounded-xl flex items-center justify-center transition-colors cursor-pointer"
+            className={`w-9 h-9 border rounded-xl flex items-center justify-center transition-colors cursor-pointer ${theme.controlBg} ${theme.controlHover} ${theme.controlBorder} ${theme.textPrimary}`}
             title={isMuted ? 'Unmute & Read Aloud (R)' : 'Mute Audio (R to Read Aloud)'}
           >
-            {isMuted ? <VolumeX className="w-4 h-4 sm:w-5 sm:h-5" /> : <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" />}
+            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
 
           <FullscreenButton
             targetId={containerId}
-            className="!w-9 !h-9 sm:!w-10 sm:!h-10 !p-0 flex items-center justify-center !rounded-xl !bg-white/12 hover:!bg-white/22 border border-white/15 !text-white"
+            className={`!w-9 !h-9 !p-0 flex items-center justify-center !rounded-xl border ${
+              theme.isLight
+                ? '!bg-slate-100 hover:!bg-slate-200 !border-slate-300 !text-slate-900'
+                : '!bg-white/12 hover:!bg-white/22 !border-white/20 !text-white'
+            }`}
           />
         </div>
       </header>
 
-      {/* Main Viewport-Filling Stage (Zero Overflow, Auto-Scaled Typography & Media) */}
-      <main className="flex-1 min-h-0 w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-12 py-3 sm:py-5 flex flex-col justify-between gap-3 sm:gap-5 overflow-hidden">
+      <main className="flex-1 min-h-0 w-full max-w-[1400px] mx-auto px-4 sm:px-8 lg:px-10 py-2.5 sm:py-4 flex flex-col justify-between gap-2.5 sm:gap-4 overflow-hidden">
         {currentQ ? (
           <>
-            {/* Question Zone — Dynamically fills upper space & auto-scales image/GIF + text */}
             <section
-              className={`w-full min-h-0 flex flex-col items-center justify-center gap-2 sm:gap-3 ${
-                currentQ.isSingleAnswer
+              className={`w-full min-h-0 flex flex-col items-center justify-center gap-1.5 sm:gap-2.5 ${
+                !showAsMcq
                   ? 'flex-1'
                   : anyOptionHasImage
-                  ? 'flex-[0.85]'
+                  ? 'flex-[0.65]'
                   : optCount <= 2
-                  ? 'flex-[1.25]'
-                  : 'flex-[0.95]'
+                  ? 'flex-[1.2]'
+                  : 'flex-[0.9]'
               }`}
             >
-              <div className="text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.18em] text-amber-300/90 shrink-0 tabular-nums">
+              <div
+                className={`text-[10px] sm:text-xs font-extrabold uppercase tracking-[0.18em] shrink-0 tabular-nums ${theme.accentText}`}
+              >
                 {itemLabel} {safeIndex + 1}
               </div>
 
               <div
-                className={`w-full flex-1 min-h-0 flex items-center justify-center gap-4 sm:gap-6 lg:gap-10 ${
+                className={`w-full flex-1 min-h-0 flex items-center justify-center gap-4 sm:gap-6 lg:gap-8 ${
                   hasQuestionImg && hasQuestionText ? 'flex-col md:flex-row' : 'flex-col'
                 }`}
               >
                 {hasQuestionImg && currentQ.imageUrl && (
-                  <div
-                    className={`relative flex items-center justify-center min-h-0 min-w-0 overflow-hidden ${
+                  <StudyMediaImage
+                    src={currentQ.imageUrl}
+                    alt={currentQ.text || `${itemLabel} ${safeIndex + 1}`}
+                    isGif={currentQ.isGif}
+                    frameClassName={
                       hasQuestionText
-                        ? 'h-[45%] md:h-full w-full md:w-[42%] max-w-[460px]'
-                        : 'h-full w-full max-w-[780px]'
-                    }`}
-                  >
-                    <img
-                      src={currentQ.imageUrl}
-                      alt={currentQ.text || `${itemLabel} ${safeIndex + 1}`}
-                      referrerPolicy="no-referrer"
-                      className="max-h-full max-w-full w-auto h-auto object-contain rounded-2xl bg-white/10 p-1.5 sm:p-2 border border-white/20 shadow-xl"
-                    />
-                    {currentQ.isGif && (
-                      <span className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-slate-950/75 text-white text-[10px] font-extrabold tracking-wider uppercase">
-                        GIF
-                      </span>
-                    )}
-                  </div>
+                        ? 'h-[48%] md:h-full w-full md:w-[40%] max-w-[440px]'
+                        : 'h-full w-full max-w-[740px]'
+                    }
+                    imgClassName={`rounded-2xl border p-1.5 sm:p-2 shadow-xl ${theme.imgFrameBg} ${theme.imgFrameBorder}`}
+                  />
                 )}
 
                 {hasQuestionText && (
                   <div
                     className={`min-h-0 min-w-0 w-full ${
-                      hasQuestionImg
-                        ? 'flex-1 h-[55%] md:h-full'
-                        : 'h-full max-w-6xl'
+                      hasQuestionImg ? 'flex-1 h-[52%] md:h-full' : 'h-full max-w-5xl'
                     }`}
                   >
                     <AutoFitText
@@ -764,29 +1548,47 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
                       maxPx={questionMaxPx}
                       align={hasQuestionImg && !isCompactViewport ? 'left' : 'center'}
                       lineHeight={1.16}
-                      className="font-black text-white tracking-tight drop-shadow-sm"
+                      className={`font-black tracking-tight ${theme.textPrimary}`}
                     />
                   </div>
                 )}
               </div>
 
-              {/* Single-Answer Optional Reveal */}
-              {currentQ.isSingleAnswer && currentQ.correctAnswerText && currentQ.correctAnswerText !== currentQ.text && (
-                <div className="shrink-0 pt-1">
+              {!showAsMcq && (currentQ.correctAnswerText || currentQ.correctAnswerImage) && (
+                <div className="shrink-0 pt-1 max-h-[38%] flex flex-col items-center justify-center">
                   {singleAnswerRevealed ? (
                     <div
-                      data-no-translate="true"
-                      className="px-6 py-2.5 rounded-2xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-black text-xl sm:text-2xl text-center"
+                      className={`px-6 py-3 rounded-2xl border flex flex-col sm:flex-row items-center justify-center gap-3 ${
+                        theme.isLight
+                          ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                          : 'bg-emerald-500/20 border-emerald-400/50 text-emerald-100'
+                      }`}
                     >
-                      {currentQ.correctAnswerText}
+                      {currentQ.correctAnswerImage && (
+                        <StudyMediaImage
+                          src={currentQ.correctAnswerImage}
+                          alt={currentQ.correctAnswerText || 'Answer'}
+                          isGif={isGifMediaUrl(currentQ.correctAnswerImage)}
+                          frameClassName="w-24 h-24 sm:w-32 sm:h-32 shrink-0"
+                          imgClassName="rounded-xl bg-white p-1 shadow-md"
+                        />
+                      )}
+                      {currentQ.correctAnswerText && (
+                        <span
+                          data-no-translate="true"
+                          className="font-black text-xl sm:text-3xl text-center"
+                        >
+                          {currentQ.correctAnswerText}
+                        </span>
+                      )}
                     </div>
                   ) : (
                     <button
                       type="button"
                       onClick={() => setSingleAnswerRevealed(true)}
-                      className="px-5 py-2 rounded-xl bg-white/12 hover:bg-white/20 border border-white/20 text-white font-bold text-sm flex items-center gap-2 transition-colors cursor-pointer"
+                      className={`px-5 py-2 rounded-xl border font-bold text-sm flex items-center gap-2 transition-colors cursor-pointer ${theme.controlBg} ${theme.controlHover} ${theme.controlBorder} ${theme.textPrimary}`}
                     >
-                      <Eye className="w-4 h-4 text-amber-300" />
+                      <Eye className={`w-4 h-4 ${theme.accentText}`} />
                       <span>Reveal Answer</span>
                     </button>
                   )}
@@ -794,18 +1596,21 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
               )}
             </section>
 
-            {/* Optional Interactive Anagram / Arrange-Words Tile Builder */}
             {hasBuilder && (
-              <section className="w-full max-w-4xl mx-auto shrink-0 bg-white/8 border border-white/15 rounded-2xl p-3 sm:p-4 flex flex-col items-center gap-2.5">
-                <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
+              <section
+                className={`w-full max-w-4xl mx-auto shrink-0 border rounded-2xl p-2.5 sm:p-3.5 flex flex-col items-center gap-2 ${theme.builderBg}`}
+              >
+                <div className={`text-[11px] font-bold uppercase tracking-wider ${theme.accentText}`}>
                   {isAnagram
                     ? 'Click letter tiles in order to spell the word'
                     : 'Click word tiles in order to build the sentence'}
                 </div>
 
-                <div className="min-h-11 w-full rounded-xl bg-slate-950/55 border border-dashed border-white/25 px-3 py-2 flex flex-wrap items-center justify-center gap-1.5">
+                <div
+                  className={`min-h-10 w-full rounded-xl border border-dashed px-3 py-1.5 flex flex-wrap items-center justify-center gap-1.5 ${theme.builderSlotBg}`}
+                >
                   {placedIndices.length === 0 ? (
-                    <span className="text-white/40 text-xs sm:text-sm font-semibold">
+                    <span className={`text-xs sm:text-sm font-semibold ${theme.textMuted}`}>
                       Tap tiles below...
                     </span>
                   ) : (
@@ -814,7 +1619,7 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
                         key={`placed_${tileIdx}_${orderIdx}`}
                         type="button"
                         onClick={() => handleToggleBuilderTile(tileIdx)}
-                        className="px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-black text-sm sm:text-base shadow-sm cursor-pointer hover:bg-amber-300 transition-transform active:scale-95"
+                        className={`px-3 py-1 rounded-lg font-black text-sm sm:text-base shadow-sm cursor-pointer transition-transform active:scale-95 ${theme.primaryBtn}`}
                       >
                         {builderTokens[tileIdx]}
                       </button>
@@ -831,10 +1636,10 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
                         type="button"
                         disabled={isUsed || selectedOption !== null}
                         onClick={() => handleToggleBuilderTile(tileIdx)}
-                        className={`px-3.5 py-1.5 rounded-lg font-black text-sm sm:text-base border transition-all cursor-pointer ${
+                        className={`px-3 py-1 rounded-lg font-black text-sm sm:text-base border transition-all cursor-pointer ${
                           isUsed
-                            ? 'opacity-20 bg-white/5 border-white/10 text-white scale-95'
-                            : 'bg-white text-slate-900 border-indigo-200 hover:-translate-y-0.5 shadow-sm'
+                            ? 'opacity-20 scale-95 border-transparent'
+                            : `${theme.builderTileBg} hover:-translate-y-0.5 shadow-sm`
                         }`}
                       >
                         {token}
@@ -845,35 +1650,32 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
               </section>
             )}
 
-            {/* Options Grid — Dynamically fills remaining viewport cleanly with auto-scaled text & media */}
-            {!currentQ.isSingleAnswer && optCount > 0 && (
+            {showAsMcq && optCount > 0 && (
               <section
                 className={`w-full min-h-0 flex flex-col justify-center ${
                   anyOptionHasImage
-                    ? 'flex-[1.25]'
+                    ? 'flex-[1.35]'
                     : optCount <= 2
-                    ? 'flex-[0.85] max-h-[260px]'
-                    : 'flex-[1.15]'
+                    ? 'flex-[0.8] max-h-[240px]'
+                    : 'flex-[1.1]'
                 }`}
               >
-                <div className={`w-full h-full min-h-0 grid gap-3 sm:gap-4 lg:gap-5 ${optionsGridClass}`}>
+                <div className={`w-full h-full min-h-0 grid gap-2.5 sm:gap-3.5 lg:gap-4 ${optionsGridClass}`}>
                   {currentQ.options.map((opt) => {
                     const isSelected = selectedOption === opt.index;
                     const isCorrectAnswer = opt.index === currentQ.answerIndex;
                     const hasAnswered = selectedOption !== null;
                     const isImageOnly = Boolean(opt.imageUrl) && !opt.text;
 
-                    let cardStyle =
-                      'bg-white/10 hover:bg-white/18 border-white/20 text-white hover:border-amber-400/90';
+                    let cardStyle = `${theme.cardBg} ${theme.cardHover} ${theme.cardBorder} ${theme.cardText} ${theme.cardHoverBorder}`;
 
                     if (hasAnswered) {
                       if (isCorrectAnswer) {
-                        cardStyle =
-                          'bg-emerald-500/90 border-emerald-300 text-white shadow-[0_0_28px_rgba(16,185,129,0.45)] z-10';
+                        cardStyle = theme.correctCard;
                       } else if (isSelected && !isCorrectAnswer) {
-                        cardStyle = 'bg-rose-500/90 border-rose-300 text-white';
+                        cardStyle = theme.wrongCard;
                       } else {
-                        cardStyle = 'bg-white/5 border-white/10 text-white/40 opacity-45';
+                        cardStyle = theme.dimCard;
                       }
                     }
 
@@ -883,50 +1685,40 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
                         type="button"
                         onClick={() => handleSelectOption(opt.index)}
                         disabled={hasAnswered}
-                        className={`relative w-full h-full min-h-0 min-w-0 px-4 sm:px-6 py-3 sm:py-4 rounded-2xl border-2 transition-all duration-200 flex items-center gap-3 sm:gap-4 text-left overflow-hidden cursor-pointer disabled:cursor-default ${cardStyle}`}
+                        className={`relative w-full h-full min-h-0 min-w-0 px-3.5 sm:px-5 py-2.5 sm:py-3 rounded-2xl border-2 transition-all duration-200 flex items-center gap-3 sm:gap-3.5 text-left overflow-hidden cursor-pointer disabled:cursor-default ${cardStyle}`}
                       >
-                        {/* Option Letter Badge */}
                         <span
-                          className={`w-9 h-9 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center font-black text-base sm:text-xl shrink-0 ${
+                          className={`w-8 h-8 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center font-black text-sm sm:text-lg shrink-0 ${
                             hasAnswered && isCorrectAnswer
-                              ? 'bg-white text-emerald-600'
+                              ? theme.correctBadge
                               : hasAnswered && isSelected && !isCorrectAnswer
-                              ? 'bg-white text-rose-600'
-                              : 'bg-white/15 text-white'
+                              ? theme.wrongBadge
+                              : `${theme.badgeBg} ${theme.badgeText}`
                           }`}
                         >
                           {opt.letter}
                         </span>
 
-                        {/* Option Content: Auto-Scaled Image/GIF + Auto-Fitted Text */}
-                        <div className="flex-1 h-full min-h-0 min-w-0 flex items-center gap-3 sm:gap-4 overflow-hidden">
+                        <div className="flex-1 h-full min-h-0 min-w-0 flex items-center justify-center gap-3 overflow-hidden">
                           {opt.imageUrl && (
-                            <div
-                              className={`relative flex items-center justify-center min-h-0 overflow-hidden shrink-0 ${
+                            <StudyMediaImage
+                              src={opt.imageUrl}
+                              alt={opt.text || `Option ${opt.letter}`}
+                              isGif={opt.isGif}
+                              frameClassName={
                                 isImageOnly
                                   ? 'flex-1 h-full w-full'
-                                  : 'h-full aspect-square max-w-[42%]'
-                              }`}
-                            >
-                              <img
-                                src={opt.imageUrl}
-                                alt={opt.text || `Option ${opt.letter}`}
-                                referrerPolicy="no-referrer"
-                                className="max-h-full max-w-full w-auto h-auto object-contain rounded-xl bg-white/95 p-1 shadow-sm"
-                              />
-                              {opt.isGif && (
-                                <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-slate-950/75 text-white text-[9px] font-extrabold uppercase tracking-wider">
-                                  GIF
-                                </span>
-                              )}
-                            </div>
+                                  : 'h-full aspect-square max-w-[44%] shrink-0'
+                              }
+                              imgClassName="rounded-xl bg-white/95 p-1 shadow-sm"
+                            />
                           )}
 
                           {opt.text && (
                             <div className="flex-1 h-full min-h-0 min-w-0">
                               <AutoFitText
                                 text={opt.text}
-                                minPx={15}
+                                minPx={14}
                                 maxPx={optionMaxPx}
                                 align="left"
                                 lineHeight={1.2}
@@ -936,15 +1728,18 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
                           )}
                         </div>
 
-                        {/* Compact Result Status Icon (never clips or pushes text out) */}
                         {hasAnswered && isCorrectAnswer && (
-                          <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white text-emerald-600 flex items-center justify-center shrink-0 shadow-sm">
-                            <Check size={20} strokeWidth={3} />
+                          <span
+                            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 shadow-sm ${theme.correctBadge}`}
+                          >
+                            <Check size={18} strokeWidth={3} />
                           </span>
                         )}
                         {hasAnswered && isSelected && !isCorrectAnswer && (
-                          <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white text-rose-600 flex items-center justify-center shrink-0 shadow-sm">
-                            <X size={20} strokeWidth={3} />
+                          <span
+                            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 shadow-sm ${theme.wrongBadge}`}
+                          >
+                            <X size={18} strokeWidth={3} />
                           </span>
                         )}
                       </button>
@@ -954,22 +1749,34 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
               </section>
             )}
 
-            {/* Compact Result Feedback Strip — NO duplicate Next button! */}
-            {selectedOption !== null && !currentQ.isSingleAnswer && (
-              <div className="w-full shrink-0 flex items-center justify-between gap-3 px-4 sm:px-5 py-2.5 rounded-xl bg-white/10 backdrop-blur-md border border-white/15">
-                <div className="min-w-0 flex-1 text-sm sm:text-base font-bold truncate">
+            {selectedOption !== null && showAsMcq && (
+              <div
+                className={`w-full shrink-0 flex items-center justify-between gap-3 px-4 py-2 rounded-xl border backdrop-blur-md ${theme.feedbackBg} ${theme.feedbackBorder}`}
+              >
+                <div className="min-w-0 flex-1 text-sm sm:text-base font-bold truncate flex items-center gap-2">
                   {selectedOption === currentQ.answerIndex ? (
-                    <span className="text-emerald-300 font-extrabold">
+                    <span
+                      className={
+                        theme.isLight
+                          ? 'text-emerald-700 font-extrabold'
+                          : 'text-emerald-300 font-extrabold'
+                      }
+                    >
                       Correct! Well done.
                     </span>
                   ) : (
-                    <span className="text-rose-200">
+                    <span className={theme.isLight ? 'text-rose-700' : 'text-rose-200'}>
                       Correct answer:{' '}
-                      <span className="font-black text-emerald-300" data-no-translate="true">
-                        {currentQ.options[currentQ.answerIndex]?.letter}
-                        {currentQ.options[currentQ.answerIndex]?.text
-                          ? ` — ${currentQ.options[currentQ.answerIndex].text}`
-                          : ''}
+                      <span
+                        className={
+                          theme.isLight
+                            ? 'font-black text-emerald-700'
+                            : 'font-black text-emerald-300'
+                        }
+                        data-no-translate="true"
+                      >
+                        {correctOpt?.letter}
+                        {correctOpt?.text ? ` — ${correctOpt.text}` : ''}
                       </span>
                     </span>
                   )}
@@ -979,9 +1786,9 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
                   <button
                     type="button"
                     onClick={handleRetry}
-                    className="px-3.5 py-1.5 bg-white/15 hover:bg-white/25 rounded-lg font-bold text-xs sm:text-sm text-white transition-colors cursor-pointer flex items-center gap-1.5 shrink-0"
+                    className={`px-3 py-1 border rounded-lg font-bold text-xs sm:text-sm transition-colors cursor-pointer flex items-center gap-1.5 shrink-0 ${theme.controlBg} ${theme.controlHover} ${theme.controlBorder} ${theme.textPrimary}`}
                   >
-                    <RefreshCw size={14} />
+                    <RefreshCw size={13} />
                     <span>Retry</span>
                   </button>
                 )}
@@ -989,38 +1796,38 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
             )}
           </>
         ) : (
-          <div className="flex-1 flex items-center justify-center text-white/60 font-bold text-2xl">
+          <div className={`flex-1 flex items-center justify-center font-bold text-2xl ${theme.textMuted}`}>
             No questions found in this quiz.
           </div>
         )}
       </main>
 
-      {/* Unified Footer — SINGLE Previous & SINGLE Next Button + Clean Auto-Centering Stepper */}
-      <footer className="px-4 sm:px-6 py-2.5 sm:py-3 bg-slate-950/40 backdrop-blur-md border-t border-white/10 flex items-center justify-between gap-3 shrink-0 z-20">
+      <footer
+        className={`px-3 sm:px-5 py-2 sm:py-2.5 backdrop-blur-md border-t flex items-center justify-between gap-2 sm:gap-3 shrink-0 z-20 ${theme.barBg} ${theme.barBorder}`}
+      >
         <button
           type="button"
           onClick={handlePrev}
           disabled={safeIndex === 0}
-          className="px-4 sm:px-5 py-2.5 bg-white/12 hover:bg-white/22 disabled:opacity-25 disabled:cursor-not-allowed border border-white/15 rounded-xl font-bold text-sm sm:text-base text-white transition-colors cursor-pointer flex items-center gap-1.5 shrink-0"
+          className={`px-3.5 sm:px-5 py-2 disabled:opacity-30 disabled:cursor-not-allowed border rounded-xl font-bold text-xs sm:text-sm transition-colors cursor-pointer flex items-center gap-1.5 shrink-0 ${theme.controlBg} ${theme.controlHover} ${theme.controlBorder} ${theme.textPrimary}`}
           title="Previous Question (Left Arrow)"
         >
-          <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+          <ChevronLeft className="w-4 h-4" />
           <span>Previous</span>
         </button>
 
-        {/* Clean Numbered Question Strip (No chunky browser scrollbar) */}
         <div className="flex-1 min-w-0 flex items-center justify-center">
-          <div className="flex items-center gap-1.5 overflow-x-auto max-w-full py-1 px-1 scrollbar-none">
+          <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto max-w-full py-0.5 px-1 scrollbar-none">
             {items.map((_, dotIdx) => {
               const record = history[dotIdx];
               const isActive = dotIdx === safeIndex;
-              let dotClass = 'bg-white/12 text-white/70 hover:bg-white/22';
+              let dotClass = theme.idleDot;
               if (isActive) {
-                dotClass = 'bg-amber-400 text-slate-950 font-black scale-105 shadow-md';
-              } else if (record && !allSingleAnswer) {
+                dotClass = theme.activeDot;
+              } else if (record && !allFlashcardReveal) {
                 dotClass = record.isCorrect
-                  ? 'bg-emerald-500/85 text-white'
-                  : 'bg-rose-500/85 text-white';
+                  ? 'bg-emerald-500 text-white'
+                  : 'bg-rose-500 text-white';
               }
               return (
                 <button
@@ -1028,7 +1835,7 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
                   ref={isActive ? activeDotRef : null}
                   type="button"
                   onClick={() => goToIndex(dotIdx)}
-                  className={`w-8 h-8 rounded-lg font-bold text-xs flex items-center justify-center transition-all cursor-pointer shrink-0 tabular-nums ${dotClass}`}
+                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg font-bold text-[11px] sm:text-xs flex items-center justify-center transition-all cursor-pointer shrink-0 tabular-nums ${dotClass}`}
                   title={`Go to ${itemLabel} ${dotIdx + 1}`}
                 >
                   {dotIdx + 1}
@@ -1041,13 +1848,13 @@ export const UnifiedStudyMode: React.FC<UnifiedStudyModeProps> = ({
         <button
           type="button"
           onClick={handleNext}
-          className={`px-4 sm:px-6 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-xl font-black text-sm sm:text-base transition-all cursor-pointer flex items-center gap-1.5 shrink-0 shadow-md ${
-            selectedOption !== null ? 'ring-2 ring-amber-200/80' : ''
+          className={`px-3.5 sm:px-5 py-2 rounded-xl font-black text-xs sm:text-sm transition-all cursor-pointer flex items-center gap-1.5 shrink-0 shadow-md ${theme.primaryBtn} ${
+            selectedOption !== null ? 'ring-2 ring-white/50' : ''
           }`}
           title={safeIndex < total - 1 ? 'Next Question (Right Arrow)' : 'Finish Study Mode'}
         >
           <span>{safeIndex < total - 1 ? 'Next' : 'Finish'}</span>
-          {safeIndex < total - 1 && <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />}
+          {safeIndex < total - 1 && <ChevronRight className="w-4 h-4" />}
         </button>
       </footer>
     </div>

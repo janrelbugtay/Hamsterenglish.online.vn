@@ -232,13 +232,13 @@ export const GamesLibrary = ({
       return false;
     }
 
-    if (['bubblepop', 'rollercoasterquiz', 'hamsterpaintball', 'slapandchop', 'sharkattack', 'sumo', 'sumotags', 'hamstercombat', 'yoga', 'yogaquiz', 'mysterybox', 'tictactoe', 'flashcardsmatch', 'familyfeud'].includes(normalized)) {
+    if (['bubblepop', 'rollercoasterquiz', 'hamsterpaintball', 'slapandchop', 'sharkattack', 'sumo', 'sumotags', 'hamstercombat', 'pushwars', 'yoga', 'yogaquiz', 'mysterybox', 'tictactoe', 'flashcardsmatch', 'familyfeud'].includes(normalized)) {
       return true;
     }
 
     if (typeof game === 'object') {
       const title = (game.name || game.title || game.topic || '').toLowerCase();
-      if (title.includes('paintball') || title.includes('bubble pop') || title.includes('slap and chop') || title.includes('slap & chop') || title.includes('shark') || title.includes('sumo') || title.includes('hamster combat') || title.includes('yoga') || title.includes('mystery box') || title.includes('family feud')) {
+      if (title.includes('paintball') || title.includes('bubble pop') || title.includes('slap and chop') || title.includes('slap & chop') || title.includes('shark') || title.includes('sumo') || title.includes('hamster combat') || title.includes('push wars') || title.includes('yoga') || title.includes('mystery box') || title.includes('family feud')) {
         return true;
       }
       const questions = game.customQuestions || game.questions;
@@ -279,6 +279,7 @@ export const GamesLibrary = ({
     { id: "yoga-quiz", title: "Yoga Quiz", icon: "/images/yoga-quiz-card.jpg?v=3", color: "bg-emerald-100 text-emerald-600", category: "ar-camera" },
     // Board Trivia & Team Games
     { id: "sumo", title: "Hamster Combat", icon: "/images/hamster-combat-card.jpg?v=4", color: "bg-red-100 text-red-600", category: "board-trivia" },
+    { id: "push-wars", title: "Push Wars", icon: "/images/push-wars-card.jpg", color: "bg-pink-100 text-pink-600", category: "board-trivia" },
     { id: "mystery-box", title: "Mystery Box", icon: "/images/mystery-box-card.jpg?v=3", color: "bg-orange-100 text-orange-600", category: "board-trivia" },
     { id: "neon-chain", title: "Neon Chain", icon: "/images/neon-chain-card.jpg?v=3", color: "bg-cyan-100 text-cyan-600", category: "board-trivia" },
     { id: "bubble-sentence-pro", title: "Bubble Island", icon: "/images/bubble-island-card.jpg?v=3", color: "bg-sky-100 text-sky-600", category: "board-trivia" },

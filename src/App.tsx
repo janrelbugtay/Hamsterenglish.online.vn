@@ -29,6 +29,7 @@ import { YogaQuiz } from "./views/YogaQuiz";
 import { BubbleSentencePro } from "./views/BubbleSentencePro";
 import { FamilyFeud } from "./views/FamilyFeud";
 import { Sumo } from "./views/Sumo";
+import { PushWars } from "./views/PushWars";
 import { HamsterPopQuiz } from "./views/HamsterPopQuiz";
 import { StudentRace } from "./views/StudentRace";
 import { LetterLock } from "./views/LetterLock";
@@ -145,8 +146,8 @@ export default function App() {
     }
   };
 
-  // Synchronously detect direct Sumo Royale join links (?game=sumo&room=XXXXXX)
-  const getUrlSumoParams = (): { roomCode?: string } | null => {
+  // Synchronously detect direct Sumo Royale / Push Wars join links (?game=sumo|push-wars&room=XXXXXX)
+  const getUrlSumoParams = (): { roomCode?: string; view: 'sumo' | 'push-wars' } | null => {
     if (typeof window === 'undefined') return null;
     try {
       const searchParams = new URLSearchParams(window.location.search);
@@ -155,17 +156,24 @@ export default function App() {
 
       if (!gameParam && !roomParam && window.location.hash) {
         const rawHash = window.location.hash;
-        if (rawHash.includes('game=sumo') || rawHash.includes('sumoRoom=')) {
+        if (rawHash.includes('game=sumo') || rawHash.includes('game=push-wars') || rawHash.includes('sumoRoom=')) {
           const qPart = rawHash.includes('?') ? rawHash.split('?')[1] : rawHash.replace(/^#\/?/, '');
           const hashParams = new URLSearchParams(qPart);
-          gameParam = hashParams.get('game') || (rawHash.includes('sumo') ? 'sumo' : null);
+          gameParam =
+            hashParams.get('game') ||
+            (rawHash.includes('push-wars') ? 'push-wars' : rawHash.includes('sumo') ? 'sumo' : null);
           roomParam = hashParams.get('room') || hashParams.get('sumoRoom');
         }
       }
 
+      if (gameParam === 'push-wars') {
+        const cleanRoom = (roomParam || '').trim().replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 6);
+        return { roomCode: cleanRoom || undefined, view: 'push-wars' };
+      }
+
       if (gameParam === 'sumo' || searchParams.get('sumoRoom')) {
         const cleanRoom = (roomParam || '').trim().replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 6);
-        return { roomCode: cleanRoom || undefined };
+        return { roomCode: cleanRoom || undefined, view: 'sumo' };
       }
       return null;
     } catch {
@@ -216,7 +224,9 @@ export default function App() {
       ? "homework"
       : initialPaintball
       ? "hamster-paintball"
-      : initialSumo || recoveredSumoSession
+      : initialSumo
+      ? initialSumo.view
+      : recoveredSumoSession
       ? "sumo"
       : initialHamScan
       ? "hamscan"
@@ -271,7 +281,7 @@ export default function App() {
   useEffect(() => {
     if (
       (currentView === "hamster-paintball" && Boolean(initialPaintball)) ||
-      (currentView === "sumo" &&
+      ((currentView === "sumo" || currentView === "push-wars") &&
         Boolean(
           selectedGame?.isStudentJoin ||
             selectedGame?.roomCode ||
@@ -343,6 +353,7 @@ export default function App() {
           if (prev === 'homework' || hasHwInUrl) return 'homework';
           if (prev === 'hamster-paintball' || activePb) return 'hamster-paintball';
           if (prev === 'sumo') return 'sumo';
+          if (prev === 'push-wars') return 'push-wars';
           if (prev === 'hamscan' || activeHamScan) return 'hamscan';
           if (prev === 'my-slides' || hasSlideInUrl) return 'my-slides';
           if (prev !== 'home') return prev;
@@ -548,7 +559,7 @@ export default function App() {
       const sumoParams = getUrlSumoParams();
       if (sumoParams) {
         setSelectedGame((prev: any) => ({ ...(prev || {}), roomCode: sumoParams.roomCode, isStudentJoin: true }));
-        setCurrentView('sumo');
+        setCurrentView(sumoParams.view);
         return;
       }
       const params = new URLSearchParams(window.location.search);
@@ -667,9 +678,9 @@ export default function App() {
       typeof window !== "undefined" &&
       Boolean(new URLSearchParams(window.location.search).get("scanRoom"));
     const hasSavedSumoRoom =
-      currentView === "sumo" && Boolean(readActiveSumoStudentSession());
+      (currentView === "sumo" || currentView === "push-wars") && Boolean(readActiveSumoStudentSession());
     const isJoiningStudentRoom =
-      ((currentView === "tic-tac-toe" || currentView === "sumo" || currentView === "hamscan") &&
+      ((currentView === "tic-tac-toe" || currentView === "sumo" || currentView === "push-wars" || currentView === "hamscan") &&
         Boolean(selectedGame?.isStudentJoin || selectedGame?.roomCode || selectedGame?.scanRoom)) ||
       hasSavedSumoRoom ||
       (currentView === "hamscan" && hasUrlScanRoom);
@@ -695,6 +706,7 @@ export default function App() {
     "bubble-sentence-pro",
     "family-feud",
     "sumo",
+    "push-wars",
     "hamster-pop-quiz",
     "tic-tac-toe",
     "flashcards-match",
@@ -1199,6 +1211,8 @@ export default function App() {
         return <FamilyFeud onViewChange={handleViewChange} initialGame={selectedGame} />;
       case "sumo":
         return <Sumo onViewChange={handleViewChange} initialGame={selectedGame} />;
+      case "push-wars":
+        return <PushWars onViewChange={handleViewChange} initialGame={selectedGame} />;
       case "hamster-pop-quiz":
         return <HamsterPopQuiz onViewChange={handleViewChange} initialGame={selectedGame} />;
       case "student-race":
@@ -1265,7 +1279,7 @@ export default function App() {
 
   const isGame = [
     "universal-creator", "mystery-box", "bubble-pop", "roller-coaster-quiz", "hamster-paintball", "slap-and-chop", "shark-attack", "yoga-quiz", "bubble-sentence-pro",
-    "family-feud", "sumo", "hamster-pop-quiz", "student-race",
+    "family-feud", "sumo", "push-wars", "hamster-pop-quiz", "student-race",
     "squid-game-picker", "letter-lock", "tic-tac-toe", "neon-chain",
     "flashcards-match", "phonemic-master", "sleeping-hamster", "hamscan"
   ].includes(currentView);

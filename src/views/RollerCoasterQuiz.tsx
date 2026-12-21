@@ -19,6 +19,7 @@ import rollerCoaster3dBanner from '../assets/images/roller_coaster_3d_banner_179
 import { MediaPickerModal } from '../components/MediaPickerModal';
 import { BulkPasteVideoModal } from '../components/BulkPasteVideoModal';
 import { GameModeModal } from '../components/GameModeModal';
+import { UnifiedStudyMode } from '../components/UnifiedStudyMode';
 import { SetupCurriculumHeader, SmartOptionInput, SmartQuestionInput, convertQuestionsContentMode } from '../components/SetupSmartControls';
 import { parseOptionContent, formatOptionContent, AnswerContentMode, getInstantCartoonPng } from '../utils/mediaAndPresets';
 import { BodyHeadToFeetSetupScanner, CityPoseChase3DGameplay } from './CityPoseChase';
@@ -279,34 +280,6 @@ export function RollerCoasterQuiz({
       savingQuizRef.current = false;
     }
   };
-
-  // Study mode keyboard navigation
-  useEffect(() => {
-    if (screen !== 'study' || !activeQuiz) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowRight') {
-        if (studyIndex < activeQuiz.questions.length - 1) {
-          setStudyIndex((prev) => prev + 1);
-          setStudySelectedOption(null);
-        } else {
-          setScreen('setup');
-          setStudyIndex(0);
-          setStudySelectedOption(null);
-        }
-      } else if (e.key === 'ArrowLeft') {
-        if (studyIndex > 0) {
-          setStudyIndex((prev) => prev - 1);
-          setStudySelectedOption(null);
-        } else {
-          setScreen('setup');
-          setStudyIndex(0);
-          setStudySelectedOption(null);
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [screen, studyIndex, activeQuiz]);
 
   const getAllValidQuestions = (): Question[] => {
     const valid = (activeQuiz?.questions || []).filter(
@@ -1076,130 +1049,24 @@ export function RollerCoasterQuiz({
         );
       })()}
 
-      {/* SCREEN 3: STUDY FLASHCARDS (2-Option Preview) */}
+      {/* SCREEN 3: SYNCHRONIZED STUDY MODE */}
       {screen === 'study' && (
-        <div
-          className="absolute inset-0 z-[100] flex flex-col bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 text-white overflow-hidden"
-          id="coaster-study-container"
-        >
-          <div className="absolute top-4 left-4 z-20">
-            <button
-              onClick={() => {
-                setScreen('setup');
-                setStudyIndex(0);
-                setStudySelectedOption(null);
-              }}
-              className="flex items-center gap-2 px-6 py-3 bg-white/10 hover:bg-white/20 border border-white/20 rounded-full shadow-sm text-white font-bold transition-all cursor-pointer"
-            >
-              <ArrowLeft size={22} /> Back to Setup
-            </button>
-          </div>
-          <div className="absolute top-4 right-4 z-20">
-            <FullscreenButton targetId="coaster-study-container" />
-          </div>
-
-          {(() => {
-            const studyQuestions = getPlayableQuestions();
-            const currQ = studyQuestions[studyIndex] || studyQuestions[0];
-            return (
-              <>
-                <div className="absolute top-4 left-1/2 -translate-x-1/2 text-amber-300 font-extrabold text-lg bg-white/10 border border-white/20 px-6 py-2 rounded-full z-10 backdrop-blur-md">
-                  Gate {studyIndex + 1} / {studyQuestions.length}
-                </div>
-
-                <div className="flex-1 flex flex-col items-center justify-center p-6 sm:p-12 w-full max-w-4xl mx-auto">
-                  {(() => {
-                    const parsedStudyQ = parseOptionContent(currQ?.text || '');
-                    const studyQImg = parsedStudyQ.imageUrl || currQ?.image || null;
-                    return (
-                      <div className="flex flex-col items-center justify-center gap-4 mb-10">
-                        {studyQImg && (
-                          <div className="w-36 h-36 sm:w-44 sm:h-44 rounded-3xl bg-white/95 p-3 shadow-2xl border-4 border-amber-400/50 flex items-center justify-center overflow-hidden">
-                            <img src={studyQImg} alt={parsedStudyQ.text || 'Question Media'} className="w-full h-full object-contain rounded-2xl" />
-                          </div>
-                        )}
-                        {parsedStudyQ.text && (
-                          <h1 className="text-3xl sm:text-5xl font-black text-white text-center drop-shadow-lg">
-                            {parsedStudyQ.text}
-                          </h1>
-                        )}
-                      </div>
-                    );
-                  })()}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 w-full max-w-3xl">
-                    {currQ?.options.slice(0, 2).map((opt, i) => {
-                      const isSelected = studySelectedOption === i;
-                      const isCorrect = i === currQ.answerIndex;
-                      const showAsCorrect = studySelectedOption !== null && isCorrect;
-                      const showAsIncorrect = studySelectedOption !== null && isSelected && !isCorrect;
-
-                      return (
-                        <button
-                          key={i}
-                          onClick={() => {
-                            if (studySelectedOption === null) setStudySelectedOption(i);
-                          }}
-                          disabled={studySelectedOption !== null}
-                          className={`relative p-6 sm:p-8 rounded-[2rem] text-2xl sm:text-3xl font-bold transition-all duration-300 border-2 cursor-pointer ${
-                            showAsCorrect
-                              ? 'bg-emerald-500 border-emerald-300 text-white shadow-[0_0_40px_rgba(16,185,129,0.5)] scale-105'
-                              : showAsIncorrect
-                              ? 'bg-rose-500 border-rose-300 text-white opacity-90 scale-95'
-                              : 'bg-white/10 text-white hover:bg-white/20 border-white/20 hover:border-amber-400'
-                          }`}
-                        >
-                          <div className="text-xs uppercase tracking-widest opacity-75 mb-2">
-                            {i === 0 ? '◀ Option A' : 'Option B ▶'}
-                          </div>
-                          <div className="flex items-center justify-center gap-3">
-                            {(() => {
-                              const parsed = parseOptionContent(opt);
-                              return (
-                                <>
-                                  {parsed.imageUrl && (
-                                    <div className="w-24 h-24 sm:w-32 sm:h-32 rounded-2xl bg-white p-2 shadow-xl flex items-center justify-center shrink-0 border-2 border-white/60">
-                                      <img
-                                        src={parsed.imageUrl}
-                                        alt={parsed.text || 'Option'}
-                                        className="w-full h-full object-contain"
-                                      />
-                                    </div>
-                                  )}
-                                  {parsed.text && <span>{parsed.text}</span>}
-                                </>
-                              );
-                            })()}
-                            {showAsCorrect && <span>✅</span>}
-                            {showAsIncorrect && <span>❌</span>}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {studySelectedOption !== null && (
-                    <button
-                      onClick={() => {
-                        if (studyIndex < studyQuestions.length - 1) {
-                          setStudyIndex(studyIndex + 1);
-                          setStudySelectedOption(null);
-                        } else {
-                          setScreen('setup');
-                          setStudyIndex(0);
-                          setStudySelectedOption(null);
-                        }
-                      }}
-                      className="mt-10 px-10 py-4 bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-black text-xl rounded-full shadow-xl hover:scale-105 transition-transform cursor-pointer"
-                    >
-                      {studyIndex < studyQuestions.length - 1 ? 'Next Gate →' : 'Finish Review'}
-                    </button>
-                  )}
-                </div>
-              </>
-            );
-          })()}
-        </div>
+        <UnifiedStudyMode
+          questions={getPlayableQuestions()}
+          onClose={() => {
+            setScreen('setup');
+            setStudyIndex(0);
+            setStudySelectedOption(null);
+          }}
+          backLabel="Back to Setup"
+          title="Study Mode"
+          itemLabel="Gate"
+          initialIndex={studyIndex}
+          containerId="coaster-study-container"
+          zIndexClass="z-[100]"
+          defaultTheme="indigo"
+          autoGenerateChoices={true}
+        />
       )}
 
       {/* SCREEN 4: 3D ROLLER COASTER OR SINGLE-PLAYER POSE & ACTION CHASE VIEWPORT */}

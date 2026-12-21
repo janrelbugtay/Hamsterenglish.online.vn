@@ -69,6 +69,7 @@ export interface MysteryBox3DLobbyProps {
   headerBannerSrc?: string;
   headerBannerAlt?: string;
   headerBannerFramed?: boolean;
+  themeVariant?: 'default' | 'push-wars';
   modeHeaderTitle?: string;
   optionsSubtitle?: string;
   startButtonText?: string;
@@ -616,10 +617,14 @@ function TransparentBannerImage({ src, alt }: { src: string; alt: string }) {
 export function GameBackground({
   children,
   lockViewport = false,
+  themeVariant = 'default',
 }: {
   children: React.ReactNode;
   lockViewport?: boolean;
+  themeVariant?: 'default' | 'push-wars';
 }) {
+  const isPushWars = themeVariant === 'push-wars';
+
   return (
     <div
       id="mystery-box-container"
@@ -630,41 +635,84 @@ export function GameBackground({
       } flex flex-col items-center justify-between select-none`}
       style={{
         fontFamily: '"Fredoka", "Baloo 2", "Plus Jakarta Sans", "Nunito", sans-serif',
-        background:
-          'linear-gradient(180deg, #1b9af7 0%, #44beff 26%, #7fdfff 58%, #9be8ff 76%, #61cdef 87%, #e8bc6e 95%, #cf9443 100%)',
+        background: isPushWars
+          ? 'linear-gradient(90deg, #3ba3ff 0%, #5ec0ff 49.6%, #ffffff 50%, #ff73ba 50.4%, #ff4fa3 100%)'
+          : 'linear-gradient(180deg, #1b9af7 0%, #44beff 26%, #7fdfff 58%, #9be8ff 76%, #61cdef 87%, #e8bc6e 95%, #cf9443 100%)',
       }}
     >
       <div className="fixed inset-0 pointer-events-none z-0 overflow-hidden">
-        <div
-          className="absolute -top-20 left-1/2 -translate-x-1/2 w-[1150px] h-[520px] opacity-70"
-          style={{
-            background:
-              'radial-gradient(ellipse at center, rgba(255,254,230,0.92) 0%, rgba(190,242,255,0.45) 45%, rgba(255,255,255,0) 75%)',
-          }}
-        />
-        <div
-          className="absolute top-[14%] left-[6%] w-72 h-24 rounded-full opacity-35 blur-xl"
-          style={{ background: 'radial-gradient(circle, #ffffff 0%, transparent 72%)' }}
-        />
-        <div
-          className="absolute top-[18%] right-[7%] w-80 h-28 rounded-full opacity-35 blur-xl"
-          style={{ background: 'radial-gradient(circle, #ffffff 0%, transparent 72%)' }}
-        />
-        <div
-          className="absolute top-[46%] left-[3%] w-64 h-20 rounded-full opacity-30 blur-xl"
-          style={{ background: 'radial-gradient(circle, #ffffff 0%, transparent 72%)' }}
-        />
-        <div
-          className="absolute top-[48%] right-[4%] w-64 h-20 rounded-full opacity-30 blur-xl"
-          style={{ background: 'radial-gradient(circle, #ffffff 0%, transparent 72%)' }}
-        />
-        <div
-          className="absolute inset-x-0 bottom-0 h-16"
-          style={{
-            background:
-              'linear-gradient(180deg, rgba(232,188,110,0) 0%, rgba(227,178,96,0.92) 48%, #c58a38 100%)',
-          }}
-        />
+        {isPushWars ? (
+          <>
+            {/* Push Wars Split Blue (Left) vs Pink (Right) Studio Backdrop */}
+            <div
+              className="absolute inset-y-0 left-0 w-1/2"
+              style={{
+                background:
+                  'linear-gradient(180deg, #6cc2ff 0%, #4daeff 52%, #2f96ff 86%, #8ed1ff 100%)',
+              }}
+            >
+              <div
+                className="absolute inset-0 opacity-45"
+                style={{
+                  background:
+                    'radial-gradient(circle at 28% 28%, rgba(255,255,255,0.62) 0%, rgba(255,255,255,0) 60%)',
+                }}
+              />
+              <div className="absolute inset-x-0 bottom-0 h-[12%] bg-white/22 border-t-2 border-white/35" />
+            </div>
+            <div
+              className="absolute inset-y-0 right-0 w-1/2"
+              style={{
+                background:
+                  'linear-gradient(180deg, #ff74bc 0%, #ff58a8 52%, #f43f97 86%, #ff8cc5 100%)',
+              }}
+            >
+              <div
+                className="absolute inset-0 opacity-42"
+                style={{
+                  background:
+                    'radial-gradient(circle at 72% 28%, rgba(255,255,255,0.58) 0%, rgba(255,255,255,0) 60%)',
+                }}
+              />
+              <div className="absolute inset-x-0 bottom-0 h-[12%] bg-white/20 border-t-2 border-white/30" />
+            </div>
+            {/* Glowing White Vertical Center Split Beam */}
+            <div className="absolute inset-y-0 left-1/2 -translate-x-1/2 w-[5px] bg-white/95 shadow-[0_0_24px_rgba(255,255,255,0.95),0_0_48px_rgba(255,255,255,0.45)]" />
+          </>
+        ) : (
+          <>
+            <div
+              className="absolute -top-20 left-1/2 -translate-x-1/2 w-[1150px] h-[520px] opacity-70"
+              style={{
+                background:
+                  'radial-gradient(ellipse at center, rgba(255,254,230,0.92) 0%, rgba(190,242,255,0.45) 45%, rgba(255,255,255,0) 75%)',
+              }}
+            />
+            <div
+              className="absolute top-[14%] left-[6%] w-72 h-24 rounded-full opacity-35 blur-xl"
+              style={{ background: 'radial-gradient(circle, #ffffff 0%, transparent 72%)' }}
+            />
+            <div
+              className="absolute top-[18%] right-[7%] w-80 h-28 rounded-full opacity-35 blur-xl"
+              style={{ background: 'radial-gradient(circle, #ffffff 0%, transparent 72%)' }}
+            />
+            <div
+              className="absolute top-[46%] left-[3%] w-64 h-20 rounded-full opacity-30 blur-xl"
+              style={{ background: 'radial-gradient(circle, #ffffff 0%, transparent 72%)' }}
+            />
+            <div
+              className="absolute top-[48%] right-[4%] w-64 h-20 rounded-full opacity-30 blur-xl"
+              style={{ background: 'radial-gradient(circle, #ffffff 0%, transparent 72%)' }}
+            />
+            <div
+              className="absolute inset-x-0 bottom-0 h-16"
+              style={{
+                background:
+                  'linear-gradient(180deg, rgba(232,188,110,0) 0%, rgba(227,178,96,0.92) 48%, #c58a38 100%)',
+              }}
+            />
+          </>
+        )}
       </div>
 
       {children}
@@ -734,14 +782,21 @@ export function MainGamePanel({
   children,
   fullScreen = false,
   compact = false,
+  themeVariant = 'default',
 }: {
   children: React.ReactNode;
   fullScreen?: boolean;
   compact?: boolean;
+  themeVariant?: 'default' | 'push-wars';
 }) {
+  const isPushWars = themeVariant === 'push-wars';
   return (
     <div
-      className={`relative z-20 mx-auto border-[5px] sm:border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_26px_65px_rgba(7,48,94,0.46),0_10px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] flex flex-col transition-all duration-200 ${
+      className={`relative z-20 mx-auto border-[5px] sm:border-[6px] border-white ${
+        isPushWars
+          ? 'ring-4 ring-white/80 shadow-[0_26px_65px_rgba(30,27,75,0.34),0_10px_0_rgba(255,255,255,0.65),inset_0_4px_14px_rgba(255,255,255,0.98)]'
+          : 'ring-4 ring-[#6bc2ff]/85 shadow-[0_26px_65px_rgba(7,48,94,0.46),0_10px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)]'
+      } flex flex-col transition-all duration-200 ${
         fullScreen
           ? compact
             ? 'w-[98vw] max-w-[1720px] flex-1 min-h-0 rounded-[28px] sm:rounded-[36px] p-3 sm:p-5 justify-between gap-3 overflow-hidden'
@@ -751,8 +806,9 @@ export function MainGamePanel({
             : 'w-[95%] sm:w-[92%] max-w-[1080px] rounded-[38px] sm:rounded-[48px] p-5 sm:p-7 md:p-8 gap-4 sm:gap-5'
       }`}
       style={{
-        background:
-          'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)',
+        background: isPushWars
+          ? 'linear-gradient(135deg, #dff3ff 0%, #f5f9ff 48%, #fff0f8 100%)'
+          : 'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)',
       }}
     >
       <div className="pointer-events-none absolute inset-x-10 top-1.5 h-4 rounded-full bg-gradient-to-b from-white/95 to-transparent" />
@@ -1455,6 +1511,7 @@ export function MysteryBox3DLobby({
   headerBannerSrc = '/images/mb3d/header-banner-cutout.png',
   headerBannerAlt = 'Mystery Box 3D - Explorer Hamster and Golden Question Chest',
   headerBannerFramed = false,
+  themeVariant = 'default',
   modeHeaderTitle = 'BOX MODE',
   optionsSubtitle = 'Choose your Mystery Box mode, bonus rules, and sound settings',
   showModeAndTheme = true,
@@ -1463,6 +1520,7 @@ export function MysteryBox3DLobby({
   onOpenTournament,
   customCharacterOptions,
 }: MysteryBox3DLobbyProps) {
+  const isPushWarsTheme = themeVariant === 'push-wars';
   const [lobbyStep, setLobbyStep] = useState<'sliders' | 'teams' | 'picker'>(initialStep);
   const [editingTeamIdx, setEditingTeamIdx] = useState<number>(0);
   const [inlineEditingNameIdx, setInlineEditingNameIdx] = useState<number | null>(null);
@@ -1581,7 +1639,7 @@ export function MysteryBox3DLobby({
   };
 
   return (
-    <GameBackground lockViewport={isTekkenCharacterSelect || fitToScreen}>
+    <GameBackground lockViewport={isTekkenCharacterSelect || fitToScreen} themeVariant={themeVariant}>
       {/* Top Teacher Utility Controls */}
       <div
         className={`relative z-30 mx-auto shrink-0 flex items-center justify-between gap-2 ${
@@ -1664,9 +1722,16 @@ export function MysteryBox3DLobby({
             const leftRoster = customCharacterOptions.slice(0, halfIndex);
             const rightRoster = customCharacterOptions.slice(halfIndex);
 
+            const pwLeftPrimary = leftChar?.swatches?.[0] || '#38bdf8';
+            const pwLeftAccent = leftChar?.swatches?.[1] || '#2563eb';
+            const pwRightPrimary = rightChar?.swatches?.[0] || '#f472b6';
+            const pwRightAccent = rightChar?.swatches?.[1] || '#db2777';
+
             const renderRosterTile = (charOpt: NonNullable<typeof customCharacterOptions>[number]) => {
               const is1P = leftPicked && leftAvatarId === charOpt.id;
               const is2P = rightPicked && rightAvatarId === charOpt.id;
+              const tileColor = charOpt.swatches?.[0] || '#38bdf8';
+              const tileAccent = charOpt.swatches?.[1] || '#1d4ed8';
               return (
                 <div
                   key={charOpt.id}
@@ -1697,22 +1762,29 @@ export function MysteryBox3DLobby({
                       setEditingTeamIdx(targetTeam === 0 ? 1 : 0);
                     }
                   }}
-                  className={`group relative w-full h-[94px] sm:h-[112px] lg:h-[130px] xl:h-[146px] min-w-0 bg-gradient-to-b from-[#1a243b] via-[#0e1526] to-[#070b14] border-2 transition-all duration-150 cursor-pointer select-none overflow-hidden flex flex-col justify-between rounded-md ${
+                  className={`group relative w-full ${
+                    isPushWarsTheme
+                      ? 'h-[100px] sm:h-[118px] lg:h-[136px] xl:h-[150px]'
+                      : 'h-[94px] sm:h-[112px] lg:h-[130px] xl:h-[146px]'
+                  } min-w-0 bg-gradient-to-b from-[#1a243b] via-[#0e1526] to-[#070b14] border-2 transition-all duration-150 cursor-pointer select-none overflow-hidden flex flex-col justify-between rounded-md ${
                     is1P && is2P
                       ? 'border-amber-400 ring-2 ring-amber-400/80 shadow-[0_0_24px_rgba(251,191,36,0.75)] -translate-y-1'
                       : is1P
                         ? 'border-[#38bdf8] ring-2 ring-[#2563eb]/90 shadow-[0_0_24px_rgba(37,99,235,0.85)] -translate-y-1'
                         : is2P
-                          ? 'border-[#ef4444] ring-2 ring-[#dc2626]/90 shadow-[0_0_24px_rgba(239,68,68,0.85)] -translate-y-1'
+                          ? isPushWarsTheme
+                            ? 'border-[#ff70b8] ring-2 ring-[#ec4899]/90 shadow-[0_0_24px_rgba(236,72,153,0.85)] -translate-y-1'
+                            : 'border-[#ef4444] ring-2 ring-[#dc2626]/90 shadow-[0_0_24px_rgba(239,68,68,0.85)] -translate-y-1'
                           : 'border-slate-500/50 hover:border-amber-300/90 hover:-translate-y-0.5 shadow-[0_8px_18px_rgba(0,0,0,0.7)]'
                   }`}
                 >
                   {/* Background Metallic Grid & Team Color Aura */}
                   <div
-                    className="pointer-events-none absolute inset-0 opacity-55"
+                    className="pointer-events-none absolute inset-0 opacity-65"
                     style={{
-                      background:
-                        is1P
+                      background: isPushWarsTheme
+                        ? `radial-gradient(circle at 50% 42%, ${tileColor}88 0%, ${tileAccent}33 48%, rgba(15,23,42,0) 80%)`
+                        : is1P
                           ? 'radial-gradient(circle at 50% 38%, rgba(37,99,235,0.55) 0%, rgba(15,23,42,0) 72%)'
                           : is2P
                             ? 'radial-gradient(circle at 50% 38%, rgba(239,68,68,0.55) 0%, rgba(15,23,42,0) 72%)'
@@ -1720,7 +1792,7 @@ export function MysteryBox3DLobby({
                     }}
                   />
 
-                  {/* Top Corner Quick 1P (Blue) / 2P (Red) Assign Badges */}
+                  {/* Top Corner Quick 1P (Blue) / 2P (Pink or Red) Assign Badges */}
                   <div className="relative z-20 flex items-center justify-between px-1 pt-1 shrink-0">
                     <button
                       type="button"
@@ -1749,28 +1821,41 @@ export function MysteryBox3DLobby({
                       title={`Assign ${charOpt.name} to ${team2Name || 'Team 2'}`}
                       className={`px-1.5 py-0.5 text-[9px] sm:text-[10px] font-black italic tracking-wider uppercase transition-all cursor-pointer leading-none ${
                         is2P
-                          ? 'bg-[#ef4444] text-white shadow-[0_0_10px_rgba(239,68,68,0.95)] border border-rose-200'
-                          : 'bg-black/65 text-rose-300/85 hover:bg-[#ef4444] hover:text-white border border-rose-500/45'
+                          ? isPushWarsTheme
+                            ? 'bg-[#ec4899] text-white shadow-[0_0_10px_rgba(236,72,153,0.95)] border border-pink-200'
+                            : 'bg-[#ef4444] text-white shadow-[0_0_10px_rgba(239,68,68,0.95)] border border-rose-200'
+                          : isPushWarsTheme
+                            ? 'bg-black/65 text-pink-300/85 hover:bg-[#ec4899] hover:text-white border border-pink-400/45'
+                            : 'bg-black/65 text-rose-300/85 hover:bg-[#ef4444] hover:text-white border border-rose-500/45'
                       }`}
                     >
                       2P
                     </button>
                   </div>
 
-                  {/* 3D Fighter Portrait Full-Body Render */}
+                  {/* 3D / 2D Fighter Portrait Full-Body Render */}
                   <div className="relative z-10 flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden px-0.5 group-hover:scale-105 transition-transform duration-150">
                     {charOpt.renderAvatar(0)}
                   </div>
 
-                  {/* Bottom Slanted Metallic Fighter Name Strip (Blue for 1P, Red for 2P) */}
+                  {/* Bottom Slanted Metallic Fighter Name Strip */}
                   <div
                     className={`relative z-20 w-full py-1 px-1 border-t text-center shrink-0 ${
-                      is1P
-                        ? 'bg-gradient-to-r from-[#1e3a8a] via-[#2563eb] to-[#1e3a8a] border-sky-300/75'
-                        : is2P
-                          ? 'bg-gradient-to-r from-[#7f1d1d] via-[#dc2626] to-[#7f1d1d] border-rose-300/75'
-                          : 'bg-gradient-to-r from-[#090d16] via-[#1e293b] to-[#090d16] border-white/15'
+                      isPushWarsTheme
+                        ? 'border-white/30'
+                        : is1P
+                          ? 'bg-gradient-to-r from-[#1e3a8a] via-[#2563eb] to-[#1e3a8a] border-sky-300/75'
+                          : is2P
+                            ? 'bg-gradient-to-r from-[#7f1d1d] via-[#dc2626] to-[#7f1d1d] border-rose-300/75'
+                            : 'bg-gradient-to-r from-[#090d16] via-[#1e293b] to-[#090d16] border-white/15'
                     }`}
+                    style={
+                      isPushWarsTheme
+                        ? {
+                            background: `linear-gradient(90deg, ${tileAccent} 0%, ${tileColor} 50%, ${tileAccent} 100%)`,
+                          }
+                        : undefined
+                    }
                   >
                     <span className="block truncate text-[9px] sm:text-[10px] xl:text-[11px] font-black italic uppercase tracking-wide text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
                       {charOpt.name}
@@ -1782,47 +1867,56 @@ export function MysteryBox3DLobby({
 
             return (
               <div
-                className="relative z-20 w-[98vw] max-w-[1720px] flex-1 min-h-0 h-full mx-auto rounded-[22px] sm:rounded-[26px] overflow-hidden border-[3px] border-cyan-400/50 shadow-[0_24px_70px_rgba(0,0,0,0.9)] flex flex-col justify-between text-white select-none"
+                className={`relative z-20 w-[98vw] max-w-[1720px] flex-1 min-h-0 h-full mx-auto rounded-[22px] sm:rounded-[26px] overflow-hidden border-[3px] ${
+                  isPushWarsTheme
+                    ? 'border-white/90 shadow-[0_24px_70px_rgba(30,27,75,0.55)]'
+                    : 'border-cyan-400/50 shadow-[0_24px_70px_rgba(0,0,0,0.9)]'
+                } flex flex-col justify-between text-white select-none`}
                 style={{
-                  background:
-                    'linear-gradient(90deg, #030d26 0%, #072056 26%, #0c3587 46%, #050a18 50%, #7f0d22 54%, #560714 74%, #240308 100%)',
+                  background: isPushWarsTheme
+                    ? `linear-gradient(90deg, ${pwLeftAccent} 0%, ${pwLeftPrimary} 48.5%, #ffffff 50%, ${pwRightPrimary} 51.5%, ${pwRightAccent} 100%)`
+                    : 'linear-gradient(90deg, #030d26 0%, #072056 26%, #0c3587 46%, #050a18 50%, #7f0d22 54%, #560714 74%, #240308 100%)',
                 }}
               >
                 {/* ============================================================
-                 * RICH MULTI-LAYERED BLUE (LEFT) vs RED (RIGHT) CHAMPIONSHIP ARENA BACKDROP
+                 * RICH MULTI-LAYERED CHAMPIONSHIP ARENA BACKDROP
                  * ============================================================ */}
                 <div className="pointer-events-none absolute inset-0 overflow-hidden z-0">
-                  {/* Left Electric Blue Stadium Diagonal Light Beams */}
+                  {/* Left Stadium Diagonal Light Beams */}
                   <div
                     className="absolute inset-y-0 left-0 w-1/2 opacity-45"
                     style={{
-                      backgroundImage:
-                        'repeating-linear-gradient(-34deg, rgba(56,189,248,0.18) 0px, rgba(56,189,248,0.18) 22px, transparent 22px, transparent 66px), radial-gradient(circle at 28% 18%, rgba(56,189,248,0.52) 0%, rgba(37,99,235,0.24) 42%, transparent 72%)',
+                      backgroundImage: isPushWarsTheme
+                        ? 'repeating-linear-gradient(-34deg, rgba(255,255,255,0.22) 0px, rgba(255,255,255,0.22) 22px, transparent 22px, transparent 66px), radial-gradient(circle at 28% 18%, rgba(255,255,255,0.48) 0%, rgba(255,255,255,0.12) 42%, transparent 72%)'
+                        : 'repeating-linear-gradient(-34deg, rgba(56,189,248,0.18) 0px, rgba(56,189,248,0.18) 22px, transparent 22px, transparent 66px), radial-gradient(circle at 28% 18%, rgba(56,189,248,0.52) 0%, rgba(37,99,235,0.24) 42%, transparent 72%)',
                     }}
                   />
-                  {/* Right Blazing Red Stadium Diagonal Light Beams */}
+                  {/* Right Stadium Diagonal Light Beams */}
                   <div
                     className="absolute inset-y-0 right-0 w-1/2 opacity-45"
                     style={{
-                      backgroundImage:
-                        'repeating-linear-gradient(34deg, rgba(251,113,133,0.18) 0px, rgba(251,113,133,0.18) 22px, transparent 22px, transparent 66px), radial-gradient(circle at 72% 18%, rgba(244,63,94,0.52) 0%, rgba(220,38,38,0.24) 42%, transparent 72%)',
+                      backgroundImage: isPushWarsTheme
+                        ? 'repeating-linear-gradient(34deg, rgba(255,255,255,0.22) 0px, rgba(255,255,255,0.22) 22px, transparent 22px, transparent 66px), radial-gradient(circle at 72% 18%, rgba(255,255,255,0.48) 0%, rgba(255,255,255,0.12) 42%, transparent 72%)'
+                        : 'repeating-linear-gradient(34deg, rgba(251,113,133,0.18) 0px, rgba(251,113,133,0.18) 22px, transparent 22px, transparent 66px), radial-gradient(circle at 72% 18%, rgba(244,63,94,0.52) 0%, rgba(220,38,38,0.24) 42%, transparent 72%)',
                     }}
                   />
 
-                  {/* Left Blue Volumetric Spotlight & Cyber Halftone Grid */}
+                  {/* Left Volumetric Spotlight */}
                   <div
                     className="absolute left-0 top-0 w-1/2 h-full opacity-85"
                     style={{
-                      background:
-                        'radial-gradient(circle at 46% 44%, rgba(37,99,235,0.68) 0%, rgba(14,165,233,0.32) 38%, rgba(3,13,38,0) 74%)',
+                      background: isPushWarsTheme
+                        ? 'radial-gradient(circle at 46% 44%, rgba(255,255,255,0.46) 0%, rgba(255,255,255,0.16) 38%, rgba(15,23,42,0) 74%)'
+                        : 'radial-gradient(circle at 46% 44%, rgba(37,99,235,0.68) 0%, rgba(14,165,233,0.32) 38%, rgba(3,13,38,0) 74%)',
                     }}
                   />
-                  {/* Right Red Volumetric Spotlight & Cyber Halftone Grid */}
+                  {/* Right Volumetric Spotlight */}
                   <div
                     className="absolute right-0 top-0 w-1/2 h-full opacity-85"
                     style={{
-                      background:
-                        'radial-gradient(circle at 54% 44%, rgba(239,68,68,0.68) 0%, rgba(225,29,72,0.32) 38%, rgba(36,3,8,0) 74%)',
+                      background: isPushWarsTheme
+                        ? 'radial-gradient(circle at 54% 44%, rgba(255,255,255,0.44) 0%, rgba(255,255,255,0.16) 38%, rgba(15,23,42,0) 74%)'
+                        : 'radial-gradient(circle at 54% 44%, rgba(239,68,68,0.68) 0%, rgba(225,29,72,0.32) 38%, rgba(36,3,8,0) 74%)',
                     }}
                   />
 
@@ -1830,66 +1924,91 @@ export function MysteryBox3DLobby({
                   <div
                     className="absolute inset-x-0 top-[56%] bottom-0 opacity-45"
                     style={{
-                      backgroundImage:
-                        'linear-gradient(180deg, rgba(255,255,255,0.22) 1px, transparent 1px), linear-gradient(90deg, rgba(56,189,248,0.18) 1px, transparent 1px)',
+                      backgroundImage: isPushWarsTheme
+                        ? 'linear-gradient(180deg, rgba(255,255,255,0.28) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.2) 1px, transparent 1px)'
+                        : 'linear-gradient(180deg, rgba(255,255,255,0.22) 1px, transparent 1px), linear-gradient(90deg, rgba(56,189,248,0.18) 1px, transparent 1px)',
                       backgroundSize: '56px 28px',
                     }}
                   />
 
-                  {/* Left 3D Glowing Blue Neon Fighter Stage Pedestal */}
+                  {/* Left 3D Glowing Fighter Stage Pedestal */}
                   <div
-                    className="absolute left-[25%] top-[51%] -translate-x-1/2 w-[260px] sm:w-[360px] md:w-[430px] h-[54px] sm:h-[68px] rounded-[100%] border-2 border-cyan-300/80 opacity-90"
+                    className={`absolute left-[25%] top-[53%] -translate-x-1/2 w-[260px] sm:w-[360px] md:w-[440px] h-[54px] sm:h-[68px] rounded-[100%] border-2 opacity-90 ${
+                      isPushWarsTheme ? 'border-white/95' : 'border-cyan-200/90'
+                    }`}
                     style={{
-                      background:
-                        'radial-gradient(ellipse at center, rgba(56,189,248,0.65) 0%, rgba(37,99,235,0.38) 52%, rgba(15,23,42,0) 80%)',
-                      boxShadow:
-                        '0 0 42px 8px rgba(37,99,235,0.85), inset 0 0 24px rgba(125,211,252,0.85)',
+                      background: isPushWarsTheme
+                        ? `radial-gradient(ellipse at center, rgba(255,255,255,0.62) 0%, ${pwLeftPrimary}66 52%, rgba(15,23,42,0) 80%)`
+                        : 'radial-gradient(ellipse at center, rgba(255,255,255,0.55) 0%, rgba(56,189,248,0.45) 52%, rgba(15,23,42,0) 80%)',
+                      boxShadow: isPushWarsTheme
+                        ? `0 0 42px 8px ${pwLeftAccent}aa, inset 0 0 24px rgba(255,255,255,0.9)`
+                        : '0 0 42px 8px rgba(37,99,235,0.65), inset 0 0 24px rgba(224,242,254,0.9)',
                     }}
                   />
-                  {/* Right 3D Glowing Red Neon Fighter Stage Pedestal */}
+                  {/* Right 3D Glowing Fighter Stage Pedestal */}
                   <div
-                    className="absolute left-[75%] top-[51%] -translate-x-1/2 w-[260px] sm:w-[360px] md:w-[430px] h-[54px] sm:h-[68px] rounded-[100%] border-2 border-rose-300/80 opacity-90"
+                    className={`absolute left-[75%] top-[53%] -translate-x-1/2 w-[260px] sm:w-[360px] md:w-[440px] h-[54px] sm:h-[68px] rounded-[100%] border-2 opacity-90 ${
+                      isPushWarsTheme ? 'border-white/95' : 'border-rose-300/80'
+                    }`}
                     style={{
-                      background:
-                        'radial-gradient(ellipse at center, rgba(251,113,133,0.65) 0%, rgba(220,38,38,0.38) 52%, rgba(15,23,42,0) 80%)',
-                      boxShadow:
-                        '0 0 42px 8px rgba(239,68,68,0.85), inset 0 0 24px rgba(253,164,175,0.85)',
+                      background: isPushWarsTheme
+                        ? `radial-gradient(ellipse at center, rgba(255,255,255,0.62) 0%, ${pwRightPrimary}66 52%, rgba(15,23,42,0) 80%)`
+                        : 'radial-gradient(ellipse at center, rgba(251,113,133,0.65) 0%, rgba(220,38,38,0.38) 52%, rgba(15,23,42,0) 80%)',
+                      boxShadow: isPushWarsTheme
+                        ? `0 0 42px 8px ${pwRightAccent}aa, inset 0 0 24px rgba(255,255,255,0.9)`
+                        : '0 0 42px 8px rgba(239,68,68,0.85), inset 0 0 24px rgba(253,164,175,0.85)',
                     }}
                   />
 
-                  {/* Center Vertical Energy Clash Rift + Glowing VS Lightning Core */}
+                  {/* Center Vertical Energy Clash Rift + Glowing VS Core */}
                   <div
-                    className="absolute left-1/2 top-0 bottom-[32%] w-[4px] -translate-x-1/2 opacity-90"
+                    className="absolute left-1/2 top-0 bottom-[32%] w-[5px] -translate-x-1/2 opacity-95"
                     style={{
-                      background:
-                        'linear-gradient(180deg, transparent 0%, #38bdf8 22%, #ffffff 50%, #ef4444 78%, transparent 100%)',
-                      boxShadow:
-                        '-8px 0 24px rgba(56,189,248,0.85), 8px 0 24px rgba(239,68,68,0.85)',
+                      background: isPushWarsTheme
+                        ? 'linear-gradient(180deg, rgba(255,255,255,0.6) 0%, #ffffff 30%, #ffffff 70%, rgba(255,255,255,0.6) 100%)'
+                        : 'linear-gradient(180deg, transparent 0%, #38bdf8 22%, #ffffff 50%, #ef4444 78%, transparent 100%)',
+                      boxShadow: isPushWarsTheme
+                        ? `-8px 0 26px ${pwLeftPrimary}, 8px 0 26px ${pwRightPrimary}, 0 0 18px rgba(255,255,255,0.95)`
+                        : '-8px 0 24px rgba(56,189,248,0.85), 8px 0 24px rgba(239,68,68,0.85)',
                     }}
                   />
-                  {/* Center VS Emblem Medallion at the Blue/Red Clash Point */}
-                  <div className="absolute left-1/2 top-[28%] -translate-x-1/2 -translate-y-1/2 w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-br from-[#2563eb] via-slate-950 to-[#ef4444] border-2 border-white/80 shadow-[0_0_32px_rgba(255,255,255,0.65)] flex items-center justify-center">
-                    <span className="font-black italic text-lg sm:text-xl tracking-tighter text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+                  {/* Center VS Emblem Medallion */}
+                  <div
+                    className={`absolute left-1/2 top-[28%] -translate-x-1/2 -translate-y-1/2 w-14 h-14 sm:w-16 sm:h-16 rounded-full border-2 border-white shadow-[0_0_32px_rgba(255,255,255,0.85)] flex items-center justify-center ${
+                      isPushWarsTheme
+                        ? ''
+                        : 'bg-gradient-to-br from-[#2563eb] via-slate-950 to-[#ef4444]'
+                    }`}
+                    style={
+                      isPushWarsTheme
+                        ? {
+                            background: `linear-gradient(135deg, ${pwLeftAccent} 0%, ${pwLeftPrimary} 45%, ${pwRightPrimary} 55%, ${pwRightAccent} 100%)`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <span className="font-black italic text-lg sm:text-xl tracking-tighter text-white drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]">
                       VS
                     </span>
                   </div>
 
-                  {/* Center Anamorphic Horizontal Laser Horizon (Blue Left -> White Clash -> Red Right) */}
+                  {/* Center Anamorphic Horizontal Laser Horizon */}
                   <div
                     className="absolute inset-x-0 top-[56%] h-[3px] opacity-95"
                     style={{
-                      background:
-                        'linear-gradient(90deg, transparent 0%, #2563eb 15%, #38bdf8 38%, #ffffff 50%, #fb7185 62%, #ef4444 85%, transparent 100%)',
-                      boxShadow: '0 0 28px 4px rgba(255,255,255,0.55)',
+                      background: isPushWarsTheme
+                        ? `linear-gradient(90deg, transparent 0%, ${pwLeftPrimary} 15%, #ffffff 50%, ${pwRightPrimary} 85%, transparent 100%)`
+                        : 'linear-gradient(90deg, transparent 0%, #2563eb 15%, #38bdf8 38%, #ffffff 50%, #fb7185 62%, #ef4444 85%, transparent 100%)',
+                      boxShadow: '0 0 28px 4px rgba(255,255,255,0.6)',
                     }}
                   />
                 </div>
 
                 {/* ============================================================
-                 * MAIN TEAM 1 (BLUE) & TEAM 2 (RED) 3D HERO STAGE + OVERLAID TEAM NAMEPLATES
+                 * MAIN TEAM 1 & TEAM 2 HERO STAGE + OVERLAID TEAM NAMEPLATES
                  * ============================================================ */}
                 <div className="relative z-20 w-full flex-1 min-h-0 grid grid-cols-2 items-stretch px-3 sm:px-8 pt-2 pb-1 gap-2 sm:gap-4 overflow-hidden">
-                  {/* LEFT TEAM 1 (BLUE) STAGE & NAMEPLATE */}
+                  {/* LEFT TEAM 1 STAGE & NAMEPLATE */}
                   <div
                     onClick={() => {
                       setEditingTeamIdx(0);
@@ -1897,8 +2016,12 @@ export function MysteryBox3DLobby({
                     }}
                     className="relative flex flex-col items-center justify-center min-h-0 h-full cursor-pointer group"
                   >
-                    {/* Large Full-Body Team 1 3D Fighter Showcase */}
-                    <div className="relative z-10 w-full flex-1 min-h-0 flex items-center justify-center overflow-visible pb-6 sm:pb-4">
+                    {/* Large Full-Body Team 1 Fighter Showcase */}
+                    <div
+                      className={`relative z-10 w-full flex-1 min-h-0 flex items-center justify-center overflow-visible ${
+                        isPushWarsTheme ? 'pb-1' : 'pb-6 sm:pb-4'
+                      }`}
+                    >
                       {leftChar &&
                         (leftChar.renderShowcase
                           ? leftChar.renderShowcase(0, teamActionTriggers[0])
@@ -1993,8 +2116,12 @@ export function MysteryBox3DLobby({
                     }}
                     className="relative flex flex-col items-center justify-center min-h-0 h-full cursor-pointer group"
                   >
-                    {/* Large Full-Body Team 2 3D Fighter Showcase */}
-                    <div className="relative z-10 w-full flex-1 min-h-0 flex items-center justify-center overflow-visible pb-6 sm:pb-4">
+                    {/* Large Full-Body Team 2 Fighter Showcase */}
+                    <div
+                      className={`relative z-10 w-full flex-1 min-h-0 flex items-center justify-center overflow-visible ${
+                        isPushWarsTheme ? 'pb-1' : 'pb-6 sm:pb-4'
+                      }`}
+                    >
                       {rightChar &&
                         (rightChar.renderShowcase
                           ? rightChar.renderShowcase(1, teamActionTriggers[1])
@@ -2006,7 +2133,11 @@ export function MysteryBox3DLobby({
                       {inlineEditingNameIdx === 1 ? (
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className="mb-1 flex items-center gap-1.5 bg-[#1e293b] border-2 border-[#ef4444] px-2.5 py-1 rounded-xl shadow-[0_0_20px_rgba(239,68,68,0.85)]"
+                          className={`mb-1 flex items-center gap-1.5 bg-[#1e293b] border-2 px-2.5 py-1 rounded-xl ${
+                            isPushWarsTheme
+                              ? 'border-[#ff70b8] shadow-[0_0_20px_rgba(236,72,153,0.85)]'
+                              : 'border-[#ef4444] shadow-[0_0_20px_rgba(239,68,68,0.85)]'
+                          }`}
                         >
                           <input
                             type="text"
@@ -2030,7 +2161,9 @@ export function MysteryBox3DLobby({
                               }
                             }}
                             aria-label="Edit Team 2 name"
-                            className="w-32 sm:w-48 bg-black/85 text-white font-black text-sm sm:text-lg px-2.5 py-0.5 rounded-lg border border-rose-400/60 focus:outline-none text-right"
+                            className={`w-32 sm:w-48 bg-black/85 text-white font-black text-sm sm:text-lg px-2.5 py-0.5 rounded-lg border focus:outline-none text-right ${
+                              isPushWarsTheme ? 'border-pink-300/70' : 'border-rose-400/60'
+                            }`}
                           />
                           <button
                             type="button"
@@ -2041,7 +2174,9 @@ export function MysteryBox3DLobby({
                               }
                               setInlineEditingNameIdx(null);
                             }}
-                            className="px-2.5 py-0.5 bg-[#ef4444] text-white font-black text-xs sm:text-sm rounded-lg cursor-pointer"
+                            className={`px-2.5 py-0.5 text-white font-black text-xs sm:text-sm rounded-lg cursor-pointer ${
+                              isPushWarsTheme ? 'bg-[#ec4899]' : 'bg-[#ef4444]'
+                            }`}
                           >
                             OK
                           </button>
@@ -2055,9 +2190,13 @@ export function MysteryBox3DLobby({
                             setInlineEditingNameIdx(1);
                           }}
                           title="Click to edit Team 2 name"
-                          className="mb-1 px-3.5 sm:px-5 py-1 sm:py-1.5 rounded-xl bg-gradient-to-l from-[#dc2626] via-[#b91c1c] to-[#7f1d1d] border-2 border-rose-200/90 text-white font-black italic text-sm sm:text-xl md:text-2xl uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_0_20px_rgba(239,68,68,0.8)]"
+                          className={`mb-1 px-3.5 sm:px-5 py-1 sm:py-1.5 rounded-xl border-2 text-white font-black italic text-sm sm:text-xl md:text-2xl uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all ${
+                            isPushWarsTheme
+                              ? 'bg-gradient-to-l from-[#ec4899] via-[#db2777] to-[#be185d] border-pink-100/95 shadow-[0_0_20px_rgba(236,72,153,0.85)]'
+                              : 'bg-gradient-to-l from-[#dc2626] via-[#b91c1c] to-[#7f1d1d] border-rose-200/90 shadow-[0_0_20px_rgba(239,68,68,0.8)]'
+                          }`}
                         >
-                          <Edit3 className="w-3.5 h-3.5 sm:w-5 sm:h-5 text-rose-200 shrink-0" />
+                          <Edit3 className={`w-3.5 h-3.5 sm:w-5 sm:h-5 shrink-0 ${isPushWarsTheme ? 'text-pink-100' : 'text-rose-200'}`} />
                           <span className="truncate max-w-[160px] sm:max-w-[260px]">
                             {team2Name || 'Team 2'}
                           </span>
@@ -2067,17 +2206,25 @@ export function MysteryBox3DLobby({
                       <div
                         className="inline-block pl-3 pr-2 text-xl sm:text-3xl lg:text-4xl font-black italic uppercase tracking-tight leading-none text-right select-none overflow-visible whitespace-nowrap"
                         style={{
-                          backgroundImage:
-                            'linear-gradient(180deg, #ffffff 0%, #ffe4e6 45%, #fda4af 55%, #fff1f2 100%)',
+                          backgroundImage: isPushWarsTheme
+                            ? 'linear-gradient(180deg, #ffffff 0%, #fce7f3 48%, #fbcfe8 60%, #ffffff 100%)'
+                            : 'linear-gradient(180deg, #ffffff 0%, #ffe4e6 45%, #fda4af 55%, #fff1f2 100%)',
                           WebkitBackgroundClip: 'text',
                           WebkitTextFillColor: 'transparent',
-                          filter:
-                            'drop-shadow(0 3px 0 #090d16) drop-shadow(0 0 18px rgba(239,68,68,0.9))',
+                          filter: isPushWarsTheme
+                            ? 'drop-shadow(0 3px 0 #831843) drop-shadow(0 0 18px rgba(236,72,153,0.9))'
+                            : 'drop-shadow(0 3px 0 #090d16) drop-shadow(0 0 18px rgba(239,68,68,0.9))',
                         }}
                       >
                         {rightChar?.name || 'RONALDO'}
                       </div>
-                      <div className="w-36 sm:w-60 h-1 bg-gradient-to-l from-[#ef4444] via-[#fb7185] to-transparent mt-1 shadow-[0_0_12px_#ef4444]" />
+                      <div
+                        className={`w-36 sm:w-60 h-1 mt-1 ${
+                          isPushWarsTheme
+                            ? 'bg-gradient-to-l from-[#ff70b8] via-[#fbcfe8] to-transparent shadow-[0_0_12px_#ff70b8]'
+                            : 'bg-gradient-to-l from-[#ef4444] via-[#fb7185] to-transparent shadow-[0_0_12px_#ef4444]'
+                        }`}
+                      />
                     </div>
                   </div>
                 </div>
@@ -2092,13 +2239,17 @@ export function MysteryBox3DLobby({
                       type="button"
                       onClick={handleRandomizeAllAvatars}
                       title="Randomize Fighters"
-                      className="group relative w-full h-[94px] sm:h-[112px] lg:h-[130px] xl:h-[146px] min-w-0 rounded-md bg-gradient-to-b from-[#273249] via-[#111827] to-[#060911] border-2 border-amber-400/75 hover:border-amber-300 shadow-[0_8px_20px_rgba(0,0,0,0.8),0_0_16px_rgba(251,191,36,0.22)] hover:shadow-[0_0_24px_rgba(251,191,36,0.6)] hover:-translate-y-0.5 transition-all duration-150 flex flex-col items-center justify-between py-1.5 px-1 cursor-pointer select-none"
+                      className={`group relative w-full ${
+                        isPushWarsTheme
+                          ? 'h-[100px] sm:h-[118px] lg:h-[136px] xl:h-[150px]'
+                          : 'h-[94px] sm:h-[112px] lg:h-[130px] xl:h-[146px]'
+                      } min-w-0 rounded-md bg-gradient-to-b from-[#273249] via-[#111827] to-[#060911] border-2 border-amber-400/75 hover:border-amber-300 shadow-[0_8px_20px_rgba(0,0,0,0.8),0_0_16px_rgba(251,191,36,0.22)] hover:shadow-[0_0_24px_rgba(251,191,36,0.6)] hover:-translate-y-0.5 transition-all duration-150 flex flex-col items-center justify-between py-1.5 px-1 cursor-pointer select-none`}
                     >
                       <div className="w-full flex items-center justify-between px-0.5">
                         <span className="px-1 py-0.5 text-[9px] font-black italic uppercase leading-none bg-black/50 text-sky-300 border border-sky-400/40">
                           1P
                         </span>
-                        <span className="px-1 py-0.5 text-[9px] font-black italic uppercase leading-none bg-black/50 text-rose-300 border border-rose-400/40">
+                        <span className={`px-1 py-0.5 text-[9px] font-black italic uppercase leading-none bg-black/50 border ${isPushWarsTheme ? 'text-pink-300 border-pink-400/45' : 'text-rose-300 border-rose-400/40'}`}>
                           2P
                         </span>
                       </div>
@@ -2146,7 +2297,11 @@ export function MysteryBox3DLobby({
                     <button
                       type="button"
                       onClick={onStartGame}
-                      className="px-9 sm:px-14 py-2 sm:py-2.5 rounded-xl bg-gradient-to-r from-[#ef4444] via-[#f59e0b] to-[#eab308] hover:brightness-110 text-slate-950 font-black italic text-base sm:text-xl uppercase tracking-wider border-2 border-white shadow-[0_0_24px_rgba(245,158,11,0.75)] flex items-center justify-center cursor-pointer transition-all hover:scale-[1.03] active:translate-y-0.5"
+                      className={`px-9 sm:px-14 py-2 sm:py-2.5 rounded-xl hover:brightness-110 font-black italic text-base sm:text-xl uppercase tracking-wider border-2 border-white flex items-center justify-center cursor-pointer transition-all hover:scale-[1.03] active:translate-y-0.5 ${
+                        isPushWarsTheme
+                          ? 'bg-gradient-to-r from-[#2563eb] via-[#a855f7] to-[#ec4899] text-white shadow-[0_0_26px_rgba(236,72,153,0.7)]'
+                          : 'bg-gradient-to-r from-[#ef4444] via-[#f59e0b] to-[#eab308] text-slate-950 shadow-[0_0_24px_rgba(245,158,11,0.75)]'
+                      }`}
                     >
                       <span className="px-2">START</span>
                     </button>
@@ -2175,7 +2330,7 @@ export function MysteryBox3DLobby({
             );
           })()
         ) : (
-        <MainGamePanel fullScreen={isFullScreenPicker} compact={fitToScreen}>
+        <MainGamePanel fullScreen={isFullScreenPicker} compact={fitToScreen} themeVariant={themeVariant}>
           {/* ================================================================
            * STEP 1: SLIDERS (TEAMS, QUESTIONS + EDIT, ROUNDS or GAME TIME) + NEXT
            * ================================================================ */}
@@ -2202,7 +2357,7 @@ export function MysteryBox3DLobby({
                       <div className="inline-flex items-center gap-3 px-5 py-2.5 rounded-2xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-[3px] border-white shadow-[0_5px_0_rgba(12,45,87,0.32),0_8px_16px_rgba(12,45,87,0.2)]">
                         <span className="flex items-center gap-1.5">
                           <span className="w-3.5 h-3.5 rounded-full bg-[#38bdf8] border-2 border-white shadow-xs" />
-                          <span className="w-3.5 h-3.5 rounded-full bg-[#ef4444] border-2 border-white shadow-xs" />
+                          <span className={`w-3.5 h-3.5 rounded-full border-2 border-white shadow-xs ${isPushWarsTheme ? 'bg-[#ff58a8]' : 'bg-[#ef4444]'}`} />
                         </span>
                         <span className="text-xl sm:text-2xl font-black text-white tracking-wide uppercase tabular-nums">
                           {effectiveNumPlayers} TEAMS

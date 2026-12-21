@@ -324,6 +324,7 @@ const APP_GAMES = [
   { id: "yoga-quiz", title: "Yoga Quiz", category: "AR Camera Games", imageUrl: "/images/yoga-quiz-card.jpg?v=3", icon: "🧘" },
   // Board Trivia & Team Games
   { id: "sumo", title: "Hamster Combat", category: "Board Trivia & Team Games", imageUrl: "/images/hamster-combat-card.jpg?v=4", icon: "⚔️" },
+  { id: "push-wars", title: "Push Wars", category: "Board Trivia & Team Games", imageUrl: "/images/push-wars-card.jpg", icon: "💥" },
   { id: "mystery-box", title: "Mystery Box", category: "Board Trivia & Team Games", imageUrl: "/images/mystery-box-card.jpg?v=3", icon: "🎁" },
   { id: "neon-chain", title: "Neon Chain", category: "Board Trivia & Team Games", imageUrl: "/images/neon-chain-card.jpg?v=3", icon: "⚡" },
   { id: "bubble-sentence-pro", title: "Bubble Island", category: "Board Trivia & Team Games", imageUrl: "/images/bubble-island-card.jpg?v=3", icon: "🏝️" },
@@ -2528,6 +2529,8 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
       } else if (gameId === 'sumo') {
         updated['sumo-tags'] = nextState;
         updated['sumotags'] = nextState;
+      } else if (gameId === 'push-wars') {
+        updated['pushwars'] = nextState;
       } else if (gameId === 'bubble-sentence-pro') {
         updated['bubble-island'] = nextState;
         updated['bubblesentencepro'] = nextState;

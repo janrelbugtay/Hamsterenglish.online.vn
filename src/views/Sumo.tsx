@@ -8,16 +8,21 @@ import { ArrowLeft, Edit3, Trash2, Heart, Plus, Sparkles, BookOpen, Search, Save
 import { FighterVoiceStudioModal } from "../components/FighterVoiceStudioModal";
 import { useAuth } from "../contexts/AuthContext";
 import { GameModeModal } from "../components/GameModeModal";
+import { UnifiedStudyMode } from "../components/UnifiedStudyMode";
 import { SetupCurriculumHeader, SmartOptionInput, SmartQuestionInput, convertQuestionsContentMode } from "../components/SetupSmartControls";
 import { OptionContentMode, parseOptionContent, formatOptionContent } from "../utils/mediaAndPresets";
 import { persistUserGameToCloudAndCache } from "../utils/platformCache";
 import {
   MysteryBox3DLobby,
+  TransparentCutoutImage,
   CUTE_HAMSTER_ICONS,
   BoxDifficultyMode,
   ArenaThemeId,
 } from "../components/MysteryBox3DLobby";
 const hamsterCombatBannerImg = "/images/mb3d/hamster-combat-banner-cutout.png";
+const pushWarsBannerImg = "/images/mb3d/push-wars-banner-cutout.jpg";
+const pushWarsSingleIconImg = "/images/mb3d/push-wars-single-icon.jpg";
+const pushWarsMultiIconImg = "/images/mb3d/push-wars-multi-icon.jpg";
 import sumoNormalModeIconImg from "../assets/images/hamster_combat_normal_icon_1796662497668.jpg";
 import sumoMultiplayerPhonesQrIconImg from "../assets/images/hamster_combat_qr_icon_1796662498774.jpg";
 import {
@@ -33,6 +38,14 @@ import {
   FightingStrikeStyle,
 } from "../components/SumoStadiumEnvironment";
 import { preloadSumoModels } from "../components/Sumo3DCharacter";
+import {
+  PushWarsEnvironment,
+  PushWarsArena3D,
+  PushWarsEvent,
+  PUSH_WARS_CHARACTER_OPTIONS,
+  PushWarsAvatarIcon,
+  preloadPushWarsSprites,
+} from "../components/PushWarsArena3D";
 import { SumoRoyaleMultiplayer } from "../components/SumoRoyaleMultiplayer";
 import {
   announceTekkenVoice,
@@ -44,6 +57,11 @@ import {
   setFightingAudioVolume,
   unlockFightingAudio,
 } from "../utils/fightingAudio";
+import {
+  playPushWarsSFX,
+  setPushWarsAudioMuted,
+  setPushWarsAudioVolume,
+} from "../utils/pushWarsAudio";
 import {
   FlashcardWordCombatArena,
   FlashcardWordItem,
@@ -137,7 +155,62 @@ const BLANK_QUESTION = (): Question => ({
 const DEFAULT_QUESTIONS: Question[] = [];
 
 
-export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewState, data?: any) => void, initialGame?: any }) {
+function PlayingStageEnvironment({
+  isPushWars,
+  battlePos,
+  winner,
+  isRumbling,
+  leftCharacter,
+  rightCharacter,
+  pushEnvContainerRef,
+  children,
+}: {
+  isPushWars: boolean;
+  battlePos: number;
+  winner: string | null;
+  isRumbling: boolean;
+  leftCharacter?: SumoCharacterType;
+  rightCharacter?: SumoCharacterType;
+  pushEnvContainerRef: React.RefObject<HTMLDivElement | null>;
+  children: React.ReactNode;
+}) {
+  if (isPushWars) {
+    return (
+      <PushWarsEnvironment
+        pushPos={battlePos}
+        winner={winner}
+        isRumbling={isRumbling}
+        leftCharacter={leftCharacter}
+        rightCharacter={rightCharacter}
+        containerRef={pushEnvContainerRef}
+      >
+        {children}
+      </PushWarsEnvironment>
+    );
+  }
+  return (
+    <SumoStadiumEnvironment
+      battlePos={battlePos}
+      winner={winner}
+      isRumbling={isRumbling}
+    >
+      {children}
+    </SumoStadiumEnvironment>
+  );
+}
+
+export function Sumo({
+  onViewChange,
+  initialGame,
+  variant = 'hamster-combat',
+}: {
+  onViewChange: (view: ViewState, data?: any) => void;
+  initialGame?: any;
+  variant?: 'hamster-combat' | 'push-wars';
+}) {
+  const isPushWars = variant === 'push-wars';
+  const gameBrandTitle = isPushWars ? 'Push Wars' : 'Hamster Combat';
+  const gameTypeId = isPushWars ? 'push-wars' : 'sumo';
   const { user } = useAuth();
   const flashcardWordItems = React.useMemo<FlashcardWordItem[]>(() => {
     if (Array.isArray(initialGame?.flashcardWordItems) && initialGame.flashcardWordItems.length > 0) {
@@ -235,13 +308,21 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       cancelled = true;
     };
   }, [tournamentBracket, user?.uid]);
-  const [leftCharacter, setLeftCharacter] = useState<SumoCharacterType>('messi');
-  const [rightCharacter, setRightCharacter] = useState<SumoCharacterType>('ronaldo');
+  const [leftCharacter, setLeftCharacter] = useState<SumoCharacterType>(
+    isPushWars ? 'warrior_mouse' : 'messi'
+  );
+  const [rightCharacter, setRightCharacter] = useState<SumoCharacterType>(
+    isPushWars ? 'ninja_mouse' : 'ronaldo'
+  );
   const [cameraMode, setCameraMode] = useState<SumoCameraMode>('dynamic');
 
   useEffect(() => {
-    preloadSumoModels([leftCharacter, rightCharacter]);
-  }, [leftCharacter, rightCharacter]);
+    if (isPushWars) {
+      preloadPushWarsSprites();
+    } else {
+      preloadSumoModels([leftCharacter, rightCharacter]);
+    }
+  }, [isPushWars, leftCharacter, rightCharacter]);
   const [fontSizeScale, setFontSizeScale] = useState<'small' | 'medium' | 'large'>('medium');
   const [showFontSizePopup, setShowFontSizePopup] = useState(false);
 
@@ -341,13 +422,13 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       const now = new Date().toISOString();
 
       const gameToSave = JSON.parse(JSON.stringify({
-        name: gameData.topic || gameData.title || "Hamster Combat",
-        title: gameData.title || gameData.topic || "Hamster Combat",
+        name: gameData.topic || gameData.title || gameBrandTitle,
+        title: gameData.title || gameData.topic || gameBrandTitle,
         folderId: gameData.folderId || "",
         topic: gameData.topic || "",
         className: gameData.classLevel || "",
-        gameType: "sumo",
-        originalGameType: "sumo",
+        gameType: gameTypeId,
+        originalGameType: gameTypeId,
         customQuestions: gameData.questions,
         userId: user?.uid || 'local-user',
         creatorName: user?.displayName || user?.email?.split('@')[0] || "Teacher",
@@ -382,8 +463,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const questionsDB = allQuestionsDB.slice(0, effectiveQuestionLimit);
 
   const [timerMinutes, setTimerMinutes] = useState<number>(0);
-  const [playerNames, setPlayerNames] = useState<string[]>(['Team 1', 'Team 2']);
-  const [teamAvatars, setTeamAvatars] = useState<number[]>([4, 3]);
+  const [playerNames, setPlayerNames] = useState<string[]>(
+    isPushWars ? ['Blue Team', 'Pink Team'] : ['Team 1', 'Team 2']
+  );
+  const [teamAvatars, setTeamAvatars] = useState<number[]>(
+    isPushWars ? [1, 2] : [4, 3]
+  );
   const [lobbyDifficulty, setLobbyDifficulty] = useState<BoxDifficultyMode>('medium');
   const [answerBonusPoints, setAnswerBonusPoints] = useState<boolean>(true);
   const [wrongAnswerPenalty, setWrongAnswerPenalty] = useState<boolean>(true);
@@ -397,10 +482,18 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
   const blueDisplayName =
     activeTournamentMatch?.playerA?.name ||
-    (playerNames[0] && playerNames[0].trim() ? playerNames[0].trim() : 'Team 1');
+    (playerNames[0] && playerNames[0].trim()
+      ? playerNames[0].trim()
+      : isPushWars
+      ? 'Blue Team'
+      : 'Team 1');
   const redDisplayName =
     activeTournamentMatch?.playerB?.name ||
-    (playerNames[1] && playerNames[1].trim() ? playerNames[1].trim() : 'Team 2');
+    (playerNames[1] && playerNames[1].trim()
+      ? playerNames[1].trim()
+      : isPushWars
+      ? 'Pink Team'
+      : 'Team 2');
 
   const [questionMode, setQuestionMode] = useState<'single' | 'split'>('single');
   const [showStartBattleModal, setShowStartBattleModal] = useState(true);
@@ -489,8 +582,15 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   const [finishReason, setFinishReason] = useState<'ko' | 'perfect' | 'time' | 'draw' | null>(null);
   const [scoreDeltaFlash, setScoreDeltaFlash] = useState<{ left: { val: number; key: number } | null; right: { val: number; key: number } | null }>({ left: null, right: null });
   const [attackEvent, setAttackEvent] = useState<FightingAttackEvent | null>(null);
+  const [pushEvent, setPushEvent] = useState<PushWarsEvent | null>(null);
   const attackIdRef = useRef<number>(1);
-  const committedHpRef = useRef<{ left: number; right: number }>({ left: MAX_HP, right: MAX_HP });
+  const pushIdRef = useRef<number>(1);
+  const committedHpRef = useRef<{ left: number; right: number }>({
+    left: isPushWars ? 50 : MAX_HP,
+    right: isPushWars ? 50 : MAX_HP,
+  });
+  const committedPushPosRef = useRef<number>(50);
+  const pushEnvContainerRef = useRef<HTMLDivElement | null>(null);
   const questionShownAtRef = useRef<{ left: number; right: number }>({ left: Date.now(), right: Date.now() });
   const shieldTimersRef = useRef<{ left: any; right: any }>({ left: null, right: null });
   const [roundWinnerSide, setRoundWinnerSide] = useState<'left' | 'right' | null>(null);
@@ -622,10 +722,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   useEffect(() => {
     soundMutedGlobal = soundMuted;
     setFightingAudioMuted(soundMuted);
+    setPushWarsAudioMuted(soundMuted);
   }, [soundMuted]);
 
   useEffect(() => {
     setFightingAudioVolume(soundVolume);
+    setPushWarsAudioVolume(soundVolume);
   }, [soundVolume]);
 
   const matchOverRef = useRef(false);
@@ -671,11 +773,15 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               }
               setFinishReason(timeWinner === 'Draw' ? 'draw' : 'time');
               setWinner(timeWinner);
-              playFightingSFX('win');
-              announceTekkenVoice('Time over!', 'round');
-              if (timeWinner !== 'Draw') {
-                const winName = timeWinner === 'Blue Team' ? blueDisplayName : redDisplayName;
-                setTimeout(() => announceTekkenVoice(`${winName} wins!`, 'win'), 950);
+              if (isPushWars) {
+                playPushWarsSFX('win_celebrate');
+              } else {
+                playFightingSFX('win');
+                announceTekkenVoice('Time over!', 'round');
+                if (timeWinner !== 'Draw') {
+                  const winName = timeWinner === 'Blue Team' ? blueDisplayName : redDisplayName;
+                  setTimeout(() => announceTekkenVoice(`${winName} wins!`, 'win'), 950);
+                }
               }
               setTimeout(() => setScreen('end'), 2900);
             }
@@ -776,13 +882,16 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     setTeamPenaltyNotice({ left: null, right: null });
     setHpPenaltyFlash({ left: null, right: null });
     questionShownAtRef.current = { left: Date.now(), right: Date.now() };
-    setLeftHp(MAX_HP);
-    setRightHp(MAX_HP);
-    committedHpRef.current = { left: MAX_HP, right: MAX_HP };
+    const initialBarVal = isPushWars ? 50 : MAX_HP;
+    setLeftHp(initialBarVal);
+    setRightHp(initialBarVal);
+    committedHpRef.current = { left: initialBarVal, right: initialBarVal };
+    committedPushPosRef.current = 50;
     setFinishReason(null);
     setRoundWinnerSide(null);
     setScoreDeltaFlash({ left: null, right: null });
     setAttackEvent(null);
+    setPushEvent(null);
     setPushStep(0);
     setBattlePos(50);
     setElapsedSeconds(0);
@@ -799,14 +908,24 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     setScreen('playing');
     tournamentPairingMusicRef.current?.stop();
     battleMusicRef.current?.play();
-    playFightingSFX('round_start');
-    setRoundBanner(customIntro?.bannerText || `ROUND ${nextRoundNum}`);
-    announceTekkenVoice(
-      customIntro?.announcementText || `Round ${nextRoundNum}... Fight!`,
-      'round'
+    if (isPushWars) {
+      playPushWarsSFX('round_start');
+    } else {
+      playFightingSFX('round_start');
+      announceTekkenVoice(
+        customIntro?.announcementText ||
+          `Round ${nextRoundNum}... Fight!`,
+        'round'
+      );
+    }
+    setRoundBanner(
+      customIntro?.bannerText ||
+        (isPushWars
+          ? `ROUND ${nextRoundNum} · ${4 + nextRoundNum} PUSHES TO WIN!`
+          : `ROUND ${nextRoundNum}`)
     );
-    setTimeout(() => setRoundBanner('FIGHT!'), 800);
-    setTimeout(() => setRoundBanner(null), 1700);
+    setTimeout(() => setRoundBanner(isPushWars ? 'PUSH!' : 'FIGHT!'), 900);
+    setTimeout(() => setRoundBanner(null), 1850);
   };
 
   // Tournament Mode Handlers
@@ -832,13 +951,17 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       preloadSumoModels([nextMatch.fighterA, nextMatch.fighterB]);
     }
     if (nextMatch?.playerA && nextMatch?.playerB && !soundMuted) {
-      playFightingSFX('round_start');
-      announceTekkenVoice(
-        announceFirstMatch
-          ? `First match! ${nextMatch.playerA.name} versus ${nextMatch.playerB.name}`
-          : `Next match! ${nextMatch.playerA.name} versus ${nextMatch.playerB.name}`,
-        'round'
-      );
+      if (isPushWars) {
+        playPushWarsSFX('round_start');
+      } else {
+        playFightingSFX('round_start');
+        announceTekkenVoice(
+          announceFirstMatch
+            ? `First match! ${nextMatch.playerA.name} versus ${nextMatch.playerB.name}`
+            : `Next match! ${nextMatch.playerA.name} versus ${nextMatch.playerB.name}`,
+          'round'
+        );
+      }
     }
   };
 
@@ -925,12 +1048,16 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       }
 
       if (isTournamentComplete && winnerParticipant && !soundMuted) {
-        setTimeout(() => {
-          announceTekkenVoice(
-            `${winnerParticipant.name} is the tournament champion!`,
-            'win'
-          );
-        }, 450);
+        if (isPushWars) {
+          setTimeout(() => playPushWarsSFX('win_celebrate'), 300);
+        } else {
+          setTimeout(() => {
+            announceTekkenVoice(
+              `${winnerParticipant.name} is the tournament champion!`,
+              'win'
+            );
+          }, 450);
+        }
       }
     },
     [
@@ -1004,13 +1131,16 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     battleMusicRef.current?.stop();
     setFinishReason(earlyWinner === 'Draw' ? 'draw' : 'time');
     setWinner(earlyWinner);
-    playFightingSFX('win');
-
-    if (earlyWinner === 'Draw') {
-      announceTekkenVoice('Match ended! Draw match!', 'round');
+    if (isPushWars) {
+      playPushWarsSFX('win_celebrate');
     } else {
-      const winName = earlyWinner === 'Blue Team' ? blueDisplayName : redDisplayName;
-      announceTekkenVoice(`Match ended! ${winName} wins!`, 'win');
+      playFightingSFX('win');
+      if (earlyWinner === 'Draw') {
+        announceTekkenVoice('Match ended! Draw match!', 'round');
+      } else {
+        const winName = earlyWinner === 'Blue Team' ? blueDisplayName : redDisplayName;
+        announceTekkenVoice(`Match ended! ${winName} wins!`, 'win');
+      }
     }
     setScreen('end');
   }, [blueDisplayName, redDisplayName, clearAllQuestionTimers, clearTeamStunTimers]);
@@ -1062,6 +1192,66 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       if (stateRef.current.screen !== 'playing' || matchOverRef.current) return false;
       const isLeft = side === 'left';
       const offenderName = (isLeft ? blueDisplayName : redDisplayName).toUpperCase();
+
+      if (isPushWars) {
+        const roundTargetPushes = 4 + Math.max(1, stateRef.current.roundNumber);
+        const slipDelta = Number(((50 / roundTargetPushes) * 0.5).toFixed(2));
+        const rawNextPos = isLeft
+          ? Math.max(0, committedPushPosRef.current - slipDelta)
+          : Math.min(100, committedPushPosRef.current + slipDelta);
+        const nextPos = rawNextPos <= 0.1 ? 0 : rawNextPos >= 99.9 ? 100 : rawNextPos;
+        committedPushPosRef.current = nextPos;
+        const nextBluePct = Math.round(nextPos);
+        const nextPinkPct = 100 - nextBluePct;
+        committedHpRef.current = { left: nextBluePct, right: nextPinkPct };
+        setBattlePos(nextPos);
+        setLeftHp(nextBluePct);
+        setRightHp(nextPinkPct);
+        setPushEvent({
+          id: pushIdRef.current++,
+          pusher: side,
+          delta: slipDelta,
+          isSelfPenalty: true,
+        });
+        setIsRumbling(true);
+        setTimeout(() => setIsRumbling(false), 180);
+        const slipDisplayPct = Math.max(1, Math.round(slipDelta));
+        flashTeamHpPenalty(side, slipDisplayPct);
+        showTeamPenaltyNotice(
+          side,
+          noticeTitle,
+          isLeft
+            ? `Slipped -${slipDisplayPct}%! Pink pushes forward!`
+            : `Slipped -${slipDisplayPct}%! Blue pushes forward!`,
+          slipDisplayPct,
+          reason
+        );
+
+        const opponentConquered = isLeft ? nextPos <= 0 : nextPos >= 100;
+        if (opponentConquered) {
+          matchOverRef.current = true;
+          clearAllQuestionTimers();
+          clearTeamStunTimers();
+          const winnerSide: 'left' | 'right' = isLeft ? 'right' : 'left';
+          const winnerNameSpoken = winnerSide === 'left' ? blueDisplayName : redDisplayName;
+          const currentRoundNum = stateRef.current.roundNumber;
+          if (winnerSide === 'left') {
+            setLeftTeam((prev: any) => ({ ...prev, wins: (prev.wins || 0) + 1, pushing: false, stunned: false, frozen: false }));
+            setRightTeam((prev: any) => ({ ...prev, pushing: false, stunned: false, frozen: false }));
+          } else {
+            setRightTeam((prev: any) => ({ ...prev, wins: (prev.wins || 0) + 1, pushing: false, stunned: false, frozen: false }));
+            setLeftTeam((prev: any) => ({ ...prev, pushing: false, stunned: false, frozen: false }));
+          }
+          setFinishReason('ko');
+          setWinner(winnerSide === 'left' ? 'Blue Team' : 'Red Team');
+          playPushWarsSFX('win_celebrate');
+          setTimeout(() => setScreen('end'), 2600);
+          return true;
+        }
+        playPushWarsSFX('slip');
+        return false;
+      }
+
       const prevHp = committedHpRef.current[side];
       const nextHp = Math.max(0, prevHp - amount);
       committedHpRef.current[side] = nextHp;
@@ -1131,6 +1321,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       return false;
     },
     [
+      isPushWars,
       blueDisplayName,
       redDisplayName,
       flashTeamHpPenalty,
@@ -1311,6 +1502,111 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
         const nextStreak = (teamState.streak || 0) + 1;
         const nextScoreHits = (teamState.score || 0) + 1;
+
+        // PUSH WARS MODE: Escalating rounds — Round 1 = 5 pushes, Round 2 = 6 pushes, Round 3 = 7 pushes (+1 per round)!
+        if (isPushWars) {
+          const roundTargetPushes = 4 + Math.max(1, stateRef.current.roundNumber);
+          const isSuperPush = nextStreak >= 3;
+          const pushDelta = 50 / roundTargetPushes;
+          const rawNextPos = isLeft
+            ? Math.min(100, committedPushPosRef.current + pushDelta)
+            : Math.max(0, committedPushPosRef.current - pushDelta);
+          const nextPos = rawNextPos >= 99.9 ? 100 : rawNextPos <= 0.1 ? 0 : rawNextPos;
+          committedPushPosRef.current = nextPos;
+          const nextBluePct = Math.round(nextPos);
+          const nextPinkPct = 100 - nextBluePct;
+          committedHpRef.current = { left: nextBluePct, right: nextPinkPct };
+
+          const conquered = isLeft ? nextPos >= 100 : nextPos <= 0;
+          const fastReflexBonus = isFastAnswer && answerBonusPoints ? 40 : 0;
+          const comboPoints = answerBonusPoints
+            ? nextStreak >= 4
+              ? 250
+              : nextStreak === 3
+              ? 150
+              : nextStreak === 2
+              ? 50
+              : 0
+            : 0;
+          const hitPoints = 100 + fastReflexBonus + comboPoints;
+          const winBonus = conquered ? 500 : 0;
+          const totalAward = hitPoints + winBonus;
+          const pushDisplayPct = Math.max(1, Math.round(pushDelta));
+
+          setBattlePos(nextPos);
+          setLeftHp(nextBluePct);
+          setRightHp(nextPinkPct);
+          setPushEvent({
+            id: pushIdRef.current++,
+            pusher: sideKey,
+            delta: pushDelta,
+            isSuper: isSuperPush,
+          });
+          setIsRumbling(true);
+          setTimeout(() => setIsRumbling(false), isSuperPush ? 360 : 220);
+          flashTeamScoreDelta(sideKey, totalAward);
+          playPushWarsSFX(conquered ? 'win_celebrate' : isSuperPush ? 'mega_push' : 'push');
+
+          setTeamState((prev: any) => ({
+            ...prev,
+            pushing: true,
+            score: (prev.score || 0) + 1,
+            attempts: (prev.attempts || 0) + 1,
+            points: (prev.points || 0) + totalAward,
+            totalDamage: (prev.totalDamage || 0) + pushDisplayPct,
+            maxCombo: Math.max(prev.maxCombo || 0, nextStreak),
+            koBonus: (prev.koBonus || 0) + winBonus,
+            mistakes: 0,
+            streak: nextStreak,
+          }));
+
+          setTimeout(() => {
+            setTeamState((prev: any) => ({ ...prev, pushing: false }));
+          }, 480);
+
+          if (conquered) {
+            matchOverRef.current = true;
+            clearAllQuestionTimers();
+            clearTeamStunTimers();
+            const newWins = (teamState.wins || 0) + 1;
+            if (isLeft) {
+              setLeftTeam((prev: any) => ({ ...prev, wins: newWins, pushing: false }));
+              setRightTeam((prev: any) => ({ ...prev, pushing: false }));
+            } else {
+              setRightTeam((prev: any) => ({ ...prev, wins: newWins, pushing: false }));
+              setLeftTeam((prev: any) => ({ ...prev, pushing: false }));
+            }
+            setFinishReason('ko');
+            setWinner(isLeft ? 'Blue Team' : 'Red Team');
+            setTimeout(() => setScreen('end'), 2600);
+          } else {
+            const pushesLeft = Math.max(
+              1,
+              Math.ceil((isLeft ? 100 - nextPos : nextPos) / pushDelta - 0.05)
+            );
+            if (isSuperPush) {
+              triggerPowerCallout(
+                `💥 ${attackerName} MEGA PUSH! (${pushesLeft} more to win!)`
+              );
+            } else if (isFastAnswer) {
+              triggerPowerCallout(
+                `⚡ ${attackerName} TURBO PUSH! (${pushesLeft} more to win!)`
+              );
+            } else {
+              triggerPowerCallout(
+                `💪 ${attackerName} PUSHED! (${pushesLeft} more to win!)`
+              );
+            }
+            const nextIndex = teamState.qIndex + 1;
+            if (questionModeRef.current === 'split') {
+              startNextQuestionCountdown(sideKey, nextIndex);
+            } else {
+              startNextQuestionCountdown('single', nextIndex);
+            }
+          }
+          return;
+        }
+
         const prevDefenderHp = isLeft ? committedHpRef.current.right : committedHpRef.current.left;
         const attackerHpNow = isLeft ? committedHpRef.current.left : committedHpRef.current.right;
         const currentRage = teamState.rage || 0;
@@ -1548,7 +1844,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
           if (stunTimersRef.current[sideKey]) clearTimeout(stunTimersRef.current[sideKey]);
 
           if (nextMistakes >= 2) {
-            playSFX('freeze');
+            if (!isPushWars) playSFX('freeze');
             stunTimersRef.current[sideKey] = setTimeout(
               () => setTeamState((p: any) => ({ ...p, frozen: false, mistakes: 0 })),
               3000
@@ -1564,7 +1860,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             };
           }
 
-          playSFX('stun');
+          if (!isPushWars) playSFX('stun');
           stunTimersRef.current[sideKey] = setTimeout(
             () => setTeamState((p: any) => ({ ...p, stunned: false })),
             1000
@@ -1582,6 +1878,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       }
     },
     [
+      isPushWars,
       triggerPowerCallout,
       flashTeamScoreDelta,
       blueDisplayName,
@@ -1628,6 +1925,64 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
       const nextStreak = (teamState.streak || 0) + 1;
       const nextScoreHits = (teamState.score || 0) + 1;
+
+      if (isPushWars) {
+        const roundTargetPushes = 4 + Math.max(1, stateRef.current.roundNumber);
+        const pushDelta = 50 / (roundTargetPushes * 2);
+        const rawNextPos = isLeft
+          ? Math.min(100, committedPushPosRef.current + pushDelta)
+          : Math.max(0, committedPushPosRef.current - pushDelta);
+        const nextPos = rawNextPos >= 99.9 ? 100 : rawNextPos <= 0.1 ? 0 : rawNextPos;
+        committedPushPosRef.current = nextPos;
+        const nextBluePct = Math.round(nextPos);
+        const nextPinkPct = 100 - nextBluePct;
+        committedHpRef.current = { left: nextBluePct, right: nextPinkPct };
+        const conquered = isLeft ? nextPos >= 100 : nextPos <= 0;
+        const letterPoints = 50 + (conquered ? 500 : 0);
+        const pushDisplayPct = Math.max(1, Math.round(pushDelta));
+
+        setBattlePos(nextPos);
+        setLeftHp(nextBluePct);
+        setRightHp(nextPinkPct);
+        setPushEvent({ id: pushIdRef.current++, pusher: sideKey, delta: pushDelta });
+        setIsRumbling(true);
+        setTimeout(() => setIsRumbling(false), 220);
+        flashTeamScoreDelta(sideKey, letterPoints);
+        playPushWarsSFX(conquered ? 'win_celebrate' : 'push');
+
+        setTeamState((prev: any) => ({
+          ...prev,
+          pushing: true,
+          score: (prev.score || 0) + 1,
+          attempts: (prev.attempts || 0) + 1,
+          points: (prev.points || 0) + letterPoints,
+          totalDamage: (prev.totalDamage || 0) + pushDisplayPct,
+          maxCombo: Math.max(prev.maxCombo || 0, nextStreak),
+          streak: nextStreak,
+        }));
+        setTimeout(() => setTeamState((prev: any) => ({ ...prev, pushing: false })), 420);
+
+        if (conquered) {
+          matchOverRef.current = true;
+          const newWins = (teamState.wins || 0) + 1;
+          if (isLeft) {
+            setLeftTeam((prev: any) => ({ ...prev, wins: newWins, pushing: false }));
+            setRightTeam((prev: any) => ({ ...prev, pushing: false }));
+          } else {
+            setRightTeam((prev: any) => ({ ...prev, wins: newWins, pushing: false }));
+            setLeftTeam((prev: any) => ({ ...prev, pushing: false }));
+          }
+          setFinishReason('ko');
+          setWinner(isLeft ? 'Blue Team' : 'Red Team');
+          setTimeout(() => setScreen('end'), 2600);
+        } else {
+          triggerPowerCallout(
+            `⚡ ${attackerName} LETTER "${letter}" (${placedCount}/${totalLetters}) PUSH +${pushDisplayPct}%!`
+          );
+        }
+        return;
+      }
+
       const prevDefenderHp = isLeft ? committedHpRef.current.right : committedHpRef.current.left;
       const attackerHpNow = isLeft ? committedHpRef.current.left : committedHpRef.current.right;
       const currentRage = teamState.rage || 0;
@@ -1727,7 +2082,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         }
       }, 580);
     },
-    [blueDisplayName, redDisplayName, flashTeamScoreDelta, triggerPowerCallout]
+    [isPushWars, blueDisplayName, redDisplayName, flashTeamScoreDelta, triggerPowerCallout]
   );
 
   // 1-Word Flashcard Combat: Complete the Full Word -> Super Combo Attack & Load Next Word!
@@ -1743,6 +2098,65 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
       const attackerName = isLeft ? blueDisplayName.toUpperCase() : redDisplayName.toUpperCase();
 
       const nextStreak = Math.max(3, (teamState.streak || 0) + 1);
+
+      if (isPushWars) {
+        const roundTargetPushes = 4 + Math.max(1, stateRef.current.roundNumber);
+        const pushDelta = 50 / roundTargetPushes;
+        const rawNextPos = isLeft
+          ? Math.min(100, committedPushPosRef.current + pushDelta)
+          : Math.max(0, committedPushPosRef.current - pushDelta);
+        const nextPos = rawNextPos >= 99.9 ? 100 : rawNextPos <= 0.1 ? 0 : rawNextPos;
+        committedPushPosRef.current = nextPos;
+        const nextBluePct = Math.round(nextPos);
+        const nextPinkPct = 100 - nextBluePct;
+        committedHpRef.current = { left: nextBluePct, right: nextPinkPct };
+        const conquered = isLeft ? nextPos >= 100 : nextPos <= 0;
+        const totalAward = 200 + (conquered ? 500 : 0);
+        const pushDisplayPct = Math.max(1, Math.round(pushDelta));
+
+        setBattlePos(nextPos);
+        setLeftHp(nextBluePct);
+        setRightHp(nextPinkPct);
+        setPushEvent({ id: pushIdRef.current++, pusher: sideKey, delta: pushDelta, isSuper: true });
+        setIsRumbling(true);
+        setTimeout(() => setIsRumbling(false), 360);
+        flashTeamScoreDelta(sideKey, totalAward);
+        playPushWarsSFX(conquered ? 'win_celebrate' : 'mega_push');
+
+        setTeamState((prev: any) => ({
+          ...prev,
+          pushing: true,
+          score: (prev.score || 0) + 1,
+          attempts: (prev.attempts || 0) + 1,
+          points: (prev.points || 0) + totalAward,
+          totalDamage: (prev.totalDamage || 0) + pushDisplayPct,
+          maxCombo: Math.max(prev.maxCombo || 0, nextStreak),
+          streak: nextStreak,
+        }));
+        setTimeout(() => setTeamState((prev: any) => ({ ...prev, pushing: false })), 500);
+
+        if (conquered) {
+          matchOverRef.current = true;
+          const newWins = (teamState.wins || 0) + 1;
+          if (isLeft) {
+            setLeftTeam((prev: any) => ({ ...prev, wins: newWins, pushing: false }));
+            setRightTeam((prev: any) => ({ ...prev, pushing: false }));
+          } else {
+            setRightTeam((prev: any) => ({ ...prev, wins: newWins, pushing: false }));
+            setLeftTeam((prev: any) => ({ ...prev, pushing: false }));
+          }
+          setFinishReason('ko');
+          setWinner(isLeft ? 'Blue Team' : 'Red Team');
+          setTimeout(() => setScreen('end'), 2600);
+        } else {
+          triggerPowerCallout(
+            `🔥 ${attackerName} COMPLETED "${completedWord}"! MEGA PUSH +${pushDisplayPct}%!`
+          );
+          setTimeout(() => setFlashcardWordIdx((prev) => prev + 1), 520);
+        }
+        return;
+      }
+
       const prevDefenderHp = isLeft ? committedHpRef.current.right : committedHpRef.current.left;
       const attackerHpNow = isLeft ? committedHpRef.current.left : committedHpRef.current.right;
       const currentRage = teamState.rage || 0;
@@ -1842,7 +2256,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         }
       }, 1450);
     },
-    [blueDisplayName, redDisplayName, flashTeamScoreDelta, triggerPowerCallout]
+    [isPushWars, blueDisplayName, redDisplayName, flashTeamScoreDelta, triggerPowerCallout]
   );
 
   // 1-Word Flashcard Combat: Wrong letter clicked or dropped -> -10 HP to offending character!
@@ -2132,11 +2546,16 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
   if (screen === 'royale') {
     return (
       <SumoRoyaleMultiplayer
-        key={`${royaleRole}_${royaleInitialCode || 'host'}`}
+        key={`${royaleRole}_${royaleInitialCode || 'host'}_${variant}`}
         role={royaleRole}
         initialRoomCode={royaleInitialCode}
-        gameTitle={activeGame?.title || activeGame?.topic || 'Hamster Combat Royale'}
+        gameTitle={
+          activeGame?.title ||
+          activeGame?.topic ||
+          (isPushWars ? 'Push Wars Royale' : 'Hamster Combat Royale')
+        }
         questions={activeGame?.questions || DEFAULT_QUESTIONS}
+        gameVariant={variant}
         onExit={() => {
           if (royaleRole === 'student') {
             try {
@@ -2164,161 +2583,23 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
   if (screen === 'study') {
     const studyQuestions = activeGame?.questions || DEFAULT_QUESTIONS;
-    const currentQ = studyQuestions[studyIndex];
-    
     return (
-      <div id="game-container" className="w-full min-h-full flex-1 bg-white text-black flex flex-col font-sans p-4 sm:p-6 md:p-8 relative">
-        {/* Header — Pure White Background with Black Text & Top-Right Font Size Pop-Up */}
-        <div className="flex items-center justify-between p-4 bg-white rounded-2xl mb-8 border-2 border-slate-200 shadow-xs">
-           <button 
-             onClick={() => setScreen('menu')}
-             className="flex items-center gap-2 py-2 px-4 rounded-full transition-all bg-white hover:bg-slate-100 border-2 border-slate-300 text-black font-bold cursor-pointer"
-           >
-             <ArrowLeft size={20} className="text-black" /> Back to Menu
-           </button>
-           <div className="flex items-center gap-3">
-             <div className="text-lg sm:text-xl font-black text-black">
-                Question {studyIndex + 1} of {studyQuestions.length}
-             </div>
-             <div className="relative">
-               <button
-                 onClick={() => setShowFontSizePopup((prev) => !prev)}
-                 className="px-3.5 py-2 rounded-full bg-white hover:bg-slate-100 border-2 border-slate-300 text-black font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer"
-                 title="Change Font Size (Small, Medium, Large)"
-               >
-                 <Type size={16} className="text-black" />
-                 <span className="capitalize">{fontSizeScale}</span>
-               </button>
-               {showFontSizePopup && (
-                 <>
-                   <div
-                     className="fixed inset-0 z-40"
-                     onClick={() => setShowFontSizePopup(false)}
-                   />
-                   <div className="absolute right-0 mt-2 w-48 bg-white rounded-2xl shadow-2xl border-2 border-slate-300 p-2 z-50">
-                     <div className="text-[10px] font-black uppercase tracking-wider text-slate-500 px-2.5 py-1">
-                       Font Size
-                     </div>
-                     {([
-                       { id: 'small', label: 'Small', badge: 'A' },
-                       { id: 'medium', label: 'Medium', badge: 'A+' },
-                       { id: 'large', label: 'Large', badge: 'A++' },
-                     ] as const).map((item) => {
-                       const active = fontSizeScale === item.id;
-                       return (
-                         <button
-                           key={item.id}
-                           onClick={() => {
-                             setFontSizeScale(item.id);
-                             setShowFontSizePopup(false);
-                           }}
-                           className={`w-full flex items-center justify-between px-3 py-2 rounded-xl font-black text-xs sm:text-sm transition-all cursor-pointer mb-1 last:mb-0 ${
-                             active
-                               ? 'bg-black text-white'
-                               : 'text-black hover:bg-slate-100'
-                           }`}
-                         >
-                           <span>{item.label}</span>
-                           <span className={`px-2 py-0.5 rounded-md text-xs font-black ${active ? 'bg-white/20 text-white' : 'bg-slate-100 text-black'}`}>
-                             {item.badge}
-                           </span>
-                         </button>
-                       );
-                     })}
-                   </div>
-                 </>
-               )}
-             </div>
-           </div>
-        </div>
-        
-        {/* Main Content — Pure White Background & Crisp Black Text */}
-        <div className="flex-1 flex flex-col items-center justify-center p-4 max-w-5xl mx-auto w-full">
-           {studyQuestions.length > 0 ? (
-              <>
-                 {(() => {
-                   const parsedQ = parseOptionContent(currentQ?.text || "");
-                   const qImg = currentQ?.image || parsedQ.imageUrl;
-                   const qText = currentQ?.image ? currentQ?.text || "" : (parsedQ.text || currentQ?.text || "");
-                   return (
-                     <div className={`flex ${qImg ? 'flex-row items-center justify-center gap-4 sm:gap-6' : 'flex-col items-center justify-center gap-4'} mb-10 w-full`}>
-                       {qImg && (
-                         <img
-                           src={qImg}
-                           alt="Question"
-                           referrerPolicy="no-referrer"
-                           className="shrink-0 max-h-36 sm:max-h-48 object-contain rounded-2xl border-2 border-slate-200 bg-slate-50 p-2 shadow-sm"
-                         />
-                       )}
-                       {qText && (
-                         <h1 className={`${getQuestionFontSize(qText, false)} font-black text-black tracking-tight leading-snug ${qImg ? 'text-left' : 'text-center'} max-w-full min-w-0 break-words`}>
-                             {renderQuestionText(qText)}
-                         </h1>
-                       )}
-                     </div>
-                   );
-                 })()}
-                 
-                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
-                     {currentQ?.options.map((opt, i) => {
-                         if (!opt || opt.trim() === '') return null;
-                         const isSelected = studySelectedOption === i;
-                         const isCorrect = i === currentQ.answerIndex;
-                         const showAsCorrect = studySelectedOption !== null && isCorrect;
-                         const showAsIncorrect = studySelectedOption !== null && isSelected && !isCorrect;
-                         
-                         return (
-                             <button
-                                 key={i}
-                                 onClick={() => {
-                                     if (studySelectedOption === null) {
-                                         setStudySelectedOption(i);
-                                     }
-                                 }}
-                                 disabled={studySelectedOption !== null}
-                                 className={`relative p-6 rounded-2xl ${getOptionFontSize(opt, 2)} font-bold transition-all duration-200 border-2 cursor-pointer ${
-                                     showAsCorrect
-                                       ? 'bg-green-500 text-white border-green-600 shadow-[0_6px_0_#15803d] scale-[1.02] z-10'
-                                       : showAsIncorrect
-                                         ? 'bg-red-500 text-white border-red-600 shadow-[0_4px_0_#991b1b]'
-                                         : studySelectedOption !== null
-                                           ? 'bg-white text-black/40 border-slate-200 shadow-none'
-                                           : 'bg-white text-black border-slate-300 hover:border-black hover:bg-slate-50 shadow-[0_5px_0_#cbd5e1]'
-                                 }`}
-                             >
-                                 <div className="flex items-center justify-center gap-4">
-                                     <span>{opt}</span>
-                                     {showAsCorrect && <span className="text-2xl font-black">✓</span>}
-                                     {showAsIncorrect && <span className="text-2xl font-black">✕</span>}
-                                 </div>
-                             </button>
-                         );
-                     })}
-                 </div>
-                 
-                 <div className={`mt-12 h-20 transition-all duration-300 ${studySelectedOption !== null ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'}`}>
-                     <button
-                         onClick={() => {
-                             if (studyIndex < studyQuestions.length - 1) {
-                                 setStudyIndex(studyIndex + 1);
-                                 setStudySelectedOption(null);
-                             } else {
-                                 setScreen('menu');
-                                 setStudyIndex(0);
-                                 setStudySelectedOption(null);
-                             }
-                         }}
-                         className="px-10 py-4 bg-black hover:bg-slate-800 text-white font-black text-xl rounded-full shadow-[0_6px_0_#334155] active:translate-y-1 active:shadow-none transition-all cursor-pointer"
-                     >
-                         {studyIndex < studyQuestions.length - 1 ? 'Next Question →' : 'Finish Study'}
-                     </button>
-                 </div>
-              </>
-           ) : (
-              <div className="text-black text-3xl font-bold">No questions available!</div>
-           )}
-        </div>
-      </div>
+      <UnifiedStudyMode
+        questions={studyQuestions}
+        onClose={() => {
+          setScreen('menu');
+          setStudyIndex(0);
+          setStudySelectedOption(null);
+        }}
+        backLabel="Back to Menu"
+        title="Study Mode"
+        itemLabel="Question"
+        initialIndex={studyIndex}
+        containerId="sumo-study-container"
+        zIndexClass="z-[100]"
+        defaultTheme="classroom"
+        autoGenerateChoices={true}
+      />
     );
   }
 
@@ -2326,10 +2607,12 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
     return (
       <div id="game-container" className="w-full min-h-full flex-1 relative select-none flex flex-col">
         <MysteryBox3DLobby
-          headerBannerSrc={hamsterCombatBannerImg}
-          headerBannerAlt="Hamster Combat"
+          headerBannerSrc={isPushWars ? pushWarsBannerImg : hamsterCombatBannerImg}
+          headerBannerAlt={gameBrandTitle}
+          headerBannerFramed={false}
+          themeVariant={isPushWars ? 'push-wars' : 'default'}
           showModeAndTheme={false}
-          optionsSubtitle="Adjust Hamster Combat sound volume, bonus points, and study options"
+          optionsSubtitle={`Adjust ${gameBrandTitle} sound volume, bonus points, and study options`}
           fixedTeamCount={2}
           numPlayers={2}
           onSelectNumPlayers={() => {}}
@@ -2351,46 +2634,95 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             });
           }}
           teamAvatars={teamAvatars}
-          teamsSubtitle="Click a fighter portrait to pick from 10 3D fighters — including Warrior Mouse, Fighter, Ronaldo, Messi GOAT, Mia, Mike, Annie, Finn, Shrimpken, and Hamster English!"
-          customCharacterOptions={SUMO_CHARACTER_OPTIONS.map((opt, i) => {
-            const swatchMap: Record<string, string[]> = {
-              warrior_mouse: ['#ef4444', '#1e293b', '#f8fafc', '#94a3b8'],
-              fighter: ['#f59e0b', '#dc2626', '#78350f', '#fde68a'],
-              ronaldo: ['#10b981', '#dc2626', '#facc15', '#0f172a'],
-              messi: ['#38bdf8', '#facc15', '#ffffff', '#0f172a'],
-              mia: ['#ec4899', '#f472b6', '#ffffff', '#1e293b'],
-              mike: ['#f97316', '#38bdf8', '#facc15', '#0f172a'],
-              annie: ['#a855f7', '#f472b6', '#38bdf8', '#1e293b'],
-              finn: ['#38bdf8', '#f8fafc', '#22c55e', '#1e3a8a'],
-              shrimpken: ['#fb923c', '#ef4444', '#fef3c7', '#7c2d12'],
-              hamster_english: ['#f59e0b', '#2563eb', '#ef4444', '#fef3c7'],
-            };
-            return {
-              id: i + 1,
-              name: opt.name,
-              subtitle: opt.title,
-              badge: '3D FIGHTER',
-              swatches: swatchMap[opt.id] || ['#ef4444', '#f59e0b', '#1e293b'],
-              renderAvatar: (teamIdx: number) => (
-                <SumoCharacter
-                  team={teamIdx === 0 ? 'left' : 'right'}
-                  character={opt.id}
-                  size="library"
-                  viewMode="library"
-                />
-              ),
-              renderShowcase: (teamIdx: number, actionTrigger?: number) => (
-                <SumoCharacter
-                  team={teamIdx === 0 ? 'left' : 'right'}
-                  character={opt.id}
-                  size="hero"
-                  viewMode="tekken_hero"
-                  actionTrigger={actionTrigger}
-                />
-              ),
-            };
-          })}
+          teamsSubtitle={
+            isPushWars
+              ? "Pick from 12 colorful 2D Push Wars champions — each fighter brings their own signature color to the arena!"
+              : "Click a fighter portrait to pick from 10 3D fighters — including Warrior Mouse, Fighter, Ronaldo, Messi GOAT, Mia, Mike, Annie, Finn, Shrimpken, and Hamster English!"
+          }
+          customCharacterOptions={
+            isPushWars
+              ? PUSH_WARS_CHARACTER_OPTIONS.map((opt, i) => ({
+                  id: i + 1,
+                  name: opt.label,
+                  subtitle: opt.teamLabel,
+                  badge: '2D PUSHER',
+                  swatches: opt.swatches,
+                  renderAvatar: (teamIdx: number) => (
+                    <div className="w-full h-full flex items-end justify-center pt-0.5">
+                      <PushWarsAvatarIcon
+                        character={opt.id}
+                        fallbackSide={teamIdx === 0 ? 'left' : 'right'}
+                        pose="ready"
+                        fill
+                        className="h-[92%] w-auto max-w-[94%]"
+                      />
+                    </div>
+                  ),
+                  renderShowcase: (teamIdx: number) => (
+                    <div className="w-full h-full flex items-center justify-center px-2 py-1">
+                      <PushWarsAvatarIcon
+                        character={opt.id}
+                        fallbackSide={teamIdx === 0 ? 'left' : 'right'}
+                        pose="ready"
+                        fill
+                        className="h-[255px] sm:h-[325px] md:h-[380px] lg:h-[430px] max-h-[97%] w-auto max-w-[95%] drop-shadow-[0_14px_24px_rgba(15,23,42,0.42)] transition-transform duration-200 group-hover:scale-[1.03]"
+                      />
+                    </div>
+                  ),
+                }))
+              : SUMO_CHARACTER_OPTIONS.map((opt, i) => {
+                  const swatchMap: Record<string, string[]> = {
+                    warrior_mouse: ['#ef4444', '#1e293b', '#f8fafc', '#94a3b8'],
+                    fighter: ['#f59e0b', '#dc2626', '#78350f', '#fde68a'],
+                    ronaldo: ['#10b981', '#dc2626', '#facc15', '#0f172a'],
+                    messi: ['#38bdf8', '#facc15', '#ffffff', '#0f172a'],
+                    mia: ['#ec4899', '#f472b6', '#ffffff', '#1e293b'],
+                    mike: ['#f97316', '#38bdf8', '#facc15', '#0f172a'],
+                    annie: ['#a855f7', '#f472b6', '#38bdf8', '#1e293b'],
+                    finn: ['#38bdf8', '#f8fafc', '#22c55e', '#1e3a8a'],
+                    shrimpken: ['#fb923c', '#ef4444', '#fef3c7', '#7c2d12'],
+                    hamster_english: ['#f59e0b', '#2563eb', '#ef4444', '#fef3c7'],
+                  };
+                  return {
+                    id: i + 1,
+                    name: opt.name,
+                    subtitle: opt.title,
+                    badge: '3D FIGHTER',
+                    swatches: swatchMap[opt.id] || ['#ef4444', '#f59e0b', '#1e293b'],
+                    renderAvatar: (teamIdx: number) => (
+                      <SumoCharacter
+                        team={teamIdx === 0 ? 'left' : 'right'}
+                        character={opt.id}
+                        size="library"
+                        viewMode="library"
+                      />
+                    ),
+                    renderShowcase: (teamIdx: number, actionTrigger?: number) => (
+                      <SumoCharacter
+                        team={teamIdx === 0 ? 'left' : 'right'}
+                        character={opt.id}
+                        size="hero"
+                        viewMode="tekken_hero"
+                        actionTrigger={actionTrigger}
+                      />
+                    ),
+                  };
+                })
+          }
           onChangeTeamAvatar={(teamIndex, avatarId) => {
+            if (isPushWars) {
+              const safeIdx = (avatarId - 1) % PUSH_WARS_CHARACTER_OPTIONS.length;
+              const chosen = PUSH_WARS_CHARACTER_OPTIONS[safeIdx] || PUSH_WARS_CHARACTER_OPTIONS[0];
+              setTeamAvatars((prev) => {
+                const next = [...prev];
+                next[teamIndex] = safeIdx + 1;
+                return next;
+              });
+              if (teamIndex === 0) setLeftCharacter(chosen.id);
+              if (teamIndex === 1) setRightCharacter(chosen.id);
+              if (!soundMuted) playPushWarsSFX('select');
+              return;
+            }
             setTeamAvatars((prev) => {
               const next = [...prev];
               next[teamIndex] = avatarId;
@@ -2413,6 +2745,21 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             }
           }}
           onRandomizeTeamAvatars={() => {
+            if (isPushWars) {
+              const pool = Array.from(
+                { length: PUSH_WARS_CHARACTER_OPTIONS.length },
+                (_, idx) => idx + 1
+              ).sort(() => Math.random() - 0.5);
+              const a0 = pool[0] ?? 1;
+              const a1 = pool[1] ?? 2;
+              setTeamAvatars([a0, a1]);
+              const c0 = PUSH_WARS_CHARACTER_OPTIONS[(a0 - 1) % PUSH_WARS_CHARACTER_OPTIONS.length];
+              const c1 = PUSH_WARS_CHARACTER_OPTIONS[(a1 - 1) % PUSH_WARS_CHARACTER_OPTIONS.length];
+              if (c0) setLeftCharacter(c0.id);
+              if (c1) setRightCharacter(c1.id);
+              if (!soundMuted) playPushWarsSFX('select');
+              return;
+            }
             const pool = Array.from(
               { length: SUMO_CHARACTER_OPTIONS.length },
               (_, idx) => idx + 1
@@ -2463,10 +2810,16 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         {/* Initial Battle Mode Selection Modal: Normal Mode (Single Questions) vs Multiplayer QR Mode */}
         {showStartBattleModal && (
           <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[#072647]/65 backdrop-blur-sm animate-in fade-in duration-200">
-            <div className="bg-gradient-to-b from-[#e4f3ff] via-[#cde8ff] to-[#b5dcff] rounded-[2.4rem] p-6 sm:p-8 md:p-10 max-w-xl w-full text-center shadow-[0_24px_50px_rgba(9,63,120,0.45),inset_0_4px_0_rgba(255,255,255,0.95)] border-[5px] border-white relative">
+            <div
+              className={`rounded-[2.4rem] p-6 sm:p-8 md:p-10 max-w-xl w-full text-center border-[5px] border-white relative ${
+                isPushWars
+                  ? 'bg-gradient-to-r from-[#d5efff] via-[#f6f0ff] to-[#ffdbf0] shadow-[0_24px_55px_rgba(37,99,235,0.28),0_12px_40px_rgba(236,72,153,0.28),inset_0_4px_0_rgba(255,255,255,0.95)]'
+                  : 'bg-gradient-to-b from-[#e4f3ff] via-[#cde8ff] to-[#b5dcff] shadow-[0_24px_50px_rgba(9,63,120,0.45),inset_0_4px_0_rgba(255,255,255,0.95)]'
+              }`}
+            >
               <button
                 onClick={() => setShowStartBattleModal(false)}
-                className="absolute top-5 right-5 w-10 h-10 rounded-full bg-white/80 hover:bg-white text-[#0d3b66] flex items-center justify-center shadow-sm cursor-pointer transition-transform hover:scale-105"
+                className="absolute top-5 right-5 w-10 h-10 rounded-full bg-white/85 hover:bg-white text-[#0d3b66] flex items-center justify-center shadow-sm cursor-pointer transition-transform hover:scale-105"
                 title="Close"
               >
                 <X size={22} strokeWidth={3} />
@@ -2476,29 +2829,41 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 className="text-2xl sm:text-3xl md:text-4xl font-black text-[#072b4d] uppercase tracking-tight mb-6"
                 style={{ fontFamily: "'Fredoka', 'Nunito', sans-serif" }}
               >
-                CHOOSE BATTLE MODE
+                {isPushWars ? 'CHOOSE PUSH MODE' : 'CHOOSE BATTLE MODE'}
               </h2>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 {/* SINGLE DEVICE MODE */}
                 <button
                   onClick={() => setShowStartBattleModal(false)}
-                  className="group p-5 sm:p-6 rounded-3xl border-[3px] border-white bg-white hover:bg-white transition-all shadow-[0_6px_0_#7cb8e8,0_10px_20px_rgba(12,74,138,0.18)] hover:scale-[1.02] active:translate-y-0.5 cursor-pointer flex flex-col items-center justify-between gap-4"
+                  className={`group p-5 sm:p-6 rounded-3xl border-[3px] border-white bg-white hover:bg-white transition-all hover:scale-[1.02] active:translate-y-0.5 cursor-pointer flex flex-col items-center justify-between gap-4 ${
+                    isPushWars
+                      ? 'shadow-[0_6px_0_#60b6ff,0_10px_20px_rgba(37,99,235,0.18)]'
+                      : 'shadow-[0_6px_0_#7cb8e8,0_10px_20px_rgba(12,74,138,0.18)]'
+                  }`}
                 >
                   <div className="flex flex-col items-center gap-2.5">
                     <div className="w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center overflow-hidden">
-                      <img
-                        src={sumoNormalModeIconImg}
-                        alt="Single Device"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-200 select-none pointer-events-none"
-                      />
+                      {isPushWars ? (
+                        <TransparentCutoutImage
+                          src={pushWarsSingleIconImg}
+                          alt="Push Wars Single Device"
+                          className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-200 select-none pointer-events-none"
+                        />
+                      ) : (
+                        <img
+                          src={sumoNormalModeIconImg}
+                          alt="Single Device"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-200 select-none pointer-events-none"
+                        />
+                      )}
                     </div>
                     <span className="font-black text-xl sm:text-2xl text-[#072b4d] uppercase tracking-tight">
                       Single Device
                     </span>
                   </div>
-                  <div className="inline-flex items-center justify-center w-full py-3 rounded-2xl bg-gradient-to-b from-[#33b6ff] via-[#1393eb] to-[#0b74c4] text-white text-sm font-black uppercase tracking-wider border-b-[4px] border-[#064a80] shadow-sm">
+                  <div className="inline-flex items-center justify-center w-full py-3 rounded-2xl bg-gradient-to-b from-[#4daeff] via-[#2594f5] to-[#1272d4] text-white text-sm font-black uppercase tracking-wider border-b-[4px] border-[#094a94] shadow-sm">
                     Select →
                   </div>
                 </button>
@@ -2511,22 +2876,40 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                     setRoyaleInitialCode(undefined);
                     setScreen('royale');
                   }}
-                  className="group p-5 sm:p-6 rounded-3xl border-[3px] border-white bg-white hover:bg-white transition-all shadow-[0_6px_0_#7cb8e8,0_10px_20px_rgba(12,74,138,0.18)] hover:scale-[1.02] active:translate-y-0.5 cursor-pointer flex flex-col items-center justify-between gap-4"
+                  className={`group p-5 sm:p-6 rounded-3xl border-[3px] border-white bg-white hover:bg-white transition-all hover:scale-[1.02] active:translate-y-0.5 cursor-pointer flex flex-col items-center justify-between gap-4 ${
+                    isPushWars
+                      ? 'shadow-[0_6px_0_#f472b6,0_10px_20px_rgba(236,72,153,0.2)]'
+                      : 'shadow-[0_6px_0_#7cb8e8,0_10px_20px_rgba(12,74,138,0.18)]'
+                  }`}
                 >
                   <div className="flex flex-col items-center gap-2.5">
                     <div className="w-36 h-36 sm:w-40 sm:h-40 flex items-center justify-center overflow-hidden">
-                      <img
-                        src={sumoMultiplayerPhonesQrIconImg}
-                        alt="Multiplayer"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-200 select-none pointer-events-none"
-                      />
+                      {isPushWars ? (
+                        <TransparentCutoutImage
+                          src={pushWarsMultiIconImg}
+                          alt="Push Wars Multiplayer"
+                          className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-200 select-none pointer-events-none"
+                        />
+                      ) : (
+                        <img
+                          src={sumoMultiplayerPhonesQrIconImg}
+                          alt="Multiplayer"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-200 select-none pointer-events-none"
+                        />
+                      )}
                     </div>
                     <span className="font-black text-xl sm:text-2xl text-[#072b4d] uppercase tracking-tight">
                       Multiplayer
                     </span>
                   </div>
-                  <div className="inline-flex items-center justify-center w-full py-3 rounded-2xl bg-gradient-to-b from-[#f43f5e] via-[#e11d48] to-[#be123c] text-white text-sm font-black uppercase tracking-wider border-b-[4px] border-[#881337] shadow-sm">
+                  <div
+                    className={`inline-flex items-center justify-center w-full py-3 rounded-2xl text-white text-sm font-black uppercase tracking-wider border-b-[4px] shadow-sm ${
+                      isPushWars
+                        ? 'bg-gradient-to-b from-[#ff70b8] via-[#ff58a8] to-[#db2777] border-[#9d174d]'
+                        : 'bg-gradient-to-b from-[#f43f5e] via-[#e11d48] to-[#be123c] border-[#881337]'
+                    }`}
+                  >
                     Host QR →
                   </div>
                 </button>
@@ -2543,7 +2926,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             name: activeGame?.title,
             topic: activeGame?.topic,
             className: activeGame?.classLevel,
-            gameType: 'sumo',
+            gameType: gameTypeId,
             customQuestions: activeGame?.questions || DEFAULT_QUESTIONS
           }}
           onClose={() => setShowModeModal(false)}
@@ -2692,8 +3075,10 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         isWinner: leftWon,
         points: leftTeam.points || 0,
         wins: leftTeam.wins || 0,
-        accentText: 'text-sky-400',
-        borderClass: leftWon ? 'border-amber-400/90 bg-slate-900/95' : 'border-white/15 bg-slate-900/75',
+        accentText: isPushWars ? 'text-[#6cc2ff]' : 'text-sky-400',
+        borderClass: leftWon
+          ? 'border-amber-400/90 bg-slate-900/95'
+          : 'border-white/20 bg-slate-900/80',
       },
       {
         side: 'right' as const,
@@ -2701,15 +3086,25 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
         isWinner: rightWon,
         points: rightTeam.points || 0,
         wins: rightTeam.wins || 0,
-        accentText: 'text-rose-400',
-        borderClass: rightWon ? 'border-amber-400/90 bg-slate-900/95' : 'border-white/15 bg-slate-900/75',
+        accentText: isPushWars ? 'text-[#ff70b8]' : 'text-rose-400',
+        borderClass: rightWon
+          ? 'border-amber-400/90 bg-slate-900/95'
+          : 'border-white/20 bg-slate-900/80',
       },
     ];
 
     return (
       <div
         id="game-container"
-        className="w-full min-h-full flex-1 bg-slate-950 text-white flex flex-col items-center justify-center font-sans p-4 sm:p-6 overflow-y-auto relative"
+        className={`w-full min-h-full flex-1 text-white flex flex-col items-center justify-center font-sans p-4 sm:p-6 overflow-y-auto relative ${
+          isPushWars
+            ? leftWon
+              ? 'bg-gradient-to-br from-[#1e88e5] via-[#2f96ff] to-[#0f172a]'
+              : rightWon
+              ? 'bg-gradient-to-br from-[#db2777] via-[#ff58a8] to-[#0f172a]'
+              : 'bg-gradient-to-r from-[#2f96ff] via-[#1e293b] to-[#ff58a8]'
+            : 'bg-slate-950'
+        }`}
       >
 
         {/* Top Navigation Controls */}
@@ -2771,10 +3166,16 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
             <h2
               className={`text-4xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tight leading-none text-balance ${
-                isDraw ? 'text-amber-300' : leftWon ? 'text-sky-300' : 'text-rose-400'
+                isDraw
+                  ? 'text-amber-300'
+                  : leftWon
+                  ? 'text-sky-300'
+                  : isPushWars
+                  ? 'text-[#ff70b8]'
+                  : 'text-rose-400'
               }`}
             >
-              {isDraw ? 'Draw Match!' : `${winnerLabel} Wins!`}
+              {isDraw ? 'Draw Match!' : isPushWars ? `👑 ${winnerLabel} Wins the Push!` : `${winnerLabel} Wins!`}
             </h2>
 
             {isTournamentEnd && !isDraw && (
@@ -2808,12 +3209,14 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                   <div>
                     <div className="text-3xl sm:text-4xl font-black text-white leading-none">
                       {isTournamentEnd
-                        ? `${fc.side === 'left' ? leftHp : rightHp} HP`
+                        ? `${fc.side === 'left' ? leftHp : rightHp}${isPushWars ? '%' : ' HP'}`
                         : fc.wins}
                     </div>
                     <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mt-1.5">
                       {isTournamentEnd
-                        ? 'Remaining HP'
+                        ? isPushWars
+                          ? 'Territory'
+                          : 'Remaining HP'
                         : fc.wins === 1
                         ? 'Round Won'
                         : 'Rounds Won'}
@@ -2951,7 +3354,9 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                 onClick={() => startGame(true)}
                 className="px-8 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:translate-y-0.5 text-slate-950 font-black text-base sm:text-lg shadow-[0_4px_0_#b45309] transition-all cursor-pointer whitespace-nowrap shrink-0"
               >
-                Continue
+                {isPushWars
+                  ? `Round ${roundNumber + 1} (${5 + roundNumber} Pushes) →`
+                  : 'Continue'}
               </button>
               <button
                 onClick={() => {
@@ -3003,10 +3408,14 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
 
     return (
       <div id="game-container" className="w-full h-[100dvh] max-h-[100dvh] select-none overflow-hidden font-sans relative flex flex-col">
-        <SumoStadiumEnvironment 
-          battlePos={battlePos} 
-          winner={winner} 
+        <PlayingStageEnvironment
+          isPushWars={isPushWars}
+          battlePos={battlePos}
+          winner={winner}
           isRumbling={isRumbling}
+          leftCharacter={leftCharacter}
+          rightCharacter={rightCharacter}
+          pushEnvContainerRef={pushEnvContainerRef}
         >
           {/* TOP FIGHTING ARENA HUD: Tekken-Inspired Dual Slanted Health Bars, Center Timer, Fighter Portraits & Utility Controls */}
           <div className="w-full flex flex-col gap-0.5 sm:gap-1.5 shrink-0 z-50 relative px-0.5 sm:px-2">
@@ -3052,17 +3461,19 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                   <span className="hidden sm:inline">Fighters</span>
                 </button>
 
-                <button
-                  onClick={() => {
-                    setVoiceStudioFighter(rightCharacter || 'ronaldo');
-                    setShowVoiceStudioModal(true);
-                  }}
-                  className="px-2 sm:px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-white font-black text-[11px] flex items-center gap-1 transition-all cursor-pointer touch-manipulation"
-                  title="Customize Fighter Voices & Shouts"
-                >
-                  <Mic size={14} className="text-amber-300" />
-                  <span className="hidden md:inline">Voices</span>
-                </button>
+                {!isPushWars && (
+                  <button
+                    onClick={() => {
+                      setVoiceStudioFighter(rightCharacter || 'ronaldo');
+                      setShowVoiceStudioModal(true);
+                    }}
+                    className="px-2 sm:px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-white font-black text-[11px] flex items-center gap-1 transition-all cursor-pointer touch-manipulation"
+                    title="Customize Fighter Voices & Shouts"
+                  >
+                    <Mic size={14} className="text-amber-300" />
+                    <span className="hidden md:inline">Voices</span>
+                  </button>
+                )}
 
                 {/* FONT SIZE SELECTOR */}
                 <div className="relative">
@@ -3155,223 +3566,360 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               </div>
             </div>
 
-            {/* TEKKEN-STYLE DUAL HEALTH BAR FIGHTING HUD (BLUE 1P LEFT vs RED 2P RIGHT) */}
-            <div className="w-full max-w-[1320px] mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-1 sm:gap-4 px-0.5 sm:px-2">
-              {/* LEFT FIGHTER (1P BLUE TEAM) HEALTH BAR */}
-              <div className="flex items-center gap-1 sm:gap-3 min-w-0">
-                <button
-                  onClick={() => setShowCharacterModal(true)}
-                  className="shrink-0 w-8 h-8 sm:w-14 sm:h-14 rounded-md sm:rounded-lg bg-gradient-to-br from-[#2563eb] via-[#1d4ed8] to-[#0f172a] border-2 border-[#38bdf8] shadow-[0_0_12px_rgba(37,99,235,0.75)] flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer touch-manipulation"
-                  title="Change Blue Team (1P) Fighter"
-                >
-                  <SumoCharacter team="left" character={leftCharacter} size="icon" />
-                </button>
+            {/* PUSH WARS SKEWED TEAM HEADER PLATES (NO HEALTH BARS) vs TEKKEN HEALTH BAR HUD */}
+            {isPushWars ? (
+              <div className="w-full max-w-[1320px] mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-5 px-1 sm:px-3 pt-0.5">
+                {/* LEFT TEAM (BLUE) SKEWED SCORE & TERRITORY PLATE */}
+                <div className="flex items-center justify-start gap-2 sm:gap-3 min-w-0">
+                  <button
+                    onClick={() => setShowCharacterModal(true)}
+                    className="shrink-0 w-9 h-9 sm:w-14 sm:h-14 rounded-xl bg-gradient-to-br from-[#6cc2ff] via-[#2f96ff] to-[#1d4ed8] border-2 border-white shadow-[0_4px_14px_rgba(29,78,216,0.4)] flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer touch-manipulation p-0.5"
+                    title="Change Blue Team (1P) Character"
+                  >
+                    <PushWarsAvatarIcon character={leftCharacter} fallbackSide="left" size={48} className="w-full h-full" />
+                  </button>
 
-                <div className="flex-1 min-w-0 flex flex-col gap-0.5 sm:gap-1">
-                  {/* Blue Team Name, HP & Wins Badge */}
-                  <div className="flex items-center justify-between gap-1 sm:gap-2 px-0.5 sm:px-1">
-                    <div className="flex items-center gap-1 sm:gap-2 min-w-0">
-                      <span className="font-black italic text-xs sm:text-lg md:text-xl text-sky-100 uppercase tracking-tight sm:tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]">
-                        {blueDisplayName}
-                      </span>
-                      <span className="text-[9px] sm:text-xs font-black tabular-nums px-1 sm:px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-sky-300 border border-[#38bdf8]/60 shrink-0 leading-none">
-                        {leftHp}<span className="hidden sm:inline"> HP</span>
-                      </span>
-                      {hpPenaltyFlash.left && (
-                        <span
-                          key={hpPenaltyFlash.left.key}
-                          className="text-[10px] sm:text-sm font-black tabular-nums px-1 sm:px-1.5 py-0.5 rounded bg-rose-600 text-white border border-amber-300 shadow-md animate-bounce shrink-0"
-                        >
-                          {hpPenaltyFlash.left.val}
-                        </span>
-                      )}
+                  <div className="flex flex-col items-start gap-0.5 min-w-0">
+                    <div className="inline-flex items-stretch -skew-x-12 border-[2.5px] border-slate-950 shadow-[4px_4px_0_rgba(15,23,42,0.85)] overflow-hidden rounded-sm">
+                      <div className="bg-slate-950 text-white px-2 sm:px-3.5 py-1 sm:py-1.5 flex items-center justify-center font-black tabular-nums text-xs sm:text-xl leading-none">
+                        <span className="skew-x-12">{leftHp}%</span>
+                      </div>
+                      <div className="bg-[#6cc2ff] text-slate-950 px-2.5 sm:px-5 py-1 sm:py-1.5 flex items-center gap-1.5 font-black uppercase tracking-wide text-xs sm:text-lg leading-none max-w-[130px] sm:max-w-[230px]">
+                        <span className="skew-x-12 truncate">{blueDisplayName}</span>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <span className="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-0.5 rounded bg-[#0f172a]/90 border border-amber-400/70 text-[9px] sm:text-xs font-black uppercase tracking-wider text-amber-300 tabular-nums shadow-sm leading-none">
-                        <Trophy size={10} className="sm:w-3 sm:h-3 text-amber-400 shrink-0" />
-                        <span><span className="hidden sm:inline">WINS: </span>{leftTeam.wins || 0}</span>
+
+                    <div className="flex items-center gap-1.5 sm:gap-2.5 pl-1 text-[10px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
+                      <span>{(leftTeam.points || 0).toLocaleString()} PTS</span>
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-950/65 text-amber-300 leading-none">
+                        <Trophy size={10} className="shrink-0" /> {leftTeam.wins || 0}
                       </span>
-                    </div>
-                  </div>
-
-                  {/* Blue Team Slanted Health Bar Track */}
-                  <div className="relative h-4 sm:h-6 md:h-7 w-full bg-slate-950/90 border-2 border-[#38bdf8] -skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(37,99,235,0.45)]">
-                    {/* Delayed Damage Trail Bar */}
-                    <div
-                      className="absolute inset-y-0 right-0 bg-gradient-to-l from-amber-400 via-yellow-400 to-orange-500 transition-all duration-700 ease-out"
-                      style={{ width: `${Math.max(0, Math.min(100, leftHp))}%` }}
-                    />
-                    {/* Crisp Instant Remaining HP Bar (Vibrant Blue Gradient) */}
-                    <div
-                      className={`absolute inset-y-0 right-0 transition-all duration-200 ease-out ${
-                        leftHp <= 30
-                          ? 'bg-gradient-to-l from-sky-400 via-blue-500 to-indigo-600 animate-pulse'
-                          : 'bg-gradient-to-l from-[#38bdf8] via-[#2563eb] to-[#1d4ed8]'
-                      }`}
-                      style={{ width: `${Math.max(0, Math.min(100, leftHp))}%` }}
-                    />
-                    {/* Glossy top highlight */}
-                    <div className="absolute inset-x-0 top-0 h-1.5 bg-white/30 pointer-events-none" />
-                  </div>
-
-                  {/* Clean Live Score & Wins Strip */}
-                  <div className="flex items-center justify-between gap-1 sm:gap-2 px-0.5 sm:px-1 text-[10px] sm:text-sm font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-                    <div className="flex items-center gap-1.5 sm:gap-2">
-                      <span className="text-sky-300">{(leftTeam.points || 0).toLocaleString()} PTS</span>
                       {scoreDeltaFlash.left && (
                         <span
                           key={scoreDeltaFlash.left.key}
                           className={`font-black animate-in fade-in slide-in-from-bottom-1 duration-150 ${
-                            scoreDeltaFlash.left.val >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                            scoreDeltaFlash.left.val >= 0 ? 'text-yellow-200' : 'text-pink-200'
                           }`}
                         >
                           {scoreDeltaFlash.left.val >= 0 ? `+${scoreDeltaFlash.left.val}` : scoreDeltaFlash.left.val}
                         </span>
                       )}
+                      {hpPenaltyFlash.left && (
+                        <span
+                          key={hpPenaltyFlash.left.key}
+                          className="px-1.5 py-0.5 rounded bg-slate-950/85 text-amber-300 animate-bounce leading-none"
+                        >
+                          {hpPenaltyFlash.left.val}%
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
-              </div>
 
-              {/* CENTER BOLD ARCADE ROUND & TIMER */}
-              {(() => {
-                const isCountdown = timerMinutes > 0 && remainingSeconds !== null;
-                const displaySecs = isCountdown ? remainingSeconds! : elapsedSeconds;
-                const isUrgent = isCountdown && displaySecs <= 15;
-                return (
-                  <div
-                    className={`px-1.5 sm:px-4 py-0.5 sm:py-1.5 rounded-lg sm:rounded-xl border-2 shadow-xl flex flex-col items-center justify-center min-w-[56px] sm:min-w-[96px] ${
-                      isUrgent
-                        ? 'bg-red-600 text-white border-amber-300'
-                        : 'bg-slate-950/90 text-white border-amber-400'
-                    }`}
-                    title="Current Round & Match Timer"
-                  >
-                    <span className="text-[7px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest text-amber-300 leading-none">
-                      R{roundNumber}
-                    </span>
-                    <span className="font-black tabular-nums text-sm sm:text-xl md:text-2xl leading-tight tracking-tight">
-                      {formatTimer(displaySecs)}
-                    </span>
-                  </div>
-                );
-              })()}
-
-              {/* RIGHT FIGHTER (2P RED TEAM) HEALTH BAR */}
-              <div className="flex items-center gap-1 sm:gap-3 min-w-0">
-                <div className="flex-1 min-w-0 flex flex-col gap-0.5 sm:gap-1">
-                  {/* Red Team Wins Badge, HP & Name */}
-                  <div className="flex items-center justify-between gap-1 sm:gap-2 px-0.5 sm:px-1">
-                    <div className="flex items-center gap-1 shrink-0">
-                      <span className="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-0.5 rounded bg-[#0f172a]/90 border border-amber-400/70 text-[9px] sm:text-xs font-black uppercase tracking-wider text-amber-300 tabular-nums shadow-sm leading-none">
-                        <Trophy size={10} className="sm:w-3 sm:h-3 text-amber-400 shrink-0" />
-                        <span><span className="hidden sm:inline">WINS: </span>{rightTeam.wins || 0}</span>
+                {/* CENTER COMPACT PUSH WARS ROUND & TIMER BADGE */}
+                {(() => {
+                  const isCountdown = timerMinutes > 0 && remainingSeconds !== null;
+                  const displaySecs = isCountdown ? remainingSeconds! : elapsedSeconds;
+                  const isUrgent = isCountdown && displaySecs <= 15;
+                  const roundGoalPushes = 4 + Math.max(1, roundNumber);
+                  return (
+                    <div
+                      className={`px-3 sm:px-5 py-1 sm:py-1.5 rounded-full border-2 border-white shadow-[0_6px_18px_rgba(15,23,42,0.35)] flex flex-col items-center justify-center min-w-[82px] sm:min-w-[132px] ${
+                        isUrgent
+                          ? 'bg-gradient-to-r from-[#f43f5e] to-[#db2777] text-white'
+                          : 'bg-slate-950/88 text-white'
+                      }`}
+                      title={`Round ${roundNumber} — ${roundGoalPushes} pushes to win!`}
+                    >
+                      <span className="text-[8px] sm:text-[10px] font-black uppercase tracking-widest text-amber-300 leading-none whitespace-nowrap">
+                        R{roundNumber} · {roundGoalPushes} PUSHES
+                      </span>
+                      <span className="font-black tabular-nums text-sm sm:text-xl leading-tight tracking-tight">
+                        {formatTimer(displaySecs)}
                       </span>
                     </div>
-                    <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+                  );
+                })()}
+
+                {/* RIGHT TEAM (PINK) SKEWED SCORE & TERRITORY PLATE */}
+                <div className="flex items-center justify-end gap-2 sm:gap-3 min-w-0">
+                  <div className="flex flex-col items-end gap-0.5 min-w-0">
+                    <div className="inline-flex items-stretch skew-x-12 border-[2.5px] border-slate-950 shadow-[-4px_4px_0_rgba(15,23,42,0.85)] overflow-hidden rounded-sm">
+                      <div className="bg-[#ff70b8] text-slate-950 px-2.5 sm:px-5 py-1 sm:py-1.5 flex items-center gap-1.5 font-black uppercase tracking-wide text-xs sm:text-lg leading-none max-w-[130px] sm:max-w-[230px]">
+                        <span className="-skew-x-12 truncate">{redDisplayName}</span>
+                      </div>
+                      <div className="bg-slate-950 text-white px-2 sm:px-3.5 py-1 sm:py-1.5 flex items-center justify-center font-black tabular-nums text-xs sm:text-xl leading-none">
+                        <span className="-skew-x-12">{rightHp}%</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 sm:gap-2.5 pr-1 text-[10px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
                       {hpPenaltyFlash.right && (
                         <span
                           key={hpPenaltyFlash.right.key}
-                          className="text-[10px] sm:text-sm font-black tabular-nums px-1 sm:px-1.5 py-0.5 rounded bg-rose-600 text-white border border-amber-300 shadow-md animate-bounce shrink-0"
+                          className="px-1.5 py-0.5 rounded bg-slate-950/85 text-amber-300 animate-bounce leading-none"
                         >
-                          {hpPenaltyFlash.right.val}
+                          {hpPenaltyFlash.right.val}%
                         </span>
                       )}
-                      <span className="text-[9px] sm:text-xs font-black tabular-nums px-1 sm:px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-rose-300 border border-[#ef4444]/60 shrink-0 leading-none">
-                        {rightHp}<span className="hidden sm:inline"> HP</span>
-                      </span>
-                      <span className="font-black italic text-xs sm:text-lg md:text-xl text-rose-100 uppercase tracking-tight sm:tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]">
-                        {redDisplayName}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Red Team Slanted Health Bar Track */}
-                  <div className="relative h-4 sm:h-6 md:h-7 w-full bg-slate-950/90 border-2 border-[#ef4444] skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(239,68,68,0.45)]">
-                    {/* Delayed Damage Trail Bar */}
-                    <div
-                      className="absolute inset-y-0 left-0 bg-gradient-to-r from-amber-400 via-yellow-400 to-orange-500 transition-all duration-700 ease-out"
-                      style={{ width: `${Math.max(0, Math.min(100, rightHp))}%` }}
-                    />
-                    {/* Crisp Instant Remaining HP Bar (Vibrant Red Gradient) */}
-                    <div
-                      className={`absolute inset-y-0 left-0 transition-all duration-200 ease-out ${
-                        rightHp <= 30
-                          ? 'bg-gradient-to-r from-rose-500 via-red-600 to-orange-600 animate-pulse'
-                          : 'bg-gradient-to-r from-[#fb7185] via-[#ef4444] to-[#dc2626]'
-                      }`}
-                      style={{ width: `${Math.max(0, Math.min(100, rightHp))}%` }}
-                    />
-                    {/* Glossy top highlight */}
-                    <div className="absolute inset-x-0 top-0 h-1.5 bg-white/30 pointer-events-none" />
-                  </div>
-
-                  {/* Clean Live Score & Wins Strip */}
-                  <div className="flex items-center justify-end gap-1 sm:gap-2 px-0.5 sm:px-1 text-[10px] sm:text-sm font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-                    <div className="flex items-center gap-1.5 sm:gap-2">
                       {scoreDeltaFlash.right && (
                         <span
                           key={scoreDeltaFlash.right.key}
                           className={`font-black animate-in fade-in slide-in-from-bottom-1 duration-150 ${
-                            scoreDeltaFlash.right.val >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                            scoreDeltaFlash.right.val >= 0 ? 'text-yellow-200' : 'text-sky-200'
                           }`}
                         >
                           {scoreDeltaFlash.right.val >= 0 ? `+${scoreDeltaFlash.right.val}` : scoreDeltaFlash.right.val}
                         </span>
                       )}
-                      <span className="text-rose-300">{(rightTeam.points || 0).toLocaleString()} PTS</span>
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-950/65 text-amber-300 leading-none">
+                        <Trophy size={10} className="shrink-0" /> {rightTeam.wins || 0}
+                      </span>
+                      <span>{(rightTeam.points || 0).toLocaleString()} PTS</span>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => setShowCharacterModal(true)}
+                    className="shrink-0 w-9 h-9 sm:w-14 sm:h-14 rounded-xl bg-gradient-to-br from-[#ff8cc5] via-[#ff58a8] to-[#db2777] border-2 border-white shadow-[0_4px_14px_rgba(219,39,119,0.4)] flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer touch-manipulation p-0.5"
+                    title="Change Pink Team (2P) Character"
+                  >
+                    <PushWarsAvatarIcon character={rightCharacter} fallbackSide="right" size={48} className="w-full h-full" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="w-full max-w-[1320px] mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-1 sm:gap-4 px-0.5 sm:px-2">
+                {/* LEFT FIGHTER (1P BLUE TEAM) HEALTH BAR */}
+                <div className="flex items-center gap-1 sm:gap-3 min-w-0">
+                  <button
+                    onClick={() => setShowCharacterModal(true)}
+                    className="shrink-0 w-8 h-8 sm:w-14 sm:h-14 rounded-md sm:rounded-lg bg-gradient-to-br from-[#2563eb] via-[#1d4ed8] to-[#0f172a] border-2 border-[#38bdf8] shadow-[0_0_12px_rgba(37,99,235,0.75)] flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer touch-manipulation"
+                    title="Change Blue Team (1P) Fighter"
+                  >
+                    <SumoCharacter team="left" character={leftCharacter} size="icon" />
+                  </button>
+
+                  <div className="flex-1 min-w-0 flex flex-col gap-0.5 sm:gap-1">
+                    {/* Blue Team Name, HP & Wins Badge */}
+                    <div className="flex items-center justify-between gap-1 sm:gap-2 px-0.5 sm:px-1">
+                      <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+                        <span className="font-black italic text-xs sm:text-lg md:text-xl text-sky-100 uppercase tracking-tight sm:tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)]">
+                          {blueDisplayName}
+                        </span>
+                        <span className="text-[9px] sm:text-xs font-black tabular-nums px-1 sm:px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-sky-300 border border-[#38bdf8]/60 shrink-0 leading-none">
+                          {leftHp}<span className="hidden sm:inline"> HP</span>
+                        </span>
+                        {hpPenaltyFlash.left && (
+                          <span
+                            key={hpPenaltyFlash.left.key}
+                            className="text-[10px] sm:text-sm font-black tabular-nums px-1 sm:px-1.5 py-0.5 rounded bg-rose-600 text-white border border-amber-300 shadow-md animate-bounce shrink-0"
+                          >
+                            {hpPenaltyFlash.left.val}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-0.5 rounded bg-[#0f172a]/90 border border-amber-400/70 text-[9px] sm:text-xs font-black uppercase tracking-wider text-amber-300 tabular-nums shadow-sm leading-none">
+                          <Trophy size={10} className="sm:w-3 sm:h-3 text-amber-400 shrink-0" />
+                          <span><span className="hidden sm:inline">WINS: </span>{leftTeam.wins || 0}</span>
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Blue Team Slanted Health Bar Track */}
+                    <div className="relative h-4 sm:h-6 md:h-7 w-full bg-slate-950/90 border-2 border-[#38bdf8] -skew-x-12 overflow-hidden shadow-[0_4px_14px_rgba(37,99,235,0.45)]">
+                      <div
+                        className="absolute inset-y-0 right-0 bg-gradient-to-l from-amber-400 via-yellow-400 to-orange-500 transition-all duration-700 ease-out"
+                        style={{ width: `${Math.max(0, Math.min(100, leftHp))}%` }}
+                      />
+                      <div
+                        className={`absolute inset-y-0 right-0 transition-all duration-200 ease-out ${
+                          leftHp <= 30
+                            ? 'bg-gradient-to-l from-sky-400 via-blue-500 to-indigo-600 animate-pulse'
+                            : 'bg-gradient-to-l from-[#38bdf8] via-[#2563eb] to-[#1d4ed8]'
+                        }`}
+                        style={{ width: `${Math.max(0, Math.min(100, leftHp))}%` }}
+                      />
+                      <div className="absolute inset-x-0 top-0 h-1.5 bg-white/30 pointer-events-none" />
+                    </div>
+
+                    {/* Clean Live Score & Wins Strip */}
+                    <div className="flex items-center justify-between gap-1 sm:gap-2 px-0.5 sm:px-1 text-[10px] sm:text-sm font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                      <div className="flex items-center gap-1.5 sm:gap-2">
+                        <span className="text-sky-300">{(leftTeam.points || 0).toLocaleString()} PTS</span>
+                        {scoreDeltaFlash.left && (
+                          <span
+                            key={scoreDeltaFlash.left.key}
+                            className={`font-black animate-in fade-in slide-in-from-bottom-1 duration-150 ${
+                              scoreDeltaFlash.left.val >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                            }`}
+                          >
+                            {scoreDeltaFlash.left.val >= 0 ? `+${scoreDeltaFlash.left.val}` : scoreDeltaFlash.left.val}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
 
-                <button
-                  onClick={() => setShowCharacterModal(true)}
-                  className="shrink-0 w-8 h-8 sm:w-14 sm:h-14 rounded-md sm:rounded-lg bg-gradient-to-br from-[#ef4444] via-[#dc2626] to-[#0f172a] border-2 border-[#fb7185] shadow-[0_0_12px_rgba(239,68,68,0.75)] flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer touch-manipulation"
-                  title="Change Red Team (2P) Fighter"
-                >
-                  <SumoCharacter team="right" character={rightCharacter} size="icon" />
-                </button>
+                {/* CENTER BOLD ARCADE ROUND & TIMER */}
+                {(() => {
+                  const isCountdown = timerMinutes > 0 && remainingSeconds !== null;
+                  const displaySecs = isCountdown ? remainingSeconds! : elapsedSeconds;
+                  const isUrgent = isCountdown && displaySecs <= 15;
+                  return (
+                    <div
+                      className={`px-1.5 sm:px-4 py-0.5 sm:py-1.5 rounded-lg sm:rounded-xl border-2 shadow-xl flex flex-col items-center justify-center min-w-[56px] sm:min-w-[96px] ${
+                        isUrgent
+                          ? 'bg-red-600 text-white border-amber-300'
+                          : 'bg-slate-950/90 text-white border-amber-400'
+                      }`}
+                      title="Current Round & Match Timer"
+                    >
+                      <span className="text-[7px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest text-amber-300 leading-none">
+                        R{roundNumber}
+                      </span>
+                      <span className="font-black tabular-nums text-sm sm:text-xl md:text-2xl leading-tight tracking-tight">
+                        {formatTimer(displaySecs)}
+                      </span>
+                    </div>
+                  );
+                })()}
+
+                {/* RIGHT FIGHTER (2P RED TEAM) HEALTH BAR */}
+                <div className="flex items-center gap-1 sm:gap-3 min-w-0">
+                  <div className="flex-1 min-w-0 flex flex-col gap-0.5 sm:gap-1">
+                    <div className="flex items-center justify-between gap-1 sm:gap-2 px-0.5 sm:px-1">
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 sm:px-2 py-0.5 rounded bg-[#0f172a]/90 border border-amber-400/70 text-[9px] sm:text-xs font-black uppercase tracking-wider text-amber-300 tabular-nums shadow-sm leading-none">
+                          <Trophy size={10} className="sm:w-3 sm:h-3 text-amber-400 shrink-0" />
+                          <span><span className="hidden sm:inline">WINS: </span>{rightTeam.wins || 0}</span>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 sm:gap-2 min-w-0">
+                        {hpPenaltyFlash.right && (
+                          <span
+                            key={hpPenaltyFlash.right.key}
+                            className="text-[10px] sm:text-sm font-black tabular-nums px-1 sm:px-1.5 py-0.5 rounded bg-rose-600 text-white border border-amber-300 shadow-md animate-bounce shrink-0"
+                          >
+                            {hpPenaltyFlash.right.val}
+                          </span>
+                        )}
+                        <span className="text-[9px] sm:text-xs font-black tabular-nums px-1 sm:px-1.5 py-0.5 rounded bg-[#0f172a]/90 text-rose-300 border border-[#ef4444]/60 shrink-0 leading-none">
+                          {rightHp}<span className="hidden sm:inline"> HP</span>
+                        </span>
+                        <span className="font-black italic text-xs sm:text-lg md:text-xl uppercase tracking-tight sm:tracking-wider truncate drop-shadow-[0_2px_3px_rgba(0,0,0,0.95)] text-rose-100">
+                          {redDisplayName}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Red Team Slanted Health Bar Track */}
+                    <div className="relative h-4 sm:h-6 md:h-7 w-full bg-slate-950/90 border-2 skew-x-12 overflow-hidden border-[#ef4444] shadow-[0_4px_14px_rgba(239,68,68,0.45)]">
+                      <div
+                        className="absolute inset-y-0 left-0 bg-gradient-to-r from-amber-400 via-yellow-400 to-orange-500 transition-all duration-700 ease-out"
+                        style={{ width: `${Math.max(0, Math.min(100, rightHp))}%` }}
+                      />
+                      <div
+                        className={`absolute inset-y-0 left-0 transition-all duration-200 ease-out ${
+                          rightHp <= 30
+                            ? 'bg-gradient-to-r from-rose-500 via-red-600 to-orange-600 animate-pulse'
+                            : 'bg-gradient-to-r from-[#fb7185] via-[#ef4444] to-[#dc2626]'
+                        }`}
+                        style={{ width: `${Math.max(0, Math.min(100, rightHp))}%` }}
+                      />
+                      <div className="absolute inset-x-0 top-0 h-1.5 bg-white/30 pointer-events-none" />
+                    </div>
+
+                    <div className="flex items-center justify-end gap-1 sm:gap-2 px-0.5 sm:px-1 text-[10px] sm:text-sm font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                      <div className="flex items-center gap-1.5 sm:gap-2">
+                        {scoreDeltaFlash.right && (
+                          <span
+                            key={scoreDeltaFlash.right.key}
+                            className={`font-black animate-in fade-in slide-in-from-bottom-1 duration-150 ${
+                              scoreDeltaFlash.right.val >= 0 ? 'text-emerald-300' : 'text-rose-400'
+                            }`}
+                          >
+                            {scoreDeltaFlash.right.val >= 0 ? `+${scoreDeltaFlash.right.val}` : scoreDeltaFlash.right.val}
+                          </span>
+                        )}
+                        <span className="text-rose-300">{(rightTeam.points || 0).toLocaleString()} PTS</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => setShowCharacterModal(true)}
+                    className="shrink-0 w-8 h-8 sm:w-14 sm:h-14 rounded-md sm:rounded-lg border-2 flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer touch-manipulation bg-gradient-to-br from-[#ef4444] via-[#dc2626] to-[#0f172a] border-[#fb7185] shadow-[0_0_12px_rgba(239,68,68,0.75)]"
+                    title="Change Red Team (2P) Fighter"
+                  >
+                    <SumoCharacter team="right" character={rightCharacter} size="icon" />
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
-          {/* 3D TROPICAL BEACH FIGHTING ARENA: BIGGER WARRIOR MOUSE vs FIGHTER */}
-          <div className="flex-1 w-full max-w-[1440px] mx-auto flex items-center justify-center -mt-2 -mb-1 relative min-h-0 overflow-visible">
-            <CircularSumoArena
-              battlePos={battlePos}
-              winner={winner}
-              isRumbling={isRumbling}
-              leftPushing={leftTeam.pushing}
-              rightPushing={rightTeam.pushing}
-              leftStunned={leftTeam.stunned}
-              rightStunned={rightTeam.stunned}
-              leftFrozen={leftTeam.frozen}
-              rightFrozen={rightTeam.frozen}
-              leftCharacter={leftCharacter}
-              rightCharacter={rightCharacter}
-              leftName={blueDisplayName}
-              rightName={redDisplayName}
-              leftStreak={leftTeam.streak || 0}
-              rightStreak={rightTeam.streak || 0}
-              leftHp={leftHp}
-              rightHp={rightHp}
-              leftPoints={leftTeam.points || 0}
-              rightPoints={rightTeam.points || 0}
-              finishReason={finishReason}
-              attackEvent={attackEvent}
-              useExplicitAttacks={true}
-              leftShield={Boolean(leftTeam.shield)}
-              rightShield={Boolean(rightTeam.shield)}
-              leftRage={leftTeam.rage || 0}
-              rightRage={rightTeam.rage || 0}
-              leftRageActive={Boolean((leftTeam.rage || 0) >= 100 || (leftHp > 0 && leftHp <= 25) || (leftTeam.streak || 0) >= 3)}
-              rightRageActive={Boolean((rightTeam.rage || 0) >= 100 || (rightHp > 0 && rightHp <= 25) || (rightTeam.streak || 0) >= 3)}
-              roundWinnerSide={roundWinnerSide}
-              currentRound={(leftTeam.wins || 0) + (rightTeam.wins || 0) + (roundWinnerSide ? 0 : 1)}
-              powerCallout={powerCallout}
-            />
+          {/* 3D ARENA STAGE: PUSH WARS SPLIT-COLOR TERRITORY OR HAMSTER COMBAT DOHYO */}
+          <div className={`flex-1 w-full ${isPushWars ? '' : 'max-w-[1440px] mx-auto'} flex items-center justify-center -mt-2 -mb-1 relative min-h-0 overflow-visible`}>
+            {isPushWars ? (
+              <PushWarsArena3D
+                pushPos={battlePos}
+                winner={winner}
+                leftPushing={leftTeam.pushing}
+                rightPushing={rightTeam.pushing}
+                leftStunned={leftTeam.stunned}
+                rightStunned={rightTeam.stunned}
+                leftFrozen={leftTeam.frozen}
+                rightFrozen={rightTeam.frozen}
+                leftCharacter={leftCharacter}
+                rightCharacter={rightCharacter}
+                leftName={blueDisplayName}
+                rightName={redDisplayName}
+                leftStreak={leftTeam.streak || 0}
+                rightStreak={rightTeam.streak || 0}
+                pushEvent={pushEvent}
+                powerCallout={powerCallout}
+                envContainerRef={pushEnvContainerRef}
+              />
+            ) : (
+              <CircularSumoArena
+                battlePos={battlePos}
+                winner={winner}
+                isRumbling={isRumbling}
+                leftPushing={leftTeam.pushing}
+                rightPushing={rightTeam.pushing}
+                leftStunned={leftTeam.stunned}
+                rightStunned={rightTeam.stunned}
+                leftFrozen={leftTeam.frozen}
+                rightFrozen={rightTeam.frozen}
+                leftCharacter={leftCharacter}
+                rightCharacter={rightCharacter}
+                leftName={blueDisplayName}
+                rightName={redDisplayName}
+                leftStreak={leftTeam.streak || 0}
+                rightStreak={rightTeam.streak || 0}
+                leftHp={leftHp}
+                rightHp={rightHp}
+                leftPoints={leftTeam.points || 0}
+                rightPoints={rightTeam.points || 0}
+                finishReason={finishReason}
+                attackEvent={attackEvent}
+                useExplicitAttacks={true}
+                leftShield={Boolean(leftTeam.shield)}
+                rightShield={Boolean(rightTeam.shield)}
+                leftRage={leftTeam.rage || 0}
+                rightRage={rightTeam.rage || 0}
+                leftRageActive={Boolean((leftTeam.rage || 0) >= 100 || (leftHp > 0 && leftHp <= 25) || (leftTeam.streak || 0) >= 3)}
+                rightRageActive={Boolean((rightTeam.rage || 0) >= 100 || (rightHp > 0 && rightHp <= 25) || (rightTeam.streak || 0) >= 3)}
+                roundWinnerSide={roundWinnerSide}
+                currentRound={(leftTeam.wins || 0) + (rightTeam.wins || 0) + (roundWinnerSide ? 0 : 1)}
+                powerCallout={powerCallout}
+              />
+            )}
 
-            {/* Big Floating -10 HP / -8 HP Popup Directly Above Each Character */}
+            {/* Big Floating -10 HP / -6% Popup Directly Above Each Character */}
             {teamPenaltyNotice.left && !winner && (
               <div
                 key={`arena-hp-left-${teamPenaltyNotice.left.key}`}
@@ -3381,7 +3929,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                   className="font-black italic uppercase tracking-tight leading-none text-4xl sm:text-6xl md:text-7xl tabular-nums text-rose-500 drop-shadow-[0_6px_0_rgba(15,23,42,0.95)]"
                   style={{ WebkitTextStroke: '3px #ffffff' }}
                 >
-                  -{teamPenaltyNotice.left.hpLost} HP
+                  -{teamPenaltyNotice.left.hpLost}{isPushWars ? '%' : ' HP'}
                 </div>
               </div>
             )}
@@ -3394,7 +3942,7 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                   className="font-black italic uppercase tracking-tight leading-none text-4xl sm:text-6xl md:text-7xl tabular-nums text-rose-500 drop-shadow-[0_6px_0_rgba(15,23,42,0.95)]"
                   style={{ WebkitTextStroke: '3px #ffffff' }}
                 >
-                  -{teamPenaltyNotice.right.hpLost} HP
+                  -{teamPenaltyNotice.right.hpLost}{isPushWars ? '%' : ' HP'}
                 </div>
               </div>
             )}
@@ -3403,13 +3951,16 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
             {roundBanner && !winner && (
               <div className="absolute inset-0 z-50 flex items-center justify-center pointer-events-none animate-in fade-in zoom-in-75 duration-150">
                 <div
-                  className={`font-black italic uppercase tracking-tight leading-none drop-shadow-[0_6px_0_rgba(15,23,42,0.95)] ${
-                    roundBanner === 'FIGHT!'
+                  className={`font-black italic uppercase tracking-tight leading-none text-center px-4 drop-shadow-[0_6px_0_rgba(15,23,42,0.95)] ${
+                    roundBanner === 'FIGHT!' || roundBanner === 'PUSH!'
                       ? 'text-6xl sm:text-8xl text-amber-300'
-                      : 'text-5xl sm:text-7xl text-white'
+                      : 'text-4xl sm:text-6xl text-white'
                   }`}
                   style={{
-                    WebkitTextStroke: roundBanner === 'FIGHT!' ? '3.5px #991b1b' : '3px #0f172a',
+                    WebkitTextStroke:
+                      roundBanner === 'FIGHT!' || roundBanner === 'PUSH!'
+                        ? '3.5px #991b1b'
+                        : '3px #0f172a',
                   }}
                 >
                   {roundBanner}
@@ -3612,11 +4163,13 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                   })()}
                 </div>
 
-                {/* RED ANSWER CONTAINER */}
+                {/* RED / PINK ANSWER CONTAINER */}
                 <div
-                  className={`relative flex-1 bg-[#cc0000] rounded-xl sm:rounded-3xl md:rounded-[2rem] p-1.5 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#990000] flex flex-col justify-between transition-all ${
-                    teamPenaltyNotice.right ? 'ring-4 ring-amber-300' : ''
-                  }`}
+                  className={`relative flex-1 rounded-xl sm:rounded-3xl md:rounded-[2rem] p-1.5 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 flex flex-col justify-between transition-all ${
+                    isPushWars
+                      ? 'bg-[#e11d74] border-[#9d174d]'
+                      : 'bg-[#cc0000] border-[#990000]'
+                  } ${teamPenaltyNotice.right ? 'ring-4 ring-amber-300' : ''}`}
                 >
                   {/* Split Mode: Red Question (or 3s Countdown) displayed directly on Red side */}
                   {questionMode === 'split' && (
@@ -3694,7 +4247,13 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
                                 } ${rightTeam.stunned || rightTeam.frozen || winner ? 'opacity-45' : ''}`}
                               >
                                 {keyLabel && (
-                                  <span className="hidden sm:flex absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#cc0000] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#990000] shadow-sm items-center justify-center leading-none">
+                                  <span
+                                    className={`hidden sm:flex absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 shadow-sm items-center justify-center leading-none ${
+                                      isPushWars
+                                        ? 'bg-[#e11d74] border-[#9d174d]'
+                                        : 'bg-[#cc0000] border-[#990000]'
+                                    }`}
+                                  >
                                     {keyLabel}
                                   </span>
                                 )}
@@ -3738,29 +4297,167 @@ export function Sumo({ onViewChange, initialGame }: { onViewChange: (view: ViewS
               </div>
             </>
           )}
-        </SumoStadiumEnvironment>
+        </PlayingStageEnvironment>
 
-        {/* Sumo Character Picker Modal */}
-        <SumoCharacterPickerModal
-          isOpen={showCharacterModal}
-          leftCharacter={leftCharacter}
-          rightCharacter={rightCharacter}
-          onSelectLeft={setLeftCharacter}
-          onSelectRight={setRightCharacter}
-          leftTeamName={playerNames[0] ?? 'Team 1'}
-          rightTeamName={playerNames[1] ?? 'Team 2'}
-          onChangeLeftTeamName={(name) =>
-            setPlayerNames((prev) => [name, prev[1] ?? 'Team 2'])
-          }
-          onChangeRightTeamName={(name) =>
-            setPlayerNames((prev) => [prev[0] ?? 'Team 1', name])
-          }
-          onOpenVoiceStudio={(fighterId) => {
-            setVoiceStudioFighter(fighterId || rightCharacter || 'ronaldo');
-            setShowVoiceStudioModal(true);
-          }}
-          onClose={() => setShowCharacterModal(false)}
-        />
+        {/* Character Picker Modal: 12 Colorful 2D Champions for Push Wars, Full 3D Roster for Hamster Combat */}
+        {isPushWars ? (
+          showCharacterModal && (
+            <div className="fixed inset-0 z-[120] bg-slate-950/75 flex items-center justify-center p-3 sm:p-4">
+              <div className="w-full max-w-4xl max-h-[90vh] bg-white rounded-3xl border-4 border-slate-900 shadow-2xl overflow-hidden flex flex-col">
+                <div className="bg-gradient-to-r from-[#38bdf8] via-[#a855f7] to-[#f472b6] px-6 py-4 flex items-center justify-between text-white shrink-0">
+                  <div>
+                    <h3 className="text-xl font-black uppercase tracking-tight">Push Wars Champions</h3>
+                    <p className="text-xs font-bold text-white/90">Pick any of the 12 colorful characters and rename both teams</p>
+                  </div>
+                  <button
+                    onClick={() => setShowCharacterModal(false)}
+                    className="w-9 h-9 rounded-full bg-slate-950/35 hover:bg-slate-950/55 flex items-center justify-center cursor-pointer"
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
+
+                <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 gap-4 overflow-y-auto">
+                  {/* Left Side Team */}
+                  <div className="rounded-2xl border-2 border-sky-300 bg-sky-50/70 p-3.5 sm:p-4 flex flex-col gap-3">
+                    <div className="text-xs font-black uppercase tracking-wider text-sky-800">
+                      Left Side Team
+                    </div>
+                    <input
+                      type="text"
+                      value={playerNames[0] ?? 'Blue Team'}
+                      onChange={(e) => setPlayerNames((prev) => [e.target.value, prev[1] ?? 'Pink Team'])}
+                      className="w-full px-3 py-2 rounded-xl border-2 border-sky-300 bg-white font-black text-slate-900 text-sm focus:outline-none focus:border-sky-500"
+                      placeholder="Blue Team"
+                    />
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-[340px] overflow-y-auto pr-1">
+                      {PUSH_WARS_CHARACTER_OPTIONS.map((opt, idx) => {
+                        const selected = leftCharacter === opt.id;
+                        return (
+                          <button
+                            key={`left-${opt.pwId}`}
+                            onClick={() => {
+                              setLeftCharacter(opt.id);
+                              setTeamAvatars((prev) => [idx + 1, prev[1] ?? 2]);
+                              if (!soundMuted) playPushWarsSFX('select');
+                            }}
+                            style={
+                              selected
+                                ? {
+                                    borderColor: opt.accent,
+                                    background: `linear-gradient(180deg, ${opt.lightColor} 0%, ${opt.color}55 100%)`,
+                                    boxShadow: `0 0 0 2px ${opt.color}`,
+                                  }
+                                : undefined
+                            }
+                            className={`rounded-xl p-1.5 border-2 flex flex-col items-center gap-1 transition-all cursor-pointer ${
+                              selected
+                                ? 'scale-[1.03]'
+                                : 'border-slate-200 bg-white hover:border-slate-400'
+                            }`}
+                          >
+                            <div className="h-16 flex items-center justify-center">
+                              <PushWarsAvatarIcon character={opt.id} fallbackSide="left" pose="ready" fill className="h-full w-auto" />
+                            </div>
+                            <span
+                              className="w-full text-[11px] font-black text-white rounded-md py-0.5 text-center truncate px-1"
+                              style={{ backgroundColor: opt.accent }}
+                            >
+                              {opt.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Right Side Team */}
+                  <div className="rounded-2xl border-2 border-pink-300 bg-pink-50/70 p-3.5 sm:p-4 flex flex-col gap-3">
+                    <div className="text-xs font-black uppercase tracking-wider text-pink-800">
+                      Right Side Team
+                    </div>
+                    <input
+                      type="text"
+                      value={playerNames[1] ?? 'Pink Team'}
+                      onChange={(e) => setPlayerNames((prev) => [prev[0] ?? 'Blue Team', e.target.value])}
+                      className="w-full px-3 py-2 rounded-xl border-2 border-pink-300 bg-white font-black text-slate-900 text-sm focus:outline-none focus:border-pink-500"
+                      placeholder="Pink Team"
+                    />
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-[340px] overflow-y-auto pr-1">
+                      {PUSH_WARS_CHARACTER_OPTIONS.map((opt, idx) => {
+                        const selected = rightCharacter === opt.id;
+                        return (
+                          <button
+                            key={`right-${opt.pwId}`}
+                            onClick={() => {
+                              setRightCharacter(opt.id);
+                              setTeamAvatars((prev) => [prev[0] ?? 1, idx + 1]);
+                              if (!soundMuted) playPushWarsSFX('select');
+                            }}
+                            style={
+                              selected
+                                ? {
+                                    borderColor: opt.accent,
+                                    background: `linear-gradient(180deg, ${opt.lightColor} 0%, ${opt.color}55 100%)`,
+                                    boxShadow: `0 0 0 2px ${opt.color}`,
+                                  }
+                                : undefined
+                            }
+                            className={`rounded-xl p-1.5 border-2 flex flex-col items-center gap-1 transition-all cursor-pointer ${
+                              selected
+                                ? 'scale-[1.03]'
+                                : 'border-slate-200 bg-white hover:border-slate-400'
+                            }`}
+                          >
+                            <div className="h-16 flex items-center justify-center">
+                              <PushWarsAvatarIcon character={opt.id} fallbackSide="right" pose="ready" fill className="h-full w-auto" />
+                            </div>
+                            <span
+                              className="w-full text-[11px] font-black text-white rounded-md py-0.5 text-center truncate px-1"
+                              style={{ backgroundColor: opt.accent }}
+                            >
+                              {opt.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="px-5 py-3.5 border-t border-slate-100 flex justify-end shrink-0">
+                  <button
+                    onClick={() => setShowCharacterModal(false)}
+                    className="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-sm cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            </div>
+          )
+        ) : (
+          <SumoCharacterPickerModal
+            isOpen={showCharacterModal}
+            leftCharacter={leftCharacter}
+            rightCharacter={rightCharacter}
+            onSelectLeft={setLeftCharacter}
+            onSelectRight={setRightCharacter}
+            leftTeamName={playerNames[0] ?? 'Team 1'}
+            rightTeamName={playerNames[1] ?? 'Team 2'}
+            onChangeLeftTeamName={(name) =>
+              setPlayerNames((prev) => [name, prev[1] ?? 'Team 2'])
+            }
+            onChangeRightTeamName={(name) =>
+              setPlayerNames((prev) => [prev[0] ?? 'Team 1', name])
+            }
+            onOpenVoiceStudio={(fighterId) => {
+              setVoiceStudioFighter(fighterId || rightCharacter || 'ronaldo');
+              setShowVoiceStudioModal(true);
+            }}
+            onClose={() => setShowCharacterModal(false)}
+          />
+        )}
 
         {/* Custom Fighter Voice Upload / Mic Studio Modal */}
         <FighterVoiceStudioModal

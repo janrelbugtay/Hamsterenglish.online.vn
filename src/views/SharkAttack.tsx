@@ -32,6 +32,7 @@ import { persistUserGameToCloudAndCache } from '../utils/platformCache';
 import { BulkPasteVideoModal } from '../components/BulkPasteVideoModal';
 import { FullscreenButton } from '../components/FullscreenButton';
 import { GameModeModal } from '../components/GameModeModal';
+import { UnifiedStudyMode } from '../components/UnifiedStudyMode';
 import { SetupCurriculumHeader, SmartOptionInput, SmartQuestionInput, convertQuestionsContentMode } from '../components/SetupSmartControls';
 import { parseOptionContent, formatOptionContent, AnswerContentMode } from '../utils/mediaAndPresets';
 import {
@@ -2563,195 +2564,26 @@ export function SharkAttack({
   }
 
   // ==========================================================================
-  // SCREEN 2: STUDY MODE
+  // SCREEN 2: SYNCHRONIZED STUDY MODE
   // ==========================================================================
   if (screen === 'study') {
-    const studyQuestions = questionsDB;
-    const currentQ = studyQuestions[studyIndex] || studyQuestions[0];
-
     return (
-      <div
-        id="game-container"
-        className="w-full min-h-full flex-1 bg-white text-black flex flex-col font-sans p-4 sm:p-6 md:p-8 relative select-none"
-      >
-        <div className="flex items-center justify-between p-4 bg-white rounded-2xl mb-8 border-2 border-slate-200 shadow-xs">
-          <button
-            onClick={() => setScreen('menu')}
-            className="flex items-center gap-2 py-2 px-4 rounded-full transition-all bg-white hover:bg-slate-100 border-2 border-slate-300 text-black font-bold cursor-pointer"
-          >
-            <ArrowLeft size={20} className="text-black" /> Back to Menu
-          </button>
-          <div className="flex items-center gap-3">
-            <div className="text-lg sm:text-xl font-black text-black">
-              Question {studyIndex + 1} of {studyQuestions.length}
-            </div>
-            <div className="relative">
-              <button
-                onClick={() => setShowFontSizePopup((prev) => !prev)}
-                className="px-3.5 py-2 rounded-full bg-white hover:bg-slate-100 border-2 border-slate-300 text-black font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer"
-                title="Change Font Size (Small, Medium, Large)"
-              >
-                <Type size={16} className="text-black" />
-                <span className="capitalize">{fontSizeScale}</span>
-              </button>
-              {showFontSizePopup && (
-                <>
-                  <div className="fixed inset-0 z-40" onClick={() => setShowFontSizePopup(false)} />
-                  <div className="absolute right-0 mt-2 w-48 bg-white rounded-2xl shadow-2xl border-2 border-slate-300 p-2 z-50">
-                    <div className="text-[10px] font-black uppercase tracking-wider text-slate-500 px-2.5 py-1">
-                      Font Size
-                    </div>
-                    {(
-                      [
-                        { id: 'small', label: 'Small', badge: 'A' },
-                        { id: 'medium', label: 'Medium', badge: 'A+' },
-                        { id: 'large', label: 'Large', badge: 'A++' },
-                      ] as const
-                    ).map((item) => {
-                      const active = fontSizeScale === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          onClick={() => {
-                            setFontSizeScale(item.id);
-                            setShowFontSizePopup(false);
-                          }}
-                          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl font-black text-xs sm:text-sm transition-all cursor-pointer mb-1 last:mb-0 ${
-                            active ? 'bg-black text-white' : 'text-black hover:bg-slate-100'
-                          }`}
-                        >
-                          <span>{item.label}</span>
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-xs font-black ${
-                              active ? 'bg-white/20 text-white' : 'bg-slate-100 text-black'
-                            }`}
-                          >
-                            {item.badge}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex-1 flex flex-col items-center justify-center p-4 max-w-5xl mx-auto w-full">
-          {studyQuestions.length > 0 ? (
-            <>
-              {(() => {
-                const qParsed = parseOptionContent(currentQ?.text || '');
-                const qImg = currentQ?.image || qParsed.imageUrl;
-                const qDisplayText = qParsed.text || currentQ?.text || '';
-                return (
-                  <div className="flex flex-col items-center justify-center gap-4 mb-10 w-full">
-                    {qImg && (
-                      <img
-                        src={qImg}
-                        alt="Question"
-                        className="max-h-52 sm:max-h-64 w-auto rounded-2xl object-contain bg-slate-50 border-2 border-slate-200 p-2 shadow-md"
-                      />
-                    )}
-                    {qDisplayText && (
-                      <h1
-                        className={`${getQuestionFontSize(
-                          qDisplayText,
-                          false
-                        )} font-black text-black tracking-tight leading-snug text-center max-w-full break-words`}
-                      >
-                        {renderQuestionText(qDisplayText)}
-                      </h1>
-                    )}
-                  </div>
-                );
-              })()}
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
-                {currentQ?.options.map((rawOpt, i) => {
-                  const opt = stripOptionPrefix(rawOpt);
-                  if (!opt) return null;
-                  const isSelected = studySelectedOption === i;
-                  const isCorrect = i === currentQ.answerIndex;
-                  const showAsCorrect = studySelectedOption !== null && isCorrect;
-                  const showAsIncorrect = studySelectedOption !== null && isSelected && !isCorrect;
-
-                  return (
-                    <button
-                      key={i}
-                      onClick={() => {
-                        if (studySelectedOption === null) {
-                          setStudySelectedOption(i);
-                        }
-                      }}
-                      disabled={studySelectedOption !== null}
-                      className={`relative p-6 rounded-2xl ${getOptionFontSize(
-                        opt,
-                        2
-                      )} font-bold transition-all duration-200 border-2 cursor-pointer touch-manipulation ${
-                        showAsCorrect
-                          ? 'bg-green-500 text-white border-green-600 shadow-[0_6px_0_#15803d] scale-[1.02] z-10'
-                          : showAsIncorrect
-                            ? 'bg-red-500 text-white border-red-600 shadow-[0_4px_0_#991b1b]'
-                            : studySelectedOption !== null
-                              ? 'bg-white text-black/40 border-slate-200 shadow-none'
-                              : 'bg-white text-black border-slate-300 hover:border-black hover:bg-slate-50 shadow-[0_5px_0_#cbd5e1]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-center gap-4">
-                        {(() => {
-                          const parsed = parseOptionContent(opt);
-                          return (
-                            <>
-                              {parsed.imageUrl && (
-                                <img
-                                  src={parsed.imageUrl}
-                                  alt={parsed.text || 'Option'}
-                                  className="w-16 h-16 sm:w-20 sm:h-20 object-contain rounded-xl bg-white p-1 shrink-0"
-                                />
-                              )}
-                              {parsed.text && <span>{parsed.text}</span>}
-                            </>
-                          );
-                        })()}
-                        {showAsCorrect && <span className="text-2xl font-black">✓</span>}
-                        {showAsIncorrect && <span className="text-2xl font-black">✕</span>}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div
-                className={`mt-12 h-20 transition-all duration-300 ${
-                  studySelectedOption !== null
-                    ? 'opacity-100 translate-y-0'
-                    : 'opacity-0 translate-y-4 pointer-events-none'
-                }`}
-              >
-                <button
-                  onClick={() => {
-                    if (studyIndex < studyQuestions.length - 1) {
-                      setStudyIndex(studyIndex + 1);
-                      setStudySelectedOption(null);
-                    } else {
-                      setScreen('menu');
-                      setStudyIndex(0);
-                      setStudySelectedOption(null);
-                    }
-                  }}
-                  className="px-10 py-4 bg-black hover:bg-slate-800 text-white font-black text-xl rounded-full shadow-[0_6px_0_#334155] active:translate-y-1 active:shadow-none transition-all cursor-pointer"
-                >
-                  {studyIndex < studyQuestions.length - 1 ? 'Next Question →' : 'Finish Study'}
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="text-black text-3xl font-bold">No questions available!</div>
-          )}
-        </div>
-      </div>
+      <UnifiedStudyMode
+        questions={questionsDB}
+        onClose={() => {
+          setScreen('menu');
+          setStudyIndex(0);
+          setStudySelectedOption(null);
+        }}
+        backLabel="Back to Menu"
+        title="Study Mode"
+        itemLabel="Question"
+        initialIndex={studyIndex}
+        containerId="shark-study-container"
+        zIndexClass="z-[100]"
+        defaultTheme="ocean"
+        autoGenerateChoices={true}
+      />
     );
   }
 
