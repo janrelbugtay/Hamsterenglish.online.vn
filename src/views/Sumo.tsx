@@ -43,8 +43,11 @@ import {
   PushWarsArena3D,
   PushWarsEvent,
   PUSH_WARS_CHARACTER_OPTIONS,
+  PUSH_WARS_PUSHES_TO_WIN,
   PushWarsAvatarIcon,
   preloadPushWarsSprites,
+  getContrastingPushWarsPair,
+  isDefaultPushWarsTeamName,
 } from "../components/PushWarsArena3D";
 import { SumoRoyaleMultiplayer } from "../components/SumoRoyaleMultiplayer";
 import {
@@ -159,6 +162,7 @@ function PlayingStageEnvironment({
   isPushWars,
   battlePos,
   winner,
+  winnerSide,
   isRumbling,
   leftCharacter,
   rightCharacter,
@@ -168,6 +172,7 @@ function PlayingStageEnvironment({
   isPushWars: boolean;
   battlePos: number;
   winner: string | null;
+  winnerSide?: 'left' | 'right' | null;
   isRumbling: boolean;
   leftCharacter?: SumoCharacterType;
   rightCharacter?: SumoCharacterType;
@@ -179,6 +184,7 @@ function PlayingStageEnvironment({
       <PushWarsEnvironment
         pushPos={battlePos}
         winner={winner}
+        winnerSide={winnerSide}
         isRumbling={isRumbling}
         leftCharacter={leftCharacter}
         rightCharacter={rightCharacter}
@@ -480,19 +486,21 @@ export function Sumo({
       ? findMatchById(tournamentBracket, activeTournamentMatchId)
       : null;
 
+  const pwColorPair = getContrastingPushWarsPair(leftCharacter, rightCharacter);
+
   const blueDisplayName =
     activeTournamentMatch?.playerA?.name ||
     (playerNames[0] && playerNames[0].trim()
       ? playerNames[0].trim()
       : isPushWars
-      ? 'Blue Team'
+      ? pwColorPair.leftMeta.defaultTeamName
       : 'Team 1');
   const redDisplayName =
     activeTournamentMatch?.playerB?.name ||
     (playerNames[1] && playerNames[1].trim()
       ? playerNames[1].trim()
       : isPushWars
-      ? 'Pink Team'
+      ? pwColorPair.rightMeta.defaultTeamName
       : 'Team 2');
 
   const [questionMode, setQuestionMode] = useState<'single' | 'split'>('single');
@@ -919,10 +927,7 @@ export function Sumo({
       );
     }
     setRoundBanner(
-      customIntro?.bannerText ||
-        (isPushWars
-          ? `ROUND ${nextRoundNum} · ${4 + nextRoundNum} PUSHES TO WIN!`
-          : `ROUND ${nextRoundNum}`)
+      customIntro?.bannerText || `ROUND ${nextRoundNum}`
     );
     setTimeout(() => setRoundBanner(isPushWars ? 'PUSH!' : 'FIGHT!'), 900);
     setTimeout(() => setRoundBanner(null), 1850);
@@ -1194,12 +1199,11 @@ export function Sumo({
       const offenderName = (isLeft ? blueDisplayName : redDisplayName).toUpperCase();
 
       if (isPushWars) {
-        const roundTargetPushes = 4 + Math.max(1, stateRef.current.roundNumber);
-        const slipDelta = Number(((50 / roundTargetPushes) * 0.5).toFixed(2));
+        const slipDelta = 50 / PUSH_WARS_PUSHES_TO_WIN;
         const rawNextPos = isLeft
           ? Math.max(0, committedPushPosRef.current - slipDelta)
           : Math.min(100, committedPushPosRef.current + slipDelta);
-        const nextPos = rawNextPos <= 0.1 ? 0 : rawNextPos >= 99.9 ? 100 : rawNextPos;
+        const nextPos = rawNextPos <= 0.1 ? 0 : rawNextPos >= 99.9 ? 100 : Math.round(rawNextPos);
         committedPushPosRef.current = nextPos;
         const nextBluePct = Math.round(nextPos);
         const nextPinkPct = 100 - nextBluePct;
@@ -1215,15 +1219,13 @@ export function Sumo({
         });
         setIsRumbling(true);
         setTimeout(() => setIsRumbling(false), 180);
-        const slipDisplayPct = Math.max(1, Math.round(slipDelta));
-        flashTeamHpPenalty(side, slipDisplayPct);
         showTeamPenaltyNotice(
           side,
           noticeTitle,
           isLeft
-            ? `Slipped -${slipDisplayPct}%! Pink pushes forward!`
-            : `Slipped -${slipDisplayPct}%! Blue pushes forward!`,
-          slipDisplayPct,
+            ? `Slipped! ${redDisplayName} pushes forward!`
+            : `Slipped! ${blueDisplayName} pushes forward!`,
+          slipDelta,
           reason
         );
 
@@ -1503,15 +1505,14 @@ export function Sumo({
         const nextStreak = (teamState.streak || 0) + 1;
         const nextScoreHits = (teamState.score || 0) + 1;
 
-        // PUSH WARS MODE: Escalating rounds — Round 1 = 5 pushes, Round 2 = 6 pushes, Round 3 = 7 pushes (+1 per round)!
+        // PUSH WARS MODE: Every round is equal — 5 clean pushes from middle to conquer the screen!
         if (isPushWars) {
-          const roundTargetPushes = 4 + Math.max(1, stateRef.current.roundNumber);
           const isSuperPush = nextStreak >= 3;
-          const pushDelta = 50 / roundTargetPushes;
+          const pushDelta = 50 / PUSH_WARS_PUSHES_TO_WIN;
           const rawNextPos = isLeft
             ? Math.min(100, committedPushPosRef.current + pushDelta)
             : Math.max(0, committedPushPosRef.current - pushDelta);
-          const nextPos = rawNextPos >= 99.9 ? 100 : rawNextPos <= 0.1 ? 0 : rawNextPos;
+          const nextPos = rawNextPos >= 99.9 ? 100 : rawNextPos <= 0.1 ? 0 : Math.round(rawNextPos);
           committedPushPosRef.current = nextPos;
           const nextBluePct = Math.round(nextPos);
           const nextPinkPct = 100 - nextBluePct;
@@ -1580,22 +1581,12 @@ export function Sumo({
             setWinner(isLeft ? 'Blue Team' : 'Red Team');
             setTimeout(() => setScreen('end'), 2600);
           } else {
-            const pushesLeft = Math.max(
-              1,
-              Math.ceil((isLeft ? 100 - nextPos : nextPos) / pushDelta - 0.05)
-            );
             if (isSuperPush) {
-              triggerPowerCallout(
-                `💥 ${attackerName} MEGA PUSH! (${pushesLeft} more to win!)`
-              );
+              triggerPowerCallout(`💥 ${attackerName} MEGA PUSH! +${hitPoints}`);
             } else if (isFastAnswer) {
-              triggerPowerCallout(
-                `⚡ ${attackerName} TURBO PUSH! (${pushesLeft} more to win!)`
-              );
+              triggerPowerCallout(`⚡ ${attackerName} TURBO PUSH! +${hitPoints}`);
             } else {
-              triggerPowerCallout(
-                `💪 ${attackerName} PUSHED! (${pushesLeft} more to win!)`
-              );
+              triggerPowerCallout(`💪 ${attackerName} PUSHED! +${hitPoints}`);
             }
             const nextIndex = teamState.qIndex + 1;
             if (questionModeRef.current === 'split') {
@@ -1927,8 +1918,7 @@ export function Sumo({
       const nextScoreHits = (teamState.score || 0) + 1;
 
       if (isPushWars) {
-        const roundTargetPushes = 4 + Math.max(1, stateRef.current.roundNumber);
-        const pushDelta = 50 / (roundTargetPushes * 2);
+        const pushDelta = 50 / (PUSH_WARS_PUSHES_TO_WIN * 2);
         const rawNextPos = isLeft
           ? Math.min(100, committedPushPosRef.current + pushDelta)
           : Math.max(0, committedPushPosRef.current - pushDelta);
@@ -1977,7 +1967,7 @@ export function Sumo({
           setTimeout(() => setScreen('end'), 2600);
         } else {
           triggerPowerCallout(
-            `⚡ ${attackerName} LETTER "${letter}" (${placedCount}/${totalLetters}) PUSH +${pushDisplayPct}%!`
+            `⚡ ${attackerName} LETTER "${letter}" (${placedCount}/${totalLetters}) PUSH! +${letterPoints}`
           );
         }
         return;
@@ -2100,12 +2090,11 @@ export function Sumo({
       const nextStreak = Math.max(3, (teamState.streak || 0) + 1);
 
       if (isPushWars) {
-        const roundTargetPushes = 4 + Math.max(1, stateRef.current.roundNumber);
-        const pushDelta = 50 / roundTargetPushes;
+        const pushDelta = 50 / PUSH_WARS_PUSHES_TO_WIN;
         const rawNextPos = isLeft
           ? Math.min(100, committedPushPosRef.current + pushDelta)
           : Math.max(0, committedPushPosRef.current - pushDelta);
-        const nextPos = rawNextPos >= 99.9 ? 100 : rawNextPos <= 0.1 ? 0 : rawNextPos;
+        const nextPos = rawNextPos >= 99.9 ? 100 : rawNextPos <= 0.1 ? 0 : Math.round(rawNextPos);
         committedPushPosRef.current = nextPos;
         const nextBluePct = Math.round(nextPos);
         const nextPinkPct = 100 - nextBluePct;
@@ -2150,7 +2139,7 @@ export function Sumo({
           setTimeout(() => setScreen('end'), 2600);
         } else {
           triggerPowerCallout(
-            `🔥 ${attackerName} COMPLETED "${completedWord}"! MEGA PUSH +${pushDisplayPct}%!`
+            `🔥 ${attackerName} COMPLETED "${completedWord}"! MEGA PUSH! +${totalAward}`
           );
           setTimeout(() => setFlashcardWordIdx((prev) => prev + 1), 520);
         }
@@ -2720,6 +2709,13 @@ export function Sumo({
               });
               if (teamIndex === 0) setLeftCharacter(chosen.id);
               if (teamIndex === 1) setRightCharacter(chosen.id);
+              setPlayerNames((prev) => {
+                const next = [...prev];
+                if (!next[teamIndex] || isDefaultPushWarsTeamName(next[teamIndex])) {
+                  next[teamIndex] = chosen.defaultTeamName;
+                }
+                return next;
+              });
               if (!soundMuted) playPushWarsSFX('select');
               return;
             }
@@ -2757,6 +2753,14 @@ export function Sumo({
               const c1 = PUSH_WARS_CHARACTER_OPTIONS[(a1 - 1) % PUSH_WARS_CHARACTER_OPTIONS.length];
               if (c0) setLeftCharacter(c0.id);
               if (c1) setRightCharacter(c1.id);
+              setPlayerNames((prev) => [
+                !prev[0] || isDefaultPushWarsTeamName(prev[0])
+                  ? c0?.defaultTeamName || 'Blue Team'
+                  : prev[0],
+                !prev[1] || isDefaultPushWarsTeamName(prev[1])
+                  ? c1?.defaultTeamName || 'Pink Team'
+                  : prev[1],
+              ]);
               if (!soundMuted) playPushWarsSFX('select');
               return;
             }
@@ -3075,7 +3079,8 @@ export function Sumo({
         isWinner: leftWon,
         points: leftTeam.points || 0,
         wins: leftTeam.wins || 0,
-        accentText: isPushWars ? 'text-[#6cc2ff]' : 'text-sky-400',
+        accentText: isPushWars ? '' : 'text-sky-400',
+        accentHex: isPushWars ? pwColorPair.leftMeta.lightColor : undefined,
         borderClass: leftWon
           ? 'border-amber-400/90 bg-slate-900/95'
           : 'border-white/20 bg-slate-900/80',
@@ -3086,24 +3091,28 @@ export function Sumo({
         isWinner: rightWon,
         points: rightTeam.points || 0,
         wins: rightTeam.wins || 0,
-        accentText: isPushWars ? 'text-[#ff70b8]' : 'text-rose-400',
+        accentText: isPushWars ? '' : 'text-rose-400',
+        accentHex: isPushWars ? pwColorPair.rightMeta.lightColor : undefined,
         borderClass: rightWon
           ? 'border-amber-400/90 bg-slate-900/95'
           : 'border-white/20 bg-slate-900/80',
       },
     ];
 
+    const pushWarsEndBgStyle = isPushWars
+      ? leftWon
+        ? { background: `linear-gradient(135deg, ${pwColorPair.leftMeta.accent} 0%, ${pwColorPair.leftMeta.color} 45%, #0f172a 100%)` }
+        : rightWon
+        ? { background: `linear-gradient(135deg, ${pwColorPair.rightMeta.accent} 0%, ${pwColorPair.rightMeta.color} 45%, #0f172a 100%)` }
+        : { background: `linear-gradient(90deg, ${pwColorPair.leftMeta.color} 0%, #1e293b 50%, ${pwColorPair.rightMeta.color} 100%)` }
+      : undefined;
+
     return (
       <div
         id="game-container"
+        style={pushWarsEndBgStyle}
         className={`w-full min-h-full flex-1 text-white flex flex-col items-center justify-center font-sans p-4 sm:p-6 overflow-y-auto relative ${
-          isPushWars
-            ? leftWon
-              ? 'bg-gradient-to-br from-[#1e88e5] via-[#2f96ff] to-[#0f172a]'
-              : rightWon
-              ? 'bg-gradient-to-br from-[#db2777] via-[#ff58a8] to-[#0f172a]'
-              : 'bg-gradient-to-r from-[#2f96ff] via-[#1e293b] to-[#ff58a8]'
-            : 'bg-slate-950'
+          isPushWars ? '' : 'bg-slate-950'
         }`}
       >
 
@@ -3165,13 +3174,18 @@ export function Sumo({
             </div>
 
             <h2
+              style={
+                isPushWars && !isDraw
+                  ? { color: leftWon ? pwColorPair.leftMeta.lightColor : pwColorPair.rightMeta.lightColor }
+                  : undefined
+              }
               className={`text-4xl sm:text-5xl md:text-6xl font-black italic uppercase tracking-tight leading-none text-balance ${
                 isDraw
                   ? 'text-amber-300'
+                  : isPushWars
+                  ? ''
                   : leftWon
                   ? 'text-sky-300'
-                  : isPushWars
-                  ? 'text-[#ff70b8]'
                   : 'text-rose-400'
               }`}
             >
@@ -3195,7 +3209,10 @@ export function Sumo({
                 className={`rounded-2xl border p-6 transition-colors ${fc.borderClass}`}
               >
                 <div className="flex items-center justify-between gap-2 mb-5">
-                  <h3 className={`text-xl sm:text-2xl font-black italic uppercase tracking-wide truncate ${fc.accentText}`}>
+                  <h3
+                    style={fc.accentHex ? { color: fc.accentHex } : undefined}
+                    className={`text-xl sm:text-2xl font-black italic uppercase tracking-wide truncate ${fc.accentText}`}
+                  >
                     {fc.name}
                   </h3>
                   {fc.isWinner && (
@@ -3208,15 +3225,13 @@ export function Sumo({
                 <div className="grid grid-cols-2 gap-4 pt-4 border-t border-white/10 tabular-nums">
                   <div>
                     <div className="text-3xl sm:text-4xl font-black text-white leading-none">
-                      {isTournamentEnd
-                        ? `${fc.side === 'left' ? leftHp : rightHp}${isPushWars ? '%' : ' HP'}`
+                      {isTournamentEnd && !isPushWars
+                        ? `${fc.side === 'left' ? leftHp : rightHp} HP`
                         : fc.wins}
                     </div>
                     <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mt-1.5">
-                      {isTournamentEnd
-                        ? isPushWars
-                          ? 'Territory'
-                          : 'Remaining HP'
+                      {isTournamentEnd && !isPushWars
+                        ? 'Remaining HP'
                         : fc.wins === 1
                         ? 'Round Won'
                         : 'Rounds Won'}
@@ -3355,7 +3370,7 @@ export function Sumo({
                 className="px-8 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 active:translate-y-0.5 text-slate-950 font-black text-base sm:text-lg shadow-[0_4px_0_#b45309] transition-all cursor-pointer whitespace-nowrap shrink-0"
               >
                 {isPushWars
-                  ? `Round ${roundNumber + 1} (${5 + roundNumber} Pushes) →`
+                  ? `Round ${roundNumber + 1} →`
                   : 'Continue'}
               </button>
               <button
@@ -3412,6 +3427,7 @@ export function Sumo({
           isPushWars={isPushWars}
           battlePos={battlePos}
           winner={winner}
+          winnerSide={winner === 'Blue Team' ? 'left' : winner === 'Red Team' ? 'right' : null}
           isRumbling={isRumbling}
           leftCharacter={leftCharacter}
           rightCharacter={rightCharacter}
@@ -3566,31 +3582,39 @@ export function Sumo({
               </div>
             </div>
 
-            {/* PUSH WARS SKEWED TEAM HEADER PLATES (NO HEALTH BARS) vs TEKKEN HEALTH BAR HUD */}
+            {/* PUSH WARS SKEWED TEAM HEADER PLATES (SCORE ONLY — NO HEALTH BARS, NO PERCENT, NO PUSHES) */}
             {isPushWars ? (
               <div className="w-full max-w-[1320px] mx-auto grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-5 px-1 sm:px-3 pt-0.5">
-                {/* LEFT TEAM (BLUE) SKEWED SCORE & TERRITORY PLATE */}
+                {/* LEFT TEAM SKEWED SCORE PLATE */}
                 <div className="flex items-center justify-start gap-2 sm:gap-3 min-w-0">
                   <button
                     onClick={() => setShowCharacterModal(true)}
-                    className="shrink-0 w-9 h-9 sm:w-14 sm:h-14 rounded-xl bg-gradient-to-br from-[#6cc2ff] via-[#2f96ff] to-[#1d4ed8] border-2 border-white shadow-[0_4px_14px_rgba(29,78,216,0.4)] flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer touch-manipulation p-0.5"
-                    title="Change Blue Team (1P) Character"
+                    style={{
+                      background: `linear-gradient(135deg, ${pwColorPair.leftMeta.lightColor} 0%, ${pwColorPair.leftMeta.color} 55%, ${pwColorPair.leftMeta.accent} 100%)`,
+                      boxShadow: `0 4px 14px ${pwColorPair.leftMeta.accent}70`,
+                    }}
+                    className="shrink-0 w-9 h-9 sm:w-14 sm:h-14 rounded-xl border-2 border-white flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer touch-manipulation p-0.5"
+                    title={`Change ${blueDisplayName} (1P) Character`}
                   >
                     <PushWarsAvatarIcon character={leftCharacter} fallbackSide="left" size={48} className="w-full h-full" />
                   </button>
 
                   <div className="flex flex-col items-start gap-0.5 min-w-0">
                     <div className="inline-flex items-stretch -skew-x-12 border-[2.5px] border-slate-950 shadow-[4px_4px_0_rgba(15,23,42,0.85)] overflow-hidden rounded-sm">
-                      <div className="bg-slate-950 text-white px-2 sm:px-3.5 py-1 sm:py-1.5 flex items-center justify-center font-black tabular-nums text-xs sm:text-xl leading-none">
-                        <span className="skew-x-12">{leftHp}%</span>
+                      <div className="bg-slate-950 text-white px-2.5 sm:px-4 py-1 sm:py-1.5 flex items-center justify-center font-black tabular-nums text-xs sm:text-xl leading-none min-w-[44px] sm:min-w-[66px]">
+                        <span className="skew-x-12">{(leftTeam.points || 0).toLocaleString()}</span>
                       </div>
-                      <div className="bg-[#6cc2ff] text-slate-950 px-2.5 sm:px-5 py-1 sm:py-1.5 flex items-center gap-1.5 font-black uppercase tracking-wide text-xs sm:text-lg leading-none max-w-[130px] sm:max-w-[230px]">
-                        <span className="skew-x-12 truncate">{blueDisplayName}</span>
+                      <div
+                        style={{
+                          background: `linear-gradient(135deg, ${pwColorPair.leftMeta.color} 0%, ${pwColorPair.leftMeta.accent} 100%)`,
+                        }}
+                        className="text-white px-2.5 sm:px-5 py-1 sm:py-1.5 flex items-center gap-1.5 font-black uppercase tracking-wide text-xs sm:text-lg leading-none max-w-[130px] sm:max-w-[230px]"
+                      >
+                        <span className="skew-x-12 truncate drop-shadow-[0_1.5px_0_rgba(15,23,42,0.85)]">{blueDisplayName}</span>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 sm:gap-2.5 pl-1 text-[10px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
-                      <span>{(leftTeam.points || 0).toLocaleString()} PTS</span>
                       <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-950/65 text-amber-300 leading-none">
                         <Trophy size={10} className="shrink-0" /> {leftTeam.wins || 0}
                       </span>
@@ -3598,18 +3622,10 @@ export function Sumo({
                         <span
                           key={scoreDeltaFlash.left.key}
                           className={`font-black animate-in fade-in slide-in-from-bottom-1 duration-150 ${
-                            scoreDeltaFlash.left.val >= 0 ? 'text-yellow-200' : 'text-pink-200'
+                            scoreDeltaFlash.left.val >= 0 ? 'text-yellow-200' : 'text-rose-200'
                           }`}
                         >
                           {scoreDeltaFlash.left.val >= 0 ? `+${scoreDeltaFlash.left.val}` : scoreDeltaFlash.left.val}
-                        </span>
-                      )}
-                      {hpPenaltyFlash.left && (
-                        <span
-                          key={hpPenaltyFlash.left.key}
-                          className="px-1.5 py-0.5 rounded bg-slate-950/85 text-amber-300 animate-bounce leading-none"
-                        >
-                          {hpPenaltyFlash.left.val}%
                         </span>
                       )}
                     </div>
@@ -3621,18 +3637,17 @@ export function Sumo({
                   const isCountdown = timerMinutes > 0 && remainingSeconds !== null;
                   const displaySecs = isCountdown ? remainingSeconds! : elapsedSeconds;
                   const isUrgent = isCountdown && displaySecs <= 15;
-                  const roundGoalPushes = 4 + Math.max(1, roundNumber);
                   return (
                     <div
-                      className={`px-3 sm:px-5 py-1 sm:py-1.5 rounded-full border-2 border-white shadow-[0_6px_18px_rgba(15,23,42,0.35)] flex flex-col items-center justify-center min-w-[82px] sm:min-w-[132px] ${
+                      className={`px-3 sm:px-5 py-1 sm:py-1.5 rounded-full border-2 border-white shadow-[0_6px_18px_rgba(15,23,42,0.35)] flex flex-col items-center justify-center min-w-[82px] sm:min-w-[120px] ${
                         isUrgent
                           ? 'bg-gradient-to-r from-[#f43f5e] to-[#db2777] text-white'
                           : 'bg-slate-950/88 text-white'
                       }`}
-                      title={`Round ${roundNumber} — ${roundGoalPushes} pushes to win!`}
+                      title={`Round ${roundNumber}`}
                     >
                       <span className="text-[8px] sm:text-[10px] font-black uppercase tracking-widest text-amber-300 leading-none whitespace-nowrap">
-                        R{roundNumber} · {roundGoalPushes} PUSHES
+                        ROUND {roundNumber}
                       </span>
                       <span className="font-black tabular-nums text-sm sm:text-xl leading-tight tracking-tight">
                         {formatTimer(displaySecs)}
@@ -3641,32 +3656,29 @@ export function Sumo({
                   );
                 })()}
 
-                {/* RIGHT TEAM (PINK) SKEWED SCORE & TERRITORY PLATE */}
+                {/* RIGHT TEAM SKEWED SCORE PLATE */}
                 <div className="flex items-center justify-end gap-2 sm:gap-3 min-w-0">
                   <div className="flex flex-col items-end gap-0.5 min-w-0">
                     <div className="inline-flex items-stretch skew-x-12 border-[2.5px] border-slate-950 shadow-[-4px_4px_0_rgba(15,23,42,0.85)] overflow-hidden rounded-sm">
-                      <div className="bg-[#ff70b8] text-slate-950 px-2.5 sm:px-5 py-1 sm:py-1.5 flex items-center gap-1.5 font-black uppercase tracking-wide text-xs sm:text-lg leading-none max-w-[130px] sm:max-w-[230px]">
-                        <span className="-skew-x-12 truncate">{redDisplayName}</span>
+                      <div
+                        style={{
+                          background: `linear-gradient(135deg, ${pwColorPair.rightMeta.color} 0%, ${pwColorPair.rightMeta.accent} 100%)`,
+                        }}
+                        className="text-white px-2.5 sm:px-5 py-1 sm:py-1.5 flex items-center gap-1.5 font-black uppercase tracking-wide text-xs sm:text-lg leading-none max-w-[130px] sm:max-w-[230px]"
+                      >
+                        <span className="-skew-x-12 truncate drop-shadow-[0_1.5px_0_rgba(15,23,42,0.85)]">{redDisplayName}</span>
                       </div>
-                      <div className="bg-slate-950 text-white px-2 sm:px-3.5 py-1 sm:py-1.5 flex items-center justify-center font-black tabular-nums text-xs sm:text-xl leading-none">
-                        <span className="-skew-x-12">{rightHp}%</span>
+                      <div className="bg-slate-950 text-white px-2.5 sm:px-4 py-1 sm:py-1.5 flex items-center justify-center font-black tabular-nums text-xs sm:text-xl leading-none min-w-[44px] sm:min-w-[66px]">
+                        <span className="-skew-x-12">{(rightTeam.points || 0).toLocaleString()}</span>
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 sm:gap-2.5 pr-1 text-[10px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
-                      {hpPenaltyFlash.right && (
-                        <span
-                          key={hpPenaltyFlash.right.key}
-                          className="px-1.5 py-0.5 rounded bg-slate-950/85 text-amber-300 animate-bounce leading-none"
-                        >
-                          {hpPenaltyFlash.right.val}%
-                        </span>
-                      )}
                       {scoreDeltaFlash.right && (
                         <span
                           key={scoreDeltaFlash.right.key}
                           className={`font-black animate-in fade-in slide-in-from-bottom-1 duration-150 ${
-                            scoreDeltaFlash.right.val >= 0 ? 'text-yellow-200' : 'text-sky-200'
+                            scoreDeltaFlash.right.val >= 0 ? 'text-yellow-200' : 'text-rose-200'
                           }`}
                         >
                           {scoreDeltaFlash.right.val >= 0 ? `+${scoreDeltaFlash.right.val}` : scoreDeltaFlash.right.val}
@@ -3675,14 +3687,17 @@ export function Sumo({
                       <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-950/65 text-amber-300 leading-none">
                         <Trophy size={10} className="shrink-0" /> {rightTeam.wins || 0}
                       </span>
-                      <span>{(rightTeam.points || 0).toLocaleString()} PTS</span>
                     </div>
                   </div>
 
                   <button
                     onClick={() => setShowCharacterModal(true)}
-                    className="shrink-0 w-9 h-9 sm:w-14 sm:h-14 rounded-xl bg-gradient-to-br from-[#ff8cc5] via-[#ff58a8] to-[#db2777] border-2 border-white shadow-[0_4px_14px_rgba(219,39,119,0.4)] flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer touch-manipulation p-0.5"
-                    title="Change Pink Team (2P) Character"
+                    style={{
+                      background: `linear-gradient(135deg, ${pwColorPair.rightMeta.lightColor} 0%, ${pwColorPair.rightMeta.color} 55%, ${pwColorPair.rightMeta.accent} 100%)`,
+                      boxShadow: `0 4px 14px ${pwColorPair.rightMeta.accent}70`,
+                    }}
+                    className="shrink-0 w-9 h-9 sm:w-14 sm:h-14 rounded-xl border-2 border-white flex items-center justify-center overflow-hidden hover:scale-105 transition-transform cursor-pointer touch-manipulation p-0.5"
+                    title={`Change ${redDisplayName} (2P) Character`}
                   >
                     <PushWarsAvatarIcon character={rightCharacter} fallbackSide="right" size={48} className="w-full h-full" />
                   </button>
@@ -3919,8 +3934,8 @@ export function Sumo({
               />
             )}
 
-            {/* Big Floating -10 HP / -6% Popup Directly Above Each Character */}
-            {teamPenaltyNotice.left && !winner && (
+            {/* Big Floating -10 HP Popup Directly Above Each Character (Hamster Combat only; Push Wars shows clean comic bubble on character) */}
+            {!isPushWars && teamPenaltyNotice.left && !winner && (
               <div
                 key={`arena-hp-left-${teamPenaltyNotice.left.key}`}
                 className="absolute top-[6%] sm:top-[8%] left-[12%] sm:left-[22%] -translate-x-1/2 z-50 pointer-events-none animate-in fade-in zoom-in-75 slide-in-from-bottom-4 duration-150"
@@ -3929,11 +3944,11 @@ export function Sumo({
                   className="font-black italic uppercase tracking-tight leading-none text-4xl sm:text-6xl md:text-7xl tabular-nums text-rose-500 drop-shadow-[0_6px_0_rgba(15,23,42,0.95)]"
                   style={{ WebkitTextStroke: '3px #ffffff' }}
                 >
-                  -{teamPenaltyNotice.left.hpLost}{isPushWars ? '%' : ' HP'}
+                  -{teamPenaltyNotice.left.hpLost} HP
                 </div>
               </div>
             )}
-            {teamPenaltyNotice.right && !winner && (
+            {!isPushWars && teamPenaltyNotice.right && !winner && (
               <div
                 key={`arena-hp-right-${teamPenaltyNotice.right.key}`}
                 className="absolute top-[6%] sm:top-[8%] right-[12%] sm:right-[22%] translate-x-1/2 z-50 pointer-events-none animate-in fade-in zoom-in-75 slide-in-from-bottom-4 duration-150"
@@ -3942,7 +3957,7 @@ export function Sumo({
                   className="font-black italic uppercase tracking-tight leading-none text-4xl sm:text-6xl md:text-7xl tabular-nums text-rose-500 drop-shadow-[0_6px_0_rgba(15,23,42,0.95)]"
                   style={{ WebkitTextStroke: '3px #ffffff' }}
                 >
-                  -{teamPenaltyNotice.right.hpLost}{isPushWars ? '%' : ' HP'}
+                  -{teamPenaltyNotice.right.hpLost} HP
                 </div>
               </div>
             )}
@@ -4039,9 +4054,19 @@ export function Sumo({
 
               {/* BOTTOM ANSWER AREA (TWO HORIZONTAL CONTAINERS SIDE BY SIDE) */}
               <div className="w-full flex flex-col md:flex-row gap-1.5 sm:gap-3 md:gap-4 shrink-0 z-30 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
-                {/* BLUE ANSWER CONTAINER */}
+                {/* LEFT TEAM ANSWER CONTAINER */}
                 <div
-                  className={`relative flex-1 bg-[#0055fe] rounded-xl sm:rounded-3xl md:rounded-[2rem] p-1.5 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 border-[#0038b3] flex flex-col justify-between transition-all ${
+                  style={
+                    isPushWars
+                      ? {
+                          backgroundColor: pwColorPair.leftMeta.accent,
+                          borderBottomColor: 'rgba(15,23,42,0.45)',
+                        }
+                      : undefined
+                  }
+                  className={`relative flex-1 ${
+                    isPushWars ? '' : 'bg-[#0055fe] border-[#0038b3]'
+                  } rounded-xl sm:rounded-3xl md:rounded-[2rem] p-1.5 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 flex flex-col justify-between transition-all ${
                     teamPenaltyNotice.left ? 'ring-4 ring-rose-500' : ''
                   }`}
                 >
@@ -4121,7 +4146,19 @@ export function Sumo({
                                 } ${leftTeam.stunned || leftTeam.frozen || winner ? 'opacity-45' : ''}`}
                               >
                                 {keyLabel && (
-                                  <span className="hidden sm:flex absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg bg-[#0055fe] text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 border-[#0038b3] shadow-sm items-center justify-center leading-none">
+                                  <span
+                                    style={
+                                      isPushWars
+                                        ? {
+                                            backgroundColor: pwColorPair.leftMeta.accent,
+                                            borderBottomColor: 'rgba(15,23,42,0.45)',
+                                          }
+                                        : undefined
+                                    }
+                                    className={`hidden sm:flex absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 shadow-sm items-center justify-center leading-none ${
+                                      isPushWars ? '' : 'bg-[#0055fe] border-[#0038b3]'
+                                    }`}
+                                  >
                                     {keyLabel}
                                   </span>
                                 )}
@@ -4163,11 +4200,19 @@ export function Sumo({
                   })()}
                 </div>
 
-                {/* RED / PINK ANSWER CONTAINER */}
+                {/* RIGHT TEAM ANSWER CONTAINER */}
                 <div
+                  style={
+                    isPushWars
+                      ? {
+                          backgroundColor: pwColorPair.rightMeta.accent,
+                          borderBottomColor: 'rgba(15,23,42,0.45)',
+                        }
+                      : undefined
+                  }
                   className={`relative flex-1 rounded-xl sm:rounded-3xl md:rounded-[2rem] p-1.5 sm:p-3 md:p-4 shadow-2xl border-b-4 md:border-b-6 flex flex-col justify-between transition-all ${
                     isPushWars
-                      ? 'bg-[#e11d74] border-[#9d174d]'
+                      ? ''
                       : 'bg-[#cc0000] border-[#990000]'
                   } ${teamPenaltyNotice.right ? 'ring-4 ring-amber-300' : ''}`}
                 >
@@ -4248,9 +4293,17 @@ export function Sumo({
                               >
                                 {keyLabel && (
                                   <span
+                                    style={
+                                      isPushWars
+                                        ? {
+                                            backgroundColor: pwColorPair.rightMeta.accent,
+                                            borderBottomColor: 'rgba(15,23,42,0.45)',
+                                          }
+                                        : undefined
+                                    }
                                     className={`hidden sm:flex absolute top-1.5 left-1.5 sm:top-2 sm:left-2 min-w-[22px] sm:min-w-[26px] h-5 sm:h-6 px-1.5 rounded-md sm:rounded-lg text-white font-black text-[11px] sm:text-xs md:text-sm border-b-2 shadow-sm items-center justify-center leading-none ${
                                       isPushWars
-                                        ? 'bg-[#e11d74] border-[#9d174d]'
+                                        ? ''
                                         : 'bg-[#cc0000] border-[#990000]'
                                     }`}
                                   >
@@ -4339,6 +4392,12 @@ export function Sumo({
                             onClick={() => {
                               setLeftCharacter(opt.id);
                               setTeamAvatars((prev) => [idx + 1, prev[1] ?? 2]);
+                              setPlayerNames((prev) => [
+                                !prev[0] || isDefaultPushWarsTeamName(prev[0])
+                                  ? opt.defaultTeamName
+                                  : prev[0],
+                                prev[1] ?? pwColorPair.rightMeta.defaultTeamName,
+                              ]);
                               if (!soundMuted) playPushWarsSFX('select');
                             }}
                             style={
@@ -4378,10 +4437,10 @@ export function Sumo({
                     </div>
                     <input
                       type="text"
-                      value={playerNames[1] ?? 'Pink Team'}
-                      onChange={(e) => setPlayerNames((prev) => [prev[0] ?? 'Blue Team', e.target.value])}
+                      value={playerNames[1] ?? pwColorPair.rightMeta.defaultTeamName}
+                      onChange={(e) => setPlayerNames((prev) => [prev[0] ?? pwColorPair.leftMeta.defaultTeamName, e.target.value])}
                       className="w-full px-3 py-2 rounded-xl border-2 border-pink-300 bg-white font-black text-slate-900 text-sm focus:outline-none focus:border-pink-500"
-                      placeholder="Pink Team"
+                      placeholder={pwColorPair.rightMeta.defaultTeamName}
                     />
                     <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-[340px] overflow-y-auto pr-1">
                       {PUSH_WARS_CHARACTER_OPTIONS.map((opt, idx) => {
@@ -4392,6 +4451,12 @@ export function Sumo({
                             onClick={() => {
                               setRightCharacter(opt.id);
                               setTeamAvatars((prev) => [prev[0] ?? 1, idx + 1]);
+                              setPlayerNames((prev) => [
+                                prev[0] ?? pwColorPair.leftMeta.defaultTeamName,
+                                !prev[1] || isDefaultPushWarsTeamName(prev[1])
+                                  ? opt.defaultTeamName
+                                  : prev[1],
+                              ]);
                               if (!soundMuted) playPushWarsSFX('select');
                             }}
                             style={

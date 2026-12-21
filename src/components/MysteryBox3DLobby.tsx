@@ -2082,29 +2082,57 @@ export function MysteryBox3DLobby({
                             setInlineEditingNameIdx(0);
                           }}
                           title="Click to edit Team 1 name"
-                          className="mb-1 px-3.5 sm:px-5 py-1 sm:py-1.5 rounded-xl bg-gradient-to-r from-[#2563eb] via-[#1d4ed8] to-[#1e3a8a] border-2 border-sky-200/90 text-white font-black italic text-sm sm:text-xl md:text-2xl uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all shadow-[0_0_20px_rgba(37,99,235,0.8)]"
+                          style={
+                            isPushWarsTheme
+                              ? {
+                                  background: `linear-gradient(90deg, ${pwLeftPrimary} 0%, ${pwLeftAccent} 100%)`,
+                                  boxShadow: `0 0 22px ${pwLeftAccent}cc`,
+                                }
+                              : undefined
+                          }
+                          className={`mb-1 px-3.5 sm:px-5 py-1 sm:py-1.5 rounded-xl border-2 text-white font-black italic text-sm sm:text-xl md:text-2xl uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all ${
+                            isPushWarsTheme
+                              ? 'border-white/95'
+                              : 'bg-gradient-to-r from-[#2563eb] via-[#1d4ed8] to-[#1e3a8a] border-sky-200/90 shadow-[0_0_20px_rgba(37,99,235,0.8)]'
+                          }`}
                         >
-                          <span className="truncate max-w-[160px] sm:max-w-[260px]">
+                          <span className="truncate max-w-[160px] sm:max-w-[260px] drop-shadow-[0_1.5px_0_rgba(15,23,42,0.8)]">
                             {team1Name || 'Team 1'}
                           </span>
-                          <Edit3 className="w-3.5 h-3.5 sm:w-5 sm:h-5 text-sky-200 shrink-0" />
+                          <Edit3 className={`w-3.5 h-3.5 sm:w-5 sm:h-5 shrink-0 ${isPushWarsTheme ? 'text-white' : 'text-sky-200'}`} />
                         </button>
                       )}
 
                       <div
                         className="inline-block pl-1 pr-4 text-xl sm:text-3xl lg:text-4xl font-black italic uppercase tracking-tight leading-none select-none overflow-visible whitespace-nowrap"
                         style={{
-                          backgroundImage:
-                            'linear-gradient(180deg, #ffffff 0%, #e0f2fe 45%, #7dd3fc 55%, #f0f9ff 100%)',
+                          backgroundImage: isPushWarsTheme
+                            ? 'linear-gradient(180deg, #ffffff 0%, #f8fafc 60%, #ffffff 100%)'
+                            : 'linear-gradient(180deg, #ffffff 0%, #e0f2fe 45%, #7dd3fc 55%, #f0f9ff 100%)',
                           WebkitBackgroundClip: 'text',
                           WebkitTextFillColor: 'transparent',
-                          filter:
-                            'drop-shadow(0 3px 0 #090d16) drop-shadow(0 0 18px rgba(37,99,235,0.9))',
+                          filter: isPushWarsTheme
+                            ? `drop-shadow(0 3px 0 #090d16) drop-shadow(0 0 18px ${pwLeftAccent})`
+                            : 'drop-shadow(0 3px 0 #090d16) drop-shadow(0 0 18px rgba(37,99,235,0.9))',
                         }}
                       >
                         {leftChar?.name || 'MESSI GOAT'}
                       </div>
-                      <div className="w-36 sm:w-60 h-1 bg-gradient-to-r from-[#2563eb] via-[#38bdf8] to-transparent mt-1 shadow-[0_0_12px_#38bdf8]" />
+                      <div
+                        style={
+                          isPushWarsTheme
+                            ? {
+                                background: `linear-gradient(90deg, ${pwLeftAccent} 0%, ${pwLeftPrimary} 55%, transparent 100%)`,
+                                boxShadow: `0 0 12px ${pwLeftPrimary}`,
+                              }
+                            : undefined
+                        }
+                        className={`w-36 sm:w-60 h-1 mt-1 ${
+                          isPushWarsTheme
+                            ? ''
+                            : 'bg-gradient-to-r from-[#2563eb] via-[#38bdf8] to-transparent shadow-[0_0_12px_#38bdf8]'
+                        }`}
+                      />
                     </div>
                   </div>
 
@@ -2190,14 +2218,22 @@ export function MysteryBox3DLobby({
                             setInlineEditingNameIdx(1);
                           }}
                           title="Click to edit Team 2 name"
+                          style={
+                            isPushWarsTheme
+                              ? {
+                                  background: `linear-gradient(270deg, ${pwRightPrimary} 0%, ${pwRightAccent} 100%)`,
+                                  boxShadow: `0 0 22px ${pwRightAccent}cc`,
+                                }
+                              : undefined
+                          }
                           className={`mb-1 px-3.5 sm:px-5 py-1 sm:py-1.5 rounded-xl border-2 text-white font-black italic text-sm sm:text-xl md:text-2xl uppercase tracking-wider flex items-center gap-2 cursor-pointer hover:brightness-115 transition-all ${
                             isPushWarsTheme
-                              ? 'bg-gradient-to-l from-[#ec4899] via-[#db2777] to-[#be185d] border-pink-100/95 shadow-[0_0_20px_rgba(236,72,153,0.85)]'
+                              ? 'border-white/95'
                               : 'bg-gradient-to-l from-[#dc2626] via-[#b91c1c] to-[#7f1d1d] border-rose-200/90 shadow-[0_0_20px_rgba(239,68,68,0.8)]'
                           }`}
                         >
-                          <Edit3 className={`w-3.5 h-3.5 sm:w-5 sm:h-5 shrink-0 ${isPushWarsTheme ? 'text-pink-100' : 'text-rose-200'}`} />
-                          <span className="truncate max-w-[160px] sm:max-w-[260px]">
+                          <Edit3 className={`w-3.5 h-3.5 sm:w-5 sm:h-5 shrink-0 ${isPushWarsTheme ? 'text-white' : 'text-rose-200'}`} />
+                          <span className="truncate max-w-[160px] sm:max-w-[260px] drop-shadow-[0_1.5px_0_rgba(15,23,42,0.8)]">
                             {team2Name || 'Team 2'}
                           </span>
                         </button>
@@ -2207,21 +2243,29 @@ export function MysteryBox3DLobby({
                         className="inline-block pl-3 pr-2 text-xl sm:text-3xl lg:text-4xl font-black italic uppercase tracking-tight leading-none text-right select-none overflow-visible whitespace-nowrap"
                         style={{
                           backgroundImage: isPushWarsTheme
-                            ? 'linear-gradient(180deg, #ffffff 0%, #fce7f3 48%, #fbcfe8 60%, #ffffff 100%)'
+                            ? 'linear-gradient(180deg, #ffffff 0%, #f8fafc 60%, #ffffff 100%)'
                             : 'linear-gradient(180deg, #ffffff 0%, #ffe4e6 45%, #fda4af 55%, #fff1f2 100%)',
                           WebkitBackgroundClip: 'text',
                           WebkitTextFillColor: 'transparent',
                           filter: isPushWarsTheme
-                            ? 'drop-shadow(0 3px 0 #831843) drop-shadow(0 0 18px rgba(236,72,153,0.9))'
+                            ? `drop-shadow(0 3px 0 #090d16) drop-shadow(0 0 18px ${pwRightAccent})`
                             : 'drop-shadow(0 3px 0 #090d16) drop-shadow(0 0 18px rgba(239,68,68,0.9))',
                         }}
                       >
                         {rightChar?.name || 'RONALDO'}
                       </div>
                       <div
+                        style={
+                          isPushWarsTheme
+                            ? {
+                                background: `linear-gradient(270deg, ${pwRightAccent} 0%, ${pwRightPrimary} 55%, transparent 100%)`,
+                                boxShadow: `0 0 12px ${pwRightPrimary}`,
+                              }
+                            : undefined
+                        }
                         className={`w-36 sm:w-60 h-1 mt-1 ${
                           isPushWarsTheme
-                            ? 'bg-gradient-to-l from-[#ff70b8] via-[#fbcfe8] to-transparent shadow-[0_0_12px_#ff70b8]'
+                            ? ''
                             : 'bg-gradient-to-l from-[#ef4444] via-[#fb7185] to-transparent shadow-[0_0_12px_#ef4444]'
                         }`}
                       />
@@ -2297,13 +2341,21 @@ export function MysteryBox3DLobby({
                     <button
                       type="button"
                       onClick={onStartGame}
+                      style={
+                        isPushWarsTheme
+                          ? {
+                              background: `linear-gradient(90deg, ${pwLeftAccent} 0%, ${pwLeftPrimary} 46%, ${pwRightPrimary} 54%, ${pwRightAccent} 100%)`,
+                              boxShadow: `0 0 26px ${pwRightAccent}99`,
+                            }
+                          : undefined
+                      }
                       className={`px-9 sm:px-14 py-2 sm:py-2.5 rounded-xl hover:brightness-110 font-black italic text-base sm:text-xl uppercase tracking-wider border-2 border-white flex items-center justify-center cursor-pointer transition-all hover:scale-[1.03] active:translate-y-0.5 ${
                         isPushWarsTheme
-                          ? 'bg-gradient-to-r from-[#2563eb] via-[#a855f7] to-[#ec4899] text-white shadow-[0_0_26px_rgba(236,72,153,0.7)]'
+                          ? 'text-white'
                           : 'bg-gradient-to-r from-[#ef4444] via-[#f59e0b] to-[#eab308] text-slate-950 shadow-[0_0_24px_rgba(245,158,11,0.75)]'
                       }`}
                     >
-                      <span className="px-2">START</span>
+                      <span className="px-2 drop-shadow-[0_1.5px_0_rgba(15,23,42,0.75)]">START</span>
                     </button>
                   </div>
 

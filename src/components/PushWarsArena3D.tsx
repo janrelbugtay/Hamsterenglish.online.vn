@@ -17,11 +17,14 @@ export type PushWarsCharacterId =
   | 'kiwi'
   | 'coral';
 
+export const PUSH_WARS_PUSHES_TO_WIN = 5;
+
 export interface PushWarsCharacterOption {
   id: SumoCharacterType;
   pwId: PushWarsCharacterId;
   label: string;
   teamLabel: string;
+  defaultTeamName: string;
   color: string;
   accent: string;
   lightColor: string;
@@ -44,6 +47,7 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     pwId: 'boy',
     label: 'Boy',
     teamLabel: 'Electric Blue',
+    defaultTeamName: 'Blue Team',
     color: '#38bdf8',
     accent: '#0284c7',
     lightColor: '#bae6fd',
@@ -60,6 +64,7 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     pwId: 'girl',
     label: 'Girl',
     teamLabel: 'Hot Pink',
+    defaultTeamName: 'Pink Team',
     color: '#f472b6',
     accent: '#db2777',
     lightColor: '#fbcfe8',
@@ -76,6 +81,7 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     pwId: 'volt',
     label: 'Volt',
     teamLabel: 'Volt Yellow',
+    defaultTeamName: 'Yellow Team',
     color: '#facc15',
     accent: '#ca8a04',
     lightColor: '#fef08a',
@@ -92,6 +98,7 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     pwId: 'jade',
     label: 'Jade',
     teamLabel: 'Emerald Green',
+    defaultTeamName: 'Green Team',
     color: '#22c55e',
     accent: '#15803d',
     lightColor: '#bbf7d0',
@@ -108,6 +115,7 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     pwId: 'blaze',
     label: 'Blaze',
     teamLabel: 'Crimson Red',
+    defaultTeamName: 'Red Team',
     color: '#ef4444',
     accent: '#b91c1c',
     lightColor: '#fecaca',
@@ -124,6 +132,7 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     pwId: 'nova',
     label: 'Nova',
     teamLabel: 'Royal Purple',
+    defaultTeamName: 'Purple Team',
     color: '#a855f7',
     accent: '#7e22ce',
     lightColor: '#e9d5ff',
@@ -140,6 +149,7 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     pwId: 'tango',
     label: 'Tango',
     teamLabel: 'Blaze Orange',
+    defaultTeamName: 'Orange Team',
     color: '#f97316',
     accent: '#c2410c',
     lightColor: '#fed7aa',
@@ -156,6 +166,7 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     pwId: 'aqua',
     label: 'Aqua',
     teamLabel: 'Turquoise Teal',
+    defaultTeamName: 'Teal Team',
     color: '#14b8a6',
     accent: '#0f766e',
     lightColor: '#99f6e4',
@@ -172,6 +183,7 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     pwId: 'frost',
     label: 'Frost',
     teamLabel: 'Icy Cyan',
+    defaultTeamName: 'Cyan Team',
     color: '#06b6d4',
     accent: '#0e7490',
     lightColor: '#a5f3fc',
@@ -188,6 +200,7 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     pwId: 'berry',
     label: 'Berry',
     teamLabel: 'Magenta Plum',
+    defaultTeamName: 'Magenta Team',
     color: '#d946ef',
     accent: '#a21caf',
     lightColor: '#f5d0fe',
@@ -204,6 +217,7 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     pwId: 'kiwi',
     label: 'Kiwi',
     teamLabel: 'Neon Lime',
+    defaultTeamName: 'Lime Team',
     color: '#84cc16',
     accent: '#4d7c0f',
     lightColor: '#d9f99d',
@@ -220,6 +234,7 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     pwId: 'coral',
     label: 'Coral',
     teamLabel: 'Sunset Coral',
+    defaultTeamName: 'Coral Team',
     color: '#fb7185',
     accent: '#e11d48',
     lightColor: '#fecdd3',
@@ -232,6 +247,17 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     winImg: '/images/pushwars/coral-ready.png',
   },
 ];
+
+const DEFAULT_PUSH_WARS_TEAM_NAMES = new Set([
+  'team 1',
+  'team 2',
+  ...PUSH_WARS_CHARACTER_OPTIONS.map((o) => o.defaultTeamName.toLowerCase()),
+]);
+
+export function isDefaultPushWarsTeamName(name?: string | null): boolean {
+  if (!name || !name.trim()) return true;
+  return DEFAULT_PUSH_WARS_TEAM_NAMES.has(name.trim().toLowerCase());
+}
 
 const PW_BY_PWID: Record<PushWarsCharacterId, PushWarsCharacterOption> =
   PUSH_WARS_CHARACTER_OPTIONS.reduce((acc, opt) => {
@@ -275,6 +301,21 @@ export function getPushWarsCharacterMeta(
 ): PushWarsCharacterOption {
   const pwId = resolvePushWarsCharacter(char, fallbackSide);
   return PW_BY_PWID[pwId] || PUSH_WARS_CHARACTER_OPTIONS[0];
+}
+
+export function getContrastingPushWarsPair(
+  leftCharacter?: SumoCharacterType | string | number | null,
+  rightCharacter?: SumoCharacterType | string | number | null
+): { leftMeta: PushWarsCharacterOption; rightMeta: PushWarsCharacterOption } {
+  const leftMeta = getPushWarsCharacterMeta(leftCharacter, 'left');
+  const rawRightMeta = getPushWarsCharacterMeta(rightCharacter, 'right');
+  const rightMeta =
+    rawRightMeta.pwId === leftMeta.pwId
+      ? leftMeta.pwId === 'girl'
+        ? PUSH_WARS_CHARACTER_OPTIONS[0]
+        : PUSH_WARS_CHARACTER_OPTIONS[1]
+      : rawRightMeta;
+  return { leftMeta, rightMeta };
 }
 
 type SpriteKey =
@@ -467,6 +508,7 @@ export interface PushWarsEvent {
 export interface PushWarsEnvironmentProps {
   pushPos: number;
   winner: string | null;
+  winnerSide?: 'left' | 'right' | null;
   isRumbling?: boolean;
   leftCharacter?: SumoCharacterType | string | number | null;
   rightCharacter?: SumoCharacterType | string | number | null;
@@ -477,6 +519,7 @@ export interface PushWarsEnvironmentProps {
 export const PushWarsEnvironment: React.FC<PushWarsEnvironmentProps> = ({
   pushPos,
   winner,
+  winnerSide = null,
   isRumbling = false,
   leftCharacter,
   rightCharacter,
@@ -498,20 +541,15 @@ export const PushWarsEnvironment: React.FC<PushWarsEnvironmentProps> = ({
     if (!el) return;
     if (!containerRef || !el.style.getPropertyValue('--pw-split')) {
       el.style.setProperty('--pw-split', `${clamped}%`);
+      el.style.setProperty('--pw-divider-opacity', clamped <= 0.5 || clamped >= 99.5 ? '0' : '1');
     }
   }, [clamped, containerRef]);
 
-  const leftMeta = getPushWarsCharacterMeta(leftCharacter, 'left');
-  const rawRightMeta = getPushWarsCharacterMeta(rightCharacter, 'right');
-  const rightMeta =
-    rawRightMeta.pwId === leftMeta.pwId
-      ? leftMeta.pwId === 'girl'
-        ? PUSH_WARS_CHARACTER_OPTIONS[0]
-        : PUSH_WARS_CHARACTER_OPTIONS[1]
-      : rawRightMeta;
+  const { leftMeta, rightMeta } = getContrastingPushWarsPair(leftCharacter, rightCharacter);
 
-  const blueWinningAll = winner === 'Blue Team' || clamped >= 99.5;
-  const pinkWinningAll = winner === 'Pink Team' || winner === 'Red Team' || clamped <= 0.5;
+  const blueWinningAll = winnerSide === 'left' || winner === 'Blue Team' || clamped >= 99.5;
+  const pinkWinningAll =
+    winnerSide === 'right' || winner === 'Pink Team' || winner === 'Red Team' || clamped <= 0.5;
   const isVictory = blueWinningAll || pinkWinningAll;
 
   return (
@@ -566,12 +604,13 @@ export const PushWarsEnvironment: React.FC<PushWarsEnvironmentProps> = ({
           />
         )}
 
-        {!isVictory && (
-          <div
-            className="absolute inset-y-0 -translate-x-1/2 w-[5px] sm:w-[6px] bg-white shadow-[0_0_12px_rgba(255,255,255,0.8)]"
-            style={{ left: 'var(--pw-split, 50%)' }}
-          />
-        )}
+        <div
+          className="absolute inset-y-0 -translate-x-1/2 w-[5px] sm:w-[6px] bg-white shadow-[0_0_12px_rgba(255,255,255,0.8)] transition-opacity duration-150"
+          style={{
+            left: 'var(--pw-split, 50%)',
+            opacity: 'var(--pw-divider-opacity, 1)',
+          }}
+        />
       </div>
 
       <div className="relative z-10 w-full h-full flex-1 flex flex-col justify-between min-h-0">
@@ -1246,15 +1285,21 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
       const H = canvas.height / dpr;
 
       const targetPos = Math.max(0, Math.min(100, p.pushPos));
-      const blueWonAll = p.winner === 'Blue Team' || targetPos >= 99.5;
+      const blueWonAll =
+        p.winner === 'Blue Team' ||
+        (Boolean(p.winner) && Boolean(p.leftName) && p.winner === p.leftName) ||
+        targetPos >= 99.5;
       const pinkWonAll =
-        p.winner === 'Pink Team' || p.winner === 'Red Team' || targetPos <= 0.5;
+        p.winner === 'Pink Team' ||
+        p.winner === 'Red Team' ||
+        (Boolean(p.winner) && Boolean(p.rightName) && p.winner === p.rightName) ||
+        targetPos <= 0.5;
       const anyWonAll = blueWonAll || pinkWonAll;
 
       const effectiveTarget = blueWonAll ? 100 : pinkWonAll ? 0 : targetPos;
-      const lerpSpeed = anyWonAll ? 7.5 : 10.5;
+      const lerpSpeed = anyWonAll ? 8.5 : 10.5;
       sim.smoothPos += (effectiveTarget - sim.smoothPos) * Math.min(1, dt * lerpSpeed);
-      if (Math.abs(effectiveTarget - sim.smoothPos) < 0.04) {
+      if (Math.abs(effectiveTarget - sim.smoothPos) < 0.08) {
         sim.smoothPos = effectiveTarget;
       }
 
@@ -1265,16 +1310,31 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
       const baseLeftW = charBaseH * getPalmAnchor(p.leftChar, 'push').defaultAspect;
       const baseRightW = charBaseH * getPalmAnchor(p.rightChar, 'push').defaultAspect;
       const edgePad = p.mini ? 8 : 16;
-      const safeMargin = Math.min(
-        W * 0.36,
-        Math.max(baseLeftW, baseRightW) * 1.06 + edgePad
-      );
-      const minSplitX = safeMargin;
-      const maxSplitX = Math.max(minSplitX, W - safeMargin);
 
-      const splitX = anyWonAll
-        ? (sim.smoothPos / 100) * W
-        : minSplitX + (sim.smoothPos / 100) * (maxSplitX - minSplitX);
+      // Exact 5-push division:
+      // Pushes 1..4 divide [10..90] into 4 equal steps across [minPlaySplitX, maxPlaySplitX]
+      // so both characters remain clearly visible; push 5 sweeps cleanly to 100% / 0% full-screen!
+      const safeMargin = Math.min(
+        W * 0.24,
+        Math.max(baseLeftW, baseRightW) * 0.92 + edgePad
+      );
+      const minPlaySplitX = safeMargin;
+      const maxPlaySplitX = Math.max(minPlaySplitX, W - safeMargin);
+
+      let splitX: number;
+      if (sim.smoothPos >= 90) {
+        const sweepT = Math.min(1, Math.max(0, (sim.smoothPos - 90) / 10));
+        splitX = maxPlaySplitX + sweepT * (W - maxPlaySplitX);
+      } else if (sim.smoothPos <= 10) {
+        const sweepT = Math.min(1, Math.max(0, (10 - sim.smoothPos) / 10));
+        splitX = minPlaySplitX * (1 - sweepT);
+      } else {
+        const playT = (sim.smoothPos - 10) / 80;
+        splitX = minPlaySplitX + playT * (maxPlaySplitX - minPlaySplitX);
+      }
+
+      const fullySwept =
+        (blueWonAll && sim.smoothPos >= 99.3) || (pinkWonAll && sim.smoothPos <= 0.7);
       const floorY = H * (p.mini ? 0.87 : 0.86);
       const contactY = floorY - charBaseH * 0.64;
 
@@ -1284,25 +1344,32 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
 
       const envEl = p.envContainerRef?.current;
       if (envEl) {
-        if (anyWonAll) {
-          const winTargetPct = blueWonAll ? 100 : 0;
-          sim.lastEnvSplitPct +=
-            (winTargetPct - sim.lastEnvSplitPct) * Math.min(1, dt * 7.5);
-          if (Math.abs(winTargetPct - sim.lastEnvSplitPct) < 0.05) {
-            sim.lastEnvSplitPct = winTargetPct;
-          }
-          envEl.style.setProperty('--pw-split', `${sim.lastEnvSplitPct.toFixed(3)}%`);
+        if (fullySwept) {
+          const exactPct = blueWonAll ? 100 : 0;
+          sim.lastEnvSplitPct = exactPct;
+          envEl.style.setProperty('--pw-split', `${exactPct}%`);
+          envEl.style.setProperty('--pw-divider-opacity', '0');
         } else {
           const envRect = envEl.getBoundingClientRect();
           const canvasRect = canvas.getBoundingClientRect();
           const cssScaleX = canvasRect.width / Math.max(1, W);
           const screenSplitX = canvasRect.left + splitX * cssScaleX;
-          const envSplitPct = Math.max(
+          let envSplitPct = Math.max(
             0,
             Math.min(100, ((screenSplitX - envRect.left) / Math.max(1, envRect.width)) * 100)
           );
+          // Compensate for outer PushWarsEnvironment padding on the 5th (final) push
+          // so the winning color smoothly covers 100% of the screen edge-to-edge!
+          if (sim.smoothPos > 90) {
+            const sweepT = Math.min(1, (sim.smoothPos - 90) / 10);
+            envSplitPct = envSplitPct + (100 - envSplitPct) * sweepT;
+          } else if (sim.smoothPos < 10) {
+            const sweepT = Math.min(1, (10 - sim.smoothPos) / 10);
+            envSplitPct = envSplitPct * (1 - sweepT);
+          }
           sim.lastEnvSplitPct = envSplitPct;
           envEl.style.setProperty('--pw-split', `${envSplitPct.toFixed(3)}%`);
+          envEl.style.setProperty('--pw-divider-opacity', '1');
         }
       }
 
@@ -1523,7 +1590,7 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
         ctx.restore();
       };
 
-      if (anyWonAll) {
+      if (fullySwept) {
         const winnerSide: 'left' | 'right' = blueWonAll ? 'left' : 'right';
         const winnerChar = winnerSide === 'left' ? p.leftChar : p.rightChar;
         const bounce = Math.abs(Math.sin(sim.victoryTime * 6.5));

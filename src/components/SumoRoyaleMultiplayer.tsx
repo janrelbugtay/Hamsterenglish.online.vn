@@ -46,8 +46,10 @@ import {
   PushWarsArena3D,
   PushWarsEvent,
   PUSH_WARS_CHARACTER_OPTIONS,
+  PUSH_WARS_PUSHES_TO_WIN,
   PushWarsAvatarIcon,
-  preloadPushWarsSprites
+  preloadPushWarsSprites,
+  getContrastingPushWarsPair
 } from './PushWarsArena3D';
 import { preloadSumoModels, resolveSumoFighterKey } from './Sumo3DCharacter';
 import {
@@ -877,33 +879,29 @@ function SinglePlayerTekkenHud({
   const rightRageReady = rightRageVal >= 100 || (rightHp > 0 && rightHp <= 25) || (rightStreak || 0) >= 3;
   const isUrgent = secondsLeft <= 15 && !leftWon && !rightWon;
 
-  // Push Wars HUD: clean skewed Blue vs Pink header plates — NO health bars!
+  // Push Wars HUD: clean skewed character-colored header plates with SCORE — NO health bars, NO percent, NO push count!
   if (isPushWars) {
-    const pushBluePct = Math.round(
-      battlePosToPushPercent(battlePos, leftWon ? 'left' : rightWon ? 'right' : null)
-    );
-    const pushPinkPct = 100 - pushBluePct;
-    const roundPushGoal = 4 + Math.max(1, roundNumber);
-    const formatPushCount = (v: number) => {
-      const rounded = Math.round((v || 0) * 10) / 10;
-      return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
-    };
-    const leftPushFmt = formatPushCount(leftPushes);
-    const rightPushFmt = formatPushCount(rightPushes);
+    const pwPair = getContrastingPushWarsPair(leftCharacter, rightCharacter);
+    const leftScoreDisplay = Math.round((leftPushes || 0) * 100);
+    const rightScoreDisplay = Math.round((rightPushes || 0) * 100);
     return (
       <div
         className={`w-full ${
           compact ? 'max-w-full px-1 sm:px-2 py-1' : 'max-w-[1320px] mx-auto px-1 sm:px-3 pt-0.5'
         } grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-4 z-30`}
       >
-        {/* LEFT TEAM (BLUE) SKEWED TERRITORY PLATE */}
+        {/* LEFT TEAM SKEWED SCORE PLATE */}
         <div className="flex items-center justify-start gap-1.5 sm:gap-2.5 min-w-0">
           <div
+            style={{
+              background: `linear-gradient(135deg, ${pwPair.leftMeta.lightColor} 0%, ${pwPair.leftMeta.color} 55%, ${pwPair.leftMeta.accent} 100%)`,
+              boxShadow: `0 4px 12px ${pwPair.leftMeta.accent}70`,
+            }}
             className={`shrink-0 ${
               compact ? 'w-7 h-7 sm:w-10 sm:h-10' : 'w-9 h-9 sm:w-13 sm:h-13'
-            } rounded-xl bg-gradient-to-br from-[#6cc2ff] via-[#2f96ff] to-[#1d4ed8] border-2 ${
+            } rounded-xl border-2 ${
               leftWon ? 'border-amber-300 ring-2 ring-amber-300' : 'border-white'
-            } shadow-[0_4px_12px_rgba(29,78,216,0.4)] flex items-center justify-center overflow-hidden p-0.5`}
+            } flex items-center justify-center overflow-hidden p-0.5`}
           >
             <PushWarsAvatarIcon
               character={leftCharacter}
@@ -917,17 +915,20 @@ function SinglePlayerTekkenHud({
             <div className="inline-flex items-stretch -skew-x-12 border-2 border-slate-950 shadow-[3px_3px_0_rgba(15,23,42,0.85)] overflow-hidden rounded-sm">
               <div
                 className={`bg-slate-950 text-white ${
-                  compact ? 'px-1.5 sm:px-2.5 py-0.5 text-[11px] sm:text-sm' : 'px-2 sm:px-3 py-1 text-xs sm:text-lg'
-                } font-black tabular-nums leading-none flex items-center`}
+                  compact ? 'px-2 sm:px-3 py-0.5 text-[11px] sm:text-sm' : 'px-2.5 sm:px-3.5 py-1 text-xs sm:text-lg'
+                } font-black tabular-nums leading-none flex items-center justify-center min-w-[40px] sm:min-w-[58px]`}
               >
-                <span className="skew-x-12">{pushBluePct}%</span>
+                <span className="skew-x-12">{leftScoreDisplay.toLocaleString()}</span>
               </div>
               <div
-                className={`bg-[#6cc2ff] text-slate-950 ${
+                style={{
+                  background: `linear-gradient(135deg, ${pwPair.leftMeta.color} 0%, ${pwPair.leftMeta.accent} 100%)`,
+                }}
+                className={`text-white ${
                   compact ? 'px-2 sm:px-3 py-0.5 text-[11px] sm:text-sm max-w-[95px] sm:max-w-[150px]' : 'px-2.5 sm:px-4 py-1 text-xs sm:text-base max-w-[125px] sm:max-w-[210px]'
                 } font-black uppercase tracking-wide leading-none flex items-center`}
               >
-                <span className="skew-x-12 truncate">
+                <span className="skew-x-12 truncate drop-shadow-[0_1.5px_0_rgba(15,23,42,0.85)]">
                   {leftWon ? '👑 ' : ''}
                   {leftName}
                 </span>
@@ -937,10 +938,7 @@ function SinglePlayerTekkenHud({
               <span className="px-1.5 py-0.5 rounded bg-slate-950/65 text-amber-300 leading-none">
                 ⚡{leftEnergy}
               </span>
-              <span>
-                {leftPushFmt}/{roundPushGoal} Pushes
-              </span>
-              {leftStreak >= 2 && <span className="text-yellow-200">· {leftStreak}x</span>}
+              {leftStreak >= 2 && <span className="text-yellow-200">{leftStreak}x</span>}
             </div>
           </div>
         </div>
@@ -950,13 +948,13 @@ function SinglePlayerTekkenHud({
           className={`${
             compact
               ? 'px-2.5 sm:px-3.5 py-0.5 min-w-[66px] sm:min-w-[96px]'
-              : 'px-3 sm:px-5 py-1 min-w-[80px] sm:min-w-[132px]'
+              : 'px-3 sm:px-5 py-1 min-w-[80px] sm:min-w-[120px]'
           } rounded-full border-2 border-white shadow-[0_6px_16px_rgba(15,23,42,0.35)] flex flex-col items-center justify-center ${
             isUrgent ? 'bg-gradient-to-r from-[#f43f5e] to-[#db2777] text-white' : 'bg-slate-950/88 text-white'
           }`}
         >
           <span className="text-[7px] sm:text-[9px] font-black uppercase tracking-widest text-amber-300 leading-none whitespace-nowrap">
-            {arenaLabel ? arenaLabel : `R${roundNumber} · ${roundPushGoal} PUSHES`}
+            {arenaLabel ? arenaLabel : `ROUND ${roundNumber}`}
           </span>
           <span
             className={`font-black tabular-nums ${
@@ -967,44 +965,48 @@ function SinglePlayerTekkenHud({
           </span>
         </div>
 
-        {/* RIGHT TEAM (PINK) SKEWED TERRITORY PLATE */}
+        {/* RIGHT TEAM SKEWED SCORE PLATE */}
         <div className="flex items-center justify-end gap-1.5 sm:gap-2.5 min-w-0">
           <div className="flex flex-col items-end gap-0.5 min-w-0">
             <div className="inline-flex items-stretch skew-x-12 border-2 border-slate-950 shadow-[-3px_3px_0_rgba(15,23,42,0.85)] overflow-hidden rounded-sm">
               <div
-                className={`bg-[#ff70b8] text-slate-950 ${
+                style={{
+                  background: `linear-gradient(135deg, ${pwPair.rightMeta.color} 0%, ${pwPair.rightMeta.accent} 100%)`,
+                }}
+                className={`text-white ${
                   compact ? 'px-2 sm:px-3 py-0.5 text-[11px] sm:text-sm max-w-[95px] sm:max-w-[150px]' : 'px-2.5 sm:px-4 py-1 text-xs sm:text-base max-w-[125px] sm:max-w-[210px]'
                 } font-black uppercase tracking-wide leading-none flex items-center`}
               >
-                <span className="-skew-x-12 truncate">
+                <span className="-skew-x-12 truncate drop-shadow-[0_1.5px_0_rgba(15,23,42,0.85)]">
                   {rightWon ? '👑 ' : ''}
                   {rightName}
                 </span>
               </div>
               <div
                 className={`bg-slate-950 text-white ${
-                  compact ? 'px-1.5 sm:px-2.5 py-0.5 text-[11px] sm:text-sm' : 'px-2 sm:px-3 py-1 text-xs sm:text-lg'
-                } font-black tabular-nums leading-none flex items-center`}
+                  compact ? 'px-2 sm:px-3 py-0.5 text-[11px] sm:text-sm' : 'px-2.5 sm:px-3.5 py-1 text-xs sm:text-lg'
+                } font-black tabular-nums leading-none flex items-center justify-center min-w-[40px] sm:min-w-[58px]`}
               >
-                <span className="-skew-x-12">{pushPinkPct}%</span>
+                <span className="-skew-x-12">{rightScoreDisplay.toLocaleString()}</span>
               </div>
             </div>
             <div className="flex items-center gap-1.5 pr-1 text-[9px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
-              {rightStreak >= 2 && <span className="text-yellow-200">{rightStreak}x ·</span>}
-              <span>
-                {rightPushFmt}/{roundPushGoal} Pushes
-              </span>
+              {rightStreak >= 2 && <span className="text-yellow-200">{rightStreak}x</span>}
               <span className="px-1.5 py-0.5 rounded bg-slate-950/65 text-amber-300 leading-none">
                 ⚡{rightEnergy}
               </span>
             </div>
           </div>
           <div
+            style={{
+              background: `linear-gradient(135deg, ${pwPair.rightMeta.lightColor} 0%, ${pwPair.rightMeta.color} 55%, ${pwPair.rightMeta.accent} 100%)`,
+              boxShadow: `0 4px 12px ${pwPair.rightMeta.accent}70`,
+            }}
             className={`shrink-0 ${
               compact ? 'w-7 h-7 sm:w-10 sm:h-10' : 'w-9 h-9 sm:w-13 sm:h-13'
-            } rounded-xl bg-gradient-to-br from-[#ff8cc5] via-[#ff58a8] to-[#db2777] border-2 ${
+            } rounded-xl border-2 ${
               rightWon ? 'border-amber-300 ring-2 ring-amber-300' : 'border-white'
-            } shadow-[0_4px_12px_rgba(219,39,119,0.4)] flex items-center justify-center overflow-hidden p-0.5`}
+            } flex items-center justify-center overflow-hidden p-0.5`}
           >
             <PushWarsAvatarIcon
               character={rightCharacter}
@@ -1293,6 +1295,7 @@ function RoyaleArenaEnvironment({
       <PushWarsEnvironment
         pushPos={battlePosToPushPercent(battlePos, winnerSide)}
         winner={winner}
+        winnerSide={winnerSide}
         isRumbling={isRumbling}
         leftCharacter={leftCharacter}
         rightCharacter={rightCharacter}
@@ -2238,9 +2241,8 @@ export function SumoRoyaleMultiplayer({
         }
 
         if (isPushWars) {
-          // Push Wars escalating rounds: Round 1 = 5 pushes, Round 2 = 6 pushes, Round 3 = 7 pushes (+1 per round)
-          const roundTargetPushes = 4 + Math.max(1, currentRound);
-          const pushStep = 35 / roundTargetPushes;
+          // Equal 5 pushes from middle on every round (35 / 5 = 7 exact step per push)
+          const pushStep = 35 / PUSH_WARS_PUSHES_TO_WIN;
           const netDiff = leftStats.pushes - rightStats.pushes;
           const rawPos = 50 + netDiff * pushStep;
           const clampedPos =
@@ -3376,8 +3378,7 @@ export function SumoRoyaleMultiplayer({
       .filter((p) => !p.kicked && p.teamId === pushingTeamId && (p.lastPushAt || 0) > 0)
       .sort((a, b) => (b.lastPushAt || 0) - (a.lastPushAt || 0))[0];
 
-    const roundTargetPushes = 4 + Math.max(1, roundNumber);
-    const deltaPct = Math.max(6, Math.round((50 / roundTargetPushes) * 0.45));
+    const deltaPct = Math.max(6, Math.round((50 / PUSH_WARS_PUSHES_TO_WIN) * 0.45));
 
     setHostPushEvent({
       id: hostPushIdRef.current++,
@@ -4928,8 +4929,7 @@ export function SumoRoyaleMultiplayer({
 
       const meNow = playersRef.current.find((p) => p.id === studentId);
       const myCid = matchType === 'solo' ? studentId : meNow?.teamId || null;
-      const roundTargetPushes = 4 + Math.max(1, roundNumberRef.current);
-      const pushStep = 35 / roundTargetPushes;
+      const pushStep = 35 / PUSH_WARS_PUSHES_TO_WIN;
 
       if (myCid) {
         setMatchups((prev) =>
@@ -6260,7 +6260,6 @@ export function SumoRoyaleMultiplayer({
           : 'from-[#ff7bc0] via-[#ff58a8] to-[#db2777]';
         const teamRingColor = isBlueTeam ? 'border-sky-300' : 'border-pink-300';
         const teamLabel = myTeamObj?.name || (isBlueTeam ? 'Blue Team' : 'Pink Team');
-        const roundPushGoal = 4 + Math.max(1, roundNumber);
         const optionLetters = ['A', 'B', 'C', 'D'];
 
         return (
@@ -6294,7 +6293,7 @@ export function SumoRoyaleMultiplayer({
               <div className="flex items-center gap-1.5 shrink-0">
                 <div className="px-3 py-1 rounded-full bg-slate-950/85 border-2 border-white text-white font-black text-xs sm:text-sm tabular-nums flex items-center gap-1.5 shadow">
                   <span className="text-amber-300">
-                    R{roundNumber} · {roundPushGoal}P
+                    ROUND {roundNumber}
                   </span>
                   <span className="text-white/40">|</span>
                   <span>{formatMatchTimer(secondsLeft)}</span>
@@ -8634,7 +8633,7 @@ export function SumoRoyaleMultiplayer({
                       style={{ WebkitTextStroke: '3.5px #991b1b' }}
                     >
                       {isPushWars
-                        ? `ROUND ${roundNumber} · ${4 + Math.max(1, roundNumber)} PUSHES TO WIN!`
+                        ? `ROUND ${roundNumber} · PUSH!`
                         : `ROUND ${roundNumber} · FIGHT!`}
                     </div>
                   </div>
@@ -8692,7 +8691,7 @@ export function SumoRoyaleMultiplayer({
                           {aliveCount <= 1
                             ? `🏆 Crowning Champion in ${resultSecondsLeft}s`
                             : isPushWars
-                            ? `Round ${roundNumber + 1} (${5 + roundNumber} Pushes) in ${resultSecondsLeft}s`
+                            ? `Round ${roundNumber + 1} in ${resultSecondsLeft}s`
                             : `Auto-Starting Round ${roundNumber + 1} in ${resultSecondsLeft}s`}
                         </span>
                         <ArrowRight className="w-4 h-4" />
