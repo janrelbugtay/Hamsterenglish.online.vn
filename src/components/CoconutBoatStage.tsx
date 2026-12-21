@@ -19,6 +19,7 @@ interface CoconutBoatStageProps {
     volume: number; // 0..100
     weatherMode?: CoconutWeatherMode;
     canClickToSpin?: boolean;
+    isBackgroundMode?: boolean;
     onStageClick?: () => void;
     onStateChange?: (state: {
         phase: string;
@@ -1337,7 +1338,8 @@ function drawHamsterCharacter(
     time: number,
     isCaptain = false,
     captainPaddlePhase = 0,
-    isIdleState = false
+    isIdleState = false,
+    fastMode = false
 ) {
     targetCtx.save();
     targetCtx.translate(x, y);
@@ -1390,11 +1392,15 @@ function drawHamsterCharacter(
     });
 
     // Compact round squishy chibi lower body
-    const bodyGrad = targetCtx.createRadialGradient(-radius * 0.22, radius * 0.45, radius * 0.08, 0, radius * 0.62, radius * 0.86);
-    bodyGrad.addColorStop(0, bellyColor);
-    bodyGrad.addColorStop(0.58, furColor);
-    bodyGrad.addColorStop(1, furShadow);
-    targetCtx.fillStyle = bodyGrad;
+    if (fastMode) {
+        targetCtx.fillStyle = furColor;
+    } else {
+        const bodyGrad = targetCtx.createRadialGradient(-radius * 0.22, radius * 0.45, radius * 0.08, 0, radius * 0.62, radius * 0.86);
+        bodyGrad.addColorStop(0, bellyColor);
+        bodyGrad.addColorStop(0.58, furColor);
+        bodyGrad.addColorStop(1, furShadow);
+        targetCtx.fillStyle = bodyGrad;
+    }
     targetCtx.strokeStyle = lineCol;
     targetCtx.lineWidth = outlineW;
     targetCtx.beginPath();
@@ -1403,11 +1409,15 @@ function drawHamsterCharacter(
     targetCtx.stroke();
 
     // Cute rounded pastel life-vest / sailor jacket (compact & plush so chibi head is the star!)
-    const vestGrad = targetCtx.createLinearGradient(-radius * 0.78, radius * 0.32, radius * 0.78, radius * 0.96);
-    vestGrad.addColorStop(0, vest.main);
-    vestGrad.addColorStop(0.62, vest.main);
-    vestGrad.addColorStop(1, vest.dark);
-    targetCtx.fillStyle = vestGrad;
+    if (fastMode) {
+        targetCtx.fillStyle = vest.main;
+    } else {
+        const vestGrad = targetCtx.createLinearGradient(-radius * 0.78, radius * 0.32, radius * 0.78, radius * 0.96);
+        vestGrad.addColorStop(0, vest.main);
+        vestGrad.addColorStop(0.62, vest.main);
+        vestGrad.addColorStop(1, vest.dark);
+        targetCtx.fillStyle = vestGrad;
+    }
     targetCtx.strokeStyle = lineCol;
     targetCtx.lineWidth = outlineW;
     targetCtx.beginPath();
@@ -1496,10 +1506,7 @@ function drawHamsterCharacter(
         targetCtx.fill();
         targetCtx.stroke();
 
-        const innerGrad = targetCtx.createRadialGradient(0, radius * 0.04, radius * 0.02, 0, 0, radius * 0.22);
-        innerGrad.addColorStop(0, earInnerCol);
-        innerGrad.addColorStop(1, '#FFD6E0');
-        targetCtx.fillStyle = innerGrad;
+        targetCtx.fillStyle = earInnerCol;
         targetCtx.beginPath();
         targetCtx.ellipse(0, radius * 0.03, radius * 0.21, radius * 0.18, 0, 0, Math.PI * 2);
         targetCtx.fill();
@@ -1507,12 +1514,16 @@ function drawHamsterCharacter(
     });
 
     // Ultra-squishy wide mochi chibi head with super puffed cheeks!
-    const headGrad = targetCtx.createRadialGradient(-radius * 0.28, -radius * 0.44, radius * 0.05, 0, -radius * 0.02, radius * 1.18);
-    headGrad.addColorStop(0, '#FFFFFF');
-    headGrad.addColorStop(0.18, furColor);
-    headGrad.addColorStop(0.78, furColor);
-    headGrad.addColorStop(1, furShadow);
-    targetCtx.fillStyle = headGrad;
+    if (fastMode) {
+        targetCtx.fillStyle = furColor;
+    } else {
+        const headGrad = targetCtx.createRadialGradient(-radius * 0.28, -radius * 0.44, radius * 0.05, 0, -radius * 0.02, radius * 1.18);
+        headGrad.addColorStop(0, '#FFFFFF');
+        headGrad.addColorStop(0.18, furColor);
+        headGrad.addColorStop(0.78, furColor);
+        headGrad.addColorStop(1, furShadow);
+        targetCtx.fillStyle = headGrad;
+    }
     targetCtx.strokeStyle = lineCol;
     targetCtx.lineWidth = Math.max(2.0, radius * 0.092);
     targetCtx.beginPath();
@@ -1565,13 +1576,13 @@ function drawHamsterCharacter(
     [-1, 1].forEach(dir => {
         const bx = dir * radius * 0.62;
         const by = radius * 0.14;
-        const blushGrad = targetCtx.createRadialGradient(bx, by, radius * 0.02, bx, by, radius * 0.28);
-        blushGrad.addColorStop(0, 'rgba(255, 107, 149, 0.78)');
-        blushGrad.addColorStop(0.65, 'rgba(255, 138, 174, 0.42)');
-        blushGrad.addColorStop(1, 'rgba(255, 138, 174, 0)');
-        targetCtx.fillStyle = blushGrad;
+        targetCtx.fillStyle = 'rgba(255, 138, 174, 0.34)';
         targetCtx.beginPath();
         targetCtx.ellipse(bx, by, radius * 0.28, radius * 0.18, 0, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.fillStyle = 'rgba(255, 107, 149, 0.56)';
+        targetCtx.beginPath();
+        targetCtx.ellipse(bx, by, radius * 0.18, radius * 0.115, 0, 0, Math.PI * 2);
         targetCtx.fill();
 
         // Cute tiny white shine dot on rosy cheek!
@@ -1734,12 +1745,8 @@ function drawHamsterCharacter(
             const ex = dir * eyeX;
             const ey = eyeY;
 
-            // Glossy espresso-plum iris gradient
-            const eyeGrad = targetCtx.createLinearGradient(ex, ey - radius * 0.24, ex, ey + radius * 0.24);
-            eyeGrad.addColorStop(0, '#2A1410');
-            eyeGrad.addColorStop(0.55, '#4A251B');
-            eyeGrad.addColorStop(1, '#8C4E2C');
-            targetCtx.fillStyle = eyeGrad;
+            // Glossy espresso-plum iris (fast solid base + warm lower crescent shimmer)
+            targetCtx.fillStyle = '#3B1E17';
             targetCtx.beginPath();
             targetCtx.ellipse(ex, ey, radius * 0.225, radius * 0.245, 0, 0, Math.PI * 2);
             targetCtx.fill();
@@ -1936,12 +1943,17 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
     volume,
     weatherMode = 'sunny',
     canClickToSpin = false,
+    isBackgroundMode = false,
     onStageClick,
     onStateChange,
     onRoundComplete
 }, ref) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const soundRef = useRef<CoconutSoundEngine>(new CoconutSoundEngine());
+    const isBackgroundModeRef = useRef(isBackgroundMode);
+    useEffect(() => {
+        isBackgroundModeRef.current = isBackgroundMode;
+    }, [isBackgroundMode]);
 
     const gameRef = useRef({
         state: 'IDLE' as 'IDLE' | 'READY' | 'SLOW_SPIN' | 'CHAOS_SPIN' | 'LILY_HUNT' | 'CROCODILE_BITE' | 'LAUNCHING' | 'RESULT',
@@ -2625,25 +2637,83 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
     useEffect(() => {
         const canvas = canvasRef.current;
         if (!canvas) return;
-        const ctx = canvas.getContext('2d');
+        const ctx = canvas.getContext('2d', { alpha: false }) || canvas.getContext('2d');
         if (!ctx) return;
 
         let animId = 0;
         let lastFrameTime = performance.now();
+        let lastRenderTime = 0;
 
-        const handleResize = () => {
-            if (!canvas) return;
-            const parent = canvas.parentElement;
-            const w = parent ? parent.clientWidth : window.innerWidth;
-            const h = parent ? parent.clientHeight : window.innerHeight;
-            const dpr = window.devicePixelRatio || 1;
-            canvas.width = w * dpr;
-            canvas.height = h * dpr;
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        // Hardware-aware DPR capping + live adaptive performance scaling (eliminates lag on Retina/mobile/Chromebooks)
+        const navAny = navigator as Navigator & { deviceMemory?: number };
+        const cpuCores = typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 4;
+        const deviceMem = typeof navAny.deviceMemory === 'number' ? navAny.deviceMemory : 8;
+        const isConstrainedDevice =
+            cpuCores <= 4 ||
+            deviceMem <= 4 ||
+            (typeof window !== 'undefined' && (window.innerWidth < 820 || 'ontouchstart' in window));
+
+        let perfTier: 0 | 1 | 2 = isConstrainedDevice ? 1 : 2;
+        let emaFrameMs = 16.6;
+        let slowFrameStreak = 0;
+        let fastFrameStreak = 0;
+        let viewW = 1280;
+        let viewH = 720;
+        let currentDpr = 1;
+
+        const computeTargetDpr = (tier: 0 | 1 | 2) => {
+            const rawDpr = window.devicePixelRatio || 1;
+            const maxDpr = tier === 0 ? 1.0 : tier === 1 ? 1.25 : 1.5;
+            return Math.max(1, Math.min(rawDpr, maxDpr));
         };
 
-        handleResize();
+        // Cached offscreen surfaces (rebuilt only on resize or DPR tier shift)
+        let backdropCanvas: HTMLCanvasElement | null = null;
+        let backdropKey = '';
+        let stormOverlayCanvas: HTMLCanvasElement | null = null;
+        let stormOverlayKey = '';
+        const lotusSpriteCache = new Map<string, HTMLCanvasElement>();
+        const lanternGlowCache = new Map<string, HTMLCanvasElement>();
+        const textWidthCache = new Map<string, number>();
+
+        const measureTextCached = (fontCtx: CanvasRenderingContext2D, font: string, text: string): number => {
+            const key = `${font}|${text}`;
+            const cached = textWidthCache.get(key);
+            if (cached !== undefined) return cached;
+            if (fontCtx.font !== font) fontCtx.font = font;
+            const width = fontCtx.measureText(text).width;
+            if (textWidthCache.size > 600) textWidthCache.clear();
+            textWidthCache.set(key, width);
+            return width;
+        };
+
+        const applyCanvasSize = (force = false) => {
+            if (!canvas) return;
+            const parent = canvas.parentElement;
+            const w = Math.max(1, parent ? parent.clientWidth : window.innerWidth);
+            const h = Math.max(1, parent ? parent.clientHeight : window.innerHeight);
+            const dpr = computeTargetDpr(perfTier);
+            if (!force && w === viewW && h === viewH && dpr === currentDpr) return;
+            viewW = w;
+            viewH = h;
+            currentDpr = dpr;
+            canvas.width = Math.max(1, Math.round(w * dpr));
+            canvas.height = Math.max(1, Math.round(h * dpr));
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            backdropKey = '';
+            stormOverlayKey = '';
+            lotusSpriteCache.clear();
+        };
+
+        const handleResize = () => applyCanvasSize(false);
+
+        applyCanvasSize(true);
         window.addEventListener('resize', handleResize);
+        let resizeObserver: ResizeObserver | null = null;
+        if (typeof ResizeObserver !== 'undefined' && canvas.parentElement) {
+            resizeObserver = new ResizeObserver(() => applyCanvasSize(false));
+            resizeObserver.observe(canvas.parentElement);
+        }
 
         const projectBoatPoint = (lx: number, ly: number, lz: number, boatCenterX: number, boatCenterY: number) => {
             const g = gameRef.current;
@@ -2681,7 +2751,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
         const spawnWaterSplash = (x: number, y: number) => {
             const g = gameRef.current;
             const colors = ['#FFFFFF', '#CAF0F8', '#90E0EF', '#48CAE4'];
-            for (let i = 0; i < 36; i++) {
+            const count = perfTier === 0 ? 18 : perfTier === 1 ? 26 : 36;
+            for (let i = 0; i < count; i++) {
                 const ang = Math.random() * Math.PI * 2;
                 const spd = 40 + Math.random() * 190;
                 g.particles.push({
@@ -2697,6 +2768,9 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     shape: 'circle'
                 });
             }
+            if (g.particles.length > 140) {
+                g.particles.splice(0, g.particles.length - 140);
+            }
         };
 
         const spawnSaveSparkles = (x: number, y: number, isWaterBounce = false) => {
@@ -2704,7 +2778,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const colors = isWaterBounce
                 ? ['#FFFFFF', '#FFD166', '#06D6A0', '#90E0EF']
                 : ['#FFD166', '#06D6A0', '#FFFFFF', '#FF9F1C'];
-            const count = isWaterBounce ? 28 : 22;
+            const baseCount = isWaterBounce ? 28 : 22;
+            const count = perfTier === 0 ? Math.round(baseCount * 0.55) : baseCount;
             for (let i = 0; i < count; i++) {
                 const ang = (i / count) * Math.PI * 2 + Math.random() * 0.25;
                 const spd = 45 + Math.random() * 145;
@@ -2720,6 +2795,9 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     maxLife: 0.8,
                     shape: 'circle'
                 });
+            }
+            if (g.particles.length > 140) {
+                g.particles.splice(0, g.particles.length - 140);
             }
         };
 
@@ -5755,8 +5833,9 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             }
         };
 
-        // Lush curved coconut palm tree & layered feathered fronds for Hoi An Bay Mau forest
+        // Lush curved coconut palm tree & layered feathered fronds for Hoi An Bay Mau forest (baked into static offscreen backdrop)
         const drawCoconutPalmTree = (
+            targetCtx: CanvasRenderingContext2D,
             baseX: number,
             baseY: number,
             scale: number,
@@ -5765,9 +5844,9 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             isBackLayer: boolean,
             seed = 0
         ) => {
-            ctx.save();
-            ctx.translate(baseX, baseY);
-            ctx.scale(scale, scale);
+            targetCtx.save();
+            targetCtx.translate(baseX, baseY);
+            targetCtx.scale(scale, scale);
 
             const heightVar = 88 + Math.sin(seed * 3.7) * 18;
             const topX = lean * 30 + sway;
@@ -5787,7 +5866,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 rightPts.push({ x: cx + halfW, y: cy });
             }
 
-            const trunkGrad = ctx.createLinearGradient(-12, 0, topX + 12, topY);
+            const trunkGrad = targetCtx.createLinearGradient(-12, 0, topX + 12, topY);
             if (isBackLayer) {
                 trunkGrad.addColorStop(0, '#3D2E24');
                 trunkGrad.addColorStop(1, '#584434');
@@ -5796,35 +5875,35 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 trunkGrad.addColorStop(0.55, '#7A5438');
                 trunkGrad.addColorStop(1, '#9E7350');
             }
-            ctx.fillStyle = trunkGrad;
-            ctx.beginPath();
-            ctx.moveTo(leftPts[0].x, leftPts[0].y);
-            for (let s = 1; s <= segs; s++) ctx.lineTo(leftPts[s].x, leftPts[s].y);
-            for (let s = segs; s >= 0; s--) ctx.lineTo(rightPts[s].x, rightPts[s].y);
-            ctx.closePath();
-            ctx.fill();
+            targetCtx.fillStyle = trunkGrad;
+            targetCtx.beginPath();
+            targetCtx.moveTo(leftPts[0].x, leftPts[0].y);
+            for (let s = 1; s <= segs; s++) targetCtx.lineTo(leftPts[s].x, leftPts[s].y);
+            for (let s = segs; s >= 0; s--) targetCtx.lineTo(rightPts[s].x, rightPts[s].y);
+            targetCtx.closePath();
+            targetCtx.fill();
 
             // Sunlit right edge highlight & subtle bark ring ridges on foreground palms
             if (!isBackLayer) {
-                ctx.strokeStyle = 'rgba(254, 240, 178, 0.38)';
-                ctx.lineWidth = 1.6;
-                ctx.beginPath();
-                ctx.moveTo(rightPts[0].x - 1, rightPts[0].y);
-                for (let s = 1; s <= segs; s++) ctx.lineTo(rightPts[s].x - 1, rightPts[s].y);
-                ctx.stroke();
+                targetCtx.strokeStyle = 'rgba(254, 240, 178, 0.38)';
+                targetCtx.lineWidth = 1.6;
+                targetCtx.beginPath();
+                targetCtx.moveTo(rightPts[0].x - 1, rightPts[0].y);
+                for (let s = 1; s <= segs; s++) targetCtx.lineTo(rightPts[s].x - 1, rightPts[s].y);
+                targetCtx.stroke();
 
-                ctx.strokeStyle = 'rgba(48, 28, 16, 0.52)';
-                ctx.lineWidth = 1.5;
+                targetCtx.strokeStyle = 'rgba(48, 28, 16, 0.52)';
+                targetCtx.lineWidth = 1.5;
                 for (let s = 1; s < segs; s++) {
-                    ctx.beginPath();
-                    ctx.moveTo(leftPts[s].x + 1, leftPts[s].y + 1);
-                    ctx.lineTo(rightPts[s].x - 1, rightPts[s].y - 1);
-                    ctx.stroke();
+                    targetCtx.beginPath();
+                    targetCtx.moveTo(leftPts[s].x + 1, leftPts[s].y + 1);
+                    targetCtx.lineTo(rightPts[s].x - 1, rightPts[s].y - 1);
+                    targetCtx.stroke();
                 }
             }
 
             // Graceful arching palm fronds radiating from crown (varied angles & sunlit tips)
-            ctx.translate(topX, topY);
+            targetCtx.translate(topX, topY);
             const frondAngles = [-2.55, -2.05, -1.52, -0.95, -0.35, 0.18, 0.72];
             frondAngles.forEach((baseAng, idx) => {
                 const ang = baseAng + Math.sin(seed * 2.1 + idx * 1.4) * 0.14;
@@ -5836,8 +5915,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 const midX = Math.cos(ang) * frondLen * 0.52;
                 const midY = Math.sin(ang) * frondLen * 0.52 + archLift;
 
-                ctx.save();
-                const leafGrad = ctx.createLinearGradient(0, 0, endX, endY);
+                targetCtx.save();
+                const leafGrad = targetCtx.createLinearGradient(0, 0, endX, endY);
                 if (isBackLayer) {
                     leafGrad.addColorStop(0, '#1B493B');
                     leafGrad.addColorStop(0.6, '#2A6B56');
@@ -5848,10 +5927,10 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     leafGrad.addColorStop(0.86, '#74C69D');
                     leafGrad.addColorStop(1, '#C5E99B');
                 }
-                ctx.fillStyle = leafGrad;
-                ctx.beginPath();
-                ctx.moveTo(0, 0);
-                ctx.quadraticCurveTo(midX, midY - 11, endX, endY);
+                targetCtx.fillStyle = leafGrad;
+                targetCtx.beginPath();
+                targetCtx.moveTo(0, 0);
+                targetCtx.quadraticCurveTo(midX, midY - 11, endX, endY);
                 // Feathered leaflet scallops along underside of frond
                 for (let f = 4; f >= 1; f--) {
                     const ft = f / 5;
@@ -5859,20 +5938,20 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     const fx = 2 * inv * ft * midX + ft * ft * endX;
                     const fy = 2 * inv * ft * midY + ft * ft * endY;
                     const dropLen = (1 - Math.abs(ft - 0.52) * 1.35) * 15;
-                    ctx.lineTo(fx + Math.cos(ang + 0.55) * 4, fy + dropLen);
-                    ctx.lineTo(fx - Math.cos(ang) * 4, fy + 2);
+                    targetCtx.lineTo(fx + Math.cos(ang + 0.55) * 4, fy + dropLen);
+                    targetCtx.lineTo(fx - Math.cos(ang) * 4, fy + 2);
                 }
-                ctx.closePath();
-                ctx.fill();
+                targetCtx.closePath();
+                targetCtx.fill();
 
                 // Sunlit central frond spine
-                ctx.strokeStyle = isBackLayer ? 'rgba(116, 198, 157, 0.25)' : 'rgba(233, 249, 188, 0.55)';
-                ctx.lineWidth = 1.6;
-                ctx.beginPath();
-                ctx.moveTo(0, 0);
-                ctx.quadraticCurveTo(midX, midY - 3, endX * 0.94, endY * 0.94);
-                ctx.stroke();
-                ctx.restore();
+                targetCtx.strokeStyle = isBackLayer ? 'rgba(116, 198, 157, 0.25)' : 'rgba(233, 249, 188, 0.55)';
+                targetCtx.lineWidth = 1.6;
+                targetCtx.beginPath();
+                targetCtx.moveTo(0, 0);
+                targetCtx.quadraticCurveTo(midX, midY - 3, endX * 0.94, endY * 0.94);
+                targetCtx.stroke();
+                targetCtx.restore();
             });
 
             // Cluster of glossy golden-amber & young-green coconuts under the crown
@@ -5883,163 +5962,501 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     [0, 9.5, '#529A48']
                 ];
                 cocoOffsets.forEach(([cx, cy, cCol]) => {
-                    ctx.fillStyle = cCol;
-                    ctx.strokeStyle = '#3B2312';
-                    ctx.lineWidth = 1.3;
-                    ctx.beginPath();
-                    ctx.arc(cx, cy, 5.2, 0, Math.PI * 2);
-                    ctx.fill();
-                    ctx.stroke();
+                    targetCtx.fillStyle = cCol;
+                    targetCtx.strokeStyle = '#3B2312';
+                    targetCtx.lineWidth = 1.3;
+                    targetCtx.beginPath();
+                    targetCtx.arc(cx, cy, 5.2, 0, Math.PI * 2);
+                    targetCtx.fill();
+                    targetCtx.stroke();
 
-                    ctx.fillStyle = 'rgba(255, 250, 224, 0.45)';
-                    ctx.beginPath();
-                    ctx.arc(cx - 1.6, cy - 1.6, 1.8, 0, Math.PI * 2);
-                    ctx.fill();
+                    targetCtx.fillStyle = 'rgba(255, 250, 224, 0.45)';
+                    targetCtx.beginPath();
+                    targetCtx.arc(cx - 1.6, cy - 1.6, 1.8, 0, Math.PI * 2);
+                    targetCtx.fill();
                 });
             }
 
-            ctx.restore();
+            targetCtx.restore();
         };
 
-        // Wooden riverside pier & glowing ribbed Hoi An silk lanterns
-        const drawHoiAnRiversidePiersAndLanterns = (w: number, horizonY: number, time: number) => {
-            const g = gameRef.current;
-
-            // Left & Right weathered wooden riverside piers
+        // Pre-bake static wooden riverside piers onto the offscreen backdrop canvas
+        const drawStaticRiversidePiers = (targetCtx: CanvasRenderingContext2D, w: number, horizonY: number) => {
             [0, 1].forEach(side => {
                 const isLeft = side === 0;
                 const pierW = Math.min(230, w * 0.195);
                 const px = isLeft ? 0 : w - pierW;
                 const py = horizonY + 4;
 
-                ctx.save();
+                targetCtx.save();
                 const postPositions = isLeft
                     ? [pierW * 0.22, pierW * 0.58, pierW * 0.90]
                     : [px + pierW * 0.10, px + pierW * 0.42, px + pierW * 0.78];
 
                 // Diagonal timber cross-braces between pier posts
-                ctx.strokeStyle = '#4B2E19';
-                ctx.lineWidth = 3.2;
-                ctx.beginPath();
-                ctx.moveTo(postPositions[0], py + 4);
-                ctx.lineTo(postPositions[1], py + 15);
-                ctx.moveTo(postPositions[1], py + 4);
-                ctx.lineTo(postPositions[2], py + 15);
-                ctx.stroke();
+                targetCtx.strokeStyle = '#4B2E19';
+                targetCtx.lineWidth = 3.2;
+                targetCtx.beginPath();
+                targetCtx.moveTo(postPositions[0], py + 4);
+                targetCtx.lineTo(postPositions[1], py + 15);
+                targetCtx.moveTo(postPositions[1], py + 4);
+                targetCtx.lineTo(postPositions[2], py + 15);
+                targetCtx.stroke();
 
                 postPositions.forEach(postX => {
                     // Shimmering vertical water reflection under post
-                    const reflGrad = ctx.createLinearGradient(postX, py + 10, postX, py + 44);
+                    const reflGrad = targetCtx.createLinearGradient(postX, py + 10, postX, py + 44);
                     reflGrad.addColorStop(0, 'rgba(32, 18, 9, 0.36)');
                     reflGrad.addColorStop(1, 'rgba(32, 18, 9, 0)');
-                    ctx.fillStyle = reflGrad;
-                    ctx.fillRect(postX - 5.5, py + 10, 11, 34);
+                    targetCtx.fillStyle = reflGrad;
+                    targetCtx.fillRect(postX - 5.5, py + 10, 11, 34);
 
                     // Subtle ripple ring at waterline
-                    ctx.strokeStyle = 'rgba(224, 247, 250, 0.26)';
-                    ctx.lineWidth = 1.2;
-                    ctx.beginPath();
-                    ctx.ellipse(postX, py + 15, 11, 2.8, 0, 0, Math.PI * 2);
-                    ctx.stroke();
+                    targetCtx.strokeStyle = 'rgba(224, 247, 250, 0.26)';
+                    targetCtx.lineWidth = 1.2;
+                    targetCtx.beginPath();
+                    targetCtx.ellipse(postX, py + 15, 11, 2.8, 0, 0, Math.PI * 2);
+                    targetCtx.stroke();
 
                     // Weathered teak timber post with sunlit highlight
-                    const postGrad = ctx.createLinearGradient(postX - 6, 0, postX + 6, 0);
+                    const postGrad = targetCtx.createLinearGradient(postX - 6, 0, postX + 6, 0);
                     postGrad.addColorStop(0, '#462A16');
                     postGrad.addColorStop(0.6, '#704426');
                     postGrad.addColorStop(1, '#8E5B37');
-                    ctx.fillStyle = postGrad;
-                    ctx.strokeStyle = '#2B180A';
-                    ctx.lineWidth = 1.7;
-                    ctx.beginPath();
-                    ctx.roundRect(postX - 6, py - 44, 12, 60, 3.5);
-                    ctx.fill();
-                    ctx.stroke();
+                    targetCtx.fillStyle = postGrad;
+                    targetCtx.strokeStyle = '#2B180A';
+                    targetCtx.lineWidth = 1.7;
+                    targetCtx.beginPath();
+                    targetCtx.roundRect(postX - 6, py - 44, 12, 60, 3.5);
+                    targetCtx.fill();
+                    targetCtx.stroke();
 
                     // Rope lashing band & warm brass post cap
-                    ctx.fillStyle = '#D9AE73';
-                    ctx.fillRect(postX - 6.5, py - 35, 13, 3);
-                    ctx.fillStyle = '#F2C166';
-                    ctx.beginPath();
-                    ctx.roundRect(postX - 7.5, py - 47, 15, 5, 2);
-                    ctx.fill();
+                    targetCtx.fillStyle = '#D9AE73';
+                    targetCtx.fillRect(postX - 6.5, py - 35, 13, 3);
+                    targetCtx.fillStyle = '#F2C166';
+                    targetCtx.beginPath();
+                    targetCtx.roundRect(postX - 7.5, py - 47, 15, 5, 2);
+                    targetCtx.fill();
                 });
 
                 // Wooden boardwalk deck plank with beveled sunlight top edge
-                const deckGrad = ctx.createLinearGradient(0, py - 7, 0, py + 9);
+                const deckGrad = targetCtx.createLinearGradient(0, py - 7, 0, py + 9);
                 deckGrad.addColorStop(0, '#A36B3B');
                 deckGrad.addColorStop(0.45, '#7F4F24');
                 deckGrad.addColorStop(1, '#4E2E14');
-                ctx.fillStyle = deckGrad;
-                ctx.strokeStyle = '#2E190B';
-                ctx.lineWidth = 2;
-                ctx.beginPath();
-                ctx.roundRect(isLeft ? -8 : px, py - 6, pierW + 8, 14, 4);
-                ctx.fill();
-                ctx.stroke();
+                targetCtx.fillStyle = deckGrad;
+                targetCtx.strokeStyle = '#2E190B';
+                targetCtx.lineWidth = 2;
+                targetCtx.beginPath();
+                targetCtx.roundRect(isLeft ? -8 : px, py - 6, pierW + 8, 14, 4);
+                targetCtx.fill();
+                targetCtx.stroke();
 
                 // Sunlit top bevel highlight & plank seam lines
-                ctx.strokeStyle = 'rgba(255, 236, 194, 0.34)';
-                ctx.lineWidth = 1.4;
-                ctx.beginPath();
-                ctx.moveTo(isLeft ? 0 : px + 3, py - 4.2);
-                ctx.lineTo(isLeft ? pierW - 3 : w, py - 4.2);
-                ctx.stroke();
+                targetCtx.strokeStyle = 'rgba(255, 236, 194, 0.34)';
+                targetCtx.lineWidth = 1.4;
+                targetCtx.beginPath();
+                targetCtx.moveTo(isLeft ? 0 : px + 3, py - 4.2);
+                targetCtx.lineTo(isLeft ? pierW - 3 : w, py - 4.2);
+                targetCtx.stroke();
 
-                ctx.strokeStyle = 'rgba(43, 24, 10, 0.38)';
-                ctx.lineWidth = 1.2;
+                targetCtx.strokeStyle = 'rgba(43, 24, 10, 0.38)';
+                targetCtx.lineWidth = 1.2;
                 for (let sx = (isLeft ? 18 : px + 18); sx < (isLeft ? pierW - 10 : w - 10); sx += 26) {
-                    ctx.beginPath();
-                    ctx.moveTo(sx, py - 5);
-                    ctx.lineTo(sx, py + 7);
-                    ctx.stroke();
+                    targetCtx.beginPath();
+                    targetCtx.moveTo(sx, py - 5);
+                    targetCtx.lineTo(sx, py + 7);
+                    targetCtx.stroke();
                 }
 
                 // Graceful draped lantern cord between posts
-                ctx.strokeStyle = '#2B180A';
-                ctx.lineWidth = 1.6;
-                ctx.beginPath();
-                ctx.moveTo(postPositions[0], py - 39);
-                ctx.quadraticCurveTo((postPositions[0] + postPositions[1]) * 0.5, py - 24, postPositions[1], py - 38);
-                ctx.quadraticCurveTo((postPositions[1] + postPositions[2]) * 0.5, py - 24, postPositions[2], py - 39);
-                ctx.stroke();
-                ctx.restore();
+                targetCtx.strokeStyle = '#2B180A';
+                targetCtx.lineWidth = 1.6;
+                targetCtx.beginPath();
+                targetCtx.moveTo(postPositions[0], py - 39);
+                targetCtx.quadraticCurveTo((postPositions[0] + postPositions[1]) * 0.5, py - 24, postPositions[1], py - 38);
+                targetCtx.quadraticCurveTo((postPositions[1] + postPositions[2]) * 0.5, py - 24, postPositions[2], py - 39);
+                targetCtx.stroke();
+                targetCtx.restore();
             });
+        };
 
-            // Glowing ribbed Hoi An silk lanterns with shimmering water reflections
+        // Cached offscreen lantern glow halo sprite (replaces 18 radial gradients per frame!)
+        const getLanternGlowSprite = (color: string): HTMLCanvasElement => {
+            let sprite = lanternGlowCache.get(color);
+            if (sprite) return sprite;
+            sprite = document.createElement('canvas');
+            const sz = 68;
+            sprite.width = sz;
+            sprite.height = sz;
+            const sCtx = sprite.getContext('2d');
+            if (sCtx) {
+                const half = sz * 0.5;
+                const glowGrad = sCtx.createRadialGradient(half, half, 2, half, half, 30);
+                glowGrad.addColorStop(0, 'rgba(255, 250, 232, 0.95)');
+                glowGrad.addColorStop(0.42, color + '88');
+                glowGrad.addColorStop(1, 'rgba(255, 209, 102, 0)');
+                sCtx.fillStyle = glowGrad;
+                sCtx.beginPath();
+                sCtx.arc(half, half, 30, 0, Math.PI * 2);
+                sCtx.fill();
+            }
+            lanternGlowCache.set(color, sprite);
+            return sprite;
+        };
+
+        // Cached offscreen botanical lotus pad + blossom sprite (replaces 80 radial/linear gradients per frame!)
+        const getLotusPadSprite = (flower: string | null, pr: number, isOccupied: boolean): HTMLCanvasElement => {
+            const qPr = Math.max(16, Math.round(pr));
+            const key = `${flower || 'none'}|${qPr}|${isOccupied ? 1 : 0}`;
+            let sprite = lotusSpriteCache.get(key);
+            if (sprite) return sprite;
+
+            const padMargin = Math.ceil(qPr * 1.25) + 8;
+            const size = padMargin * 2;
+            sprite = document.createElement('canvas');
+            sprite.width = Math.round(size * currentDpr);
+            sprite.height = Math.round(size * currentDpr);
+            const sCtx = sprite.getContext('2d');
+            if (sCtx) {
+                sCtx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
+                sCtx.translate(padMargin, padMargin);
+
+                // Soft submerged shadow beneath lily pad
+                sCtx.fillStyle = 'rgba(5, 36, 48, 0.30)';
+                sCtx.beginPath();
+                sCtx.arc(3, 7, qPr * 1.02, 0.25, Math.PI * 2 - 0.25);
+                sCtx.lineTo(3, 7);
+                sCtx.closePath();
+                sCtx.fill();
+
+                // Rich sunlit botanical lily pad gradient
+                const padGrad = sCtx.createRadialGradient(-qPr * 0.22, -qPr * 0.22, 2, 0, 0, qPr);
+                padGrad.addColorStop(0, isOccupied ? '#B7E4C7' : '#80D4A2');
+                padGrad.addColorStop(0.62, '#3D9970');
+                padGrad.addColorStop(0.92, '#23644B');
+                padGrad.addColorStop(1, '#174433');
+                sCtx.fillStyle = padGrad;
+                sCtx.strokeStyle = isOccupied ? '#D8F3DC' : 'rgba(18, 56, 42, 0.85)';
+                sCtx.lineWidth = isOccupied ? 2.6 : 1.9;
+                sCtx.beginPath();
+                sCtx.arc(0, 0, qPr, 0.25, Math.PI * 2 - 0.25);
+                sCtx.lineTo(0, 0);
+                sCtx.closePath();
+                sCtx.fill();
+                sCtx.stroke();
+
+                // Delicate radial leaf veins
+                sCtx.strokeStyle = 'rgba(216, 243, 220, 0.36)';
+                sCtx.lineWidth = 1.1;
+                for (let v = 0; v < 7; v++) {
+                    const va = 0.55 + (v / 7) * (Math.PI * 2 - 1.05);
+                    sCtx.beginPath();
+                    sCtx.moveTo(0, 0);
+                    sCtx.lineTo(Math.cos(va) * qPr * 0.84, Math.sin(va) * qPr * 0.84);
+                    sCtx.stroke();
+                }
+
+                // Tiny sunlit dewdrop on the lily pad
+                sCtx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+                sCtx.beginPath();
+                sCtx.ellipse(-qPr * 0.46, qPr * 0.22, qPr * 0.08, qPr * 0.06, -0.3, 0, Math.PI * 2);
+                sCtx.fill();
+
+                if (flower) {
+                    const flowerOffset = isOccupied ? qPr * 0.42 : 0;
+                    sCtx.save();
+                    sCtx.translate(flowerOffset, -flowerOffset * 0.3);
+                    const fScale = isOccupied ? 0.72 : 1;
+                    sCtx.scale(fScale, fScale);
+
+                    // Soft blossom shadow on leaf
+                    sCtx.fillStyle = 'rgba(16, 48, 36, 0.24)';
+                    sCtx.beginPath();
+                    sCtx.arc(2, 4, qPr * 0.46, 0, Math.PI * 2);
+                    sCtx.fill();
+
+                    // Outer ring of lush lotus petals with delicate rose-tint shading
+                    sCtx.strokeStyle = 'rgba(92, 44, 58, 0.42)';
+                    sCtx.lineWidth = 1.1;
+                    for (let p = 0; p < 8; p++) {
+                        const pa = (p / 8) * Math.PI * 2;
+                        sCtx.save();
+                        sCtx.rotate(pa);
+                        const petGrad = sCtx.createLinearGradient(0, 0, qPr * 0.56, 0);
+                        petGrad.addColorStop(0, '#FFFDF7');
+                        petGrad.addColorStop(0.55, flower);
+                        petGrad.addColorStop(1, flower);
+                        sCtx.fillStyle = petGrad;
+                        sCtx.beginPath();
+                        sCtx.ellipse(qPr * 0.31, 0, qPr * 0.26, qPr * 0.13, 0, 0, Math.PI * 2);
+                        sCtx.fill();
+                        sCtx.stroke();
+                        sCtx.restore();
+                    }
+
+                    // Inner crown of smaller sunlit cream-tipped petals
+                    for (let p = 0; p < 6; p++) {
+                        const pa = (p / 6) * Math.PI * 2 + 0.3;
+                        sCtx.save();
+                        sCtx.rotate(pa);
+                        sCtx.fillStyle = '#FFF7EB';
+                        sCtx.strokeStyle = 'rgba(130, 68, 84, 0.32)';
+                        sCtx.lineWidth = 0.9;
+                        sCtx.beginPath();
+                        sCtx.ellipse(qPr * 0.18, 0, qPr * 0.16, qPr * 0.09, 0, 0, Math.PI * 2);
+                        sCtx.fill();
+                        sCtx.stroke();
+                        sCtx.restore();
+                    }
+
+                    // Warm golden glowing lotus stamen center
+                    const stamenGrad = sCtx.createRadialGradient(-1, -1, 1, 0, 0, qPr * 0.16);
+                    stamenGrad.addColorStop(0, '#FFF3B0');
+                    stamenGrad.addColorStop(0.65, '#F5B700');
+                    stamenGrad.addColorStop(1, '#D97706');
+                    sCtx.fillStyle = stamenGrad;
+                    sCtx.beginPath();
+                    sCtx.arc(0, 0, qPr * 0.15, 0, Math.PI * 2);
+                    sCtx.fill();
+                    sCtx.restore();
+                }
+            }
+            if (lotusSpriteCache.size > 48) lotusSpriteCache.clear();
+            lotusSpriteCache.set(key, sprite);
+            return sprite;
+        };
+
+        // Pre-bake the entire static Hoi An sky, sun, karst mountains, palm groves, mangrove shoreline, piers & lagoon base ONCE per resize!
+        const ensureBackdropCache = (w: number, h: number): HTMLCanvasElement => {
+            const key = `${w}x${h}@${currentDpr}`;
+            if (backdropCanvas && backdropKey === key) return backdropCanvas;
+            if (!backdropCanvas) backdropCanvas = document.createElement('canvas');
+            backdropCanvas.width = Math.max(1, Math.round(w * currentDpr));
+            backdropCanvas.height = Math.max(1, Math.round(h * currentDpr));
+            backdropKey = key;
+
+            const bCtx = backdropCanvas.getContext('2d', { alpha: false }) || backdropCanvas.getContext('2d');
+            if (!bCtx) return backdropCanvas;
+            bCtx.setTransform(currentDpr, 0, 0, currentDpr, 0, 0);
+
+            const horizonY = Math.max(130, h * 0.25);
+
+            // Golden-afternoon Hoi An sky gradient
+            const skyGrad = bCtx.createLinearGradient(0, 0, 0, horizonY);
+            skyGrad.addColorStop(0, '#238ED1');
+            skyGrad.addColorStop(0.36, '#5CC3E8');
+            skyGrad.addColorStop(0.68, '#B6EDF7');
+            skyGrad.addColorStop(0.89, '#FCE9A8');
+            skyGrad.addColorStop(1, '#F9D17A');
+            bCtx.fillStyle = skyGrad;
+            bCtx.fillRect(0, 0, w, horizonY + 2);
+
+            // Glowing tropical sun with subtle volumetric golden sunbeams
+            const sunX = w * 0.80;
+            const sunY = horizonY * 0.42;
+            bCtx.save();
+            bCtx.translate(sunX, sunY);
+            for (let r = 0; r < 5; r++) {
+                const rayAngle = 1.9 + r * 0.28;
+                bCtx.save();
+                bCtx.rotate(rayAngle);
+                const rayGrad = bCtx.createLinearGradient(0, 0, 260, 0);
+                rayGrad.addColorStop(0, 'rgba(255, 248, 205, 0.16)');
+                rayGrad.addColorStop(1, 'rgba(255, 248, 205, 0)');
+                bCtx.fillStyle = rayGrad;
+                bCtx.beginPath();
+                bCtx.moveTo(0, -10);
+                bCtx.lineTo(260, -34);
+                bCtx.lineTo(260, 34);
+                bCtx.lineTo(0, 10);
+                bCtx.closePath();
+                bCtx.fill();
+                bCtx.restore();
+            }
+
+            const sunGlow = bCtx.createRadialGradient(0, 0, 14, 0, 0, 165);
+            sunGlow.addColorStop(0, 'rgba(255, 252, 236, 0.98)');
+            sunGlow.addColorStop(0.28, 'rgba(254, 233, 146, 0.52)');
+            sunGlow.addColorStop(0.62, 'rgba(252, 211, 105, 0.16)');
+            sunGlow.addColorStop(1, 'rgba(252, 211, 105, 0)');
+            bCtx.fillStyle = sunGlow;
+            bCtx.beginPath();
+            bCtx.arc(0, 0, 165, 0, Math.PI * 2);
+            bCtx.fill();
+
+            bCtx.fillStyle = '#FFFDF2';
+            bCtx.beginPath();
+            bCtx.arc(0, 0, 28, 0, Math.PI * 2);
+            bCtx.fill();
+            bCtx.restore();
+
+            // Two-layer misty limestone karst mountains (Marble Mountains / Hoi An backdrop)
+            const farHillGrad = bCtx.createLinearGradient(0, horizonY - 82, 0, horizonY);
+            farHillGrad.addColorStop(0, 'rgba(65, 134, 136, 0.34)');
+            farHillGrad.addColorStop(1, 'rgba(218, 232, 185, 0.18)');
+            bCtx.fillStyle = farHillGrad;
+            bCtx.beginPath();
+            bCtx.moveTo(0, horizonY);
+            for (let mx = 0; mx <= w + 180; mx += 180) {
+                const mh = 54 + Math.sin(mx * 0.009 + 1.2) * 26;
+                bCtx.quadraticCurveTo(mx - 90, horizonY - mh, mx, horizonY);
+            }
+            bCtx.closePath();
+            bCtx.fill();
+
+            const nearHillGrad = bCtx.createLinearGradient(0, horizonY - 48, 0, horizonY);
+            nearHillGrad.addColorStop(0, 'rgba(42, 114, 92, 0.36)');
+            nearHillGrad.addColorStop(1, 'rgba(42, 114, 92, 0.08)');
+            bCtx.fillStyle = nearHillGrad;
+            bCtx.beginPath();
+            bCtx.moveTo(0, horizonY);
+            for (let mx = -40; mx <= w + 140; mx += 130) {
+                const mh = 32 + Math.cos(mx * 0.015) * 18;
+                bCtx.quadraticCurveTo(mx - 65, horizonY - mh, mx, horizonY);
+            }
+            bCtx.closePath();
+            bCtx.fill();
+
+            // Organic Bay Mau Hoi An Coconut Palm Grove (baked crisp once!)
+            const backSpacing = 88;
+            const backCount = Math.ceil(w / backSpacing) + 2;
+            for (let i = 0; i < backCount; i++) {
+                const jitter = Math.sin(i * 4.3) * 24;
+                const px = i * backSpacing - 24 + jitter;
+                const scale = 0.68 + ((Math.sin(i * 2.7) + 1) * 0.5) * 0.22;
+                const lean = Math.sin(i * 1.9 + 0.4) * 0.62;
+                drawCoconutPalmTree(bCtx, px, horizonY + 5, scale, lean, Math.sin(i * 0.9) * 2.2, true, i + 11);
+            }
+
+            // Dense low nipa water-palm bushes tucked along the lush mangrove shoreline
+            const bushSpacing = 54;
+            for (let bx = -10; bx <= w + 40; bx += bushSpacing) {
+                const seed = bx * 0.07;
+                const bW = 28 + Math.sin(seed * 3.1) * 9;
+                const bH = 18 + Math.cos(seed * 2.3) * 6;
+                const bushGrad = bCtx.createLinearGradient(bx, horizonY - bH, bx, horizonY + 4);
+                bushGrad.addColorStop(0, '#52B788');
+                bushGrad.addColorStop(0.55, '#2D6A4F');
+                bushGrad.addColorStop(1, '#1B4332');
+                bCtx.fillStyle = bushGrad;
+                bCtx.beginPath();
+                bCtx.ellipse(bx, horizonY + 1, bW, bH, 0, Math.PI, 0);
+                bCtx.fill();
+            }
+
+            const frontSpacing = 112;
+            const frontCount = Math.ceil(w / frontSpacing) + 2;
+            for (let i = 0; i < frontCount; i++) {
+                const jitter = Math.cos(i * 3.1 + 0.7) * 28;
+                const px = i * frontSpacing + 22 + jitter;
+                const scale = 0.80 + ((Math.cos(i * 2.2) + 1) * 0.5) * 0.24;
+                const lean = Math.cos(i * 2.4) * 0.65;
+                drawCoconutPalmTree(bCtx, px, horizonY + 9, scale, lean, Math.cos(i * 1.1) * 2.8, false, i + 37);
+            }
+
+            // Rich mossy riverbank edge with sunlit grassy highlight
+            const bankGrad = bCtx.createLinearGradient(0, horizonY - 2, 0, horizonY + 11);
+            bankGrad.addColorStop(0, '#62B87F');
+            bankGrad.addColorStop(0.28, '#2D6A4F');
+            bankGrad.addColorStop(0.65, '#4A311E');
+            bankGrad.addColorStop(1, '#133429');
+            bCtx.fillStyle = bankGrad;
+            bCtx.fillRect(0, horizonY - 1, w, 11);
+
+            // Crystal emerald-to-cerulean tropical lagoon water gradient
+            const waterGrad = bCtx.createLinearGradient(0, horizonY + 8, 0, h);
+            waterGrad.addColorStop(0, '#133C31');
+            waterGrad.addColorStop(0.09, '#1B5E52');
+            waterGrad.addColorStop(0.24, '#119895');
+            waterGrad.addColorStop(0.54, '#12B3C8');
+            waterGrad.addColorStop(0.84, '#0D94BE');
+            waterGrad.addColorStop(1, '#086EA4');
+            bCtx.fillStyle = waterGrad;
+            bCtx.fillRect(0, horizonY + 8, w, h - horizonY);
+
+            // Soft shoreline canopy reflection band on upper water
+            const shoreReflGrad = bCtx.createLinearGradient(0, horizonY + 8, 0, horizonY + 68);
+            shoreReflGrad.addColorStop(0, 'rgba(19, 60, 49, 0.55)');
+            shoreReflGrad.addColorStop(0.55, 'rgba(29, 98, 82, 0.22)');
+            shoreReflGrad.addColorStop(1, 'rgba(17, 152, 149, 0)');
+            bCtx.fillStyle = shoreReflGrad;
+            bCtx.fillRect(0, horizonY + 8, w, 64);
+
+            // Warm golden sunlight reflection trail dancing across the lagoon from the sun
+            const shimmerGrad = bCtx.createRadialGradient(sunX, horizonY + 34, 12, sunX, horizonY + 210, w * 0.36);
+            shimmerGrad.addColorStop(0, 'rgba(255, 245, 178, 0.34)');
+            shimmerGrad.addColorStop(0.42, 'rgba(186, 246, 252, 0.16)');
+            shimmerGrad.addColorStop(1, 'rgba(18, 179, 200, 0)');
+            bCtx.fillStyle = shimmerGrad;
+            bCtx.fillRect(0, horizonY + 8, w, h - horizonY);
+
+            // Static riverside piers baked onto backdrop
+            drawStaticRiversidePiers(bCtx, w, horizonY);
+
+            return backdropCanvas;
+        };
+
+        // Cached full-screen stormy atmospheric tint + edge vignette (rebuilt only on resize)
+        const ensureStormOverlayCache = (w: number, h: number): HTMLCanvasElement => {
+            const key = `${w}x${h}`;
+            if (stormOverlayCanvas && stormOverlayKey === key) return stormOverlayCanvas;
+            if (!stormOverlayCanvas) stormOverlayCanvas = document.createElement('canvas');
+            stormOverlayCanvas.width = Math.max(1, Math.round(w * 0.5));
+            stormOverlayCanvas.height = Math.max(1, Math.round(h * 0.5));
+            stormOverlayKey = key;
+
+            const sCtx = stormOverlayCanvas.getContext('2d');
+            if (sCtx) {
+                const sw = stormOverlayCanvas.width;
+                const sh = stormOverlayCanvas.height;
+                const stormOverlay = sCtx.createLinearGradient(0, 0, 0, sh);
+                stormOverlay.addColorStop(0, 'rgba(15, 23, 42, 0.58)');
+                stormOverlay.addColorStop(0.32, 'rgba(30, 41, 59, 0.42)');
+                stormOverlay.addColorStop(1, 'rgba(15, 23, 42, 0.28)');
+                sCtx.fillStyle = stormOverlay;
+                sCtx.fillRect(0, 0, sw, sh);
+
+                const vig = sCtx.createRadialGradient(sw * 0.5, sh * 0.52, Math.min(sw, sh) * 0.28, sw * 0.5, sh * 0.52, Math.max(sw, sh) * 0.72);
+                vig.addColorStop(0, 'rgba(15, 23, 42, 0)');
+                vig.addColorStop(1, 'rgba(2, 6, 23, 0.44)');
+                sCtx.fillStyle = vig;
+                sCtx.fillRect(0, 0, sw, sh);
+            }
+            return stormOverlayCanvas;
+        };
+
+        // Glowing ribbed Hoi An silk lanterns with shimmering water reflections (uses cached glow sprites!)
+        const drawHoiAnRiversidePiersAndLanterns = (w: number, horizonY: number, time: number) => {
+            const g = gameRef.current;
+
             g.lanterns.forEach((lan, idx) => {
                 const swayX = Math.sin(time * 1.8 + lan.phase) * 2.8;
                 const lx = lan.xRatio * w + swayX;
                 const ly = horizonY + lan.yOffset;
                 const glowPulse = 0.88 + Math.sin(time * 3.1 + idx * 1.3) * 0.12;
+                const glowSprite = getLanternGlowSprite(lan.color);
 
-                ctx.save();
                 // Shimmering rippled water reflection beneath each lantern
-                const reflGrad = ctx.createRadialGradient(lx, horizonY + 28, 2, lx, horizonY + 32, 34);
-                reflGrad.addColorStop(0, lan.color + '77');
-                reflGrad.addColorStop(0.55, lan.color + '2A');
-                reflGrad.addColorStop(1, 'rgba(255, 209, 102, 0)');
-                ctx.fillStyle = reflGrad;
+                ctx.fillStyle = lan.color + '44';
                 ctx.beginPath();
-                ctx.ellipse(lx, horizonY + 30, 30, 12, 0, 0, Math.PI * 2);
+                ctx.ellipse(lx, horizonY + 30, 26, 9, 0, 0, Math.PI * 2);
                 ctx.fill();
 
-                for (let r = 0; r < 3; r++) {
-                    const rw = (15 - r * 3.5) + Math.sin(time * 4 + idx + r) * 2;
-                    ctx.fillStyle = lan.color + (r === 0 ? '66' : '44');
-                    ctx.beginPath();
-                    ctx.ellipse(lx + Math.sin(time * 3 + r) * 2, horizonY + 22 + r * 6, rw, 1.7, 0, 0, Math.PI * 2);
-                    ctx.fill();
+                if (perfTier >= 1) {
+                    for (let r = 0; r < 2; r++) {
+                        const rw = (14 - r * 4) + Math.sin(time * 4 + idx + r) * 2;
+                        ctx.fillStyle = lan.color + (r === 0 ? '66' : '44');
+                        ctx.beginPath();
+                        ctx.ellipse(lx + Math.sin(time * 3 + r) * 2, horizonY + 23 + r * 6, rw, 1.7, 0, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
                 }
 
-                // Warm outer candlelight halo
-                const glowGrad = ctx.createRadialGradient(lx, ly, 2, lx, ly, 28 * glowPulse);
-                glowGrad.addColorStop(0, 'rgba(255, 250, 232, 0.95)');
-                glowGrad.addColorStop(0.42, lan.color + '88');
-                glowGrad.addColorStop(1, 'rgba(255, 209, 102, 0)');
-                ctx.fillStyle = glowGrad;
-                ctx.beginPath();
-                ctx.arc(lx, ly, 28 * glowPulse, 0, Math.PI * 2);
-                ctx.fill();
+                // Warm outer candlelight halo (blitted from cached offscreen sprite)
+                const haloDraw = 60 * glowPulse;
+                ctx.drawImage(glowSprite, lx - haloDraw * 0.5, ly - haloDraw * 0.5, haloDraw, haloDraw);
 
                 // Hanging thread up to cord
                 ctx.strokeStyle = 'rgba(43, 24, 10, 0.65)';
@@ -6049,18 +6466,19 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ctx.lineTo(lx, ly - 9);
                 ctx.stroke();
 
-                // Silk oval lantern body with warm inner gradient & delicate bamboo ribs
-                const bodyGrad = ctx.createRadialGradient(lx, ly - 1, 1.5, lx, ly, 11);
-                bodyGrad.addColorStop(0, '#FFFBEB');
-                bodyGrad.addColorStop(0.45, lan.color);
-                bodyGrad.addColorStop(1, lan.color);
-                ctx.fillStyle = bodyGrad;
+                // Silk oval lantern body with warm inner glow & delicate bamboo rib
+                ctx.fillStyle = lan.color;
                 ctx.strokeStyle = '#3B2312';
                 ctx.lineWidth = 1.5;
                 ctx.beginPath();
                 ctx.ellipse(lx, ly, 10.5, 8.8, 0, 0, Math.PI * 2);
                 ctx.fill();
                 ctx.stroke();
+
+                ctx.fillStyle = 'rgba(255, 251, 235, 0.62)';
+                ctx.beginPath();
+                ctx.ellipse(lx, ly - 1, 5.2, 4.4, 0, 0, Math.PI * 2);
+                ctx.fill();
 
                 ctx.strokeStyle = 'rgba(59, 35, 18, 0.32)';
                 ctx.lineWidth = 0.9;
@@ -6082,7 +6500,6 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ctx.moveTo(lx, ly + 10.5);
                 ctx.quadraticCurveTo(lx + Math.sin(time * 3 + idx) * 1.5, ly + 14, lx + Math.sin(time * 3 + idx) * 2.5, ly + 18);
                 ctx.stroke();
-                ctx.restore();
             });
         };
 
@@ -6090,58 +6507,11 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const g = gameRef.current;
             const horizonY = Math.max(130, h * 0.25);
 
-            // Golden-afternoon Hoi An sky gradient
-            const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-            skyGrad.addColorStop(0, '#238ED1');
-            skyGrad.addColorStop(0.36, '#5CC3E8');
-            skyGrad.addColorStop(0.68, '#B6EDF7');
-            skyGrad.addColorStop(0.89, '#FCE9A8');
-            skyGrad.addColorStop(1, '#F9D17A');
-            ctx.fillStyle = skyGrad;
-            ctx.fillRect(0, 0, w, horizonY);
+            // 1 single drawImage blits the entire pre-baked sky, sun, karst mountains, palm groves, mangrove shoreline, piers & lagoon water!
+            const cachedBackdrop = ensureBackdropCache(w, h);
+            ctx.drawImage(cachedBackdrop, 0, 0, w, h);
 
-            // Glowing tropical sun with subtle volumetric golden sunbeams
-            const sunX = w * 0.80;
-            const sunY = horizonY * 0.42;
-            ctx.save();
-            ctx.translate(sunX, sunY);
-
-            // Soft diagonal atmospheric rays
-            for (let r = 0; r < 5; r++) {
-                const rayAngle = 1.9 + r * 0.28 + Math.sin(time * 0.25 + r) * 0.03;
-                ctx.save();
-                ctx.rotate(rayAngle);
-                const rayGrad = ctx.createLinearGradient(0, 0, 260, 0);
-                rayGrad.addColorStop(0, 'rgba(255, 248, 205, 0.16)');
-                rayGrad.addColorStop(1, 'rgba(255, 248, 205, 0)');
-                ctx.fillStyle = rayGrad;
-                ctx.beginPath();
-                ctx.moveTo(0, -10);
-                ctx.lineTo(260, -34);
-                ctx.lineTo(260, 34);
-                ctx.lineTo(0, 10);
-                ctx.closePath();
-                ctx.fill();
-                ctx.restore();
-            }
-
-            const sunGlow = ctx.createRadialGradient(0, 0, 14, 0, 0, 165);
-            sunGlow.addColorStop(0, 'rgba(255, 252, 236, 0.98)');
-            sunGlow.addColorStop(0.28, 'rgba(254, 233, 146, 0.52)');
-            sunGlow.addColorStop(0.62, 'rgba(252, 211, 105, 0.16)');
-            sunGlow.addColorStop(1, 'rgba(252, 211, 105, 0)');
-            ctx.fillStyle = sunGlow;
-            ctx.beginPath();
-            ctx.arc(0, 0, 165, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.fillStyle = '#FFFDF2';
-            ctx.beginPath();
-            ctx.arc(0, 0, 28, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-
-            // Painterly drifting tropical clouds with sunlit cream tops & warm underbellies
+            // Painterly drifting tropical clouds (fast solid layered puffs — zero per-frame gradients)
             const cloudConfigs = [
                 { offset: 0.08, y: 0.26, scale: 1.05, speed: 7 },
                 { offset: 0.36, y: 0.18, scale: 0.82, speed: 5.5 },
@@ -6155,11 +6525,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ctx.translate(cx, cy);
                 ctx.scale(cc.scale, cc.scale);
 
-                const cloudGrad = ctx.createLinearGradient(0, -24, 0, 14);
-                cloudGrad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
-                cloudGrad.addColorStop(0.68, 'rgba(255, 250, 238, 0.84)');
-                cloudGrad.addColorStop(1, 'rgba(253, 226, 178, 0.52)');
-                ctx.fillStyle = cloudGrad;
+                ctx.fillStyle = 'rgba(255, 252, 244, 0.88)';
                 ctx.beginPath();
                 ctx.moveTo(-42, 10);
                 ctx.quadraticCurveTo(-48, -4, -30, -8);
@@ -6178,7 +6544,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             ctx.strokeStyle = 'rgba(38, 70, 83, 0.45)';
             ctx.lineWidth = 1.6;
             ctx.lineCap = 'round';
-            for (let b = 0; b < 3; b++) {
+            const birdCount = perfTier === 0 ? 2 : 3;
+            for (let b = 0; b < birdCount; b++) {
                 const bx = ((w * (0.28 + b * 0.21) + time * (16 + b * 4)) % (w + 80)) - 40;
                 const by = horizonY * (0.28 + (b % 2) * 0.14) + Math.sin(time * 2.2 + b) * 4;
                 const flap = Math.sin(time * 6.5 + b * 2.1) * 4.2;
@@ -6190,149 +6557,46 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             }
             ctx.restore();
 
-            // Two-layer misty limestone karst mountains (Marble Mountains / Hoi An backdrop)
-            const farHillGrad = ctx.createLinearGradient(0, horizonY - 82, 0, horizonY);
-            farHillGrad.addColorStop(0, 'rgba(65, 134, 136, 0.34)');
-            farHillGrad.addColorStop(1, 'rgba(218, 232, 185, 0.18)');
-            ctx.fillStyle = farHillGrad;
-            ctx.beginPath();
-            ctx.moveTo(0, horizonY);
-            for (let mx = 0; mx <= w + 180; mx += 180) {
-                const mh = 54 + Math.sin(mx * 0.009 + 1.2) * 26;
-                ctx.quadraticCurveTo(mx - 90, horizonY - mh, mx, horizonY);
+            // Subtle dappled sunlit water caustics & gentle specular sparkles (scaled cleanly by perfTier)
+            if (perfTier >= 1) {
+                const causticCount = perfTier === 2 ? 12 : 7;
+                for (let c = 0; c < causticCount; c++) {
+                    const depthP = Math.pow((c + 0.5) / causticCount, 1.35);
+                    const cy = horizonY + 26 + depthP * (h - horizonY - 46);
+                    const drift = Math.sin(time * (0.7 + depthP * 0.6) + c * 2.1) * 34;
+                    const cx = ((c * 193.7) % w) + drift;
+                    const rx = 38 + depthP * 64;
+                    const ry = 5 + depthP * 11;
+                    ctx.fillStyle = `rgba(186, 246, 255, ${0.045 + depthP * 0.045})`;
+                    ctx.beginPath();
+                    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                // Crisp twinkling sunlit diamond glints on the lagoon surface
+                const glintCount = perfTier === 2 ? 14 : 8;
+                for (let s = 0; s < glintCount; s++) {
+                    const twinkle = Math.max(0, Math.sin(time * 2.6 + s * 1.9));
+                    if (twinkle < 0.35) continue;
+                    const gx = ((s * 0.068 + 0.04) * w + Math.sin(time * 0.4 + s) * 18) % w;
+                    const gy = horizonY + 24 + (((s * 37) % 100) / 100) * (h - horizonY - 54);
+                    const sz = (1.6 + twinkle * 2.8) * (0.7 + ((gy - horizonY) / h) * 0.6);
+                    ctx.fillStyle = `rgba(255, 253, 232, ${(twinkle - 0.35) * 0.72})`;
+                    ctx.beginPath();
+                    ctx.moveTo(gx, gy - sz);
+                    ctx.lineTo(gx + sz * 0.36, gy - sz * 0.25);
+                    ctx.lineTo(gx + sz * 1.35, gy);
+                    ctx.lineTo(gx + sz * 0.36, gy + sz * 0.25);
+                    ctx.lineTo(gx, gy + sz);
+                    ctx.lineTo(gx - sz * 0.36, gy + sz * 0.25);
+                    ctx.lineTo(gx - sz * 1.35, gy);
+                    ctx.lineTo(gx - sz * 0.36, gy - sz * 0.25);
+                    ctx.closePath();
+                    ctx.fill();
+                }
             }
-            ctx.closePath();
-            ctx.fill();
-
-            const nearHillGrad = ctx.createLinearGradient(0, horizonY - 48, 0, horizonY);
-            nearHillGrad.addColorStop(0, 'rgba(42, 114, 92, 0.36)');
-            nearHillGrad.addColorStop(1, 'rgba(42, 114, 92, 0.08)');
-            ctx.fillStyle = nearHillGrad;
-            ctx.beginPath();
-            ctx.moveTo(0, horizonY);
-            for (let mx = -40; mx <= w + 140; mx += 130) {
-                const mh = 32 + Math.cos(mx * 0.015) * 18;
-                ctx.quadraticCurveTo(mx - 65, horizonY - mh, mx, horizonY);
-            }
-            ctx.closePath();
-            ctx.fill();
-
-            // Organic Bay Mau Hoi An Coconut Palm Grove (varied spacing, heights, leans & natural clusters)
-            const backSpacing = 88;
-            const backCount = Math.ceil(w / backSpacing) + 2;
-            for (let i = 0; i < backCount; i++) {
-                const jitter = Math.sin(i * 4.3) * 24;
-                const px = i * backSpacing - 24 + jitter;
-                const scale = 0.68 + ((Math.sin(i * 2.7) + 1) * 0.5) * 0.22;
-                const sway = Math.sin(time * 1.15 + i * 0.9) * 3.5;
-                const lean = Math.sin(i * 1.9 + 0.4) * 0.62;
-                drawCoconutPalmTree(px, horizonY + 5, scale, lean, sway, true, i + 11);
-            }
-
-            // Dense low nipa water-palm bushes tucked along the lush mangrove shoreline
-            ctx.save();
-            const bushSpacing = 54;
-            for (let bx = -10; bx <= w + 40; bx += bushSpacing) {
-                const seed = bx * 0.07;
-                const bW = 28 + Math.sin(seed * 3.1) * 9;
-                const bH = 18 + Math.cos(seed * 2.3) * 6;
-                const bushGrad = ctx.createLinearGradient(bx, horizonY - bH, bx, horizonY + 4);
-                bushGrad.addColorStop(0, '#52B788');
-                bushGrad.addColorStop(0.55, '#2D6A4F');
-                bushGrad.addColorStop(1, '#1B4332');
-                ctx.fillStyle = bushGrad;
-                ctx.beginPath();
-                ctx.ellipse(bx, horizonY + 1, bW, bH, 0, Math.PI, 0);
-                ctx.fill();
-            }
-            ctx.restore();
-
-            const frontSpacing = 112;
-            const frontCount = Math.ceil(w / frontSpacing) + 2;
-            for (let i = 0; i < frontCount; i++) {
-                const jitter = Math.cos(i * 3.1 + 0.7) * 28;
-                const px = i * frontSpacing + 22 + jitter;
-                const scale = 0.80 + ((Math.cos(i * 2.2) + 1) * 0.5) * 0.24;
-                const sway = Math.cos(time * 1.45 + i * 1.1) * 4.5;
-                const lean = Math.cos(i * 2.4) * 0.65;
-                drawCoconutPalmTree(px, horizonY + 9, scale, lean, sway, false, i + 37);
-            }
-
-            // Rich mossy riverbank edge with sunlit grassy highlight
-            const bankGrad = ctx.createLinearGradient(0, horizonY - 2, 0, horizonY + 11);
-            bankGrad.addColorStop(0, '#62B87F');
-            bankGrad.addColorStop(0.28, '#2D6A4F');
-            bankGrad.addColorStop(0.65, '#4A311E');
-            bankGrad.addColorStop(1, '#133429');
-            ctx.fillStyle = bankGrad;
-            ctx.fillRect(0, horizonY - 1, w, 11);
-
-            // Crystal emerald-to-cerulean tropical lagoon water gradient
-            const waterGrad = ctx.createLinearGradient(0, horizonY + 8, 0, h);
-            waterGrad.addColorStop(0, '#133C31');
-            waterGrad.addColorStop(0.09, '#1B5E52');
-            waterGrad.addColorStop(0.24, '#119895');
-            waterGrad.addColorStop(0.54, '#12B3C8');
-            waterGrad.addColorStop(0.84, '#0D94BE');
-            waterGrad.addColorStop(1, '#086EA4');
-            ctx.fillStyle = waterGrad;
-            ctx.fillRect(0, horizonY + 8, w, h - horizonY);
-
-            // Soft shoreline canopy reflection band on upper water
-            const shoreReflGrad = ctx.createLinearGradient(0, horizonY + 8, 0, horizonY + 68);
-            shoreReflGrad.addColorStop(0, 'rgba(19, 60, 49, 0.55)');
-            shoreReflGrad.addColorStop(0.55, 'rgba(29, 98, 82, 0.22)');
-            shoreReflGrad.addColorStop(1, 'rgba(17, 152, 149, 0)');
-            ctx.fillStyle = shoreReflGrad;
-            ctx.fillRect(0, horizonY + 8, w, 64);
-
-            // Warm golden sunlight reflection trail dancing across the lagoon from the sun
-            const shimmerGrad = ctx.createRadialGradient(sunX, horizonY + 34, 12, sunX, horizonY + 210, w * 0.36);
-            shimmerGrad.addColorStop(0, 'rgba(255, 245, 178, 0.34)');
-            shimmerGrad.addColorStop(0.42, 'rgba(186, 246, 252, 0.16)');
-            shimmerGrad.addColorStop(1, 'rgba(18, 179, 200, 0)');
-            ctx.fillStyle = shimmerGrad;
-            ctx.fillRect(0, horizonY + 8, w, h - horizonY);
-
-            // Subtle dappled sunlit water caustics & gentle specular sparkles
-            ctx.save();
-            for (let c = 0; c < 14; c++) {
-                const depthP = Math.pow((c + 0.5) / 14, 1.35);
-                const cy = horizonY + 26 + depthP * (h - horizonY - 46);
-                const drift = Math.sin(time * (0.7 + depthP * 0.6) + c * 2.1) * 34;
-                const cx = ((c * 193.7) % w) + drift;
-                const rx = 38 + depthP * 64;
-                const ry = 5 + depthP * 11;
-                ctx.fillStyle = `rgba(186, 246, 255, ${0.045 + depthP * 0.045})`;
-                ctx.beginPath();
-                ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-                ctx.fill();
-            }
-
-            // Crisp twinkling sunlit diamond glints on the lagoon surface
-            for (let s = 0; s < 16; s++) {
-                const twinkle = Math.max(0, Math.sin(time * 2.6 + s * 1.9));
-                if (twinkle < 0.35) continue;
-                const gx = ((s * 0.068 + 0.04) * w + Math.sin(time * 0.4 + s) * 18) % w;
-                const gy = horizonY + 24 + (((s * 37) % 100) / 100) * (h - horizonY - 54);
-                const sz = (1.6 + twinkle * 2.8) * (0.7 + ((gy - horizonY) / h) * 0.6);
-                ctx.fillStyle = `rgba(255, 253, 232, ${(twinkle - 0.35) * 0.72})`;
-                ctx.beginPath();
-                ctx.moveTo(gx, gy - sz);
-                ctx.lineTo(gx + sz * 0.36, gy - sz * 0.25);
-                ctx.lineTo(gx + sz * 1.35, gy);
-                ctx.lineTo(gx + sz * 0.36, gy + sz * 0.25);
-                ctx.lineTo(gx, gy + sz);
-                ctx.lineTo(gx - sz * 0.36, gy + sz * 0.25);
-                ctx.lineTo(gx - sz * 1.35, gy);
-                ctx.lineTo(gx - sz * 0.36, gy - sz * 0.25);
-                ctx.closePath();
-                ctx.fill();
-            }
-            ctx.restore();
 
             // Calico Koi Fish gliding beneath the clear lagoon surface with fins & soft shadows
-            ctx.save();
             g.koiShadows.forEach((koi, idx) => {
                 const a = koi.angle + time * koi.speed;
                 const kx = w * 0.5 + Math.cos(a) * (w * koi.dist);
@@ -6382,18 +6646,17 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ctx.fill();
                 ctx.restore();
             });
-            ctx.restore();
 
-            // Delicate sunlit water ripple ribbons
-            ctx.save();
-            for (let i = 1; i <= 10; i++) {
-                const p = Math.pow(i / 10, 1.5);
+            // Delicate sunlit water ripple ribbons (scaled cleanly by perfTier)
+            const rippleRows = perfTier === 0 ? 5 : perfTier === 1 ? 7 : 10;
+            ctx.lineCap = 'round';
+            for (let i = 1; i <= rippleRows; i++) {
+                const p = Math.pow(i / rippleRows, 1.5);
                 const wy = horizonY + 18 + p * (h - horizonY - 26);
                 const waveSpan = 68 + p * 115;
                 const alpha = 0.06 + p * 0.11;
                 ctx.strokeStyle = `rgba(224, 248, 255, ${alpha})`;
                 ctx.lineWidth = 1.2 + p * 1.7;
-                ctx.lineCap = 'round';
                 ctx.beginPath();
                 for (let x = -40; x < w + 60; x += waveSpan * 2.05) {
                     const drift = Math.sin(time * (0.95 + p * 0.7) + i * 2.1) * 28 * (i % 2 === 0 ? 1 : -1);
@@ -6410,12 +6673,11 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 }
                 ctx.stroke();
             }
-            ctx.restore();
 
-            // Wooden piers & glowing Hoi An lanterns along the riverbanks
+            // Glowing Hoi An silk lanterns along the riverbanks (piers already baked into backdrop!)
             drawHoiAnRiversidePiersAndLanterns(w, horizonY, time);
 
-            // Lush Botanical 3D Lotus Pads & Multi-Layered Blooming Lotus Flowers (interactive safe landing zones!)
+            // Lush Botanical 3D Lotus Pads & Multi-Layered Blooming Lotus Flowers (blitted from cached offscreen sprites!)
             const padLayout = getBoatLayoutMetrics(w, h);
             g.lotusPads.forEach((pad, idx) => {
                 const pos = getLotusPadScreenPos(pad, idx, w, h, time, padLayout);
@@ -6452,105 +6714,11 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ctx.scale(1, 0.58);
                 ctx.rotate(pad.rot + Math.sin(time * 0.8 + idx) * 0.08);
 
-                // Soft submerged shadow beneath lily pad
-                ctx.fillStyle = 'rgba(5, 36, 48, 0.30)';
-                ctx.beginPath();
-                ctx.arc(3, 7, pr * 1.02, 0.25, Math.PI * 2 - 0.25);
-                ctx.lineTo(3, 7);
-                ctx.closePath();
-                ctx.fill();
+                const basePr = Math.max(16, Math.round(pos.r));
+                const sprite = getLotusPadSprite(pad.flower, basePr, isOccupied);
+                const spriteHalf = (Math.ceil(basePr * 1.25) + 8) * (pr / basePr);
+                ctx.drawImage(sprite, -spriteHalf, -spriteHalf, spriteHalf * 2, spriteHalf * 2);
 
-                // Rich sunlit botanical lily pad gradient
-                const padGrad = ctx.createRadialGradient(-pr * 0.22, -pr * 0.22, 2, 0, 0, pr);
-                padGrad.addColorStop(0, isOccupied ? '#B7E4C7' : '#80D4A2');
-                padGrad.addColorStop(0.62, '#3D9970');
-                padGrad.addColorStop(0.92, '#23644B');
-                padGrad.addColorStop(1, '#174433');
-                ctx.fillStyle = padGrad;
-                ctx.strokeStyle = isOccupied ? '#D8F3DC' : 'rgba(18, 56, 42, 0.85)';
-                ctx.lineWidth = isOccupied ? 2.6 : 1.9;
-                ctx.beginPath();
-                ctx.arc(0, 0, pr, 0.25, Math.PI * 2 - 0.25);
-                ctx.lineTo(0, 0);
-                ctx.closePath();
-                ctx.fill();
-                ctx.stroke();
-
-                // Delicate radial leaf veins + glistening morning dewdrop
-                ctx.strokeStyle = 'rgba(216, 243, 220, 0.36)';
-                ctx.lineWidth = 1.1;
-                for (let v = 0; v < 7; v++) {
-                    const va = 0.55 + (v / 7) * (Math.PI * 2 - 1.05);
-                    ctx.beginPath();
-                    ctx.moveTo(0, 0);
-                    ctx.lineTo(Math.cos(va) * pr * 0.84, Math.sin(va) * pr * 0.84);
-                    ctx.stroke();
-                }
-
-                // Tiny sunlit dewdrop on the lily pad
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
-                ctx.beginPath();
-                ctx.ellipse(-pr * 0.46, pr * 0.22, pr * 0.08, pr * 0.06, -0.3, 0, Math.PI * 2);
-                ctx.fill();
-
-                if (pad.flower) {
-                    const flowerOffset = isOccupied ? pr * 0.42 : 0;
-                    ctx.save();
-                    ctx.translate(flowerOffset, -flowerOffset * 0.3);
-                    const fScale = isOccupied ? 0.72 : 1;
-                    ctx.scale(fScale, fScale);
-
-                    // Soft blossom shadow on leaf
-                    ctx.fillStyle = 'rgba(16, 48, 36, 0.24)';
-                    ctx.beginPath();
-                    ctx.arc(2, 4, pr * 0.46, 0, Math.PI * 2);
-                    ctx.fill();
-
-                    // Outer ring of lush lotus petals with delicate rose-tint shading
-                    ctx.strokeStyle = 'rgba(92, 44, 58, 0.42)';
-                    ctx.lineWidth = 1.1;
-                    for (let p = 0; p < 8; p++) {
-                        const pa = (p / 8) * Math.PI * 2;
-                        ctx.save();
-                        ctx.rotate(pa);
-                        const petGrad = ctx.createLinearGradient(0, 0, pr * 0.56, 0);
-                        petGrad.addColorStop(0, '#FFFDF7');
-                        petGrad.addColorStop(0.55, pad.flower);
-                        petGrad.addColorStop(1, pad.flower);
-                        ctx.fillStyle = petGrad;
-                        ctx.beginPath();
-                        ctx.ellipse(pr * 0.31, 0, pr * 0.26, pr * 0.13, 0, 0, Math.PI * 2);
-                        ctx.fill();
-                        ctx.stroke();
-                        ctx.restore();
-                    }
-
-                    // Inner crown of smaller sunlit cream-tipped petals
-                    for (let p = 0; p < 6; p++) {
-                        const pa = (p / 6) * Math.PI * 2 + 0.3;
-                        ctx.save();
-                        ctx.rotate(pa);
-                        ctx.fillStyle = '#FFF7EB';
-                        ctx.strokeStyle = 'rgba(130, 68, 84, 0.32)';
-                        ctx.lineWidth = 0.9;
-                        ctx.beginPath();
-                        ctx.ellipse(pr * 0.18, 0, pr * 0.16, pr * 0.09, 0, 0, Math.PI * 2);
-                        ctx.fill();
-                        ctx.stroke();
-                        ctx.restore();
-                    }
-
-                    // Warm golden glowing lotus stamen center
-                    const stamenGrad = ctx.createRadialGradient(-1, -1, 1, 0, 0, pr * 0.16);
-                    stamenGrad.addColorStop(0, '#FFF3B0');
-                    stamenGrad.addColorStop(0.65, '#F5B700');
-                    stamenGrad.addColorStop(1, '#D97706');
-                    ctx.fillStyle = stamenGrad;
-                    ctx.beginPath();
-                    ctx.arc(0, 0, pr * 0.15, 0, Math.PI * 2);
-                    ctx.fill();
-                    ctx.restore();
-                }
                 ctx.restore();
             });
 
@@ -6575,11 +6743,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ctx.stroke();
 
                 // Woven curved basket boat hull
-                const hullGrad = ctx.createLinearGradient(-45, 0, 45, 36);
-                hullGrad.addColorStop(0, '#4A2C17');
-                hullGrad.addColorStop(0.55, '#6E4526');
-                hullGrad.addColorStop(1, '#3A2110');
-                ctx.fillStyle = hullGrad;
+                ctx.fillStyle = '#5D381E';
                 ctx.strokeStyle = '#2B180A';
                 ctx.lineWidth = 2.8;
                 ctx.beginPath();
@@ -6635,10 +6799,10 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 const paddingX = t.paddingX ?? 9.5;
                 const boxH = t.boxH ?? (t.isCaptain ? 25 : 23);
                 const label = t.displayText ?? t.name;
-                fontCtx.font = t.isCaptain || t.priority === 'spotlight'
+                const fontStr = t.isCaptain || t.priority === 'spotlight'
                     ? `900 ${fontSize}px 'Fredoka', 'Nunito', 'Segoe UI', sans-serif`
                     : `800 ${fontSize}px 'Fredoka', 'Nunito', 'Segoe UI', sans-serif`;
-                const textW = fontCtx.measureText(label).width;
+                const textW = measureTextCached(fontCtx, fontStr, label);
                 const dotSpace = !t.isCaptain && t.accentColor ? 10 : 0;
                 const maxW = t.maxWidth ?? 215;
                 return {
@@ -6648,7 +6812,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 };
             });
 
-            const passes = tags.length > 32 ? 10 : tags.length > 18 ? 8 : 6;
+            const basePasses = tags.length > 32 ? 10 : tags.length > 18 ? 8 : 6;
+            const passes = perfTier === 0 ? Math.min(4, basePasses) : perfTier === 1 ? Math.min(6, basePasses) : basePasses;
             for (let pass = 0; pass < passes; pass++) {
                 for (let i = 0; i < boxes.length; i++) {
                     for (let j = i + 1; j < boxes.length; j++) {
@@ -6710,14 +6875,15 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             const boxH = item.boxH ?? (isSpotlight ? 28 : item.isCaptain ? 25 : 23);
             const label = item.displayText ?? item.name;
 
-            ctx.font = item.isCaptain || isSpotlight
+            const fontStr = item.isCaptain || isSpotlight
                 ? `900 ${fontSize}px 'Fredoka', 'Nunito', 'Segoe UI', sans-serif`
                 : `800 ${fontSize}px 'Fredoka', 'Nunito', 'Segoe UI', sans-serif`;
+            ctx.font = fontStr;
 
             const hasDot = !item.isCaptain && Boolean(item.accentColor);
             const dotSpace = hasDot ? 10 : 0;
-            const metrics = ctx.measureText(label);
-            const boxW = Math.min(item.maxWidth ?? 240, metrics.width + paddingX * 2 + dotSpace);
+            const textW = measureTextCached(ctx, fontStr, label);
+            const boxW = Math.min(item.maxWidth ?? 240, textW + paddingX * 2 + dotSpace);
             const radius = Math.min(11, boxH * 0.48);
 
             // Subtle tether line + tiny anchor pip if anti-overlap nudged the tag away from its hamster
@@ -6745,10 +6911,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             ctx.fill();
 
             if (item.isCaptain) {
-                const capGrad = ctx.createLinearGradient(0, -boxH / 2, 0, boxH / 2);
-                capGrad.addColorStop(0, '#472814');
-                capGrad.addColorStop(1, '#261408');
-                ctx.fillStyle = capGrad;
+                ctx.fillStyle = '#361E0E';
                 ctx.strokeStyle = '#F6C453';
                 ctx.lineWidth = 2.1;
             } else if (isSpotlight) {
@@ -6756,10 +6919,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ctx.strokeStyle = '#E67E22';
                 ctx.lineWidth = 2.5;
             } else {
-                const tagGrad = ctx.createLinearGradient(0, -boxH / 2, 0, boxH / 2);
-                tagGrad.addColorStop(0, '#FFFFFF');
-                tagGrad.addColorStop(1, '#FAF4E8');
-                ctx.fillStyle = tagGrad;
+                ctx.fillStyle = '#FDF9F0';
                 ctx.strokeStyle = 'rgba(59, 35, 18, 0.72)';
                 ctx.lineWidth = 1.75;
             }
@@ -6781,10 +6941,10 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             // Crisp pointer caret when tag sits directly above its hamster
             if (distMoved <= 12) {
                 ctx.fillStyle = item.isCaptain
-                    ? '#261408'
+                    ? '#361E0E'
                     : isSpotlight
                         ? '#FFFDF4'
-                        : '#FAF4E8';
+                        : '#FDF9F0';
                 ctx.beginPath();
                 ctx.moveTo(-3.8, boxH / 2 - 0.5);
                 ctx.lineTo(3.8, boxH / 2 - 0.5);
@@ -7605,11 +7765,9 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             }
         };
 
-        const renderScene = (time: number) => {
+        const renderScene = (time: number, w: number, h: number) => {
             const g = gameRef.current;
-            const parent = canvas.parentElement;
-            const w = parent ? parent.clientWidth : window.innerWidth;
-            const h = parent ? parent.clientHeight : window.innerHeight;
+            const fastHamster = perfTier === 0;
 
             ctx.save();
             if (g.screenShake > 0.1) {
@@ -7695,7 +7853,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     ctx.fill();
                     ctx.stroke();
 
-                    drawHamsterCharacter(ctx, fx, fy - 4 * depthScale, 16 * depthScale, ham, time, false, g.captainPaddlePhase, g.state === 'IDLE' || g.state === 'READY');
+                    drawHamsterCharacter(ctx, fx, fy - 4 * depthScale, 16 * depthScale, ham, time, false, g.captainPaddlePhase, g.state === 'IDLE' || g.state === 'READY', fastHamster);
                     const elimTagY = fy - 28 * depthScale;
                     nameTagQueue.push({
                         x: fx,
@@ -8242,7 +8400,7 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     const scale = 0.92 + (depthFactor + 1) * 0.10;
                     const drawnR = hamRadius * scale;
 
-                    drawHamsterCharacter(ctx, screenX, screenY, drawnR, ham, time, false, g.captainPaddlePhase, isIdleLike);
+                    drawHamsterCharacter(ctx, screenX, screenY, drawnR, ham, time, false, g.captainPaddlePhase, isIdleLike, fastHamster);
                     const tagOffset = Math.max(14, drawnR + (tagTier.boxH * 0.72));
                     const tagY = screenY - tagOffset;
                     nameTagQueue.push({
@@ -8793,16 +8951,19 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 drawCrocodileLunging(croc, time, crocScale * 1.15, 'front');
             }
 
-            // Expanding shockwave / water ripple impact rings
+            // Expanding shockwave / water ripple impact rings (fast 2-pass glow — zero shadowBlur stall!)
             g.shockwaves.forEach(sw => {
+                const a = Math.max(0, Math.min(1, sw.alpha));
                 ctx.save();
-                ctx.globalAlpha = Math.max(0, Math.min(1, sw.alpha));
                 ctx.strokeStyle = sw.color;
-                ctx.lineWidth = sw.lineWidth;
-                ctx.shadowColor = sw.color;
-                ctx.shadowBlur = 12;
+                ctx.globalAlpha = a * 0.28;
+                ctx.lineWidth = sw.lineWidth + 7;
                 ctx.beginPath();
                 ctx.ellipse(sw.x, sw.y, sw.radius, sw.radius * sw.ellipseRatio, 0, 0, Math.PI * 2);
+                ctx.stroke();
+
+                ctx.globalAlpha = a;
+                ctx.lineWidth = sw.lineWidth;
                 ctx.stroke();
                 ctx.restore();
             });
@@ -8811,10 +8972,8 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
             if (g.boatElectrifiedTimer > 0) {
                 const elecAlpha = Math.min(1, g.boatElectrifiedTimer / 1.2);
                 ctx.save();
-                ctx.strokeStyle = `rgba(125, 211, 252, ${elecAlpha * 0.9})`;
-                ctx.shadowColor = '#38BDF8';
-                ctx.shadowBlur = 14;
-                ctx.lineWidth = 2.6;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
                 for (let arcIdx = 0; arcIdx < 6; arcIdx++) {
                     const baseAng = time * 5.2 + (arcIdx * Math.PI) / 3;
                     const p1x = boatX + Math.cos(baseAng) * boatRadius * 1.02;
@@ -8825,25 +8984,32 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     const endAng = baseAng + 0.34;
                     const p2x = boatX + Math.cos(endAng) * boatRadius * 1.02;
                     const p2y = boatY + Math.sin(endAng) * boatRadius * sinCam * 1.02;
-                    ctx.beginPath();
                     ctx.moveTo(p1x, p1y);
                     ctx.lineTo(midX, midY);
                     ctx.lineTo(p2x, p2y);
-                    ctx.stroke();
                 }
+                ctx.strokeStyle = `rgba(56, 189, 248, ${elecAlpha * 0.32})`;
+                ctx.lineWidth = 8.5;
+                ctx.stroke();
+                ctx.strokeStyle = `rgba(186, 230, 253, ${elecAlpha * 0.94})`;
+                ctx.lineWidth = 2.6;
+                ctx.stroke();
                 ctx.restore();
             }
 
-            // Splash & sparkle particles
-            g.particles.forEach(p => {
+            // Splash & sparkle particles (single save/restore outside loop)
+            if (g.particles.length > 0) {
                 ctx.save();
-                ctx.globalAlpha = Math.max(0, Math.min(1, p.life / p.maxLife));
-                ctx.fillStyle = p.color;
-                ctx.beginPath();
-                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-                ctx.fill();
+                for (let pi = 0; pi < g.particles.length; pi++) {
+                    const p = g.particles[pi];
+                    ctx.globalAlpha = Math.max(0, Math.min(1, p.life / p.maxLife));
+                    ctx.fillStyle = p.color;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                    ctx.fill();
+                }
                 ctx.restore();
-            });
+            }
 
             // High-speed spin radial action lines around viewport edges!
             if (g.state === 'CHAOS_SPIN' && g.boatSpeed > 3.2) {
@@ -8856,14 +9022,15 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 ctx.lineCap = 'round';
                 const outerR = Math.hypot(w, h) * 0.56;
                 const innerR = outerR * 0.76;
-                for (let sl = 0; sl < 18; sl++) {
-                    const a = (sl / 18) * Math.PI * 2 + time * 1.6;
+                const lineCount = perfTier === 0 ? 12 : 18;
+                ctx.beginPath();
+                for (let sl = 0; sl < lineCount; sl++) {
+                    const a = (sl / lineCount) * Math.PI * 2 + time * 1.6;
                     const lenJitter = 0.88 + Math.sin(time * 22 + sl * 2.1) * 0.12;
-                    ctx.beginPath();
                     ctx.moveTo(w * 0.5 + Math.cos(a) * innerR * lenJitter, h * 0.5 + Math.sin(a) * innerR * lenJitter);
                     ctx.lineTo(w * 0.5 + Math.cos(a) * outerR, h * 0.5 + Math.sin(a) * outerR);
-                    ctx.stroke();
                 }
+                ctx.stroke();
                 ctx.restore();
             }
 
@@ -8872,28 +9039,31 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                 const sunAlpha = 1 - g.stormIntensity / 0.7;
                 ctx.save();
                 // Soft golden tropical sunbeams slanting from upper-right sun
-                for (let b = 0; b < 3; b++) {
-                    const bx = w * (0.72 + b * 0.09) + Math.sin(time * 0.4 + b) * 18;
-                    const beamGrad = ctx.createLinearGradient(bx, 0, bx - 180, h * 0.65);
-                    beamGrad.addColorStop(0, `rgba(255, 248, 200, ${0.11 * sunAlpha})`);
-                    beamGrad.addColorStop(0.55, `rgba(255, 244, 180, ${0.04 * sunAlpha})`);
-                    beamGrad.addColorStop(1, 'rgba(255, 244, 180, 0)');
-                    ctx.fillStyle = beamGrad;
-                    ctx.beginPath();
-                    ctx.moveTo(bx - 22, 0);
-                    ctx.lineTo(bx + 36, 0);
-                    ctx.lineTo(bx - 120, h * 0.72);
-                    ctx.lineTo(bx - 210, h * 0.72);
-                    ctx.closePath();
-                    ctx.fill();
+                if (perfTier >= 1) {
+                    for (let b = 0; b < 3; b++) {
+                        const bx = w * (0.72 + b * 0.09) + Math.sin(time * 0.4 + b) * 18;
+                        const beamGrad = ctx.createLinearGradient(bx, 0, bx - 180, h * 0.65);
+                        beamGrad.addColorStop(0, `rgba(255, 248, 200, ${0.11 * sunAlpha})`);
+                        beamGrad.addColorStop(0.55, `rgba(255, 244, 180, ${0.04 * sunAlpha})`);
+                        beamGrad.addColorStop(1, 'rgba(255, 244, 180, 0)');
+                        ctx.fillStyle = beamGrad;
+                        ctx.beginPath();
+                        ctx.moveTo(bx - 22, 0);
+                        ctx.lineTo(bx + 36, 0);
+                        ctx.lineTo(bx - 120, h * 0.72);
+                        ctx.lineTo(bx - 210, h * 0.72);
+                        ctx.closePath();
+                        ctx.fill();
+                    }
                 }
                 // Gently drifting pink & gold tropical petals / sparkles
                 const petalColors = ['rgba(255, 165, 190, 0.68)', 'rgba(255, 224, 130, 0.72)', 'rgba(255, 255, 255, 0.65)'];
-                for (let pt = 0; pt < 14; pt++) {
+                const petalCount = perfTier === 0 ? 7 : 14;
+                ctx.globalAlpha = sunAlpha * 0.8;
+                for (let pt = 0; pt < petalCount; pt++) {
                     const px = ((pt * 173 + time * (24 + (pt % 3) * 10)) % (w + 60)) - 30;
                     const py = ((pt * 97 + Math.sin(time * 1.4 + pt) * 28 + time * 14) % (h + 40)) - 20;
                     ctx.save();
-                    ctx.globalAlpha = sunAlpha * 0.8;
                     ctx.translate(px, py);
                     ctx.rotate(time * 1.2 + pt);
                     ctx.fillStyle = petalColors[pt % petalColors.length];
@@ -8921,20 +9091,11 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                         ctx.stroke();
                     });
 
-                    // Moody slate-indigo storm tint across sky and lagoon
-                    const stormOverlay = ctx.createLinearGradient(0, 0, 0, h);
-                    stormOverlay.addColorStop(0, `rgba(15, 23, 42, ${0.58 * si})`);
-                    stormOverlay.addColorStop(0.32, `rgba(30, 41, 59, ${0.42 * si})`);
-                    stormOverlay.addColorStop(1, `rgba(15, 23, 42, ${0.28 * si})`);
-                    ctx.fillStyle = stormOverlay;
-                    ctx.fillRect(0, 0, w, h);
-
-                    // Dramatic storm edge vignette framing the action
-                    const vig = ctx.createRadialGradient(w * 0.5, h * 0.52, Math.min(w, h) * 0.28, w * 0.5, h * 0.52, Math.max(w, h) * 0.72);
-                    vig.addColorStop(0, 'rgba(15, 23, 42, 0)');
-                    vig.addColorStop(1, `rgba(2, 6, 23, ${0.44 * si})`);
-                    ctx.fillStyle = vig;
-                    ctx.fillRect(0, 0, w, h);
+                    // Cached moody slate-indigo storm tint + edge vignette (1 drawImage instead of 2 full-screen gradients!)
+                    const stormOverlay = ensureStormOverlayCache(w, h);
+                    ctx.globalAlpha = si;
+                    ctx.drawImage(stormOverlay, 0, 0, w, h);
+                    ctx.globalAlpha = 1;
 
                     // Rolling dark thunderclouds along the upper sky (glowing faintly during lightning!)
                     const stormClouds = [
@@ -8944,26 +9105,30 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                         { x: 0.76, y: 0.07, r: 110, spd: 16 },
                         { x: 0.94, y: 0.08, r: 98, spd: 19 }
                     ];
+                    const flashGlow = Math.min(1, g.stormFlashAlpha * 1.4);
+                    const cloudFillOuter = `rgba(51, 65, 85, ${0.46 * si})`;
+                    const cloudFillInner = flashGlow > 0.1
+                        ? `rgba(148, 197, 255, ${(0.48 + flashGlow * 0.32) * si})`
+                        : `rgba(30, 41, 59, ${0.72 * si})`;
                     stormClouds.forEach((sc, cIdx) => {
                         const cloudX = ((sc.x * w + time * sc.spd) % (w + 260)) - 130;
                         const cloudY = horizonY * sc.y + Math.sin(time * 1.4 + cIdx) * 4;
-                        const cg = ctx.createRadialGradient(cloudX, cloudY, sc.r * 0.15, cloudX, cloudY, sc.r);
-                        const flashGlow = Math.min(1, g.stormFlashAlpha * 1.4);
-                        cg.addColorStop(0, flashGlow > 0.1 ? `rgba(148, 197, 255, ${(0.55 + flashGlow * 0.35) * si})` : `rgba(30, 41, 59, ${0.84 * si})`);
-                        cg.addColorStop(0.65, `rgba(51, 65, 85, ${0.58 * si})`);
-                        cg.addColorStop(1, 'rgba(51, 65, 85, 0)');
-                        ctx.fillStyle = cg;
+                        ctx.fillStyle = cloudFillOuter;
                         ctx.beginPath();
                         ctx.ellipse(cloudX, cloudY, sc.r * 1.38, sc.r * 0.56, 0, 0, Math.PI * 2);
                         ctx.fill();
+                        ctx.fillStyle = cloudFillInner;
+                        ctx.beginPath();
+                        ctx.ellipse(cloudX, cloudY - 2, sc.r * 0.92, sc.r * 0.36, 0, 0, Math.PI * 2);
+                        ctx.fill();
                     });
 
-                    // Driving diagonal rain streaks across the viewport
+                    // Driving diagonal rain streaks across the viewport (scaled by perfTier)
                     ctx.strokeStyle = `rgba(186, 230, 253, ${0.46 * si})`;
                     ctx.lineWidth = 1.6;
                     ctx.lineCap = 'round';
                     ctx.beginPath();
-                    const rainCount = 86;
+                    const rainCount = perfTier === 0 ? 44 : perfTier === 1 ? 64 : 86;
                     for (let rIdx = 0; rIdx < rainCount; rIdx++) {
                         const seedX = (rIdx * 137.5) % w;
                         const seedY = (rIdx * 293.7) % h;
@@ -8977,23 +9142,26 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     ctx.restore();
                 }
 
-                // Jagged multi-branch lightning bolts striking the boat or flashing across the sky
+                // Jagged multi-branch lightning bolts (fast layered glow strokes — zero shadowBlur stall!)
                 g.lightningBolts.forEach(bolt => {
                     ctx.save();
                     const a = Math.max(0, Math.min(1, bolt.alpha));
-
-                    // Outer electric cyan glow
-                    ctx.strokeStyle = `rgba(56, 189, 248, ${a * 0.9})`;
-                    ctx.lineWidth = bolt.width * 3.0;
                     ctx.lineCap = 'round';
                     ctx.lineJoin = 'round';
-                    ctx.shadowColor = '#38BDF8';
-                    ctx.shadowBlur = 24;
+
+                    // Wide soft electric cyan aura pass
                     ctx.beginPath();
                     bolt.points.forEach((pt, idx) => {
                         if (idx === 0) ctx.moveTo(pt.x, pt.y);
                         else ctx.lineTo(pt.x, pt.y);
                     });
+                    ctx.strokeStyle = `rgba(56, 189, 248, ${a * 0.28})`;
+                    ctx.lineWidth = bolt.width * 6.0;
+                    ctx.stroke();
+
+                    // Mid electric cyan glow
+                    ctx.strokeStyle = `rgba(56, 189, 248, ${a * 0.85})`;
+                    ctx.lineWidth = bolt.width * 2.8;
                     ctx.stroke();
 
                     // Forked side branches
@@ -9008,8 +9176,6 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
                     });
 
                     // Inner white-gold high-voltage core
-                    ctx.shadowBlur = 8;
-                    ctx.shadowColor = '#FEF08A';
                     ctx.strokeStyle = `rgba(254, 252, 232, ${a})`;
                     ctx.lineWidth = bolt.width;
                     ctx.beginPath();
@@ -9047,20 +9213,57 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
         };
 
         const loop = (now: number) => {
-            const rawDt = Math.min(0.05, (now - lastFrameTime) / 1000);
+            animId = requestAnimationFrame(loop);
+
+            // Pause rendering completely when the browser tab is hidden
+            if (typeof document !== 'undefined' && document.hidden) {
+                lastFrameTime = now;
+                return;
+            }
+
+            const frameDeltaMs = now - lastFrameTime;
+
+            // Gently throttle to ~22 FPS while covered by setup/roster/winner modal to save GPU/battery
+            if (isBackgroundModeRef.current && now - lastRenderTime < 44) {
+                return;
+            }
+
+            const rawDt = Math.min(0.05, Math.max(0.001, frameDeltaMs / 1000));
             lastFrameTime = now;
+            lastRenderTime = now;
+
+            // Live adaptive performance monitor (only samples during active foreground gameplay)
+            if (!isBackgroundModeRef.current && frameDeltaMs > 0 && frameDeltaMs < 200) {
+                emaFrameMs = emaFrameMs * 0.92 + frameDeltaMs * 0.08;
+                if (emaFrameMs > 28) {
+                    slowFrameStreak++;
+                    fastFrameStreak = 0;
+                    if (slowFrameStreak > 45 && perfTier > 0) {
+                        perfTier = (perfTier - 1) as 0 | 1 | 2;
+                        slowFrameStreak = 0;
+                        emaFrameMs = 18;
+                        applyCanvasSize(false);
+                    }
+                } else if (emaFrameMs < 18.5) {
+                    fastFrameStreak++;
+                    slowFrameStreak = 0;
+                    const maxTier: 0 | 1 | 2 = isConstrainedDevice ? 1 : 2;
+                    if (fastFrameStreak > 240 && perfTier < maxTier) {
+                        perfTier = (perfTier + 1) as 0 | 1 | 2;
+                        fastFrameStreak = 0;
+                        applyCanvasSize(false);
+                    }
+                } else {
+                    slowFrameStreak = Math.max(0, slowFrameStreak - 1);
+                }
+            }
+
             const g = gameRef.current;
             const dt = rawDt * g.slowMoFactor;
             const time = now / 1000;
 
-            const parent = canvas.parentElement;
-            const w = parent ? parent.clientWidth : window.innerWidth;
-            const h = parent ? parent.clientHeight : window.innerHeight;
-
-            updateGameLogic(dt, time, w, h);
-            renderScene(time);
-
-            animId = requestAnimationFrame(loop);
+            updateGameLogic(dt, time, viewW, viewH);
+            renderScene(time, viewW, viewH);
         };
 
         syncRoster(students);
@@ -9069,6 +9272,13 @@ export const CoconutBoatStage = forwardRef<CoconutBoatStageHandle, CoconutBoatSt
         return () => {
             cancelAnimationFrame(animId);
             window.removeEventListener('resize', handleResize);
+            if (resizeObserver) {
+                resizeObserver.disconnect();
+                resizeObserver = null;
+            }
+            lotusSpriteCache.clear();
+            lanternGlowCache.clear();
+            textWidthCache.clear();
             soundRef.current.stopTropicalMusic();
         };
     }, []);

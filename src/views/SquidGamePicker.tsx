@@ -1252,6 +1252,9 @@ class ThreeManager {
     guards: any[] = [];
     innerPlatform: any = null; 
     isAnimating = false;
+    isPaused = false;
+    rafId = 0;
+    boundResizeHandler: (() => void) | null = null;
     labels: any = {}; 
     labelSmoothedPos: Record<string, { x: number; y: number; offsetY: number }> = {};
     labelContainer: HTMLDivElement | null = null;
@@ -2175,17 +2178,22 @@ class ThreeManager {
             this.renderer.compile(this.scene, this.camera);
         }
 
-        window.addEventListener('resize', this.onWindowResize.bind(this));
+        this.boundResizeHandler = this.onWindowResize.bind(this);
+        window.addEventListener('resize', this.boundResizeHandler);
         if (typeof ResizeObserver !== 'undefined') {
             this.resizeObserver = new ResizeObserver(() => {
-                this.onWindowResize();
+                if (!this.isPaused) {
+                    this.onWindowResize();
+                }
             });
             this.resizeObserver.observe(container);
         }
         
         this.animate = this.animate.bind(this);
         this.isAnimating = true;
-        requestAnimationFrame(this.animate);
+        if (!this.isPaused) {
+            this.rafId = requestAnimationFrame(this.animate);
+        }
     }
 
     setupLights() {
@@ -7482,9 +7490,28 @@ class ThreeManager {
         this.updateCameraFraming(true);
     }
 
+    setPaused(paused: boolean) {
+        if (this.isPaused === paused) return;
+        this.isPaused = paused;
+        if (paused) {
+            if (this.rafId) {
+                cancelAnimationFrame(this.rafId);
+                this.rafId = 0;
+            }
+        } else if (this.isAnimating) {
+            this.onWindowResize();
+            if (!this.rafId) {
+                this.rafId = requestAnimationFrame(this.animate);
+            }
+        }
+    }
+
     animate() {
-        if(!this.isAnimating) return;
-        requestAnimationFrame(this.animate);
+        if (!this.isAnimating || this.isPaused) {
+            this.rafId = 0;
+            return;
+        }
+        this.rafId = requestAnimationFrame(this.animate);
         
         const time = Date.now() * 0.001;
         Object.values(this.characters).forEach((char: any) => {
@@ -7599,6 +7626,11 @@ class ThreeManager {
 
     destroy() {
         this.isAnimating = false;
+        this.isPaused = true;
+        if (this.rafId) {
+            cancelAnimationFrame(this.rafId);
+            this.rafId = 0;
+        }
         this.cancelChase();
         this.clearEliminationEffects();
         if (this.renderer && this.renderer.domElement.parentNode) {
@@ -7611,7 +7643,10 @@ class ThreeManager {
             this.resizeObserver.disconnect();
             this.resizeObserver = null;
         }
-        window.removeEventListener('resize', this.onWindowResize.bind(this));
+        if (this.boundResizeHandler) {
+            window.removeEventListener('resize', this.boundResizeHandler);
+            this.boundResizeHandler = null;
+        }
     }
 }
 
@@ -8524,6 +8559,7 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
         });
         threeManagerRef.current = tm;
         tm.spawnPlayers(students);
+        tm.setPaused(activeGame === 'coconut');
         
         return () => {
             if (threeManagerRef.current) {
@@ -8532,6 +8568,11 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
             }
         };
     }, []);
+
+    // Pause the hidden 3D WebGL arena completely while Coconut Boat is active so GPU/CPU never run two 60fps engines at once
+    useEffect(() => {
+        threeManagerRef.current?.setPaused(activeGame === 'coconut');
+    }, [activeGame]);
 
     useEffect(() => {
         if (isFirstMountRef.current) {
@@ -8792,7 +8833,7 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
     };
 
     const renderHome = () => (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/40 backdrop-blur-sm pointer-events-auto z-20 p-3 sm:p-6 overflow-y-auto">
+        <div className={`absolute inset-0 flex flex-col items-center justify-center pointer-events-auto z-20 p-3 sm:p-6 overflow-y-auto ${activeGame === 'coconut' ? 'bg-slate-950/55' : 'bg-slate-900/40 backdrop-blur-sm'}`}>
             <div className="text-center bg-slate-900/95 p-4 sm:p-7 rounded-3xl border-2 sm:border-4 border-rose-600 shadow-[0_0_60px_rgba(244,63,94,0.4)] relative overflow-hidden w-full max-w-lg my-auto max-h-[92vh] flex flex-col justify-between">
                 
                 <div className="shrink-0">
@@ -9027,7 +9068,7 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
             <div className="flex justify-between items-start p-2.5 sm:p-6 gap-2">
                 <div className={`flex gap-2 sm:gap-4 flex-wrap sm:flex-nowrap ${activeGame === 'coconut' && gameState.phase === 'COCONUT_READY' ? 'pointer-events-none' : 'pointer-events-auto'}`}>
                     <div className={activeGame === 'coconut'
-                        ? "bg-[#102826]/82 backdrop-blur-md text-white px-3.5 sm:px-5 py-1.5 sm:py-2.5 rounded-2xl border border-[#EBC27A]/50 ring-1 ring-inset ring-amber-100/15 shadow-[0_8px_24px_rgba(6,34,40,0.34)] flex items-center gap-2 sm:gap-4"
+                        ? "bg-[#102826]/92 text-white px-3.5 sm:px-5 py-1.5 sm:py-2.5 rounded-2xl border border-[#EBC27A]/50 ring-1 ring-inset ring-amber-100/15 shadow-[0_8px_24px_rgba(6,34,40,0.34)] flex items-center gap-2 sm:gap-4"
                         : "bg-slate-900/90 backdrop-blur text-white px-3 sm:px-6 py-1.5 sm:py-3 rounded-xl sm:rounded-2xl border-2 border-slate-700 shadow-lg flex items-center gap-2 sm:gap-4"
                     }>
                         <div className="text-center">
@@ -9055,7 +9096,7 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                         </div>
                     ) : (
                         <div className={activeGame === 'coconut'
-                            ? "bg-[#102826]/82 backdrop-blur-md text-white px-3.5 sm:px-5 py-1.5 sm:py-2.5 rounded-2xl border border-[#EBC27A]/50 ring-1 ring-inset ring-amber-100/15 shadow-[0_8px_24px_rgba(6,34,40,0.34)] flex items-center gap-2 sm:gap-4"
+                            ? "bg-[#102826]/92 text-white px-3.5 sm:px-5 py-1.5 sm:py-2.5 rounded-2xl border border-[#EBC27A]/50 ring-1 ring-inset ring-amber-100/15 shadow-[0_8px_24px_rgba(6,34,40,0.34)] flex items-center gap-2 sm:gap-4"
                             : "bg-slate-900/90 backdrop-blur text-white px-3 sm:px-6 py-1.5 sm:py-3 rounded-xl sm:rounded-2xl border-2 border-slate-700 shadow-lg flex items-center gap-2 sm:gap-4"
                         }>
                             <div className="text-center">
@@ -9074,7 +9115,7 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                                     const next = coconutStageRef.current?.cycleCameraMode();
                                     if (next) setCoconutCameraMode(next);
                                 }}
-                                className="pointer-events-auto bg-[#102826]/82 hover:bg-[#173A36]/90 backdrop-blur-md text-[#FFFDF7] px-3.5 sm:px-4 py-1.5 sm:py-2.5 rounded-2xl border border-[#EBC27A]/60 hover:border-[#FFE08A] ring-1 ring-inset ring-amber-100/15 shadow-[0_8px_24px_rgba(6,34,40,0.34)] flex items-center gap-2.5 cursor-pointer transition-all duration-150 active:scale-95"
+                                className="pointer-events-auto bg-[#102826]/92 hover:bg-[#173A36]/95 text-[#FFFDF7] px-3.5 sm:px-4 py-1.5 sm:py-2.5 rounded-2xl border border-[#EBC27A]/60 hover:border-[#FFE08A] ring-1 ring-inset ring-amber-100/15 shadow-[0_8px_24px_rgba(6,34,40,0.34)] flex items-center gap-2.5 cursor-pointer transition-all duration-150 active:scale-95"
                                 title="Switch Camera Perspective"
                             >
                                 <div className="w-8 h-8 rounded-xl bg-amber-300/15 border border-amber-200/30 flex items-center justify-center shrink-0">
@@ -9097,12 +9138,12 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                                         setCoconutWeatherMode(prev => (prev === 'sunny' ? 'stormy' : prev === 'stormy' ? 'mix' : 'sunny'));
                                     }
                                 }}
-                                className={`pointer-events-auto backdrop-blur-md text-[#FFFDF7] px-3.5 sm:px-4 py-1.5 sm:py-2.5 rounded-2xl border ring-1 ring-inset flex items-center gap-2.5 cursor-pointer transition-all duration-150 active:scale-95 ${
+                                className={`pointer-events-auto text-[#FFFDF7] px-3.5 sm:px-4 py-1.5 sm:py-2.5 rounded-2xl border ring-1 ring-inset flex items-center gap-2.5 cursor-pointer transition-all duration-150 active:scale-95 ${
                                     coconutWeatherMode === 'mix'
-                                        ? 'bg-[#2A1138]/90 hover:bg-[#3A174F]/95 border-fuchsia-300/80 hover:border-fuchsia-200 ring-fuchsia-200/25 shadow-[0_0_24px_rgba(217,70,239,0.45)]'
+                                        ? 'bg-[#2A1138]/94 hover:bg-[#3A174F]/95 border-fuchsia-300/80 hover:border-fuchsia-200 ring-fuchsia-200/25 shadow-[0_0_24px_rgba(217,70,239,0.45)]'
                                         : coconutWeatherMode === 'stormy'
-                                        ? 'bg-[#0F1E36]/90 hover:bg-[#162B4D]/95 border-sky-300/80 hover:border-sky-200 ring-sky-200/25 shadow-[0_0_24px_rgba(56,189,248,0.45)]'
-                                        : 'bg-[#102826]/82 hover:bg-[#173A36]/90 border-[#EBC27A]/60 hover:border-[#FFE08A] ring-amber-100/15 shadow-[0_8px_24px_rgba(6,34,40,0.34)]'
+                                        ? 'bg-[#0F1E36]/94 hover:bg-[#162B4D]/95 border-sky-300/80 hover:border-sky-200 ring-sky-200/25 shadow-[0_0_24px_rgba(56,189,248,0.45)]'
+                                        : 'bg-[#102826]/92 hover:bg-[#173A36]/95 border-[#EBC27A]/60 hover:border-[#FFE08A] ring-amber-100/15 shadow-[0_8px_24px_rgba(6,34,40,0.34)]'
                                 }`}
                                 title="Click to switch mode: Sunny → Stormy → Mix Mode (auto-changes every spin!)"
                             >
@@ -9188,12 +9229,12 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                         <button
                             onClick={() => setShowVolumeSlider(prev => !prev)}
                             className={activeGame === 'coconut'
-                                ? `w-11 h-11 sm:w-12 sm:h-12 bg-[#102826]/82 backdrop-blur-md rounded-full transition-all duration-150 border ring-1 ring-inset ring-amber-100/15 flex items-center justify-center shadow-[0_8px_20px_rgba(6,34,40,0.32)] cursor-pointer ${
+                                ? `w-11 h-11 sm:w-12 sm:h-12 bg-[#102826]/92 rounded-full transition-all duration-150 border ring-1 ring-inset ring-amber-100/15 flex items-center justify-center shadow-[0_8px_20px_rgba(6,34,40,0.32)] cursor-pointer ${
                                     showVolumeSlider
                                         ? 'border-[#FFE08A] bg-[#183C38]/95 text-[#FFE08A]'
                                         : muteUI || volume === 0
-                                        ? 'border-rose-400/60 text-rose-400 hover:bg-[#173A36]/90'
-                                        : 'border-[#EBC27A]/55 text-[#86EFAC] hover:border-[#FFE08A] hover:bg-[#173A36]/90'
+                                        ? 'border-rose-400/60 text-rose-400 hover:bg-[#173A36]/95'
+                                        : 'border-[#EBC27A]/55 text-[#86EFAC] hover:border-[#FFE08A] hover:bg-[#173A36]/95'
                                 }`
                                 : `w-12 h-12 bg-slate-900/90 rounded-full transition border-2 flex items-center justify-center shadow-lg ${
                                     showVolumeSlider
@@ -9216,7 +9257,7 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
 
                         {showVolumeSlider && (
                             <div className={activeGame === 'coconut'
-                                ? "absolute right-0 top-14 bg-[#102826]/95 backdrop-blur-md border border-[#EBC27A]/55 shadow-2xl rounded-2xl p-3.5 flex items-center gap-3 z-50 animate-in fade-in zoom-in-95 duration-150"
+                                ? "absolute right-0 top-14 bg-[#102826]/95 border border-[#EBC27A]/55 shadow-2xl rounded-2xl p-3.5 flex items-center gap-3 z-50 animate-in fade-in zoom-in-95 duration-150"
                                 : "absolute right-0 top-14 bg-slate-900/95 backdrop-blur-md border-2 border-slate-700 shadow-2xl rounded-2xl p-3.5 flex items-center gap-3 z-50 animate-in fade-in zoom-in-95 duration-150"
                             }>
                                 <button
@@ -9249,7 +9290,7 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                     <button
                         onClick={resetGame}
                         className={activeGame === 'coconut'
-                            ? "w-11 h-11 sm:w-12 sm:h-12 bg-[#102826]/82 backdrop-blur-md rounded-full text-[#FFFDF7] hover:bg-rose-600 hover:border-rose-300 transition-all duration-150 border border-[#EBC27A]/55 ring-1 ring-inset ring-amber-100/15 flex items-center justify-center shadow-[0_8px_20px_rgba(6,34,40,0.32)] cursor-pointer"
+                            ? "w-11 h-11 sm:w-12 sm:h-12 bg-[#102826]/92 rounded-full text-[#FFFDF7] hover:bg-rose-600 hover:border-rose-300 transition-all duration-150 border border-[#EBC27A]/55 ring-1 ring-inset ring-amber-100/15 flex items-center justify-center shadow-[0_8px_20px_rgba(6,34,40,0.32)] cursor-pointer"
                             : "w-12 h-12 bg-slate-900/90 rounded-full text-white hover:bg-rose-600 hover:border-rose-700 transition border-2 border-slate-700 flex items-center justify-center shadow-lg"
                         }
                         title="Reset Game"
@@ -9544,6 +9585,7 @@ export default function SquidGamePicker({ onViewChange }: SquidGamePickerProps) 
                         volume={volume}
                         weatherMode={coconutWeatherMode}
                         canClickToSpin={view === 'game' && activeGame === 'coconut' && gameState.phase === 'COCONUT_READY' && !showVolumeSlider}
+                        isBackgroundMode={view !== 'game' || gameState.phase === 'WINNER'}
                         onStageClick={() => {
                             if (view === 'game' && activeGame === 'coconut' && gameState.phase === 'COCONUT_READY' && !showVolumeSlider) {
                                 triggerGameYouTubePlay('coconut-yt-audio-player', muteUI || volume === 0, volume);
