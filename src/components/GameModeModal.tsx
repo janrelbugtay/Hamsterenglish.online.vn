@@ -37,6 +37,7 @@ import {
 } from './FlashcardWordCombatArena';
 
 import hamscanCardImg from '../assets/images/hamscan_classroom_banner_1796363160201.jpg';
+import treasureGoCardImg from '../assets/images/treasurego_hamster_scanner_1797929421086.jpg';
 import {
   FLASHCARD_GAME_MODES,
   FlashcardPlayMode,
@@ -47,6 +48,7 @@ const hamsterPaintballCardImg = '/images/hamster-paintball-card.jpg?v=3';
 
 export type PlayableGameMode =
   | 'hamscan'
+  | 'treasure-go'
   | 'bubble-pop'
   | 'roller-coaster-quiz'
   | 'hamster-paintball'
@@ -181,6 +183,23 @@ export const PLAYABLE_GAME_OPTIONS: GameOptionConfig[] = [
   },
 
   // 2. AR Camera Games
+  {
+    id: 'treasure-go',
+    title: 'TreasureGo',
+    shortAction: 'Play in TreasureGo',
+    tagline: 'Multiplayer AR Classroom Treasure Hunt',
+    description: 'Students scan the classroom on mobile to discover glowing 3D chests, solve challenges, and defeat the Treasure Guardian!',
+    players: 'Multiplayer · AR QR & PIN',
+    category: 'ar-camera',
+    emoji: '🧭',
+    image: treasureGoCardImg,
+    gradient: 'from-amber-500 via-emerald-600 to-slate-900',
+    cardBg: 'bg-amber-50/70 dark:bg-amber-950/25 hover:bg-amber-100/80 dark:hover:bg-amber-900/35',
+    cardBorder: 'border-amber-300 dark:border-amber-700/70',
+    btnBg: 'bg-amber-500 hover:bg-amber-600',
+    btnShadow: 'shadow-[0_4px_0_#b45309]',
+    accentText: 'text-amber-600 dark:text-amber-400',
+  },
   {
     id: 'slap-and-chop',
     title: 'Mosquito Slap',
@@ -488,6 +507,8 @@ const EXPLICIT_NON_MYSTERY_BOX_MODES = new Set([
   'tictactoe',
   'tictactoebattle',
   'familyfeud',
+  'treasurego',
+  'treasureverse',
 ]);
 
 function isExplicitNonMysteryBoxGameType(gameData: any): boolean {
@@ -548,6 +569,7 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
     const normalized = String(rawCandidate).toLowerCase().trim().replace(/[-_ ]+/g, '');
     if (normalized === 'universalcreator' || normalized === 'universalgame') return 'mystery-box';
     if (normalized === 'hamscan') return 'hamscan';
+    if (normalized === 'treasurego' || normalized === 'treasureverse') return 'treasure-go';
     if (normalized === 'bubblepop') return 'bubble-pop';
     if (normalized === 'rollercoasterquiz' || normalized === 'coasterquiz') return 'roller-coaster-quiz';
     if (normalized === 'hamsterpaintball' || normalized === 'paintball') return 'hamster-paintball';
@@ -573,6 +595,7 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
 
   const title = (gameData.name || gameData.title || gameData.topic || '').toLowerCase();
   if (title.includes('hamscan')) return 'hamscan';
+  if (title.includes('treasurego') || title.includes('treasure go') || title.includes('treasureverse')) return 'treasure-go';
   if (title.includes('bubble pop')) return 'bubble-pop';
   if (title.includes('roller coaster') || title.includes('coaster')) return 'roller-coaster-quiz';
   if (title.includes('paintball') || title.includes('speedball')) return 'hamster-paintball';
@@ -594,7 +617,7 @@ export function isGameModePublished(
   modeId: PlayableGameMode,
   publishedMap: Record<string, boolean>
 ): boolean {
-  if (modeId === 'hamscan' || modeId === 'hamster-paintball') return true;
+  if (modeId === 'hamscan' || modeId === 'hamster-paintball' || modeId === 'treasure-go') return true;
   if (!publishedMap || Object.keys(publishedMap).length === 0) return true;
   if (publishedMap[modeId] === false) return false;
   if (modeId === 'sumo' && (publishedMap['sumo-tags'] === false || publishedMap['sumo-showdown'] === false)) {
@@ -1286,7 +1309,9 @@ export function GameModeModal({
       effectiveTarget === 'family-feud';
     const finalQuestions: any[] = normalizedQuestions.map((q: any) => {
       const baseOptions =
-        (effectiveTarget === 'slap-and-chop' || effectiveTarget === 'hamscan') &&
+        (effectiveTarget === 'slap-and-chop' ||
+          effectiveTarget === 'hamscan' ||
+          effectiveTarget === 'treasure-go') &&
         Array.isArray(q.rawOptions) &&
         q.rawOptions.length > 0
           ? q.rawOptions

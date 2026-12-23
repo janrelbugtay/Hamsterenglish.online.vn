@@ -45,6 +45,7 @@ import {
 } from "../utils/platformCache";
 
 import noiseControlCardImg from "../assets/images/noise_control_card_1795022921714.jpg";
+import treasureGoCardImg from "../assets/images/treasurego_hamster_scanner_1797929421086.jpg";
 
 const mosquitoSlapCardImg = "/images/mosquito-slap-card.jpg";
 
@@ -547,6 +548,7 @@ export function PublicDashboard({
     { id: "bubble-pop", title: "Bubble Pop", color: "text-blue-600", icon: "/images/bubble-pop-card.jpg?v=3" },
     { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", color: "text-amber-600", icon: "/images/roller-coaster-quiz-card.jpg?v=3" },
     { id: "hamster-paintball", title: "Hamster Paintball", color: "text-orange-600", icon: "/images/hamster-paintball-card.jpg?v=3" },
+    { id: "treasure-go", title: "TreasureGo", color: "text-amber-600", icon: treasureGoCardImg },
     { id: "slap-and-chop", title: "Mosquito Slap", color: "text-purple-600", icon: mosquitoSlapCardImg },
     { id: "shark-attack", title: "Shark Attack", color: "text-cyan-600", icon: "/images/shark-attack-card.jpg?v=4" },
     { id: "flashcards-match", title: "Flashcard", color: "text-indigo-600", icon: "/images/flashcards-card-v3.jpg?v=3" },
@@ -578,6 +580,7 @@ export function PublicDashboard({
     if (clean === "squidgamepicker") return "squid-game-picker";
     if (clean === "sleepinghamster") return "sleeping-hamster";
     if (clean === "tictactoe") return "tic-tac-toe";
+    if (clean === "treasurego" || clean === "treasureverse") return "treasure-go";
     return type;
   };
 

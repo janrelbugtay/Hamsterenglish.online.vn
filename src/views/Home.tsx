@@ -158,7 +158,7 @@ function FeaturedGamesSection({
   }, []);
 
   const games = STUDIO_GAMES.filter(
-    (g) => g.id === "hamster-paintball" || isAdmin || publishedGames[g.id] !== false
+    (g) => g.id === "hamster-paintball" || g.id === "treasure-go" || isAdmin || publishedGames[g.id] !== false
   );
 
   const normalizedQuery = searchQuery.trim().toLowerCase();

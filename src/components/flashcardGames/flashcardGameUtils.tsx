@@ -21,6 +21,7 @@ import speedMatchModeImg from '../../assets/images/flashcard_speed_match_1797184
 import spinWheelModeImg from '../../assets/images/flashcard_spin_wheel_1797184507684.jpg';
 import spellingScrambleModeImg from '../../assets/images/flashcard_spelling_scramble_1797184508994.jpg';
 import zoomGuessModeImg from '../../assets/images/flashcard_zoom_guess.jpg';
+import magicBallModeImg from '../../assets/images/flashcard_magic_ball_1798021015446.jpg';
 
 export type FlashcardPlayMode =
   | 'flip'
@@ -31,7 +32,8 @@ export type FlashcardPlayMode =
   | 'listening-tap'
   | 'speed-match'
   | 'spin-wheel'
-  | 'spelling-scramble';
+  | 'spelling-scramble'
+  | 'magic-ball';
 
 export interface FlashcardModeConfig {
   id: FlashcardPlayMode;
@@ -164,6 +166,19 @@ export const FLASHCARD_GAME_MODES: FlashcardModeConfig[] = [
     playBtn: 'bg-white text-emerald-800 group-hover:bg-emerald-50',
     activeTabBg: 'bg-gradient-to-r from-lime-500 to-emerald-600 shadow-[0_3px_0_#14532d]',
     borderActive: 'border-lime-500 ring-lime-500/25',
+  },
+  {
+    id: 'magic-ball',
+    title: 'Magic Ball',
+    shortTitle: 'Magic Ball',
+    subtitle: 'Open the Poké Ball',
+    image: magicBallModeImg,
+    fallbackGrad: 'from-red-500 via-rose-600 to-amber-500',
+    ringClass: 'border-red-300/85 shadow-[0_20px_50px_-14px_rgba(239,68,68,0.55)]',
+    footerBg: 'bg-gradient-to-r from-red-600 to-rose-600',
+    playBtn: 'bg-white text-red-700 group-hover:bg-red-50',
+    activeTabBg: 'bg-gradient-to-r from-red-500 to-rose-600 shadow-[0_3px_0_#7f1d1d]',
+    borderActive: 'border-red-500 ring-red-500/25',
   },
 ];
 

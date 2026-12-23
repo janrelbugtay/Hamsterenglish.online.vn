@@ -19,6 +19,21 @@ import {
   applyDamageToBotPlayer,
   stepPaintballBots
 } from "./src/utils/paintballBots";
+import {
+  createOrUpdateTreasureRoom,
+  getTreasureGoHistory,
+  isTreasureRoomActive,
+  joinOrUpdateTreasurePlayer,
+  normalizeTreasureCode,
+  performHostControl,
+  recordGiftHuntCatchAuthoritative,
+  recordSharedGiftThrowAuthoritative,
+  serializeTreasureRoom,
+  submitGiftHuntQuestionAuthoritative,
+  submitTreasureAnswerAuthoritative,
+  tickAllActiveTreasureRooms,
+  triggerSharedGiftSpawnAuthoritative,
+} from "./src/utils/treasureGoServerEngine";
 
 const getResolvedGeminiKey = () => {
   const raw = (process.env.GEMINI_API_KEY || process.env.API_KEY || "").trim();
@@ -7993,6 +8008,211 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     return res.json({ exists: true, roomCode: cleanCode, room: nextEntry });
   });
 
+  // ============================================================================
+  // TREASUREGO — AUTHORITATIVE MULTIPLAYER AR TREASURE HUNT ENGINE
+  // ============================================================================
+  interface TreasureGoWsClient {
+    ws: WebSocket;
+    roomCode: string;
+    playerId: string;
+    isHost: boolean;
+    isAlive: boolean;
+  }
+
+  const treasureGoWsRooms = new Map<string, Set<TreasureGoWsClient>>();
+
+  function broadcastTreasureGoRoom(rawCode: string) {
+    const cleanCode = normalizeTreasureCode(rawCode);
+    if (!cleanCode) return;
+    const clients = treasureGoWsRooms.get(cleanCode);
+    if (!clients || clients.size === 0) return;
+
+    const studentSnap = serializeTreasureRoom(cleanCode, false);
+    const hostSnap = serializeTreasureRoom(cleanCode, true);
+    const serverNow = Date.now();
+    const studentMsg = JSON.stringify({
+      type: "room_state",
+      serverNow,
+      ...studentSnap,
+    });
+    const hostMsg = JSON.stringify({
+      type: "room_state",
+      serverNow,
+      ...hostSnap,
+    });
+
+    clients.forEach((client) => {
+      if (client.ws.readyState === WebSocket.OPEN) {
+        try {
+          client.ws.send(client.isHost ? hostMsg : studentMsg);
+        } catch {}
+      }
+    });
+  }
+
+  function broadcastTreasureGoEvent(rawCode: string, eventPayload: Record<string, unknown>) {
+    const cleanCode = normalizeTreasureCode(rawCode);
+    if (!cleanCode) return;
+    const clients = treasureGoWsRooms.get(cleanCode);
+    if (!clients || clients.size === 0) return;
+    const serialized = JSON.stringify({
+      serverNow: Date.now(),
+      ...eventPayload,
+    });
+    clients.forEach((client) => {
+      if (client.ws.readyState === WebSocket.OPEN) {
+        try {
+          client.ws.send(serialized);
+        } catch {}
+      }
+    });
+  }
+
+  // Server-authoritative 1-second tick for shared Gift Hunt spawns & 1-minute expiration
+  const treasureGoTickInterval = setInterval(() => {
+    try {
+      const changedCodes = tickAllActiveTreasureRooms();
+      changedCodes.forEach((code) => broadcastTreasureGoRoom(code));
+    } catch {}
+  }, 1000);
+  treasureGoTickInterval.unref?.();
+
+  app.use("/api/treasure-go", (_req, res, next) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+    if (_req.method === "OPTIONS") {
+      return res.status(204).end();
+    }
+    next();
+  });
+
+  app.get("/api/treasure-go/history", (_req, res) => {
+    return res.json({ ok: true, history: getTreasureGoHistory() });
+  });
+
+  app.get("/api/treasure-go/room/:code", (req, res) => {
+    const cleanCode = normalizeTreasureCode(req.params.code);
+    if (!cleanCode) return res.status(400).json({ exists: false, error: "Invalid room code" });
+    const isHost = req.query.host === "1";
+    const snap = serializeTreasureRoom(cleanCode, isHost);
+    return res.json({
+      exists: snap.exists && isTreasureRoomActive(cleanCode),
+      roomCode: cleanCode,
+      ...snap,
+    });
+  });
+
+  app.post("/api/treasure-go/room/:code", (req, res) => {
+    const cleanCode = normalizeTreasureCode(req.params.code);
+    if (!cleanCode) return res.status(400).json({ exists: false, error: "Invalid room code" });
+    const result = createOrUpdateTreasureRoom(cleanCode, req.body || {});
+    broadcastTreasureGoRoom(cleanCode);
+    return res.json({ roomCode: cleanCode, ...result });
+  });
+
+  app.post("/api/treasure-go/room/:code/control", (req, res) => {
+    const cleanCode = normalizeTreasureCode(req.params.code);
+    if (!cleanCode) return res.status(400).json({ exists: false, error: "Invalid room code" });
+    const { action, eventType, playerId, teamId } = req.body || {};
+    const result = performHostControl(cleanCode, action, { eventType, playerId, teamId });
+    broadcastTreasureGoRoom(cleanCode);
+    return res.json({ roomCode: cleanCode, ...result });
+  });
+
+  app.post("/api/treasure-go/room/:code/player", (req, res) => {
+    const cleanCode = normalizeTreasureCode(req.params.code);
+    if (!cleanCode) return res.status(400).json({ exists: false, error: "Invalid room code" });
+    const result = joinOrUpdateTreasurePlayer(cleanCode, req.body || {});
+    if (result.exists) {
+      broadcastTreasureGoRoom(cleanCode);
+    }
+    return res.json({ roomCode: cleanCode, ...result });
+  });
+
+  app.post("/api/treasure-go/room/:code/answer", (req, res) => {
+    const cleanCode = normalizeTreasureCode(req.params.code);
+    if (!cleanCode) return res.status(400).json({ ok: false, error: "Invalid room code" });
+    const result = submitTreasureAnswerAuthoritative(cleanCode, req.body || {});
+    if (result.ok) {
+      broadcastTreasureGoRoom(cleanCode);
+    }
+    return res.json(result);
+  });
+
+  app.post("/api/treasure-go/room/:code/gift-question", (req, res) => {
+    const cleanCode = normalizeTreasureCode(req.params.code);
+    if (!cleanCode) return res.status(400).json({ ok: false, error: "Invalid room code" });
+    const result = submitGiftHuntQuestionAuthoritative(cleanCode, req.body || {});
+    if (result.ok) {
+      broadcastTreasureGoRoom(cleanCode);
+    }
+    return res.json(result);
+  });
+
+  app.post("/api/treasure-go/room/:code/gift-catch", (req, res) => {
+    const cleanCode = normalizeTreasureCode(req.params.code);
+    if (!cleanCode) return res.status(400).json({ ok: false, error: "Invalid room code" });
+    const result = recordGiftHuntCatchAuthoritative(cleanCode, req.body || {});
+    if (result.ok) {
+      broadcastTreasureGoRoom(cleanCode);
+    }
+    return res.json(result);
+  });
+
+  app.post("/api/treasure-go/room/:code/gift-spawn", (req, res) => {
+    const cleanCode = normalizeTreasureCode(req.params.code);
+    if (!cleanCode) return res.status(400).json({ ok: false, error: "Invalid room code" });
+    const result = triggerSharedGiftSpawnAuthoritative(cleanCode, req.body || {});
+    if (result.ok) {
+      broadcastTreasureGoRoom(cleanCode);
+    }
+    return res.json(result);
+  });
+
+  app.post("/api/treasure-go/room/:code/gift-throw", (req, res) => {
+    const cleanCode = normalizeTreasureCode(req.params.code);
+    if (!cleanCode) return res.status(400).json({ ok: false, error: "Invalid room code" });
+    const result = recordSharedGiftThrowAuthoritative(cleanCode, req.body || {});
+    if (result.throwEvent) {
+      broadcastTreasureGoEvent(cleanCode, {
+        type: "gift_throw",
+        throwEvent: result.throwEvent,
+      });
+    }
+    if (result.ok || result.state) {
+      broadcastTreasureGoRoom(cleanCode);
+    }
+    return res.json(result);
+  });
+
+  app.post("/api/treasure-go/room/:code/gift-spawn", (req, res) => {
+    const cleanCode = normalizeTreasureCode(req.params.code);
+    if (!cleanCode) return res.status(400).json({ ok: false, error: "Invalid room code" });
+    const result = triggerSharedGiftSpawnAuthoritative(cleanCode, req.body || {});
+    if (result.ok) {
+      broadcastTreasureGoRoom(cleanCode);
+    }
+    return res.json(result);
+  });
+
+  app.post("/api/treasure-go/room/:code/gift-throw", (req, res) => {
+    const cleanCode = normalizeTreasureCode(req.params.code);
+    if (!cleanCode) return res.status(400).json({ ok: false, error: "Invalid room code" });
+    const result = recordSharedGiftThrowAuthoritative(cleanCode, req.body || {});
+    if (result.throwEvent) {
+      broadcastTreasureGoEvent(cleanCode, {
+        type: "gift_throw",
+        throwEvent: result.throwEvent,
+      });
+    }
+    if (result.ok || result.state) {
+      broadcastTreasureGoRoom(cleanCode);
+    }
+    return res.json(result);
+  });
+
 
   // ============================================================================
   // SUMO ROYALE: DOJO SHOWDOWN — AUTHORITATIVE MULTIPLAYER ROOMS
@@ -10754,7 +10974,9 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     });
   } else {
     const distPath = path.join(process.cwd(), 'dist');
+    const publicPath = path.join(process.cwd(), 'public');
     app.use(express.static(distPath));
+    app.use(express.static(publicPath));
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
@@ -10786,6 +11008,11 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     maxPayload: 512 * 1024,
     perMessageDeflate: false,
   });
+  const treasureGoWss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 512 * 1024,
+    perMessageDeflate: false,
+  });
 
   httpServer.on("upgrade", (request, socket, head) => {
     try {
@@ -10803,6 +11030,10 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
       } else if (reqUrl.pathname === "/ws/tictactoe") {
         tttWss.handleUpgrade(request, socket, head, (ws) => {
           tttWss.emit("connection", ws, request, reqUrl);
+        });
+      } else if (reqUrl.pathname === "/ws/treasure-go") {
+        treasureGoWss.handleUpgrade(request, socket, head, (ws) => {
+          treasureGoWss.emit("connection", ws, request, reqUrl);
         });
       }
     } catch {
@@ -10840,6 +11071,7 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     sweepRoomMap(paintballWsRooms);
     sweepRoomMap(sumoWsRooms);
     sweepRoomMap(tttWsRooms);
+    sweepRoomMap(treasureGoWsRooms);
   }, 25000);
   allWsHeartbeat.unref?.();
 
@@ -11682,6 +11914,95 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
 
     ws.on("close", detachClient);
     ws.on("error", detachClient);
+  });
+
+  treasureGoWss.on("connection", (ws: WebSocket, _req: any, reqUrl?: URL) => {
+    const client: TreasureGoWsClient = {
+      ws,
+      roomCode: "",
+      playerId: "",
+      isHost: false,
+      isAlive: true,
+    };
+
+    const detach = () => {
+      if (client.roomCode) {
+        const set = treasureGoWsRooms.get(client.roomCode);
+        if (set) {
+          set.delete(client);
+          if (set.size === 0) {
+            treasureGoWsRooms.delete(client.roomCode);
+          }
+        }
+      }
+    };
+
+    const attach = (rawCode: string, playerId: string, isHost: boolean) => {
+      const clean = normalizeTreasureCode(rawCode);
+      if (!clean) return;
+      if (client.roomCode && client.roomCode !== clean) {
+        detach();
+      }
+      client.roomCode = clean;
+      client.playerId = String(playerId || "").trim();
+      client.isHost = Boolean(isHost);
+      let set = treasureGoWsRooms.get(clean);
+      if (!set) {
+        set = new Set();
+        treasureGoWsRooms.set(clean, set);
+      }
+      set.add(client);
+
+      if (ws.readyState === WebSocket.OPEN) {
+        const snap = serializeTreasureRoom(clean, client.isHost);
+        try {
+          ws.send(
+            JSON.stringify({
+              type: "room_state",
+              serverNow: Date.now(),
+              ...snap,
+            })
+          );
+        } catch {}
+      }
+    };
+
+    if (reqUrl) {
+      const qRoom = reqUrl.searchParams.get("room") || "";
+      const qPlayer = reqUrl.searchParams.get("playerId") || "";
+      const qHost = reqUrl.searchParams.get("isHost") === "1";
+      if (qRoom) attach(qRoom, qPlayer, qHost);
+    }
+
+    ws.on("pong", () => {
+      client.isAlive = true;
+    });
+
+    ws.on("message", (raw) => {
+      client.isAlive = true;
+      let msg: any = null;
+      try {
+        msg = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf8"));
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== "object") return;
+      const msgType = String(msg.type || "");
+      if (msgType === "ping") {
+        if (ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: "pong", serverNow: Date.now() }));
+          } catch {}
+        }
+        return;
+      }
+      if (msgType === "join") {
+        attach(msg.roomCode, msg.playerId, Boolean(msg.isHost));
+      }
+    });
+
+    ws.on("close", detach);
+    ws.on("error", detach);
   });
 
   httpServer.on("error", (err) => {

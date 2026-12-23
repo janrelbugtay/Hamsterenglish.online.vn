@@ -122,6 +122,8 @@ export function isInterchangeableGame(game: any): boolean {
       'tictactoe',
       'flashcardsmatch',
       'familyfeud',
+      'treasurego',
+      'treasureverse',
     ].includes(normalized)
   ) {
     return true;
@@ -140,7 +142,10 @@ export function isInterchangeableGame(game: any): boolean {
       title.includes('push wars') ||
       title.includes('yoga') ||
       title.includes('mystery box') ||
-      title.includes('family feud')
+      title.includes('family feud') ||
+      title.includes('treasurego') ||
+      title.includes('treasure go') ||
+      title.includes('treasureverse')
     ) {
       return true;
     }
@@ -231,6 +236,8 @@ const EXPLICIT_NON_MYSTERY_BOX_MODES = new Set([
   'tictactoe',
   'tictactoebattle',
   'familyfeud',
+  'treasurego',
+  'treasureverse',
 ]);
 
 function isExplicitNonMysteryBoxGame(gameData: any): boolean {

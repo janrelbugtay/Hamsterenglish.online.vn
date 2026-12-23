@@ -47,6 +47,7 @@ import { openGameInNewTab } from '../utils/gameTabLauncher';
 import { logUserActivity } from '../utils/activityTracker';
 import noiseControlCardImg from '../assets/images/noise_control_card_1795022921714.jpg';
 import hamscanCardImg from '../assets/images/hamscan_classroom_banner_1796363160201.jpg';
+import treasureGoCardImg from '../assets/images/treasurego_hamster_scanner_1797929421086.jpg';
 import {
   getSavedGames,
   mergeAllFolders,
@@ -232,13 +233,13 @@ export const GamesLibrary = ({
       return false;
     }
 
-    if (['bubblepop', 'rollercoasterquiz', 'hamsterpaintball', 'slapandchop', 'sharkattack', 'sumo', 'sumotags', 'hamstercombat', 'pushwars', 'yoga', 'yogaquiz', 'mysterybox', 'tictactoe', 'flashcardsmatch', 'familyfeud'].includes(normalized)) {
+    if (['bubblepop', 'rollercoasterquiz', 'hamsterpaintball', 'slapandchop', 'sharkattack', 'sumo', 'sumotags', 'hamstercombat', 'pushwars', 'yoga', 'yogaquiz', 'mysterybox', 'tictactoe', 'flashcardsmatch', 'familyfeud', 'treasurego', 'treasureverse'].includes(normalized)) {
       return true;
     }
 
     if (typeof game === 'object') {
       const title = (game.name || game.title || game.topic || '').toLowerCase();
-      if (title.includes('paintball') || title.includes('bubble pop') || title.includes('slap and chop') || title.includes('slap & chop') || title.includes('shark') || title.includes('sumo') || title.includes('hamster combat') || title.includes('push wars') || title.includes('yoga') || title.includes('mystery box') || title.includes('family feud')) {
+      if (title.includes('paintball') || title.includes('bubble pop') || title.includes('slap and chop') || title.includes('slap & chop') || title.includes('shark') || title.includes('sumo') || title.includes('hamster combat') || title.includes('push wars') || title.includes('yoga') || title.includes('mystery box') || title.includes('family feud') || title.includes('treasurego') || title.includes('treasureverse')) {
         return true;
       }
       const questions = game.customQuestions || game.questions;
@@ -273,6 +274,7 @@ export const GamesLibrary = ({
     { id: "sleeping-hamster", title: "Noise Control", icon: noiseControlCardImg, color: "bg-purple-100 text-purple-600", category: "classroom-tools" },
     // AR Camera Games
     { id: "hamscan", title: "HamScan", icon: hamscanCardImg, color: "bg-blue-100 text-blue-600", category: "ar-camera" },
+    { id: "treasure-go", title: "TreasureGo", icon: treasureGoCardImg, color: "bg-amber-100 text-amber-700", category: "ar-camera" },
     { id: "slap-and-chop", title: "Mosquito Slap", icon: mosquitoSlapCardImg, color: "bg-purple-100 text-purple-600", category: "ar-camera" },
     { id: "bubble-pop", title: "Bubble Pop", icon: "/images/bubble-pop-card.jpg?v=3", color: "bg-blue-100 text-blue-600", category: "ar-camera" },
     { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", icon: "/images/roller-coaster-quiz-card.jpg?v=3", color: "bg-amber-100 text-amber-600", category: "ar-camera" },
@@ -290,7 +292,7 @@ export const GamesLibrary = ({
     { id: "tic-tac-toe", title: "Tic Tac Toe Battle", icon: "/images/tic-tac-toe-card.jpg?v=3", color: "bg-gray-100 text-gray-800", category: "multiplayer-games" },
   ];
 
-  const gameTemplates = allGameTemplates.filter(g => g.id === 'hamster-paintball' || isAdmin || effectivePublishedGames[g.id] !== false);
+  const gameTemplates = allGameTemplates.filter(g => g.id === 'hamster-paintball' || g.id === 'treasure-go' || isAdmin || effectivePublishedGames[g.id] !== false);
 
   useEffect(() => {
     if (user) {

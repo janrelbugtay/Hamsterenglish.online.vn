@@ -28,6 +28,7 @@ import {
 } from '../utils/platformCache';
 import noiseControlCardImg from '../assets/images/noise_control_card_1795022921714.jpg';
 import hamscanCardImg from '../assets/images/hamscan_classroom_banner_1796363160201.jpg';
+import treasureGoCardImg from '../assets/images/treasurego_hamster_scanner_1797929421086.jpg';
 
 // Helper to safely parse timestamps into epoch milliseconds
 const getTimestampMillis = (val: any): number => {
@@ -318,6 +319,7 @@ const APP_GAMES = [
   { id: "sleeping-hamster", title: "Noise Control", category: "Classroom Tools", imageUrl: noiseControlCardImg, icon: "🐹" },
   // AR Camera Games
   { id: "hamscan", title: "HamScan", category: "AR Camera Games", imageUrl: hamscanCardImg, icon: "📱" },
+  { id: "treasure-go", title: "TreasureGo", category: "AR Camera Games", imageUrl: treasureGoCardImg, icon: "🧭" },
   { id: "slap-and-chop", title: "Mosquito Slap", category: "AR Camera Games", imageUrl: "/images/mosquito-slap-card.jpg?v=3", icon: "🦟" },
   { id: "bubble-pop", title: "Bubble Pop", category: "AR Camera Games", imageUrl: "/images/bubble-pop-card.jpg?v=3", icon: "🫧" },
   { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", category: "AR Camera Games", imageUrl: "/images/roller-coaster-quiz-card.jpg?v=3", icon: "🎢" },

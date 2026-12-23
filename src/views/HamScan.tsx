@@ -4,11 +4,14 @@ import {
   Camera,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Eye,
   EyeOff,
   Maximize2,
   Minimize2,
+  Play,
   Plus,
+  Printer,
   QrCode,
   RefreshCw,
   RotateCcw,
@@ -24,6 +27,7 @@ import {
   GraduationCap,
   X,
 } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
 import Confetti from "react-confetti";
 import { doc, onSnapshot, setDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";
@@ -61,6 +65,7 @@ import { HamScanCardGenerator } from "../components/HamScanCardGenerator";
 import { HamScanCameraModal } from "../components/HamScanCameraModal";
 
 type NavSection = "live-session" | "roster-questions" | "answer-cards";
+type HostFlowStage = "pick-class" | "class-roster" | "qr-lobby" | "live-quiz";
 
 interface HamScanProps {
   onViewChange: (view: ViewState) => void;
@@ -80,6 +85,51 @@ const PREMADE_QUESTION_IDS = new Set([
   "q-read-5",
   "q-listen-6",
 ]);
+
+/**
+ * Generates an unambiguous 6-character alphanumeric Room Code guaranteed
+ * to contain BOTH uppercase letters and digits (e.g. K7M4P9).
+ */
+function generateHamScanRoomCode(): string {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const digits = "23456789";
+  const both = letters + digits;
+  const chars: string[] = [
+    letters[Math.floor(Math.random() * letters.length)],
+    letters[Math.floor(Math.random() * letters.length)],
+    digits[Math.floor(Math.random() * digits.length)],
+    digits[Math.floor(Math.random() * digits.length)],
+    both[Math.floor(Math.random() * both.length)],
+    both[Math.floor(Math.random() * both.length)],
+  ];
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join("");
+}
+
+const FALLBACK_QUICK_POLL_QUESTION: HamScanQuestion = {
+  id: "q-quick-poll-1",
+  folderId: "General",
+  type: "Multiple Choice",
+  text: "Hold up your HamTag card to answer (A, B, C, or D)!",
+  options: {
+    A: "Choice A",
+    B: "Choice B",
+    C: "Choice C",
+    D: "Choice D",
+  },
+  correctAnswer: "A",
+  explanation: "",
+  difficulty: "Medium",
+  topic: "Quick Poll",
+  cefr: "B1",
+  timeLimit: 30,
+  points: 100,
+};
 
 function isMediaUrlValue(val: any): boolean {
   if (!val || typeof val !== "string") return false;
@@ -212,6 +262,8 @@ interface CloudRoomState {
   }[];
   responses: Record<string, ScannedResponse>;
   phoneConnected?: boolean;
+  gameStarted?: boolean;
+  phoneJoinedAt?: number;
   lastPhonePingAt?: number;
   remoteCommand?: {
     type: "reveal" | "next" | "prev" | "reset";
@@ -283,7 +335,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     if (initialGame?.scanRoom) {
       return String(initialGame.scanRoom).replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(0, 6);
     }
-    if (initialGame?.isStudentJoin && initialGame?.roomCode) {
+    if (initialGame?.roomCode) {
       return String(initialGame.roomCode).replace(/[^0-9A-Za-z]/g, "").toUpperCase().slice(0, 6);
     }
     if (typeof window !== "undefined") {
@@ -299,11 +351,20 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const [activeNav, setActiveNav] = useState<NavSection>(
     initialGame?.editMode ? "roster-questions" : "live-session"
   );
+  const [hostStage, setHostStage] = useState<HostFlowStage>("pick-class");
+  const hostStageRef = useRef<HostFlowStage>("pick-class");
+  hostStageRef.current = hostStage;
+  const qrLobbyOpenedAtRef = useRef<number>(0);
+
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [isRosterFullscreenOverlay, setIsRosterFullscreenOverlay] = useState<boolean>(false);
   const [isPhoneScannerMode, setIsPhoneScannerMode] = useState<boolean>(Boolean(initialUrlRoom));
   const [phoneRoomInput, setPhoneRoomInput] = useState<string>(initialUrlRoom);
   const [activePhoneRoomCode, setActivePhoneRoomCode] = useState<string>(initialUrlRoom);
   const [showJoinPhoneModal, setShowJoinPhoneModal] = useState<boolean>(false);
+  const [copiedLobbyCode, setCopiedLobbyCode] = useState<boolean>(false);
+  const [copiedLobbyLink, setCopiedLobbyLink] = useState<boolean>(false);
+  const [newClassStudentsText, setNewClassStudentsText] = useState<string>("");
 
   // If initialUrlRoom updates dynamically (e.g. entering Room Code from top bar), enter phone scanner mode immediately
   useEffect(() => {
@@ -537,9 +598,9 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const [allowRescanUpdate] = useState<boolean>(true);
   const [isScannerModalOpen, setIsScannerModalOpen] = useState<boolean>(false);
   const [showConfetti, setShowConfetti] = useState<boolean>(false);
-  const [roomCode] = useState<string>(() => {
+  const [roomCode, setRoomCode] = useState<string>(() => {
     if (initialUrlRoom) return initialUrlRoom;
-    return Math.random().toString(36).substring(2, 8).toUpperCase();
+    return generateHamScanRoomCode();
   });
 
   const [sessionResults, setSessionResults] = useState<Record<string, QuestionSessionResult>>({});
@@ -694,8 +755,15 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     [students, activeClass]
   );
 
+  const effectiveQuestions = useMemo(
+    () => (questions.length > 0 ? questions : [FALLBACK_QUICK_POLL_QUESTION]),
+    [questions]
+  );
+
   const activeQuestion =
-    questions[Math.min(currentQuestionIndex, Math.max(0, questions.length - 1))] || questions[0];
+    effectiveQuestions[
+      Math.min(currentQuestionIndex, Math.max(0, effectiveQuestions.length - 1))
+    ] || FALLBACK_QUICK_POLL_QUESTION;
 
   const currentQuestionResult: QuestionSessionResult = useMemo(() => {
     if (!activeQuestion) {
@@ -822,7 +890,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       roomCode,
       updatedAt: Date.now(),
       questionIndex: currentQuestionIndex,
-      totalQuestions: questions.length,
+      totalQuestions: effectiveQuestions.length,
       activeQuestion: {
         id: activeQuestion.id,
         text: activeQuestion.text,
@@ -836,6 +904,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         cardNumber: s.cardNumber,
       })),
       responses: currentQuestionResult.responses,
+      ...(hostStage === "live-quiz" ? { gameStarted: true } : {}),
     };
 
     // Channel A: Express Server Memory Store (works across all phones/tablets without auth)
@@ -863,8 +932,9 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   }, [
     isPhoneScannerMode,
     roomCode,
+    hostStage,
     currentQuestionIndex,
-    questions.length,
+    effectiveQuestions.length,
     activeQuestion,
     currentQuestionResult.revealed,
     currentQuestionResult.responses,
@@ -876,9 +946,22 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     (data: CloudRoomState | null | undefined) => {
       if (!data) return;
 
-      if (data.phoneConnected) {
-        setPhoneConnected(true);
-        if (data.lastPhonePingAt) setLastPhonePingAt(data.lastPhonePingAt);
+      const pingTime = Math.max(data.lastPhonePingAt || 0, data.phoneJoinedAt || 0);
+      const isFreshJoin =
+        Boolean(data.gameStarted) ||
+        (Boolean(data.phoneConnected) &&
+          (qrLobbyOpenedAtRef.current === 0 || pingTime >= qrLobbyOpenedAtRef.current - 1500));
+
+      if (data.phoneConnected || data.gameStarted) {
+        if (isFreshJoin) {
+          setPhoneConnected(true);
+          if (pingTime) setLastPhonePingAt(pingTime);
+          if (hostStageRef.current === "qr-lobby") {
+            setHostStage("live-quiz");
+            setIsScannerModalOpen(false);
+            setIsRosterFullscreenOverlay(false);
+          }
+        }
       }
 
       if (
@@ -888,6 +971,11 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       ) {
         const incomingList = Object.values(data.responses);
         if (incomingList.length > 0) {
+          if (hostStageRef.current === "qr-lobby") {
+            setHostStage("live-quiz");
+            setIsScannerModalOpen(false);
+            setIsRosterFullscreenOverlay(false);
+          }
           setSessionResults((prev) => {
             const existing = prev[activeQuestion.id] || {
               questionId: activeQuestion.id,
@@ -932,7 +1020,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           handleToggleReveal(true);
         } else if (cmd === "next") {
           setCurrentQuestionIndex((prev) =>
-            Math.min(questions.length - 1, prev + 1)
+            Math.min(effectiveQuestions.length - 1, prev + 1)
           );
         } else if (cmd === "prev") {
           setCurrentQuestionIndex((prev) => Math.max(0, prev - 1));
@@ -944,7 +1032,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     [
       activeQuestion,
       classStudents,
-      questions.length,
+      effectiveQuestions.length,
       handleToggleReveal,
       handleClearCurrentQuestionResponses,
     ]
@@ -1004,23 +1092,48 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   // ============================================================================
   // ROSTER & QUESTIONS MANAGEMENT HANDLERS (Two-Way Synced with Class Rewards)
   // ============================================================================
-  const handleAddClass = (e: React.FormEvent) => {
+  const handleAddClass = (e: React.FormEvent, autoOpenRoster = false) => {
     e.preventDefault();
     const trimmed = newClassName.trim();
     if (!trimmed) return;
     const newId = `class_${Date.now()}`;
+    const parsedInitialStudents = newClassStudentsText
+      .split(/\r?\n|,/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .slice(0, 60)
+      .map((name, idx) => ({
+        id: `stu_${Date.now()}_${idx}`,
+        name,
+        dollars: 0,
+        number: idx + 1,
+      }));
     const createdDojo: DojoClass = {
       id: newId,
       name: trimmed,
       icon: "🌟",
       grade: "Class",
-      students: [],
+      students: parsedInitialStudents,
     };
     const nextDojo = [...dojoClassesRef.current, createdDojo];
     persistUpdatedDojoClasses(nextDojo);
     setSelectedClassId(newId);
     setNewClassName("");
+    setNewClassStudentsText("");
+    if (autoOpenRoster) {
+      setHostStage("class-roster");
+    }
   };
+
+  const handleOpenQrLobby = useCallback(() => {
+    const freshCode = generateHamScanRoomCode();
+    qrLobbyOpenedAtRef.current = Date.now();
+    setPhoneConnected(false);
+    setLastPhonePingAt(null);
+    setIsRosterFullscreenOverlay(false);
+    setRoomCode(freshCode);
+    setHostStage("qr-lobby");
+  }, []);
 
   const handleAddStudent = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1030,7 +1143,18 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     const nextDojo = dojoClassesRef.current.map((cls) => {
       if (String(cls.id) !== activeClass.id) return cls;
       const existingStudents = Array.isArray(cls.students) ? cls.students : [];
-      const nextNum = ((existingStudents.length) % 50) + 1;
+      const usedNumbers = new Set(
+        existingStudents
+          .map((s) => Number(s.number))
+          .filter((n) => Number.isFinite(n) && n >= 1 && n <= 60)
+      );
+      let nextNum = Math.min(60, existingStudents.length + 1);
+      for (let candidate = 1; candidate <= 60; candidate++) {
+        if (!usedNumbers.has(candidate)) {
+          nextNum = candidate;
+          break;
+        }
+      }
       return {
         ...cls,
         students: [
@@ -1060,12 +1184,27 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     const nextDojo = dojoClassesRef.current.map((cls) => {
       if (String(cls.id) !== activeClass.id) return cls;
       const existingStudents = Array.isArray(cls.students) ? cls.students : [];
-      const added = lines.map((name, idx) => ({
-        id: `stu_${Date.now()}_${idx}`,
-        name,
-        dollars: 0,
-        number: ((existingStudents.length + idx) % 50) + 1,
-      }));
+      const usedNumbers = new Set(
+        existingStudents
+          .map((s) => Number(s.number))
+          .filter((n) => Number.isFinite(n) && n >= 1 && n <= 60)
+      );
+      const added = lines.map((name, idx) => {
+        let cardNum = Math.min(60, existingStudents.length + idx + 1);
+        for (let candidate = 1; candidate <= 60; candidate++) {
+          if (!usedNumbers.has(candidate)) {
+            cardNum = candidate;
+            break;
+          }
+        }
+        usedNumbers.add(cardNum);
+        return {
+          id: `stu_${Date.now()}_${idx}`,
+          name,
+          dollars: 0,
+          number: cardNum,
+        };
+      });
       return {
         ...cls,
         students: [...existingStudents, ...added],
@@ -1321,16 +1460,29 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
         {/* Zone 3: Phone Scanner Pairing & Full-Screen Toggle */}
         <div className="flex items-center gap-2.5 shrink-0">
-          <button
-            onClick={() => {
-              setActiveNav("live-session");
-              setIsScannerModalOpen(true);
-            }}
-            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
-          >
-            <QrCode size={15} />
-            <span>Connect Phone Scanner ({roomCode})</span>
-          </button>
+          {activeNav === "live-session" && hostStage === "live-quiz" ? (
+            <button
+              onClick={() => {
+                setActiveNav("live-session");
+                setIsScannerModalOpen(true);
+              }}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
+            >
+              <QrCode size={15} />
+              <span>Scanner ({roomCode})</span>
+            </button>
+          ) : (
+            <button
+              onClick={() => {
+                setPhoneRoomInput("");
+                setShowJoinPhoneModal(true);
+              }}
+              className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-800 text-xs font-bold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Smartphone size={15} />
+              <span>Enter Room Code</span>
+            </button>
+          )}
           <button
             onClick={toggleFullScreen}
             title={isFullscreen ? "Exit Full Screen" : "Full Screen Mode"}
@@ -1347,41 +1499,476 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       {/* FULL-SCREEN MAIN WORKSPACE */}
       <main className="flex-1 w-full px-4 sm:px-6 py-4 flex flex-col">
         {/* ====================================================================
-            TAB 1: LIVE QUIZ (Full-Screen Smartboard Stage + Live Class Roster)
+            STAGE 1: CHOOSE A CLASS OR ADD A CLASS (hostStage === "pick-class")
            ==================================================================== */}
-        {activeNav === "live-session" && !activeQuestion && (
-          <div className="flex-1 bg-white border border-slate-200 rounded-3xl p-8 sm:p-12 shadow-2xs flex flex-col items-center justify-center text-center gap-6">
-            <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
-              <BookOpen size={32} />
+        {activeNav === "live-session" && hostStage === "pick-class" && (
+          <div className="flex-1 max-w-6xl w-full mx-auto py-4 sm:py-6 flex flex-col gap-6">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div className="space-y-1">
+                <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                  Choose a Class for HamScan
+                </h1>
+                <p className="text-sm text-slate-600">
+                  Select a class to display student full names with their card numbers, or create a new class below.
+                </p>
+              </div>
+              <div className="text-xs font-medium text-slate-500">
+                {questions.length > 0
+                  ? `${questions.length} quiz ${questions.length === 1 ? "question" : "questions"} ready`
+                  : "Live A / B / C / D scanner ready"}
+              </div>
             </div>
-            <div className="max-w-lg space-y-2">
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-                No Multiple-Choice Questions Loaded Yet
-              </h2>
-              <p className="text-sm text-slate-600 leading-relaxed">
-                Open any multiple-choice game from <strong>Games Library</strong> and click <strong>Play in HamScan</strong>, or create your own multiple-choice questions right here.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <button
-                onClick={() => onViewChange("games")}
-                className="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-bold flex items-center gap-2 transition cursor-pointer shadow-2xs"
-              >
-                <BookOpen size={16} />
-                <span>Choose a Multiple-Choice Game</span>
-              </button>
-              <button
-                onClick={() => setActiveNav("roster-questions")}
-                className="px-5 py-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-800 text-sm font-bold flex items-center gap-2 transition cursor-pointer"
-              >
-                <Plus size={16} />
-                <span>Add Questions Manually</span>
-              </button>
-            </div>
+
+            {classes.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {classes.map((cls, idx) => {
+                  const theme = getHamScanClassTheme(idx);
+                  const stuList = students.filter((s) => s.classId === cls.id);
+                  return (
+                    <button
+                      key={cls.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedClassId(cls.id);
+                        setHostStage("class-roster");
+                      }}
+                      className="group text-left bg-white border border-slate-200 hover:border-blue-400 rounded-2xl overflow-hidden shadow-2xs hover:shadow-md transition-all cursor-pointer flex flex-col justify-between"
+                    >
+                      <div>
+                        <div className={`px-5 py-4 ${theme.barBg} text-white flex items-center justify-between gap-3`}>
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-lg shrink-0">
+                              <GraduationCap size={20} className="text-white" />
+                            </span>
+                            <h2 className="text-lg font-extrabold tracking-tight truncate">
+                              {cls.name}
+                            </h2>
+                          </div>
+                          <ChevronRight
+                            size={18}
+                            className="text-white/80 group-hover:translate-x-0.5 transition-transform shrink-0"
+                          />
+                        </div>
+                        <div className="px-5 py-4 space-y-2">
+                          <div className="text-sm font-semibold text-slate-800 tabular-nums">
+                            {stuList.length} {stuList.length === 1 ? "Student" : "Students"}
+                            {stuList.length > 0 && (
+                              <span className="text-slate-400 font-normal">
+                                {" "}· Cards #01–#{String(Math.max(...stuList.map((s) => s.cardNumber))).padStart(2, "0")}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-500">
+                            Click to view full student names & card numbers
+                          </p>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-2">
+                <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
+                  <Users size={24} />
+                </div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  No Classes Added Yet
+                </h2>
+                <p className="text-sm text-slate-600 max-w-md mx-auto">
+                  Add your first class below to assign card numbers (#01–#60) to each student&apos;s full name.
+                </p>
+              </div>
+            )}
+
+            {/* Inline Add a Class Card */}
+            <form
+              onSubmit={(e) => handleAddClass(e, true)}
+              className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Add a New Class
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Enter a class name and optionally paste student full names (one per line) to assign card numbers automatically.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+                <div className="md:col-span-5 space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Class Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newClassName}
+                    onChange={(e) => setNewClassName(e.target.value)}
+                    placeholder="e.g. Grade 5A or Morning ESL"
+                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/60 focus:bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+
+                <div className="md:col-span-5 space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Student Full Names (Optional — one per line)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={newClassStudentsText}
+                    onChange={(e) => setNewClassStudentsText(e.target.value)}
+                    placeholder={"Alice Johnson\nBenjamin Lee\nChloe Martinez"}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50/60 focus:bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+
+                <div className="md:col-span-2 md:pt-6">
+                  <button
+                    type="submit"
+                    className="w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Plus size={16} />
+                    <span>Add Class</span>
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         )}
 
-        {activeNav === "live-session" && activeQuestion && (() => {
+        {/* ====================================================================
+            STAGE 2: CLASS ROSTER — FULL-SCREEN STUDENT FULL NAMES & CARD NUMBERS + START
+           ==================================================================== */}
+        {activeNav === "live-session" && hostStage === "class-roster" && (() => {
+          const activeClassIdx = Math.max(
+            0,
+            classes.findIndex((c) => c.id === activeClass?.id)
+          );
+          const theme = getHamScanClassTheme(activeClassIdx);
+          const stuCount = classStudents.length;
+          const rosterColsClass =
+            stuCount <= 8
+              ? "grid-cols-1 sm:grid-cols-2"
+              : stuCount <= 18
+              ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
+              : stuCount <= 32
+              ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
+              : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5";
+
+          const handleToggleRosterFullScreen = () => {
+            if (!isFullscreen && !isRosterFullscreenOverlay) {
+              setIsRosterFullscreenOverlay(true);
+              document.documentElement.requestFullscreen?.().catch(() => {});
+            } else {
+              setIsRosterFullscreenOverlay(false);
+              if (document.fullscreenElement) {
+                document.exitFullscreen?.().catch(() => {});
+              }
+            }
+          };
+
+          const isExpandedFull = isFullscreen || isRosterFullscreenOverlay;
+
+          return (
+            <div
+              className={
+                isRosterFullscreenOverlay
+                  ? "fixed inset-0 z-50 bg-slate-100 p-4 sm:p-8 flex flex-col gap-5 overflow-y-auto"
+                  : "flex-1 w-full flex flex-col gap-4"
+              }
+            >
+              {/* Top Action Header: Change Class • Class Title • Full Screen • Start */}
+              <div className="bg-white border border-slate-200 rounded-2xl px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4 shadow-2xs shrink-0">
+                <div className="flex flex-wrap items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsRosterFullscreenOverlay(false);
+                      setHostStage("pick-class");
+                    }}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <ChevronLeft size={15} />
+                    <span>Classes</span>
+                  </button>
+
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className={`w-10 h-10 rounded-xl ${theme.barBg} text-white flex items-center justify-center shrink-0`}>
+                      <Users size={18} />
+                    </span>
+                    <div className="min-w-0">
+                      <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight truncate">
+                        {activeClass?.name || "Selected Class"}
+                      </h2>
+                      <p className="text-xs text-slate-500 tabular-nums">
+                        {classStudents.length} {classStudents.length === 1 ? "student" : "students"} · Distribute matching HamTag card numbers below
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowBulkAddStudents(!showBulkAddStudents)}
+                    className="px-3.5 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Plus size={15} />
+                    <span>Add Students</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveNav("answer-cards")}
+                    className="px-3.5 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Printer size={15} />
+                    <span>Print Cards</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleRosterFullScreen}
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-900 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {isExpandedFull ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                    <span>{isExpandedFull ? "Exit Full Screen" : "Full Screen"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleOpenQrLobby}
+                    className="px-7 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+                  >
+                    <Play size={16} />
+                    <span>Start</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Optional Inline Add Student / Bulk Paste Bar */}
+              {showBulkAddStudents && (
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3 shadow-2xs shrink-0">
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                    <form onSubmit={handleAddStudent} className="flex-1 flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={newStudentName}
+                        onChange={(e) => setNewStudentName(e.target.value)}
+                        placeholder="Enter student full name (e.g. Sophia Nguyen)..."
+                        className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-blue-600"
+                      />
+                      <button
+                        type="submit"
+                        className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Plus size={15} />
+                        <span>Add One</span>
+                      </button>
+                    </form>
+                    <button
+                      type="button"
+                      onClick={() => setShowBulkAddStudents(false)}
+                      className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </div>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2.5">
+                    <textarea
+                      rows={2}
+                      value={bulkStudentsText}
+                      onChange={(e) => setBulkStudentsText(e.target.value)}
+                      placeholder="Or paste multiple full names (one per line or comma-separated)..."
+                      className="flex-1 p-2.5 rounded-xl border border-slate-200 text-xs bg-slate-50/60 focus:bg-white focus:outline-none focus:border-blue-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleBulkAddStudents}
+                      className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Add All Names
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Projector-Friendly Student Full Name + Card Number Grid */}
+              <div className="flex-1 bg-white border border-slate-200 rounded-3xl p-5 sm:p-7 shadow-2xs flex flex-col justify-between gap-6">
+                {classStudents.length === 0 ? (
+                  <div className="flex-1 py-12 flex flex-col items-center justify-center text-center gap-4">
+                    <div className="w-14 h-14 rounded-2xl bg-slate-100 text-slate-600 flex items-center justify-center">
+                      <Users size={26} />
+                    </div>
+                    <div className="space-y-1 max-w-md">
+                      <h3 className="text-lg font-bold text-slate-900">
+                        No Students in {activeClass?.name || "This Class"} Yet
+                      </h3>
+                      <p className="text-sm text-slate-600">
+                        Add student full names so each student sees their assigned HamTag card number (#01–#60), or click Start to scan universal card numbers right away.
+                      </p>
+                    </div>
+                    <form onSubmit={handleAddStudent} className="w-full max-w-md flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={newStudentName}
+                        onChange={(e) => setNewStudentName(e.target.value)}
+                        placeholder="Student full name..."
+                        className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-blue-600"
+                      />
+                      <button
+                        type="submit"
+                        className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        + Add Student
+                      </button>
+                    </form>
+                  </div>
+                ) : (
+                  <div className={`grid ${rosterColsClass} gap-3 sm:gap-4 content-start`}>
+                    {classStudents.map((stu) => (
+                      <div
+                        key={stu.id}
+                        className="px-4 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3"
+                      >
+                        <div className="text-base sm:text-lg font-bold text-slate-900 break-words leading-snug flex-1 min-w-0">
+                          {stu.name}
+                        </div>
+                        <div className="px-3 py-1.5 rounded-xl bg-blue-600 text-white font-mono text-sm sm:text-base font-black tabular-nums shrink-0">
+                          #{String(stu.cardNumber).padStart(2, "0")}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs text-slate-500">
+                    Make sure each student holds the printed HamTag card matching their number above.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleOpenQrLobby}
+                    className="px-8 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+                  >
+                    <Play size={16} />
+                    <span>Start HamScan</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* ====================================================================
+            STAGE 3: QR CODE & 6-CHAR ALPHANUMERIC ROOM CODE LOBBY (AUTO-STARTS ON SCAN / CODE ENTRY)
+           ==================================================================== */}
+        {activeNav === "live-session" && hostStage === "qr-lobby" && (() => {
+          const pairUrl =
+            typeof window !== "undefined"
+              ? `${window.location.origin}${window.location.pathname}?game=hamscan&scanRoom=${roomCode}`
+              : `?game=hamscan&scanRoom=${roomCode}`;
+
+          return (
+            <div className="flex-1 flex items-center justify-center py-4">
+              <div className="bg-white border border-slate-200 rounded-3xl max-w-4xl w-full p-6 sm:p-10 shadow-sm flex flex-col gap-8">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                  <button
+                    type="button"
+                    onClick={() => setHostStage("class-roster")}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <ChevronLeft size={15} />
+                    <span>Back to {activeClass?.name || "Student Cards"}</span>
+                  </button>
+
+                  <div className="text-xs font-semibold text-slate-500 tabular-nums">
+                    {activeClass ? `${activeClass.name} · ${classStudents.length} Students` : "Ready to Connect"}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
+                  {/* Left: Large Smartboard QR Code */}
+                  <div className="md:col-span-5 flex flex-col items-center justify-center">
+                    <div className="p-5 rounded-3xl bg-white border-2 border-slate-200 shadow-sm">
+                      <QRCodeSVG value={pairUrl} size={240} level="M" />
+                    </div>
+                  </div>
+
+                  {/* Right: 6-Character Letters & Numbers Room Code + Auto-Start Notice */}
+                  <div className="md:col-span-7 space-y-5 text-center md:text-left">
+                    <div className="space-y-1.5">
+                      <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                        Scan QR or Enter Room Code
+                      </h2>
+                      <p className="text-sm text-slate-600 leading-relaxed">
+                        Scan the QR code with your phone camera or enter the 6-character Room Code. HamScan will start automatically as soon as your scanner connects.
+                      </p>
+                    </div>
+
+                    <div className="p-5 rounded-2xl bg-slate-900 text-white space-y-2">
+                      <div className="text-xs font-semibold text-slate-400">
+                        6-Character Room Code (Letters & Numbers)
+                      </div>
+                      <div className="flex flex-wrap items-center justify-center md:justify-between gap-3">
+                        <span className="font-mono text-4xl sm:text-5xl font-black tracking-[0.22em] text-amber-400 tabular-nums">
+                          {roomCode}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(roomCode);
+                            setCopiedLobbyCode(true);
+                            window.setTimeout(() => setCopiedLobbyCode(false), 2000);
+                          }}
+                          className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <Copy size={14} />
+                          <span>{copiedLobbyCode ? "Copied" : "Copy Code"}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(pairUrl);
+                          setCopiedLobbyLink(true);
+                          window.setTimeout(() => setCopiedLobbyLink(false), 2000);
+                        }}
+                        className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Copy size={14} />
+                        <span>{copiedLobbyLink ? "Scanner Link Copied" : "Copy Scanner Link"}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHostStage("live-quiz");
+                          setIsScannerModalOpen(true);
+                        }}
+                        className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Camera size={14} />
+                        <span>Use Computer Camera Instead</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* ====================================================================
+            STAGE 4: LIVE QUIZ (Full-Screen Smartboard Stage + Live Class Roster)
+           ==================================================================== */}
+        {activeNav === "live-session" && hostStage === "live-quiz" && activeQuestion && (() => {
           const qHasMediaUrl = isMediaUrlValue(activeQuestion.text);
           const qParsed = splitEmbeddedMediaString(activeQuestion.text);
           const questionImgUrl =
@@ -1460,19 +2047,27 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
           return (
             <div className="flex-1 flex flex-col gap-4">
-              {/* Top Controls Bar (Phone Room Code & Panel Size Slider on Left, Question Navigation on Right) */}
+              {/* Top Controls Bar (Change Class, Phone Room Code & Panel Size Slider on Left, Question Navigation on Right) */}
               <div className="bg-white border border-slate-200 rounded-2xl px-5 py-3 flex flex-wrap items-center justify-between gap-4 shadow-2xs shrink-0">
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <button
-                    onClick={() => {
-                      setPhoneRoomInput("");
-                      setShowJoinPhoneModal(true);
-                    }}
-                    className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
-                    title="On your phone? Enter a Room Code here to turn this device into the camera scanner"
+                    type="button"
+                    onClick={() => setHostStage("class-roster")}
+                    className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                    title="View full-screen student card numbers or switch class"
                   >
-                    <Smartphone size={14} />
-                    <span>Enter Room Code on Phone</span>
+                    <Users size={14} />
+                    <span>Student Cards</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleOpenQrLobby}
+                    className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                    title="Show QR code and 6-character Room Code"
+                  >
+                    <QrCode size={14} />
+                    <span>QR & Code ({roomCode})</span>
                   </button>
 
                   {/* Quick Size Balance Slider synced with the Middle Divider */}
@@ -1508,14 +2103,14 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   </button>
 
                   <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-xs font-mono font-bold text-slate-800 tabular-nums">
-                    Question {currentQuestionIndex + 1} / {questions.length}
+                    Question {currentQuestionIndex + 1} / {effectiveQuestions.length}
                   </span>
 
                   <button
                     onClick={() =>
-                      setCurrentQuestionIndex((p) => Math.min(questions.length - 1, p + 1))
+                      setCurrentQuestionIndex((p) => Math.min(effectiveQuestions.length - 1, p + 1))
                     }
-                    disabled={currentQuestionIndex >= questions.length - 1}
+                    disabled={currentQuestionIndex >= effectiveQuestions.length - 1}
                     className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <span>Next</span>
@@ -1562,7 +2157,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
                         <span className="px-3.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 font-mono text-xs sm:text-sm font-bold uppercase tracking-wider">
-                          Question {currentQuestionIndex + 1} of {questions.length}
+                          Question {currentQuestionIndex + 1} of {effectiveQuestions.length}
                         </span>
                       </div>
 
@@ -2451,18 +3046,20 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     }
   }, []);
 
-  // 1. Multi-Channel Connection (Server API + BroadcastChannel + Firestore) & announce phoneConnected = true
+  // 1. Multi-Channel Connection (Server API + BroadcastChannel + Firestore) & announce phoneConnected = true & gameStarted = true
   useEffect(() => {
     if (!roomCode) return;
     const now = Date.now();
 
-    // Channel A: Announce & fetch immediately via Express Server API
+    // Channel A: Announce & fetch immediately via Express Server API so Host auto-starts immediately
     fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         roomCode,
         phoneConnected: true,
+        gameStarted: true,
+        phoneJoinedAt: now,
         lastPhonePingAt: now,
       }),
     })
@@ -2493,7 +3090,13 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
         bc = new BroadcastChannel(`hamscan_net_${roomCode}`);
         bc.postMessage({
           type: "phone_update",
-          room: { roomCode, phoneConnected: true, lastPhonePingAt: now },
+          room: {
+            roomCode,
+            phoneConnected: true,
+            gameStarted: true,
+            phoneJoinedAt: now,
+            lastPhonePingAt: now,
+          },
         });
         bc.onmessage = (ev) => {
           if (ev?.data?.type === "room_state" && ev.data.room) {
@@ -2510,6 +3113,8 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
       {
         roomCode,
         phoneConnected: true,
+        gameStarted: true,
+        phoneJoinedAt: now,
         lastPhonePingAt: now,
       },
       { merge: true }

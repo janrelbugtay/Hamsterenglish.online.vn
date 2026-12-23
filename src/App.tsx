@@ -42,6 +42,7 @@ import { HamScan } from "./views/HamScan";
 import { MySlides } from "./views/MySlides";
 import { Tutorials } from "./views/Tutorials";
 import { UniversalGameCreator } from "./views/UniversalGameCreator";
+const TreasureGo = React.lazy(() => import("./views/TreasureGo"));
 import { useAuth } from "./contexts/AuthContext";
 import { useLanguage } from "./contexts/LanguageContext";
 import { doc, getDoc, setDoc, onSnapshot, increment } from "firebase/firestore";
@@ -209,12 +210,43 @@ export default function App() {
     }
   };
 
+  // Synchronously detect direct TreasureGo student QR/link join (?game=treasure-go&room=XXXXXX)
+  const getUrlTreasureGoParams = (): { roomCode?: string; isStudentJoin: boolean } | null => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const searchParams = new URLSearchParams(window.location.search);
+      let gameParam = (searchParams.get('game') || '').toLowerCase();
+      let roomParam = searchParams.get('treasureRoom') || (gameParam === 'treasure-go' || gameParam === 'treasurego' ? searchParams.get('room') : null);
+      let roleParam = searchParams.get('role');
+
+      if (!gameParam && !roomParam && window.location.hash) {
+        const rawHash = window.location.hash;
+        if (rawHash.includes('treasure-go') || rawHash.includes('treasureRoom=')) {
+          const qPart = rawHash.includes('?') ? rawHash.split('?')[1] : rawHash.replace(/^#\/?/, '');
+          const hashParams = new URLSearchParams(qPart);
+          gameParam = (hashParams.get('game') || (rawHash.includes('treasure-go') ? 'treasure-go' : '')).toLowerCase();
+          roomParam = hashParams.get('treasureRoom') || hashParams.get('room');
+          roleParam = hashParams.get('role');
+        }
+      }
+
+      if (gameParam === 'treasure-go' || gameParam === 'treasurego' || searchParams.get('treasureRoom')) {
+        const cleanRoom = (roomParam || '').trim().replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 6);
+        return { roomCode: cleanRoom || undefined, isStudentJoin: roleParam !== 'host' };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
   const initialHwPin = getUrlHwPin();
-  const initialPaintball = !initialHwPin ? getUrlPaintballParams() : null;
-  const initialSumo = !initialHwPin && !initialPaintball ? getUrlSumoParams() : null;
-  const initialHamScan = !initialHwPin && !initialPaintball && !initialSumo ? getUrlHamScanParams() : null;
+  const initialTreasureGo = !initialHwPin ? getUrlTreasureGoParams() : null;
+  const initialPaintball = !initialHwPin && !initialTreasureGo ? getUrlPaintballParams() : null;
+  const initialSumo = !initialHwPin && !initialTreasureGo && !initialPaintball ? getUrlSumoParams() : null;
+  const initialHamScan = !initialHwPin && !initialTreasureGo && !initialPaintball && !initialSumo ? getUrlHamScanParams() : null;
   const recoveredSumoSession =
-    !initialHwPin && !initialPaintball && !initialSumo && !initialHamScan && !hasTabLaunchUrlParams()
+    !initialHwPin && !initialTreasureGo && !initialPaintball && !initialSumo && !initialHamScan && !hasTabLaunchUrlParams()
       ? readActiveSumoStudentSession()
       : null;
   const [isLockedHomeworkLink, setIsLockedHomeworkLink] = useState<boolean>(Boolean(initialHwPin));
@@ -222,6 +254,8 @@ export default function App() {
   const [currentView, setCurrentView] = useState<ViewState>(
     initialHwPin
       ? "homework"
+      : initialTreasureGo
+      ? "treasure-go"
       : initialPaintball
       ? "hamster-paintball"
       : initialSumo
@@ -235,6 +269,8 @@ export default function App() {
   const [selectedGame, setSelectedGame] = useState<any>(
     initialHwPin
       ? { pinCode: initialHwPin }
+      : initialTreasureGo
+      ? { roomCode: initialTreasureGo.roomCode, isStudentJoin: initialTreasureGo.isStudentJoin }
       : initialPaintball
       ? { roomCode: initialPaintball.roomCode }
       : initialSumo
@@ -280,6 +316,7 @@ export default function App() {
   // Listen to publishedGamesV2 from settings/general (skip while student is directly inside Hamster Paintball or Hamster Combat to avoid extra Firestore listener overhead on phones)
   useEffect(() => {
     if (
+      (currentView === "treasure-go" && Boolean(initialTreasureGo)) ||
       (currentView === "hamster-paintball" && Boolean(initialPaintball)) ||
       ((currentView === "sumo" || currentView === "push-wars") &&
         Boolean(
@@ -325,6 +362,7 @@ export default function App() {
       if (justLoggedIn) {
         const activePin = getUrlHwPin(true);
         const hasHwInUrl = Boolean(activePin) || isLockedHomeworkLink;
+        const activeTg = getUrlTreasureGoParams();
         const activePb = getUrlPaintballParams();
         const activeSumo = getUrlSumoParams();
         const activeHamScan = getUrlHamScanParams();
@@ -334,6 +372,10 @@ export default function App() {
 
         if (hasHwInUrl && activePin) {
           setSelectedGame((prev: any) => (prev?.pinCode ? prev : { pinCode: activePin }));
+        } else if (activeTg) {
+          setSelectedGame((prev: any) =>
+            prev?.roomCode ? prev : { roomCode: activeTg.roomCode, isStudentJoin: activeTg.isStudentJoin }
+          );
         } else if (activePb) {
           setSelectedGame((prev: any) =>
             prev?.roomCode ? prev : { roomCode: activePb.roomCode }
@@ -351,6 +393,7 @@ export default function App() {
         setCurrentView((prev) => {
           if (hasTabLaunchUrlParams() || isLockedGameTabRef.current) return prev;
           if (prev === 'homework' || hasHwInUrl) return 'homework';
+          if (prev === 'treasure-go' || activeTg) return 'treasure-go';
           if (prev === 'hamster-paintball' || activePb) return 'hamster-paintball';
           if (prev === 'sumo') return 'sumo';
           if (prev === 'push-wars') return 'push-wars';
@@ -550,6 +593,16 @@ export default function App() {
         setCurrentView('homework');
         return;
       }
+      const tgParams = getUrlTreasureGoParams();
+      if (tgParams) {
+        setSelectedGame((prev: any) => ({
+          ...(prev || {}),
+          roomCode: tgParams.roomCode,
+          isStudentJoin: tgParams.isStudentJoin,
+        }));
+        setCurrentView('treasure-go');
+        return;
+      }
       const pbParams = getUrlPaintballParams();
       if (pbParams) {
         setSelectedGame((prev: any) => ({ ...(prev || {}), roomCode: pbParams.roomCode }));
@@ -668,7 +721,7 @@ export default function App() {
 
   // Name Picker games, Homework, My Slides, and Hamster Paintball multiplayer links can be used freely by students without signing in
   const isNamePickerView = (v: ViewState) => v === "squid-game-picker" || v === "student-race";
-  const isPublicStudentView = (v: ViewState) => isNamePickerView(v) || v === "homework" || v === "public-dashboard" || v === "hamster-paintball" || v === "sleeping-hamster" || v === "my-slides" || v === "tutorials";
+  const isPublicStudentView = (v: ViewState) => isNamePickerView(v) || v === "homework" || v === "public-dashboard" || v === "hamster-paintball" || v === "treasure-go" || v === "sleeping-hamster" || v === "my-slides" || v === "tutorials";
 
   // Proactively redirect to home if visitor has no session and is on an action view
   useEffect(() => {
@@ -680,7 +733,7 @@ export default function App() {
     const hasSavedSumoRoom =
       (currentView === "sumo" || currentView === "push-wars") && Boolean(readActiveSumoStudentSession());
     const isJoiningStudentRoom =
-      ((currentView === "tic-tac-toe" || currentView === "sumo" || currentView === "push-wars" || currentView === "hamscan") &&
+      ((currentView === "tic-tac-toe" || currentView === "sumo" || currentView === "push-wars" || currentView === "hamscan" || currentView === "treasure-go") &&
         Boolean(selectedGame?.isStudentJoin || selectedGame?.roomCode || selectedGame?.scanRoom)) ||
       hasSavedSumoRoom ||
       (currentView === "hamscan" && hasUrlScanRoom);
@@ -711,6 +764,7 @@ export default function App() {
     "tic-tac-toe",
     "flashcards-match",
     "hamscan",
+    "treasure-go",
   ]);
 
   const STUDIO_TOOL_LOG_VIEWS = new Set<ViewState>([
@@ -1234,6 +1288,18 @@ export default function App() {
         return <SleepingHamster onViewChange={handleViewChange} />;
       case "hamscan":
         return <HamScan onViewChange={handleViewChange} initialGame={selectedGame} />;
+      case "treasure-go":
+        return (
+          <React.Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center min-h-screen bg-slate-950 text-amber-400">
+                <Loader2 className="w-10 h-10 animate-spin" />
+              </div>
+            }
+          >
+            <TreasureGo onViewChange={handleViewChange} initialGame={selectedGame} />
+          </React.Suspense>
+        );
       case "universal-creator":
         return <UniversalGameCreator onViewChange={handleViewChange} initialGame={selectedGame} />;
       case "dashboard":
@@ -1281,7 +1347,7 @@ export default function App() {
     "universal-creator", "mystery-box", "bubble-pop", "roller-coaster-quiz", "hamster-paintball", "slap-and-chop", "shark-attack", "yoga-quiz", "bubble-sentence-pro",
     "family-feud", "sumo", "push-wars", "hamster-pop-quiz", "student-race",
     "squid-game-picker", "letter-lock", "tic-tac-toe", "neon-chain",
-    "flashcards-match", "phonemic-master", "sleeping-hamster", "hamscan"
+    "flashcards-match", "phonemic-master", "sleeping-hamster", "hamscan", "treasure-go"
   ].includes(currentView);
   const isClass = currentView === "class-record" || currentView === "class-rewards";
   const isAutoFullscreenView = isGame || isClass || isTabLaunchPending || Boolean(newTabPickerGame) || isLockedGameTab;

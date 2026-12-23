@@ -4,6 +4,7 @@ import { extractGamePreviewMedia, PreviewMediaCandidate } from '../utils/gamePre
 import { parseOptionContent } from '../utils/mediaAndPresets';
 
 import noiseControlCardImg from '../assets/images/noise_control_card_1795022921714.jpg';
+import treasureGoCardImg from '../assets/images/treasurego_hamster_scanner_1797929421086.jpg';
 
 const hamsterPaintballCardImg = '/images/hamster-paintball-card.jpg';
 
@@ -571,6 +572,8 @@ export const GameThumbnail = React.memo(({
     'hamster-paintball': '/images/hamster-paintball-card.jpg?v=3',
     'tic-tac-toe': '/images/tic-tac-toe-card.jpg?v=3',
     'sleeping-hamster': noiseControlCardImg,
+    'treasure-go': treasureGoCardImg,
+    'treasurego': treasureGoCardImg,
   };
 
   const resolvedCardImg =

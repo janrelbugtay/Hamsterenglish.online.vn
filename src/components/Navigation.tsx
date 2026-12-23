@@ -291,6 +291,7 @@ export function Header({
     const visibleGames = STUDIO_GAMES.filter(
       (g) =>
         g.id === "hamster-paintball" ||
+        g.id === "treasure-go" ||
         resolvedIsAdmin ||
         publishedGames[g.id] !== false
     );

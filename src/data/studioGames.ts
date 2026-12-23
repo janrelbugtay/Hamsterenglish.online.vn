@@ -4,6 +4,7 @@ import { Game, GameCategoryId } from "../types";
 import noiseControlCardImg from "../assets/images/noise_control_card_1795022921714.jpg";
 import hamscanCardImg from "../assets/images/hamscan_classroom_banner_1796363160201.jpg";
 import hamsterCombatCardImg from "../assets/images/hamster_combat_card_1796549898053.jpg";
+import treasureGoCardImg from "../assets/images/treasurego_hamster_scanner_1797929421086.jpg";
 
 const mosquitoSlapCardImg = "/images/mosquito-slap-card.jpg?v=3";
 const hamsterPaintballCardImg = "/images/hamster-paintball-card.jpg?v=3";
@@ -58,6 +59,24 @@ export const STUDIO_GAMES: Game[] = [
     isAI: false,
     color: "from-blue-600 to-violet-600",
     icon: "📱",
+    category: "ar-camera",
+  },
+  {
+    id: "treasure-go",
+    title: "TreasureGo",
+    description:
+      "Explore. Discover. Learn. Earn! Multiplayer AR Classroom Treasure Hunt — scan your room for 3D glowing chests, solve educational challenges, and battle the Treasure Guardian!",
+    difficulty: "Medium",
+    players: "Multiplayer · AR QR & PIN",
+    time: "5-15m",
+    subject: "All Subjects & ESL",
+    grade: "Grade 1-12",
+    imageUrl: treasureGoCardImg,
+    isPopular: true,
+    isNew: true,
+    isAI: false,
+    color: "from-amber-500 via-emerald-600 to-slate-900",
+    icon: "🧭",
     category: "ar-camera",
   },
   {

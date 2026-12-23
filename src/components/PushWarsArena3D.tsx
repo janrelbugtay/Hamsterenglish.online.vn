@@ -536,21 +536,22 @@ export const PushWarsEnvironment: React.FC<PushWarsEnvironmentProps> = ({
     }
   };
 
-  useEffect(() => {
-    const el = internalRef.current;
-    if (!el) return;
-    if (!containerRef || !el.style.getPropertyValue('--pw-split')) {
-      el.style.setProperty('--pw-split', `${clamped}%`);
-      el.style.setProperty('--pw-divider-opacity', clamped <= 0.5 || clamped >= 99.5 ? '0' : '1');
-    }
-  }, [clamped, containerRef]);
-
   const { leftMeta, rightMeta } = getContrastingPushWarsPair(leftCharacter, rightCharacter);
 
   const blueWinningAll = winnerSide === 'left' || winner === 'Blue Team' || clamped >= 99.5;
   const pinkWinningAll =
     winnerSide === 'right' || winner === 'Pink Team' || winner === 'Red Team' || clamped <= 0.5;
   const isVictory = blueWinningAll || pinkWinningAll;
+
+  useEffect(() => {
+    const el = internalRef.current;
+    if (!el) return;
+    if (!containerRef || !el.style.getPropertyValue('--pw-split')) {
+      const targetPct = blueWinningAll ? 100 : pinkWinningAll ? 0 : clamped;
+      el.style.setProperty('--pw-split', `${targetPct}%`);
+      el.style.setProperty('--pw-divider-opacity', isVictory ? '0' : '1');
+    }
+  }, [clamped, containerRef, blueWinningAll, pinkWinningAll, isVictory]);
 
   return (
     <div
@@ -1313,7 +1314,7 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
 
       // Exact 5-push division:
       // Pushes 1..4 divide [10..90] into 4 equal steps across [minPlaySplitX, maxPlaySplitX]
-      // so both characters remain clearly visible; push 5 sweeps cleanly to 100% / 0% full-screen!
+      // so both characters remain clearly visible; push 5 sweeps cleanly across outer padding to 100% / 0%!
       const safeMargin = Math.min(
         W * 0.24,
         Math.max(baseLeftW, baseRightW) * 0.92 + edgePad
@@ -1321,13 +1322,22 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
       const minPlaySplitX = safeMargin;
       const maxPlaySplitX = Math.max(minPlaySplitX, W - safeMargin);
 
+      const envEl = p.envContainerRef?.current;
+      const envRect = envEl ? envEl.getBoundingClientRect() : null;
+      const canvasRect = envEl ? canvas.getBoundingClientRect() : null;
+      const cssScaleX = canvasRect ? canvasRect.width / Math.max(1, W) : 1;
+      const padLeftCanvas =
+        envRect && canvasRect ? Math.max(0, canvasRect.left - envRect.left) / Math.max(0.001, cssScaleX) : 0;
+      const padRightCanvas =
+        envRect && canvasRect ? Math.max(0, envRect.right - canvasRect.right) / Math.max(0.001, cssScaleX) : 0;
+
       let splitX: number;
       if (sim.smoothPos >= 90) {
         const sweepT = Math.min(1, Math.max(0, (sim.smoothPos - 90) / 10));
-        splitX = maxPlaySplitX + sweepT * (W - maxPlaySplitX);
+        splitX = maxPlaySplitX + sweepT * (W + padRightCanvas - maxPlaySplitX);
       } else if (sim.smoothPos <= 10) {
         const sweepT = Math.min(1, Math.max(0, (10 - sim.smoothPos) / 10));
-        splitX = minPlaySplitX * (1 - sweepT);
+        splitX = minPlaySplitX - sweepT * (minPlaySplitX + padLeftCanvas);
       } else {
         const playT = (sim.smoothPos - 10) / 80;
         splitX = minPlaySplitX + playT * (maxPlaySplitX - minPlaySplitX);
@@ -1342,31 +1352,18 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
       sim.lastFloorY = floorY;
       sim.lastContactY = contactY;
 
-      const envEl = p.envContainerRef?.current;
-      if (envEl) {
+      if (envEl && envRect && canvasRect) {
         if (fullySwept) {
           const exactPct = blueWonAll ? 100 : 0;
           sim.lastEnvSplitPct = exactPct;
           envEl.style.setProperty('--pw-split', `${exactPct}%`);
           envEl.style.setProperty('--pw-divider-opacity', '0');
         } else {
-          const envRect = envEl.getBoundingClientRect();
-          const canvasRect = canvas.getBoundingClientRect();
-          const cssScaleX = canvasRect.width / Math.max(1, W);
           const screenSplitX = canvasRect.left + splitX * cssScaleX;
-          let envSplitPct = Math.max(
+          const envSplitPct = Math.max(
             0,
             Math.min(100, ((screenSplitX - envRect.left) / Math.max(1, envRect.width)) * 100)
           );
-          // Compensate for outer PushWarsEnvironment padding on the 5th (final) push
-          // so the winning color smoothly covers 100% of the screen edge-to-edge!
-          if (sim.smoothPos > 90) {
-            const sweepT = Math.min(1, (sim.smoothPos - 90) / 10);
-            envSplitPct = envSplitPct + (100 - envSplitPct) * sweepT;
-          } else if (sim.smoothPos < 10) {
-            const sweepT = Math.min(1, (10 - sim.smoothPos) / 10);
-            envSplitPct = envSplitPct * (1 - sweepT);
-          }
           sim.lastEnvSplitPct = envSplitPct;
           envEl.style.setProperty('--pw-split', `${envSplitPct.toFixed(3)}%`);
           envEl.style.setProperty('--pw-divider-opacity', '1');
