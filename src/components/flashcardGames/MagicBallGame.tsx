@@ -7,12 +7,12 @@ import {
   Sparkles,
   Check,
   X,
-  Eye,
-  EyeOff,
   BookOpen,
   SkipForward,
   Shuffle,
   Star,
+  Music,
+  VolumeX,
 } from 'lucide-react';
 import {
   FlashcardGameSharedProps,
@@ -21,9 +21,9 @@ import {
   shuffleArray,
 } from './flashcardGameUtils';
 import { getInstantCartoonPng } from '../../utils/mediaAndPresets';
+import { TimerMusicHandle, TimerMusicPlayer } from '../whatsMissing/TimerMusicPlayer';
 
 type BallPhase = 'CLOSED' | 'COUNTDOWN' | 'WRONG_REVEAL' | 'OPENED' | 'SUMMARY';
-type PeekStyle = 'peek' | 'shadow' | 'audio';
 
 interface AnalyzedMagicCard {
   id: string;
@@ -31,6 +31,11 @@ interface AnalyzedMagicCard {
   media: string;
   clueText: string;
   speakText: string;
+}
+
+export interface MagicBallGameProps extends FlashcardGameSharedProps {
+  soundEnabled?: boolean;
+  soundVolume?: number;
 }
 
 const MAX_OPTIONS_PER_ROUND = 6;
@@ -89,13 +94,14 @@ export function MagicBallGame({
   onPlaySfx,
   onTriggerConfetti,
   onShowPodium,
-}: FlashcardGameSharedProps) {
+  soundEnabled = true,
+  soundVolume = 75,
+}: MagicBallGameProps) {
   const analyzedCards = useMemo(() => analyzeFlashcardsForMagicBall(cards), [cards]);
 
   const [deck, setDeck] = useState<AnalyzedMagicCard[]>(() => shuffleArray(analyzedCards));
   const [roundIdx, setRoundIdx] = useState<number>(0);
   const [phase, setPhase] = useState<BallPhase>('CLOSED');
-  const [peekStyle, setPeekStyle] = useState<PeekStyle>('peek');
   const [wrongOptionIds, setWrongOptionIds] = useState<string[]>([]);
   const [pendingOptionId, setPendingOptionId] = useState<string | null>(null);
   const [countdownNum, setCountdownNum] = useState<number>(COUNTDOWN_SECONDS);
@@ -104,8 +110,10 @@ export function MagicBallGame({
   const [firstTryStreak, setFirstTryStreak] = useState<number>(0);
   const [lastPointsAwarded, setLastPointsAwarded] = useState<number>(0);
   const [showReviewModal, setShowReviewModal] = useState<boolean>(false);
+  const [musicOn, setMusicOn] = useState<boolean>(true);
 
   const timersRef = useRef<number[]>([]);
+  const musicRef = useRef<TimerMusicHandle | null>(null);
 
   const clearTimers = useCallback(() => {
     timersRef.current.forEach((id) => window.clearTimeout(id));
@@ -113,7 +121,10 @@ export function MagicBallGame({
   }, []);
 
   useEffect(() => {
-    return () => clearTimers();
+    return () => {
+      clearTimers();
+      musicRef.current?.stop();
+    };
   }, [clearTimers]);
 
   // Reset if incoming flashcard deck changes
@@ -137,21 +148,16 @@ export function MagicBallGame({
     return buildOptionsForCard(currentCard, analyzedCards);
   }, [currentCard, analyzedCards]);
 
-  // Auto-speak word in Audio-Only Mystery mode when a new ball appears
-  useEffect(() => {
-    if (phase === 'CLOSED' && peekStyle === 'audio' && currentCard?.speakText) {
-      const t = window.setTimeout(() => {
-        onSpeakText(currentCard.speakText);
-      }, 240);
-      return () => window.clearTimeout(t);
-    }
-  }, [phase, peekStyle, currentCard, onSpeakText]);
-
   const activeTeam = teams[activeTeamIndex] || teams[0];
 
   const handleSelectOption = (option: AnalyzedMagicCard) => {
     if (!currentCard || phase !== 'CLOSED') return;
     if (wrongOptionIds.includes(option.id)) return;
+
+    // Ensure background music starts cleanly on user gesture if browser paused autoplay
+    if (musicOn && soundEnabled && soundVolume > 0) {
+      musicRef.current?.play();
+    }
 
     clearTimers();
     setPendingOptionId(option.id);
@@ -218,9 +224,13 @@ export function MagicBallGame({
     clearTimers();
     if (roundIdx + 1 >= deck.length) {
       setPhase('SUMMARY');
+      musicRef.current?.stop();
       onPlaySfx('victory');
       onTriggerConfetti('win');
       return;
+    }
+    if (musicOn && soundEnabled && soundVolume > 0) {
+      musicRef.current?.play();
     }
     onNextTurn();
     setRoundIdx((prev) => prev + 1);
@@ -230,7 +240,7 @@ export function MagicBallGame({
     setLastPointsAwarded(0);
     setPhase('CLOSED');
     onPlaySfx('deal');
-  }, [clearTimers, deck.length, onNextTurn, onPlaySfx, onTriggerConfetti, roundIdx]);
+  }, [clearTimers, deck.length, musicOn, onNextTurn, onPlaySfx, onTriggerConfetti, roundIdx, soundEnabled, soundVolume]);
 
   const handleRestartDeck = () => {
     clearTimers();
@@ -243,6 +253,9 @@ export function MagicBallGame({
     setFirstTryStreak(0);
     setLastPointsAwarded(0);
     setPhase('CLOSED');
+    if (musicOn && soundEnabled && soundVolume > 0) {
+      musicRef.current?.play();
+    }
     onPlaySfx('shuffle');
   };
 
@@ -275,8 +288,18 @@ export function MagicBallGame({
     );
   }
 
+  const shouldPlayMusic = musicOn && phase !== 'SUMMARY';
+
   return (
     <div className="relative flex-1 flex flex-col min-h-0 w-full max-w-[1600px] mx-auto px-3 sm:px-6 lg:px-10 pb-3 select-none">
+      {/* Shared What's Missing? Classroom Background Music */}
+      <TimerMusicPlayer
+        ref={musicRef}
+        shouldPlay={shouldPlayMusic}
+        soundEnabled={soundEnabled && musicOn}
+        soundVolume={soundVolume}
+      />
+
       {/* Custom Compositor-Only Poké Ball Animations */}
       <style>{`
         @keyframes magicBallFloat {
@@ -350,48 +373,30 @@ export function MagicBallGame({
           )}
         </div>
 
-        {/* Center: Peek Mode Segmented Controls */}
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-900/90 border border-white/10">
-          <button
-            type="button"
-            onClick={() => setPeekStyle('peek')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
-              peekStyle === 'peek'
-                ? 'bg-red-500 text-white shadow'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <Eye size={13} />
-            <span>Crystal Peek</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setPeekStyle('shadow')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
-              peekStyle === 'shadow'
-                ? 'bg-indigo-500 text-white shadow'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <EyeOff size={13} />
-            <span>Shadow</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setPeekStyle('audio')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
-              peekStyle === 'audio'
-                ? 'bg-amber-400 text-slate-950 shadow'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <Volume2 size={13} />
-            <span>Audio Only</span>
-          </button>
-        </div>
-
-        {/* Right: Review Cards & Shuffle/Skip */}
+        {/* Right: Music Toggle, Review Cards, Skip & Shuffle */}
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !musicOn;
+              setMusicOn(next);
+              if (next && soundEnabled && soundVolume > 0) {
+                musicRef.current?.play();
+              } else {
+                musicRef.current?.pause();
+              }
+            }}
+            className={`px-3.5 py-1.5 rounded-xl font-black text-xs flex items-center gap-1.5 border transition cursor-pointer whitespace-nowrap ${
+              musicOn && soundEnabled
+                ? 'bg-emerald-500/90 hover:bg-emerald-400 border-emerald-300/70 text-slate-950 shadow'
+                : 'bg-white/10 hover:bg-white/20 border-white/15 text-slate-300'
+            }`}
+            title={musicOn ? 'Pause background music' : 'Play background music'}
+          >
+            {musicOn && soundEnabled ? <Music size={14} /> : <VolumeX size={14} />}
+            <span>{musicOn && soundEnabled ? 'Music On' : 'Music Off'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setShowReviewModal(true)}
@@ -400,6 +405,7 @@ export function MagicBallGame({
             <BookOpen size={14} />
             <span>Review Cards</span>
           </button>
+
           {phase === 'CLOSED' && (
             <button
               type="button"
@@ -411,6 +417,7 @@ export function MagicBallGame({
               <span>Skip</span>
             </button>
           )}
+
           <button
             type="button"
             onClick={handleRestartDeck}
@@ -499,7 +506,7 @@ export function MagicBallGame({
           />
 
           {/* ============================================================== */}
-          {/* LEFT STAGE: BESPOKE 3D INTERACTIVE POKÉ BALL WITH CARD INSIDE  */}
+          {/* LEFT STAGE: SOLID MYSTERY POKÉ BALL (IMAGE REVEALS ON OPEN!)   */}
           {/* ============================================================== */}
           <div className="relative z-10 lg:col-span-6 h-full flex flex-col items-center justify-center p-5 sm:p-8">
             <div className="relative flex flex-col items-center justify-center">
@@ -574,17 +581,17 @@ export function MagicBallGame({
                 </div>
               )}
 
-              {/* INTERACTIVE POKÉ BALL WRAPPER */}
+              {/* INTERACTIVE SOLID POKÉ BALL WRAPPER */}
               <div
                 key={`ball_${currentCard?.id}_${phase === 'COUNTDOWN' ? `cd_${countdownNum}` : shakeCount}`}
                 onClick={() => {
+                  if (musicOn && soundEnabled && soundVolume > 0) {
+                    musicRef.current?.play();
+                  }
                   if (phase === 'OPENED' && currentCard?.speakText) {
                     onSpeakText(currentCard.speakText);
                   } else if (phase === 'CLOSED') {
                     onPlaySfx('tick');
-                    if (peekStyle === 'audio' && currentCard?.speakText) {
-                      onSpeakText(currentCard.speakText);
-                    }
                   }
                 }}
                 role="button"
@@ -593,7 +600,7 @@ export function MagicBallGame({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    if (currentCard?.speakText && (phase === 'OPENED' || peekStyle === 'audio')) {
+                    if (phase === 'OPENED' && currentCard?.speakText) {
                       onSpeakText(currentCard.speakText);
                     }
                   }
@@ -611,7 +618,7 @@ export function MagicBallGame({
                 }}
               >
                 {/* ====================================================== */}
-                {/* 1. BOTTOM WHITE HEMISPHERE (DROPS SLIGHTLY WHEN OPEN!) */}
+                {/* 1. SOLID BOTTOM WHITE HEMISPHERE (DROPS ON OPEN!)      */}
                 {/* ====================================================== */}
                 <div
                   className="absolute inset-0 rounded-full transition-all duration-500 ease-out"
@@ -636,52 +643,8 @@ export function MagicBallGame({
                 </div>
 
                 {/* ====================================================== */}
-                {/* 2. INTERIOR CHAMBER IMAGE (VISIBLE INSIDE CRYSTAL BALL */}
-                {/*    BEFORE OPENING + POPS OUT HUGE WHEN OPENED!)        */}
-                {/* ====================================================== */}
-                {phase !== 'OPENED' && currentCard && (
-                  <div
-                    className="absolute inset-3 rounded-full overflow-hidden flex items-center justify-center pointer-events-none"
-                    style={{
-                      background:
-                        peekStyle === 'audio'
-                          ? 'transparent'
-                          : 'radial-gradient(circle at 50% 42%, rgba(255,255,255,0.96) 0%, rgba(226,232,240,0.88) 65%, rgba(148,163,184,0.65) 100%)',
-                    }}
-                  >
-                    {peekStyle !== 'audio' && (
-                      <div
-                        className={`w-[68%] h-[68%] -mt-6 flex items-center justify-center transition-all duration-300 ${
-                          peekStyle === 'shadow'
-                            ? 'brightness-0 contrast-200 opacity-75 scale-95'
-                            : 'opacity-95 scale-100'
-                        }`}
-                      >
-                        {currentCard.media ? (
-                          <FlashcardMediaThumb
-                            media={currentCard.media}
-                            alt="Mystery flashcard inside Poké Ball"
-                            className="w-full h-full object-contain drop-shadow-[0_6px_12px_rgba(15,23,42,0.35)]"
-                            emojiStyle={{ fontSize: '6.5rem' }}
-                          />
-                        ) : (
-                          <div className="px-4 py-3 rounded-2xl bg-slate-900/85 text-white text-center border-2 border-sky-300/60 shadow-lg">
-                            <p className="text-xs font-black uppercase tracking-wider text-sky-300">
-                              Clue
-                            </p>
-                            <p className="text-lg sm:text-xl font-black leading-snug mt-0.5">
-                              {currentCard.clueText || 'Listen & Guess!'}
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* ====================================================== */}
-                {/* 3. TOP CRIMSON POKÉ DOME (TRANSLUCENT GLASS IN PEEK    */}
-                {/*    MODE, SOLID IN AUDIO MODE, HINGES OPEN ON CORRECT!) */}
+                {/* 2. SOLID GLOSSY CRIMSON POKÉ DOME (NO IMAGE OR SHADOW  */}
+                {/*    INSIDE WHILE CLOSED — HINGES OPEN ON CORRECT!)      */}
                 {/* ====================================================== */}
                 <div
                   className="absolute inset-0 rounded-full transition-all duration-500 ease-out pointer-events-none"
@@ -693,14 +656,10 @@ export function MagicBallGame({
                         ? 'translate3d(-12%, -54%, 0) rotate(-26deg) scale(0.9)'
                         : 'translate3d(0, 0, 0) rotate(0deg)',
                     background:
-                      peekStyle === 'audio' || phase === 'OPENED'
-                        ? 'radial-gradient(circle at 32% 24%, #ff6b6b 0%, #ef4444 42%, #b91c1c 88%, #7f1d1d 100%)'
-                        : 'radial-gradient(circle at 32% 24%, rgba(255,115,115,0.48) 0%, rgba(239,68,68,0.34) 48%, rgba(185,28,28,0.52) 86%, rgba(127,29,29,0.68) 100%)',
+                      'radial-gradient(circle at 32% 24%, #ff6b6b 0%, #ef4444 42%, #b91c1c 86%, #7f1d1d 100%)',
                     border: '8px solid #0f172a',
                     boxShadow:
-                      peekStyle === 'audio'
-                        ? 'inset 0 14px 24px rgba(255,255,255,0.28)'
-                        : 'inset 0 16px 26px rgba(255,255,255,0.48), inset 0 -10px 18px rgba(153,27,27,0.35)',
+                      'inset 0 16px 26px rgba(255,255,255,0.34), inset 0 -10px 18px rgba(127,29,29,0.45)',
                   }}
                 >
                   {/* Glossy Curved Poké Ball Specular Highlight */}
@@ -716,7 +675,7 @@ export function MagicBallGame({
                 </div>
 
                 {/* ====================================================== */}
-                {/* 4. EQUATORIAL BLACK BELT & ICONIC CENTER LATCH BUTTON  */}
+                {/* 3. EQUATORIAL BLACK BELT & ICONIC CENTER LATCH BUTTON  */}
                 {/* ====================================================== */}
                 <div
                   className={`absolute inset-x-1 top-1/2 -translate-y-1/2 flex items-center justify-center transition-all duration-400 pointer-events-none ${
@@ -732,7 +691,7 @@ export function MagicBallGame({
                           ? 'bg-amber-300 border-white shadow-[0_0_32px_rgba(250,204,21,1)] scale-110'
                           : phase === 'WRONG_REVEAL'
                           ? 'bg-rose-500 border-rose-200 shadow-[0_0_32px_rgba(244,63,94,1)] scale-105'
-                          : 'bg-gradient-to-b from-white via-slate-100 to-slate-200 border-slate-400 shadow-[0_0_16px_rgba(56,189,248,0.45)]'
+                          : 'bg-gradient-to-b from-white via-slate-100 to-slate-200 border-slate-400 shadow-[0_0_18px_rgba(56,189,248,0.55)]'
                       }`}
                     >
                       <div
@@ -741,21 +700,15 @@ export function MagicBallGame({
                             ? 'bg-amber-400 border-amber-100 animate-pulse'
                             : phase === 'WRONG_REVEAL'
                             ? 'bg-rose-600 border-white'
-                            : peekStyle === 'audio'
-                            ? 'bg-amber-400 border-amber-200 animate-pulse'
                             : 'bg-white border-slate-300'
                         }`}
-                      >
-                        {peekStyle === 'audio' && phase === 'CLOSED' && (
-                          <Volume2 size={14} className="text-slate-950" />
-                        )}
-                      </div>
+                      />
                     </div>
                   </div>
                 </div>
 
                 {/* ====================================================== */}
-                {/* 5. POPPED-OUT FULL-COLOR FLASHCARD REVEAL (WHEN OPEN!) */}
+                {/* 4. POPPED-OUT FULL-COLOR FLASHCARD REVEAL (WHEN OPEN!) */}
                 {/* ====================================================== */}
                 {phase === 'OPENED' && currentCard && (
                   <div
@@ -848,9 +801,7 @@ export function MagicBallGame({
                   ? `Checking... ${countdownNum}!`
                   : phase === 'WRONG_REVEAL'
                   ? 'Oops! The Poké Ball Stayed Shut!'
-                  : peekStyle === 'audio'
-                  ? 'Listen & Read to Unlock'
-                  : 'Read & Click the Matching Word'}
+                  : 'Mystery Poké Ball · Guess the Hidden Card'}
               </p>
               <h2 className="text-2xl sm:text-3xl lg:text-4xl font-black text-white tracking-tight text-balance">
                 What is inside the Magic Ball?
@@ -948,7 +899,7 @@ export function MagicBallGame({
                 </p>
               ) : (
                 <p className="text-sm font-bold text-slate-400">
-                  Click the matching word to start the 3-second Poké Ball countdown!
+                  Click a word to start the 3-second Poké Ball countdown!
                 </p>
               )}
             </div>

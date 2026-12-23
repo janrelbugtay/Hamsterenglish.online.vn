@@ -5421,7 +5421,13 @@ export function FlashcardsMatch({
                     {playMode === 'speed-match' && <SpeedMatchGame {...sharedProps} />}
                     {playMode === 'spin-wheel' && <SpinWheelGame {...sharedProps} />}
                     {playMode === 'spelling-scramble' && <SpellingScrambleGame {...sharedProps} />}
-                    {playMode === 'magic-ball' && <MagicBallGame {...sharedProps} />}
+                    {playMode === 'magic-ball' && (
+                      <MagicBallGame
+                        {...sharedProps}
+                        soundEnabled={soundEnabled}
+                        soundVolume={soundVolume}
+                      />
+                    )}
                   </React.Fragment>
                 )}
               </div>
