@@ -20,6 +20,7 @@ import {
   createUnifiedFolder,
   UnifiedFolderItem,
 } from "../lib/gameStore";
+import { videoQuizCardImg } from "../data/gameCardArt";
 
 const customStyles = `
   @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap');
@@ -2137,7 +2138,7 @@ export function HamsterPopQuiz({
           <FullscreenButton targetId="game-container" />
           <div className="flex items-center gap-2.5 text-left ml-0.5 min-w-0">
             <img
-              src="/images/video-quiz-card-v3.jpg?v=3"
+              src={videoQuizCardImg}
               onError={(e) => {
                 (e.currentTarget as HTMLImageElement).src = '/assets/aistudio/image_3b5337e9.png';
               }}
@@ -2543,7 +2544,7 @@ function SetupStudioView({
         <div className="flex flex-col sm:flex-row items-center gap-5 pb-5 border-b border-[#E6E0D4]">
           <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden shrink-0 border-2 border-indigo-200 shadow-md bg-indigo-50">
             <img
-              src="/images/video-quiz-card-v3.jpg?v=3"
+              src={videoQuizCardImg}
               onError={(e) => {
                 (e.currentTarget as HTMLImageElement).src = '/assets/aistudio/image_3b5337e9.png';
               }}

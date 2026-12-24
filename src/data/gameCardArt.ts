@@ -1,3 +1,4 @@
+import hamsterBrandLogoImg from "../assets/images/cards/hamster-logo-transparent.png";
 import hamsterMascotFallbackImg from "../assets/images/hamster_mascot_fullbody_1795367067754.jpg";
 
 // Existing Vite-bundled covers
@@ -6,24 +7,23 @@ import treasureGoCardImg from "../assets/images/treasure_go_card_1797924330794.j
 import noiseControlCardImg from "../assets/images/noise_control_card_1795022921714.jpg";
 import hamsterCombatCardImg from "../assets/images/hamster_combat_card_1796549898053.jpg";
 
-// Card covers & brand logo served directly from /public/images/
-const hamsterBrandLogoImg = "/images/hamster-logo-transparent.png";
-const mosquitoSlapCardImg = "/images/mosquito-slap-card.jpg";
-const bubblePopCardImg = "/images/bubble-pop-card.jpg";
-const rollerCoasterQuizCardImg = "/images/roller-coaster-quiz-card.jpg";
-const yogaQuizCardImg = "/images/yoga-quiz-card.jpg";
-const pushWarsCardImg = "/images/push-wars-card.jpg";
-const mysteryBoxCardImg = "/images/mystery-box-card.jpg";
-const neonChainCardImg = "/images/neon-chain-card.jpg";
-const bubbleIslandCardImg = "/images/bubble-island-card.jpg";
-const sharkAttackCardImg = "/images/shark-attack-card.jpg";
-const familyFeudCardImg = "/images/family-feud-card.jpg";
-const hamsterPaintballCardImg = "/images/hamster-paintball-card.jpg";
-const ticTacToeCardImg = "/images/tic-tac-toe-card.jpg";
-const namePickerCardImg = "/images/name-picker-card-v3.png";
-const flashcardsCardImg = "/images/flashcards-card-v3.jpg";
-const videoQuizCardImg = "/images/video-quiz-card-v3.jpg";
-const phonemicMasterCardImg = "/images/phonemic-master-card-v3.jpg";
+// All game card covers bundled directly by Vite so they load reliably in dev & production
+import mosquitoSlapCardImg from "../assets/images/cards/mosquito-slap-card.jpg";
+import bubblePopCardImg from "../assets/images/cards/bubble-pop-card.jpg";
+import rollerCoasterQuizCardImg from "../assets/images/cards/roller-coaster-quiz-card.jpg";
+import yogaQuizCardImg from "../assets/images/cards/yoga-quiz-card.jpg";
+import pushWarsCardImg from "../assets/images/cards/push-wars-card.jpg";
+import mysteryBoxCardImg from "../assets/images/cards/mystery-box-card.jpg";
+import neonChainCardImg from "../assets/images/cards/neon-chain-card.jpg";
+import bubbleIslandCardImg from "../assets/images/cards/bubble-island-card.jpg";
+import sharkAttackCardImg from "../assets/images/cards/shark-attack-card.jpg";
+import familyFeudCardImg from "../assets/images/cards/family-feud-card.jpg";
+import hamsterPaintballCardImg from "../assets/images/cards/hamster-paintball-card.jpg";
+import ticTacToeCardImg from "../assets/images/cards/tic-tac-toe-card.jpg";
+import namePickerCardImg from "../assets/images/cards/name-picker-card-v3.png";
+import flashcardsCardImg from "../assets/images/cards/flashcards-card-v3.jpg";
+import videoQuizCardImg from "../assets/images/cards/video-quiz-card-v3.jpg";
+import phonemicMasterCardImg from "../assets/images/cards/phonemic-master-card-v3.jpg";
 
 export {
   hamsterBrandLogoImg,
