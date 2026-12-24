@@ -16,6 +16,11 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import {
+  fetchGlbArrayBuffer,
+  getCachedFighterSnapshot,
+  warmSnapshotCacheFromIDB,
+} from './Sumo3DCharacter';
 
 export interface GlbLibraryCharacter {
   id: string;
@@ -173,17 +178,114 @@ function formatAnimationDisplayName(rawName: string, idx: number): string {
 }
 
 // ============================================================================
-// SHARED OFFSCREEN STUDIO PBR THUMBNAIL RENDERER FOR .GLB GALLERY CARDS
+// SHARED OFFSCREEN STUDIO PBR THUMBNAIL RENDERER + PERSISTENT IDB CACHE
 // ============================================================================
+const CHARLIB_THUMB_IDB_NAME = 'charlib-3d-thumbs-v2';
+const CHARLIB_THUMB_IDB_STORE = 'thumbs';
 const glbThumbnailCache = new Map<string, string>();
-const glbThumbnailQueue: Array<{
-  url: string;
-  resolve: (dataUrl: string) => void;
-}> = [];
-let glbThumbProcessing = false;
+const glbThumbnailInflight = new Map<string, Promise<string>>();
+let charLibIdbPromise: Promise<IDBDatabase | null> | null = null;
+let charLibWarmPromise: Promise<void> | null = null;
 let sharedThumbRenderer: THREE.WebGLRenderer | null = null;
 let sharedThumbEnvRT: THREE.WebGLRenderTarget | null = null;
 const sharedGltfLoader = new GLTFLoader();
+let thumbRenderChain: Promise<void> = Promise.resolve();
+
+// 4-way parallel GLB buffer prefetch pool (shares Cache API with in-game Hamster Combat!)
+const MAX_PARALLEL_THUMB_FETCHES = 4;
+let activeThumbFetches = 0;
+const thumbFetchWaiters: Array<() => void> = [];
+
+function acquireThumbFetchSlot(): Promise<void> {
+  if (activeThumbFetches < MAX_PARALLEL_THUMB_FETCHES) {
+    activeThumbFetches++;
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    thumbFetchWaiters.push(() => {
+      activeThumbFetches++;
+      resolve();
+    });
+  });
+}
+
+function releaseThumbFetchSlot() {
+  activeThumbFetches = Math.max(0, activeThumbFetches - 1);
+  const next = thumbFetchWaiters.shift();
+  if (next) next();
+}
+
+function openCharLibThumbIDB(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (charLibIdbPromise) return charLibIdbPromise;
+  charLibIdbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(CHARLIB_THUMB_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(CHARLIB_THUMB_IDB_STORE)) {
+          db.createObjectStore(CHARLIB_THUMB_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return charLibIdbPromise;
+}
+
+function warmCharLibThumbsFromIDB(): Promise<void> {
+  if (charLibWarmPromise) return charLibWarmPromise;
+  charLibWarmPromise = (async () => {
+    await warmSnapshotCacheFromIDB().catch(() => {});
+    const db = await openCharLibThumbIDB();
+    if (!db) return;
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(CHARLIB_THUMB_IDB_STORE, 'readonly');
+        const store = tx.objectStore(CHARLIB_THUMB_IDB_STORE);
+        const req = store.openCursor();
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) {
+            resolve();
+            return;
+          }
+          if (typeof cursor.key === 'string' && typeof cursor.value === 'string' && cursor.value.length > 100) {
+            if (!glbThumbnailCache.has(cursor.key)) {
+              glbThumbnailCache.set(cursor.key, cursor.value);
+            }
+          }
+          cursor.continue();
+        };
+        req.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  })();
+  return charLibWarmPromise;
+}
+
+async function saveCharLibThumbToIDB(url: string, dataUrl: string): Promise<void> {
+  try {
+    const db = await openCharLibThumbIDB();
+    if (!db) return;
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(CHARLIB_THUMB_IDB_STORE, 'readwrite');
+      tx.objectStore(CHARLIB_THUMB_IDB_STORE).put(dataUrl, url);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {}
+}
+
+// Start warming IDB caches immediately when module loads
+if (typeof window !== 'undefined') {
+  warmCharLibThumbsFromIDB().catch(() => {});
+}
 
 function getSharedThumbStudio(): {
   renderer: THREE.WebGLRenderer;
@@ -191,7 +293,16 @@ function getSharedThumbStudio(): {
 } | null {
   if (typeof document === 'undefined') return null;
   if (sharedThumbRenderer && sharedThumbEnvRT) {
-    return { renderer: sharedThumbRenderer, envTexture: sharedThumbEnvRT.texture };
+    try {
+      const gl = sharedThumbRenderer.getContext();
+      if (gl && !gl.isContextLost()) {
+        return { renderer: sharedThumbRenderer, envTexture: sharedThumbEnvRT.texture };
+      }
+    } catch {}
+    try { sharedThumbEnvRT.dispose(); } catch {}
+    try { sharedThumbRenderer.dispose(); } catch {}
+    sharedThumbRenderer = null;
+    sharedThumbEnvRT = null;
   }
   try {
     const renderer = new THREE.WebGLRenderer({
@@ -200,7 +311,7 @@ function getSharedThumbStudio(): {
       preserveDrawingBuffer: true,
       powerPreference: 'default',
     });
-    renderer.setSize(420, 460);
+    renderer.setSize(300, 330);
     renderer.setPixelRatio(1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -283,98 +394,137 @@ function disposeObjectTree(root: THREE.Object3D) {
   });
 }
 
-async function processThumbnailQueue() {
-  if (glbThumbProcessing) return;
-  glbThumbProcessing = true;
+function parseGlbArrayBuffer(buffer: ArrayBuffer, url: string): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const baseUrl = url.slice(0, url.lastIndexOf('/') + 1);
+    sharedGltfLoader.parse(buffer, baseUrl, resolve, reject);
+  });
+}
 
-  while (glbThumbnailQueue.length > 0) {
-    const job = glbThumbnailQueue.shift();
-    if (!job) break;
-
-    const existing = glbThumbnailCache.get(job.url);
-    if (existing) {
-      job.resolve(existing);
-      continue;
-    }
-
-    try {
-      const studio = getSharedThumbStudio();
-      if (!studio) {
-        job.resolve('');
-        continue;
+function renderBufferToThumbDataUrl(buffer: ArrayBuffer, url: string): Promise<string> {
+  return new Promise<string>((resolve) => {
+    thumbRenderChain = thumbRenderChain.then(async () => {
+      const already = glbThumbnailCache.get(url);
+      if (already) {
+        resolve(already);
+        return;
       }
+      let pivot: THREE.Group | null = null;
+      try {
+        const studio = getSharedThumbStudio();
+        if (!studio) {
+          resolve('');
+          return;
+        }
+        const gltf = await parseGlbArrayBuffer(buffer, url);
+        const model = gltf.scene || gltf.scenes[0];
+        if (!model) {
+          resolve('');
+          return;
+        }
 
-      const gltf = await sharedGltfLoader.loadAsync(job.url);
-      const model = gltf.scene || gltf.scenes[0];
-      if (!model) {
-        job.resolve('');
-        continue;
+        const scene = new THREE.Scene();
+        scene.environment = studio.envTexture;
+        scene.environmentIntensity = 0.9;
+
+        const hemiLight = new THREE.HemisphereLight('#fffaf2', '#5b4c42', 1.05);
+        hemiLight.position.set(0, 8, 0);
+        scene.add(hemiLight);
+
+        const keyLight = new THREE.DirectionalLight('#fff8ef', 1.9);
+        keyLight.position.set(2.8, 4.8, 4.6);
+        scene.add(keyLight);
+
+        const rimLight = new THREE.DirectionalLight('#d8ebff', 0.72);
+        rimLight.position.set(-3.2, 2.6, -2.2);
+        scene.add(rimLight);
+
+        if (gltf.animations && gltf.animations.length > 0) {
+          const thumbMixer = new THREE.AnimationMixer(model);
+          const preferredIdx = pickPreferredIdleClipIndex(gltf.animations);
+          const idleAction = thumbMixer.clipAction(gltf.animations[preferredIdx]);
+          idleAction.play();
+          thumbMixer.update(0.25);
+          model.updateMatrixWorld(true);
+        }
+
+        pivot = normalizeModelToUnitStage(model, 2.08);
+        pivot.rotation.y = 0.14;
+        scene.add(pivot);
+
+        const camera = new THREE.PerspectiveCamera(32, 300 / 330, 0.1, 40);
+        camera.position.set(0, 1.12, 4.35);
+        camera.lookAt(0, 1.04, 0);
+
+        studio.renderer.clear();
+        studio.renderer.render(scene, camera);
+
+        let dataUrl = studio.renderer.domElement.toDataURL('image/webp', 0.84);
+        if (!dataUrl || !dataUrl.startsWith('data:image/webp')) {
+          dataUrl = studio.renderer.domElement.toDataURL('image/png');
+        }
+
+        if (dataUrl && dataUrl.length > 120) {
+          glbThumbnailCache.set(url, dataUrl);
+          saveCharLibThumbToIDB(url, dataUrl).catch(() => {});
+          resolve(dataUrl);
+        } else {
+          resolve('');
+        }
+      } catch {
+        resolve('');
+      } finally {
+        if (pivot) disposeObjectTree(pivot);
+        // Yield briefly so each finished card paints immediately to screen
+        await new Promise((r) => window.setTimeout(r, 8));
       }
-
-      const scene = new THREE.Scene();
-      scene.environment = studio.envTexture;
-      scene.environmentIntensity = 0.9;
-
-      const hemiLight = new THREE.HemisphereLight('#fffaf2', '#5b4c42', 1.05);
-      hemiLight.position.set(0, 8, 0);
-      scene.add(hemiLight);
-
-      const keyLight = new THREE.DirectionalLight('#fff8ef', 1.9);
-      keyLight.position.set(2.8, 4.8, 4.6);
-      scene.add(keyLight);
-
-      const rimLight = new THREE.DirectionalLight('#d8ebff', 0.72);
-      rimLight.position.set(-3.2, 2.6, -2.2);
-      scene.add(rimLight);
-
-      if (gltf.animations && gltf.animations.length > 0) {
-        const thumbMixer = new THREE.AnimationMixer(model);
-        const preferredIdx = pickPreferredIdleClipIndex(gltf.animations);
-        const idleAction = thumbMixer.clipAction(gltf.animations[preferredIdx]);
-        idleAction.play();
-        thumbMixer.update(0.25);
-        model.updateMatrixWorld(true);
-      }
-
-      const pivot = normalizeModelToUnitStage(model, 2.08);
-      pivot.rotation.y = 0.14;
-      scene.add(pivot);
-
-      const camera = new THREE.PerspectiveCamera(32, 420 / 460, 0.1, 40);
-      camera.position.set(0, 1.12, 4.35);
-      camera.lookAt(0, 1.04, 0);
-
-      studio.renderer.clear();
-      studio.renderer.render(scene, camera);
-      const dataUrl = studio.renderer.domElement.toDataURL('image/png');
-
-      disposeObjectTree(pivot);
-
-      if (dataUrl && dataUrl.length > 120) {
-        glbThumbnailCache.set(job.url, dataUrl);
-        job.resolve(dataUrl);
-      } else {
-        job.resolve('');
-      }
-    } catch {
-      job.resolve('');
-    }
-  }
-
-  glbThumbProcessing = false;
+    });
+  });
 }
 
 export function getCachedGlbThumbnail(glbUrl: string): string | undefined {
   return glbThumbnailCache.get(glbUrl);
 }
 
-export function requestGlbThumbnail(glbUrl: string): Promise<string> {
+export function requestGlbThumbnail(glbUrl: string, fighterId?: string): Promise<string> {
   const cached = glbThumbnailCache.get(glbUrl);
   if (cached) return Promise.resolve(cached);
-  return new Promise((resolve) => {
-    glbThumbnailQueue.push({ url: glbUrl, resolve });
-    processThumbnailQueue();
+
+  const inflight = glbThumbnailInflight.get(glbUrl);
+  if (inflight) return inflight;
+
+  const task = (async (): Promise<string> => {
+    await warmCharLibThumbsFromIDB();
+    const afterWarm = glbThumbnailCache.get(glbUrl);
+    if (afterWarm) return afterWarm;
+
+    // Instant reuse of already-cached Hamster Combat 3D portrait snapshot if available
+    if (fighterId) {
+      const existingSnap = getCachedFighterSnapshot(fighterId, 'left');
+      if (existingSnap && existingSnap.length > 120) {
+        glbThumbnailCache.set(glbUrl, existingSnap);
+        return existingSnap;
+      }
+    }
+
+    // Download binary in parallel (up to 4 concurrent) via shared Browser Cache API
+    await acquireThumbFetchSlot();
+    let buffer: ArrayBuffer;
+    try {
+      buffer = await fetchGlbArrayBuffer(glbUrl, 'high');
+    } catch {
+      return '';
+    } finally {
+      releaseThumbFetchSlot();
+    }
+
+    return await renderBufferToThumbDataUrl(buffer, glbUrl);
+  })().finally(() => {
+    glbThumbnailInflight.delete(glbUrl);
   });
+
+  glbThumbnailInflight.set(glbUrl, task);
+  return task;
 }
 
 // ============================================================================
@@ -568,8 +718,14 @@ const GlbViewerModal: React.FC<GlbViewerModalProps> = ({ character, onClose, onD
     activeActionIndexRef.current = 0;
 
     const loader = new GLTFLoader();
-    loader
-      .loadAsync(character.glbUrl)
+    fetchGlbArrayBuffer(character.glbUrl, 'high')
+      .then(
+        (buf) =>
+          new Promise<any>((resolve, reject) => {
+            const baseUrl = character.glbUrl.slice(0, character.glbUrl.lastIndexOf('/') + 1);
+            loader.parse(buf, baseUrl, resolve, reject);
+          })
+      )
       .then((gltf) => {
         if (disposed) return;
         const model = gltf.scene || gltf.scenes[0];
@@ -586,7 +742,7 @@ const GlbViewerModal: React.FC<GlbViewerModalProps> = ({ character, onClose, onD
           mixer = new THREE.AnimationMixer(model);
           mixer.timeScale = playbackSpeedRef.current;
           mixerRef.current = mixer;
-          const actions = gltf.animations.map((clip) => {
+          const actions = gltf.animations.map((clip: THREE.AnimationClip) => {
             const act = mixer!.clipAction(clip);
             act.loop = THREE.LoopRepeat;
             return act;
@@ -596,7 +752,9 @@ const GlbViewerModal: React.FC<GlbViewerModalProps> = ({ character, onClose, onD
           activeActionIndexRef.current = initialIdx;
           actions[initialIdx].reset().play();
           setClipNames(
-            gltf.animations.map((c, idx) => formatAnimationDisplayName(c.name, idx))
+            gltf.animations.map((c: THREE.AnimationClip, idx: number) =>
+              formatAnimationDisplayName(c.name, idx)
+            )
           );
           setActiveClipIndex(initialIdx);
         }
@@ -872,7 +1030,7 @@ const CharacterCard: React.FC<CharacterCardProps> = ({ character, onInspect, onD
       return;
     }
     let cancelled = false;
-    requestGlbThumbnail(character.glbUrl).then((url) => {
+    requestGlbThumbnail(character.glbUrl, character.builtIn ? character.id : undefined).then((url) => {
       if (!cancelled && url) {
         setThumbUrl(url);
       }
@@ -880,7 +1038,7 @@ const CharacterCard: React.FC<CharacterCardProps> = ({ character, onInspect, onD
     return () => {
       cancelled = true;
     };
-  }, [character.glbUrl, character.thumbnail]);
+  }, [character.glbUrl, character.thumbnail, character.builtIn, character.id]);
 
   return (
     <div

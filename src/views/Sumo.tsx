@@ -1454,12 +1454,12 @@ export function Sumo({
       history.push(now);
       pressTimestampsRef.current[sideKey] = history;
 
-      // 2. Deter mashing keys while stunned, frozen, or during attack lock
+      // 2. Deter repeated/spam pressing while stunned, frozen, or during attack lock (-10 HP!)
       if (teamState.stunned || teamState.frozen || teamState.pushing) {
         if (teamState.pushing && !isKeyRepeat && history.length <= 2) return;
         const sinceLocked = now - lockedAtRef.current[sideKey];
         if (
-          (sinceLocked >= 300 || isKeyRepeat || history.length >= 3) &&
+          (sinceLocked >= 180 || isKeyRepeat || history.length >= 2) &&
           now - lastSpamPenaltyAtRef.current[sideKey] >= 550
         ) {
           lastSpamPenaltyAtRef.current[sideKey] = now;
@@ -1467,15 +1467,15 @@ export function Sumo({
           applySelfHpDrain(
             sideKey,
             SPAM_PRESS_HP_DRAIN,
-            'STOP SPAMMING KEYS!',
-            'Fast repeated pressing drains your life!',
+            'STOP SPAMMING!',
+            'Repeated pressing drains -10 HP!',
             'spam'
           );
         }
         return;
       }
 
-      // 3. Deter fast repeated key mashing even on an active question (holding key or rapid key-mashing)
+      // 3. Deter fast repeated pressing even on an active question (-10 HP!)
       if (isKeyRepeat || prevPressGap < 300 || history.length >= 3) {
         if (now - lastSpamPenaltyAtRef.current[sideKey] >= 550) {
           lastSpamPenaltyAtRef.current[sideKey] = now;
@@ -1484,7 +1484,7 @@ export function Sumo({
             sideKey,
             SPAM_PRESS_HP_DRAIN,
             'FAST PRESSING DETECTED!',
-            'Slow down! Repeated key mashing drains your HP!',
+            'Slow down! Repeated pressing drains -10 HP!',
             'spam'
           );
         }

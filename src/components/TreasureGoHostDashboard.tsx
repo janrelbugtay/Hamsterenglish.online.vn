@@ -77,9 +77,9 @@ import {
 } from './MysteryBox3DLobby';
 import { FullscreenButton } from './FullscreenButton';
 import treasureCardImg from '../assets/images/treasure_chest_blank_shield_1795603185465.jpg';
-import hamsterScannerImg from '../assets/images/treasurego_hamster_scanner_1797929421086.jpg';
-import chestOpenGoldImg from '../assets/images/treasurego_chest_gold_open_1797929424819.jpg';
-import giftChristmasBoxImg from '../assets/images/gift_toy_christmas_treasure_1798005570522.jpg';
+import hamsterScannerImg from '../assets/images/gift_hunt_hamster_ar_1798103837942.jpg';
+import chestOpenGoldImg from '../assets/images/gift_hunt_magic_box_1798103837670.jpg';
+import giftChristmasBoxImg from '../assets/images/gift_hunt_magic_box_1798103837670.jpg';
 
 type HostTab = 'control' | 'map' | 'questions' | 'reports';
 type HostViewPhase = 'SETUP' | 'LOBBY' | 'LIVE';
@@ -198,7 +198,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
   const [questions, setQuestions] = useState<TreasureQuestion[]>(initialQuestions);
   const [settings, setSettings] = useState<TreasureSessionSettings>(() => ({
     ...DEFAULT_TREASURE_SETTINGS,
-    huntMode: 'treasure-hunt',
+    huntMode: 'gift-hunt',
     matchFormat: 'solo',
     questionOrder: 'random',
     mode: 'classroom-hunt',
@@ -402,7 +402,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
   );
 
   const handleHostNow = useCallback(async () => {
-    const huntMode = settings.huntMode === 'gift-hunt' ? 'gift-hunt' : 'treasure-hunt';
+    const huntMode = 'gift-hunt' as const;
     const matchFormat = settings.matchFormat === 'teams' ? 'teams' : 'solo';
     const questionOrder = settings.questionOrder === 'ordered' ? 'ordered' : 'random';
     const mode: TreasureGameMode = matchFormat === 'teams' ? 'team-race' : 'classroom-hunt';
@@ -1054,19 +1054,25 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
 
   const displayHostDomain =
     typeof window !== 'undefined' ? window.location.host : 'treasurego.app';
-  const durationMinutes = Math.max(2, Math.min(15, Math.round((settings.durationSec || 360) / 60)));
-  const huntMode = (roomState?.settings.huntMode || settings.huntMode) === 'gift-hunt' ? 'gift-hunt' : 'treasure-hunt';
-  const isGiftHunt = huntMode === 'gift-hunt';
+  const durationMinutes = Math.max(2, Math.min(60, Math.round((settings.durationSec || 360) / 60)));
+  const huntMode = 'gift-hunt' as const;
+  const isGiftHunt = true;
   const matchFormat = (roomState?.settings.matchFormat || settings.matchFormat) === 'teams' ? 'teams' : 'solo';
   const questionOrder = settings.questionOrder === 'ordered' ? 'ordered' : 'random';
   const durationPaceLabel =
-    durationMinutes <= 4 ? 'Quick Hunt' : durationMinutes <= 8 ? 'Balanced' : 'Extended';
+    durationMinutes <= 5
+      ? 'Quick Hunt'
+      : durationMinutes <= 15
+      ? 'Balanced'
+      : durationMinutes <= 30
+      ? 'Extended'
+      : 'Marathon';
 
   // ============================================================================
-  // STAGE 1: HAMSTER MULTIPLAYER STYLE SETUP SCREEN (Mode, Format, Questions, Time + Host Now)
+  // STAGE 1: HAMSTER MULTIPLAYER STYLE SETUP SCREEN (Format, Questions, Time + Host Now)
   // ============================================================================
   if (hostViewPhase === 'SETUP') {
-    const setupIsGiftHunt = settings.huntMode === 'gift-hunt';
+    const setupIsGiftHunt = true;
     return (
       <div
         id="treasure-go-container"
@@ -1148,58 +1154,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
 
             <MainGamePanel>
               <div className="w-full max-w-3xl mx-auto flex flex-col gap-3.5 sm:gap-4 py-1 sm:py-2">
-                {/* ROW 0: GAME MODE (Treasure Hunt vs Gift Hunt) */}
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-6">
-                  <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
-                    <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#fbbf24] to-[#d97706] border-2 border-white shadow-[0_4px_0_#92400e,0_6px_10px_rgba(217,119,6,0.28)] flex items-center justify-center text-white shrink-0">
-                      {setupIsGiftHunt ? (
-                        <Gift className="w-6 h-6 stroke-[2.6]" />
-                      ) : (
-                        <Compass className="w-6 h-6 stroke-[2.6]" />
-                      )}
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-2xl sm:text-[26px] font-black text-[#0c2d57] tracking-tight uppercase leading-none drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
-                        MODE
-                      </span>
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-800 border border-amber-500/35 font-extrabold text-xs tracking-wide mt-1 w-fit">
-                        {setupIsGiftHunt ? 'AR Gift Wrap Hunt' : 'AR Chest Hunt'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex-1 grid grid-cols-2 gap-3 px-2 sm:px-5">
-                    {([
-                      { id: 'treasure-hunt', label: 'Treasure Hunt', icon: Compass },
-                      { id: 'gift-hunt', label: 'Gift Hunt', icon: Gift },
-                    ] as const).map((item) => {
-                      const Icon = item.icon;
-                      const active = (settings.huntMode || 'treasure-hunt') === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() =>
-                            setSettings((prev) => ({
-                              ...prev,
-                              huntMode: item.id,
-                            }))
-                          }
-                          className={`py-2.5 px-4 rounded-2xl font-black text-sm sm:text-base border-[3px] flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
-                            active
-                              ? item.id === 'gift-hunt'
-                                ? 'bg-gradient-to-b from-[#e11d48] to-[#9f1239] text-white border-white shadow-[0_5px_0_rgba(159,18,57,0.38),0_8px_16px_rgba(159,18,57,0.24)] -translate-y-0.5'
-                                : 'bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white border-white shadow-[0_5px_0_rgba(12,45,87,0.32),0_8px_16px_rgba(12,45,87,0.2)] -translate-y-0.5'
-                              : 'bg-white/90 hover:bg-white text-[#0c2d57] border-[#7dd3fc] shadow-[0_4px_0_#38bdf8]'
-                          }`}
-                        >
-                          <Icon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-                          <span>{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                {/* Gift Hunt Mode only (Treasure Hunt removed) */}
 
                 {/* ROW 1: FORMAT (Solo vs Teams) */}
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-6">
@@ -1343,9 +1298,9 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
                   <div className="flex-1 flex items-center gap-3">
                     <BaamboozleSlider
                       min={2}
-                      max={15}
+                      max={60}
                       value={durationMinutes}
-                      displayValue={`${durationMinutes} min`}
+                      displayValue={durationMinutes === 60 ? '1 hr' : `${durationMinutes} min`}
                       onChange={(val) =>
                         setSettings((prev) => ({ ...prev, durationSec: val * 60 }))
                       }
@@ -2551,6 +2506,10 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
                         <option value={480}>8 min</option>
                         <option value={600}>10 min</option>
                         <option value={900}>15 min</option>
+                        <option value={1200}>20 min</option>
+                        <option value={1800}>30 min</option>
+                        <option value={2700}>45 min</option>
+                        <option value={3600}>60 min (1 hr)</option>
                       </select>
                     </div>
 

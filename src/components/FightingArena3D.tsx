@@ -420,13 +420,17 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
 
     const leftKeysForScene = leftSquadSig.split(',').filter(Boolean) as SumoFighterKey[];
     const rightKeysForScene = rightSquadSig.split(',').filter(Boolean) as SumoFighterKey[];
-    const uniqueKeys = Array.from(new Set([...leftKeysForScene, ...rightKeysForScene]));
+    const primaryKeys = Array.from(new Set([leftKeysForScene[0], rightKeysForScene[0]]));
+    const supportKeys = Array.from(
+      new Set([...leftKeysForScene.slice(1), ...rightKeysForScene.slice(1)])
+    ).filter((k) => !primaryKeys.includes(k));
+    const uniqueKeys = Array.from(new Set([...primaryKeys, ...supportKeys]));
     // Preload any custom user-uploaded / recorded voice clips for active fighters
     preloadCustomFighterVoices(uniqueKeys);
-    // Start downloading active arena fighters immediately BEFORE WebGL/PMREM initialization,
-    // with per-fighter procedural fallback so one slow/failed GLB never hangs the entire arena.
-    const arenaAssetsPromise = Promise.all(
-      uniqueKeys.map((k, idx) =>
+    // Load the 2 primary duelists FIRST at high priority so the 3D arena renders immediately
+    // without blocking on extra squad teammates!
+    const primaryAssetsPromise = Promise.all(
+      primaryKeys.map((k, idx) =>
         loadFighterGlbAsset(k, { priority: 'high' })
           .catch((err) => {
             console.warn(`Fighter GLB "${k}" failed to load, using instant 3D fallback:`, err);
@@ -4240,7 +4244,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
       initialPerf.maxAnisotropy
     );
 
-    arenaAssetsPromise
+    primaryAssetsPromise
       .then((entries) => {
         if (disposed) return;
         const assetMap = new Map(entries);
@@ -4274,53 +4278,73 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         scene.add(builtLeft.root);
         scene.add(builtRight.root);
 
-        // Build supporting Left-side teammates standing in formation
-        for (let i = 1; i < leftKeysForScene.length; i++) {
-          const offset = SQUAD_SUPPORT_OFFSETS[i - 1];
-          const asset = assetMap.get(leftKeysForScene[i]);
-          if (!offset || !asset) continue;
-          const sup = buildNormalizedFighterInstance(
-            asset,
-            maxAniso,
-            isSoftwareGl,
-            squadBaseHeight * offset.scale
-          );
-          const baseX = -offset.x;
-          const baseZ = offset.z;
-          const baseYaw = Math.PI * 0.46;
-          sup.root.position.set(baseX, 0, baseZ);
-          sup.root.rotation.y = baseYaw;
-          // Stagger initial idle animation phase so teammates move naturally
-          sup.mixer?.update(i * 0.37);
-          scene.add(sup.root);
-          const supShadow = createFootShadow(baseX, baseZ, offset.scale * 0.85);
-          leftSupportMembers.push({ inst: sup, shadow: supShadow, baseX, baseZ, baseYaw });
-        }
+        const attachSupportMembers = (resolvedMap: Map<SumoFighterKey, any>) => {
+          if (disposed) return;
+          for (let i = 1; i < leftKeysForScene.length; i++) {
+            const offset = SQUAD_SUPPORT_OFFSETS[i - 1];
+            const asset = resolvedMap.get(leftKeysForScene[i]);
+            if (!offset || !asset) continue;
+            const sup = buildNormalizedFighterInstance(
+              asset,
+              maxAniso,
+              isSoftwareGl,
+              squadBaseHeight * offset.scale
+            );
+            const baseX = -offset.x;
+            const baseZ = offset.z;
+            const baseYaw = Math.PI * 0.46;
+            sup.root.position.set(baseX, 0, baseZ);
+            sup.root.rotation.y = baseYaw;
+            sup.mixer?.update(i * 0.37);
+            scene.add(sup.root);
+            const supShadow = createFootShadow(baseX, baseZ, offset.scale * 0.85);
+            leftSupportMembers.push({ inst: sup, shadow: supShadow, baseX, baseZ, baseYaw });
+          }
 
-        // Build supporting Right-side teammates standing in formation
-        for (let i = 1; i < rightKeysForScene.length; i++) {
-          const offset = SQUAD_SUPPORT_OFFSETS[i - 1];
-          const asset = assetMap.get(rightKeysForScene[i]);
-          if (!offset || !asset) continue;
-          const sup = buildNormalizedFighterInstance(
-            asset,
-            maxAniso,
-            isSoftwareGl,
-            squadBaseHeight * offset.scale
-          );
-          const baseX = offset.x;
-          const baseZ = offset.z;
-          const baseYaw = -Math.PI * 0.46;
-          sup.root.position.set(baseX, 0, baseZ);
-          sup.root.rotation.y = baseYaw;
-          sup.mixer?.update(i * 0.43 + 0.19);
-          scene.add(sup.root);
-          const supShadow = createFootShadow(baseX, baseZ, offset.scale * 0.85);
-          rightSupportMembers.push({ inst: sup, shadow: supShadow, baseX, baseZ, baseYaw });
-        }
+          for (let i = 1; i < rightKeysForScene.length; i++) {
+            const offset = SQUAD_SUPPORT_OFFSETS[i - 1];
+            const asset = resolvedMap.get(rightKeysForScene[i]);
+            if (!offset || !asset) continue;
+            const sup = buildNormalizedFighterInstance(
+              asset,
+              maxAniso,
+              isSoftwareGl,
+              squadBaseHeight * offset.scale
+            );
+            const baseX = offset.x;
+            const baseZ = offset.z;
+            const baseYaw = -Math.PI * 0.46;
+            sup.root.position.set(baseX, 0, baseZ);
+            sup.root.rotation.y = baseYaw;
+            sup.mixer?.update(i * 0.43 + 0.19);
+            scene.add(sup.root);
+            const supShadow = createFootShadow(baseX, baseZ, offset.scale * 0.85);
+            rightSupportMembers.push({ inst: sup, shadow: supShadow, baseX, baseZ, baseYaw });
+          }
+        };
 
+        // Start rendering primary duelists IMMEDIATELY!
         setModelsLoaded(true);
         tick();
+
+        // Stream any additional squad teammates right after primary fighters are live
+        if (leftKeysForScene.length > 1 || rightKeysForScene.length > 1) {
+          if (supportKeys.length === 0) {
+            attachSupportMembers(assetMap);
+          } else {
+            Promise.all(
+              supportKeys.map((k, idx) =>
+                loadFighterGlbAsset(k, { priority: 'high' })
+                  .catch(() => buildProceduralFighterAsset(idx % 2 === 0 ? 'cyber_bot' : 'dragon_knight'))
+                  .then((asset) => [k, asset] as const)
+              )
+            ).then((supEntries) => {
+              if (disposed) return;
+              supEntries.forEach(([k, a]) => assetMap.set(k, a));
+              attachSupportMembers(assetMap);
+            });
+          }
+        }
       })
       .catch((err) => {
         console.error('Failed to load 3D fighting arena fighters:', err);

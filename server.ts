@@ -8442,6 +8442,10 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
             Number(existing.roundWrong || 0),
             Number(pPatch.roundWrong || 0)
           );
+          mergedPlayer.roundSpam = Math.max(
+            Number(existing.roundSpam || 0),
+            Number(pPatch.roundSpam || 0)
+          );
           mergedPlayer.lastPushAt = Math.max(
             Number(existing.lastPushAt || 0),
             Number(pPatch.lastPushAt || 0)
@@ -8621,6 +8625,11 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         : isHeartbeat && typeof existing.roundWrong === "number"
         ? existing.roundWrong
         : rawPlayer.roundWrong ?? existing.roundWrong ?? 0,
+      roundSpam: sameActiveRound
+        ? Math.max(Number(existing.roundSpam || 0), Number(rawPlayer.roundSpam || 0))
+        : isHeartbeat && typeof existing.roundSpam === "number"
+        ? existing.roundSpam
+        : rawPlayer.roundSpam ?? existing.roundSpam ?? 0,
       lastPushAt: sameActiveRound
         ? Math.max(Number(existing.lastPushAt || 0), Number(rawPlayer.lastPushAt || 0))
         : isHeartbeat && typeof existing.lastPushAt === "number"
@@ -10767,7 +10776,7 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
 
     const acceptsGzip = String(req.headers["accept-encoding"] || "").includes("gzip");
     res.setHeader("Content-Type", "model/gltf-binary");
-    res.setHeader("Cache-Control", "public, max-age=604800, immutable");
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
     res.setHeader("Vary", "Accept-Encoding");
 
     if (!acceptsGzip) {
@@ -10787,7 +10796,7 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
         if (zipErr || !gzBuf) {
           return res.send(rawBuf);
         }
-        if (gzippedGlbCache.size >= 14) {
+        if (gzippedGlbCache.size >= 24) {
           const oldestKey = gzippedGlbCache.keys().next().value;
           if (oldestKey) gzippedGlbCache.delete(oldestKey);
         }
@@ -11688,6 +11697,10 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
                 Number(existing.roundWrong || 0),
                 Number(pPatch.roundWrong || 0)
               );
+              mergedPlayer.roundSpam = Math.max(
+                Number(existing.roundSpam || 0),
+                Number(pPatch.roundSpam || 0)
+              );
               mergedPlayer.lastPushAt = Math.max(
                 Number(existing.lastPushAt || 0),
                 Number(pPatch.lastPushAt || 0)
@@ -11733,6 +11746,9 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
             roundWrong: sameRound
               ? Math.max(Number(existing.roundWrong || 0), Number(rawPlayer.roundWrong || 0))
               : rawPlayer.roundWrong ?? existing.roundWrong ?? 0,
+            roundSpam: sameRound
+              ? Math.max(Number(existing.roundSpam || 0), Number(rawPlayer.roundSpam || 0))
+              : rawPlayer.roundSpam ?? existing.roundSpam ?? 0,
             lastPushAt: sameRound
               ? Math.max(Number(existing.lastPushAt || 0), Number(rawPlayer.lastPushAt || 0))
               : rawPlayer.lastPushAt ?? existing.lastPushAt ?? 0,

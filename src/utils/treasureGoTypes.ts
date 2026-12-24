@@ -841,7 +841,7 @@ export const DEFAULT_RARITY_MAPPING: RarityDifficultyMapping = {
 export const DEFAULT_TREASURE_SETTINGS: TreasureSessionSettings = {
   sessionName: 'Classroom Game',
   mode: 'classroom-hunt',
-  huntMode: 'treasure-hunt',
+  huntMode: 'gift-hunt',
   matchFormat: 'solo',
   questionOrder: 'random',
   teamCount: 2,

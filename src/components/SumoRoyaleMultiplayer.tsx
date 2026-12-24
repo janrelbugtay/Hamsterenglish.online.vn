@@ -131,6 +131,7 @@ export interface SumoRoyalePlayer {
   answeredRound?: number;
   roundPushes?: number;
   roundWrong?: number;
+  roundSpam?: number;
   lastPushAt?: number;
   streak?: number;
   shield?: boolean;
@@ -1478,38 +1479,50 @@ export function SumoRoyaleMultiplayer({
     };
   }, [role, hasJoinedRoom, phase]);
 
-  // Avoid downloading all 13 GLB models into phone RAM on mount; Push Wars uses lightweight 2D PNG sprites
+  // Preload ONLY active/selected GLB fighters so in-game arenas load immediately without saturating bandwidth
   useEffect(() => {
     if (isPushWars) {
       preloadPushWarsSprites();
       return;
     }
-    if (isMobileClient) {
+    if (role === 'student') {
       preloadSumoModels([studentCharacter]);
-    } else {
-      preloadSumoModels();
     }
-  }, [isPushWars, isMobileClient]);
+  }, [isPushWars, role, studentCharacter]);
 
-  // On mobile, lazily warm only the active matchup's fighters so arenas load fast without memory bloat
+  // Preload active matchup fighters for both Host and Student as soon as pairings are set (VS_INTRO / QUESTION)
   useEffect(() => {
-    if (isPushWars) return;
-    if (!isMobileClient || role !== 'student' || !hasJoinedRoom || matchups.length === 0) return;
-    const me = players.find((p) => p.id === studentId);
-    const myContenderId = matchType === 'solo' ? studentId : me?.teamId || null;
-    const mine = matchups.find((m) => m.leftId === myContenderId || m.rightId === myContenderId);
-    const activeChars = new Set<string>([studentCharacter]);
-    if (mine) {
-      const addContenderChar = (cid?: string | null) => {
-        if (!cid) return;
-        const p = players.find((pl) => pl.id === cid || pl.teamId === cid);
-        if (p?.character) activeChars.add(p.character);
-      };
-      addContenderChar(mine.leftId);
-      addContenderChar(mine.rightId);
+    if (isPushWars || matchups.length === 0) return;
+    if (role === 'student' && hasJoinedRoom) {
+      const me = players.find((p) => p.id === studentId);
+      const myContenderId = matchType === 'solo' ? studentId : me?.teamId || null;
+      const mine = matchups.find((m) => m.leftId === myContenderId || m.rightId === myContenderId);
+      const activeChars = new Set<string>([studentCharacter]);
+      if (mine) {
+        const addContenderChar = (cid?: string | null) => {
+          if (!cid) return;
+          const p = players.find((pl) => pl.id === cid || pl.teamId === cid);
+          if (p?.character) activeChars.add(p.character);
+        };
+        addContenderChar(mine.leftId);
+        addContenderChar(mine.rightId);
+      }
+      preloadSumoModels(Array.from(activeChars));
+      return;
     }
-    preloadSumoModels(Array.from(activeChars));
-  }, [isPushWars, isMobileClient, role, hasJoinedRoom, matchups, studentId, matchType, studentCharacter]);
+    if (role === 'host') {
+      const hostChars = new Set<string>();
+      matchups.slice(0, 2).forEach((m) => {
+        const lp = players.find((pl) => pl.id === m.leftId || pl.teamId === m.leftId);
+        const rp = players.find((pl) => pl.id === m.rightId || pl.teamId === m.rightId);
+        if (lp?.character) hostChars.add(lp.character);
+        if (rp?.character) hostChars.add(rp.character);
+      });
+      if (hostChars.size > 0) {
+        preloadSumoModels(Array.from(hostChars));
+      }
+    }
+  }, [isPushWars, role, hasJoinedRoom, matchups, players, studentId, matchType, studentCharacter]);
 
   useEffect(() => {
     if (initialRoomCode && !hasJoinedRoom) {
@@ -1522,14 +1535,29 @@ export function SumoRoyaleMultiplayer({
   const [studentQuestionIdx, setStudentQuestionIdx] = useState<number>(0);
   const [studentLocalPushes, setStudentLocalPushes] = useState<number>(0);
   const [studentLocalWrong, setStudentLocalWrong] = useState<number>(0);
+  const [studentLocalSpam, setStudentLocalSpam] = useState<number>(0);
   const [studentStreak, setStudentStreak] = useState<number>(0);
   const [studentShield, setStudentShield] = useState<boolean>(false);
   const [studentPowerCallout, setStudentPowerCallout] = useState<string | null>(null);
   const [studentStunned, setStudentStunned] = useState<boolean>(false);
+  const [studentFrozen, setStudentFrozen] = useState<boolean>(false);
+  const [studentPenaltyNotice, setStudentPenaltyNotice] = useState<{
+    title: string;
+    subtitle: string;
+    hpLost: number;
+    reason: 'wrong' | 'spam';
+    key: number;
+  } | null>(null);
   const [studentPushingAnim, setStudentPushingAnim] = useState<boolean>(false);
   const [studentLastFeedback, setStudentLastFeedback] = useState<'correct' | 'wrong' | null>(
     null
   );
+  const studentPressTimestampsRef = useRef<number[]>([]);
+  const studentLockedAtRef = useRef<number>(0);
+  const studentLastSpamPenaltyAtRef = useRef<number>(0);
+  const studentMistakesRef = useRef<number>(0);
+  const studentStunTimerRef = useRef<number | null>(null);
+  const studentPenaltyTimerRef = useRef<number | null>(null);
   const [studentActiveRoundTracker, setStudentActiveRoundTracker] = useState<number>(0);
   const [studentAnswerHistory, setStudentAnswerHistory] = useState<SumoRoyaleAnswerRecord[]>([]);
   const [resultTab, setResultTab] = useState<'leaderboard' | 'questions'>('leaderboard');
@@ -1583,6 +1611,8 @@ export function SumoRoyaleMultiplayer({
   studentLocalPushesRef.current = studentLocalPushes;
   const studentLocalWrongRef = useRef<number>(studentLocalWrong);
   studentLocalWrongRef.current = studentLocalWrong;
+  const studentLocalSpamRef = useRef<number>(studentLocalSpam);
+  studentLocalSpamRef.current = studentLocalSpam;
   const studentStreakRef = useRef<number>(studentStreak);
   studentStreakRef.current = studentStreak;
   const studentShieldRef = useRef<boolean>(studentShield);
@@ -2191,10 +2221,12 @@ export function SumoRoyaleMultiplayer({
         if (matchType === 'solo') {
           const p = currentPlayers.find((pl) => pl.id === contenderId);
           if (!p || p.answeredRound !== currentRound) {
-            return { pushes: 0, lastPushAt: 0 };
+            return { pushes: 0, wrong: 0, spam: 0, lastPushAt: 0 };
           }
           return {
             pushes: p.roundPushes || 0,
+            wrong: p.roundWrong || 0,
+            spam: p.roundSpam || 0,
             lastPushAt: p.lastPushAt || 0
           };
         } else {
@@ -2202,11 +2234,13 @@ export function SumoRoyaleMultiplayer({
             (pl) => pl.teamId === contenderId && !pl.kicked && pl.answeredRound === currentRound
           );
           const pushes = members.reduce((sum, m) => sum + (m.roundPushes || 0), 0);
+          const wrong = members.reduce((sum, m) => sum + (m.roundWrong || 0), 0);
+          const spam = members.reduce((sum, m) => sum + (m.roundSpam || 0), 0);
           const lastPushAt = members.reduce(
             (latest, m) => Math.max(latest, m.lastPushAt || 0),
             0
           );
-          return { pushes, lastPushAt };
+          return { pushes, wrong, spam, lastPushAt };
         }
       };
 
@@ -2226,6 +2260,8 @@ export function SumoRoyaleMultiplayer({
 
         const leftStats = getContenderStats(m.leftId);
         const rightStats = getContenderStats(m.rightId);
+        const leftSelfPenalties = leftStats.wrong + leftStats.spam;
+        const rightSelfPenalties = rightStats.wrong + rightStats.spam;
 
         // If a K.O. already occurred in this arena, lock the K.O. HP & winner
         if (m.ringOutWinnerId) {
@@ -2234,8 +2270,12 @@ export function SumoRoyaleMultiplayer({
             ...m,
             leftPushes: leftStats.pushes,
             rightPushes: rightStats.pushes,
-            leftHp: leftKoWon ? Math.max(1, computeRemainingHp(rightStats.pushes, matchType)) : 0,
-            rightHp: leftKoWon ? 0 : Math.max(1, computeRemainingHp(leftStats.pushes, matchType)),
+            leftHp: leftKoWon
+              ? Math.max(1, computeRemainingHp(rightStats.pushes + leftSelfPenalties, matchType))
+              : 0,
+            rightHp: leftKoWon
+              ? 0
+              : Math.max(1, computeRemainingHp(leftStats.pushes + rightSelfPenalties, matchType)),
             battlePos: leftKoWon ? 85 : 15
           };
         }
@@ -2279,11 +2319,11 @@ export function SumoRoyaleMultiplayer({
           };
         }
 
-        // Direct per-hit HP deduction: 10 hits = 0 HP K.O. (-10 HP per hit)
-        const leftHp = computeRemainingHp(rightStats.pushes, matchType);
-        const rightHp = computeRemainingHp(leftStats.pushes, matchType);
+        // Tournament-parity HP deduction: -10 HP per opponent hit, -10 HP per own wrong answer, -10 HP per own repeated/spam press!
+        const leftHp = computeRemainingHp(rightStats.pushes + leftSelfPenalties, matchType);
+        const rightHp = computeRemainingHp(leftStats.pushes + rightSelfPenalties, matchType);
 
-        const netDiff = leftStats.pushes - rightStats.pushes;
+        const netDiff = (leftHp - rightHp) / 10;
         const rawPos = 50 + netDiff * getPushStepPercent(matchType);
         const clampedPos = Math.max(15, Math.min(85, rawPos));
 
@@ -2443,7 +2483,8 @@ export function SumoRoyaleMultiplayer({
                     correctCount: 0,
                     totalTimeMs: 0,
                     roundPushes: 0,
-                    roundWrong: 0
+                    roundWrong: 0,
+                    roundSpam: 0
                   });
                   changed = true;
                 }
@@ -2468,6 +2509,9 @@ export function SumoRoyaleMultiplayer({
                 const nextWrong = isCurrentRound
                   ? Math.max(local.roundWrong || 0, rp.roundWrong || 0)
                   : local.roundWrong || 0;
+                const nextSpam = isCurrentRound
+                  ? Math.max(local.roundSpam || 0, rp.roundSpam || 0)
+                  : local.roundSpam || 0;
                 const nextLastPushAt = isCurrentRound
                   ? Math.max(local.lastPushAt || 0, rp.lastPushAt || 0)
                   : local.lastPushAt || 0;
@@ -2477,6 +2521,7 @@ export function SumoRoyaleMultiplayer({
                   nextName !== local.name ||
                   nextPushes !== (local.roundPushes || 0) ||
                   nextWrong !== (local.roundWrong || 0) ||
+                  nextSpam !== (local.roundSpam || 0) ||
                   nextLastPushAt !== (local.lastPushAt || 0)
                 ) {
                   map.set(rp.id, {
@@ -2487,6 +2532,7 @@ export function SumoRoyaleMultiplayer({
                     answeredRound: isCurrentRound ? rp.answeredRound : local.answeredRound,
                     roundPushes: nextPushes,
                     roundWrong: nextWrong,
+                    roundSpam: nextSpam,
                     lastPushAt: nextLastPushAt,
                     streak: isCurrentRound ? (rp.streak ?? local.streak ?? 0) : local.streak ?? 0,
                     shield: isCurrentRound ? Boolean(rp.shield ?? local.shield) : Boolean(local.shield)
@@ -2646,6 +2692,7 @@ export function SumoRoyaleMultiplayer({
                           answeredRound: rp.answeredRound,
                           roundPushes: Math.max(p.roundPushes || 0, rp.roundPushes || 0),
                           roundWrong: Math.max(p.roundWrong || 0, rp.roundWrong || 0),
+                          roundSpam: Math.max(p.roundSpam || 0, rp.roundSpam || 0),
                           lastPushAt: Math.max(p.lastPushAt || 0, rp.lastPushAt || 0),
                           streak: rp.streak ?? p.streak ?? 0,
                           shield: Boolean(rp.shield ?? p.shield)
@@ -2671,7 +2718,8 @@ export function SumoRoyaleMultiplayer({
                 answerHistory: mergePlayerAnswerHistory(undefined, rp.answerHistory),
                 totalTimeMs: 0,
                 roundPushes: 0,
-                roundWrong: 0
+                roundWrong: 0,
+                roundSpam: 0
               }
             ];
         if (matchType === 'teams') {
@@ -2756,7 +2804,8 @@ export function SumoRoyaleMultiplayer({
               answerHistory: mergePlayerAnswerHistory(undefined, rp.answerHistory),
               totalTimeMs: 0,
               roundPushes: 0,
-              roundWrong: 0
+              roundWrong: 0,
+              roundSpam: 0
             });
           }
         } else if (!local.isBot) {
@@ -2772,6 +2821,9 @@ export function SumoRoyaleMultiplayer({
           const nextWrong = isCurrentRound
             ? Math.max(local.roundWrong || 0, rp.roundWrong || 0)
             : local.roundWrong || 0;
+          const nextSpam = isCurrentRound
+            ? Math.max(local.roundSpam || 0, rp.roundSpam || 0)
+            : local.roundSpam || 0;
           const nextLastPushAt = isCurrentRound
             ? Math.max(local.lastPushAt || 0, rp.lastPushAt || 0)
             : local.lastPushAt || 0;
@@ -2791,6 +2843,7 @@ export function SumoRoyaleMultiplayer({
             nextChar !== local.character ||
             nextPushes !== (local.roundPushes || 0) ||
             nextWrong !== (local.roundWrong || 0) ||
+            nextSpam !== (local.roundSpam || 0) ||
             nextLastPushAt !== (local.lastPushAt || 0) ||
             mergedHistory.length !== (local.answerHistory?.length || 0)
           ) {
@@ -2805,6 +2858,7 @@ export function SumoRoyaleMultiplayer({
             answeredRound: isCurrentRound ? rp.answeredRound : local.answeredRound,
             roundPushes: nextPushes,
             roundWrong: nextWrong,
+            roundSpam: nextSpam,
             lastPushAt: nextLastPushAt,
             answerHistory: mergedHistory,
             streak: isCurrentRound ? (rp.streak ?? local.streak ?? 0) : 0,
@@ -3168,6 +3222,7 @@ export function SumoRoyaleMultiplayer({
               answeredRound: roundNumberRef.current,
               roundPushes: studentLocalPushesRef.current,
               roundWrong: studentLocalWrongRef.current,
+              roundSpam: studentLocalSpamRef.current,
               streak: studentStreakRef.current,
               shield: studentShieldRef.current
             }
@@ -3347,12 +3402,27 @@ export function SumoRoyaleMultiplayer({
       setStudentQuestionIdx(0);
       setStudentLocalPushes(0);
       setStudentLocalWrong(0);
+      setStudentLocalSpam(0);
       setStudentStreak(0);
       setStudentShield(false);
       setStudentPowerCallout(null);
       setStudentStunned(false);
+      setStudentFrozen(false);
+      setStudentPenaltyNotice(null);
       setStudentPushingAnim(false);
       setStudentLastFeedback(null);
+      studentPressTimestampsRef.current = [];
+      studentLockedAtRef.current = 0;
+      studentLastSpamPenaltyAtRef.current = 0;
+      studentMistakesRef.current = 0;
+      if (studentStunTimerRef.current) {
+        window.clearTimeout(studentStunTimerRef.current);
+        studentStunTimerRef.current = null;
+      }
+      if (studentPenaltyTimerRef.current) {
+        window.clearTimeout(studentPenaltyTimerRef.current);
+        studentPenaltyTimerRef.current = null;
+      }
       setStudentPushCharge(0);
       setShowPushHoldModal(false);
       setPushHoldProgress(0);
@@ -3434,6 +3504,7 @@ export function SumoRoyaleMultiplayer({
           answeredRound: isOut ? p.answeredRound : nextRound,
           roundPushes: 0,
           roundWrong: 0,
+          roundSpam: 0,
           lastPushAt: 0,
           streak: 0,
           shield: false,
@@ -3779,11 +3850,11 @@ export function SumoRoyaleMultiplayer({
           winnerId = m.ringOutWinnerId;
           loserId = winnerId === leftP.id ? rightP.id : leftP.id;
           reason = 'ring_out';
-        } else if (leftHp > rightHp || leftPushes > rightPushes) {
+        } else if (leftHp > rightHp || (leftHp === rightHp && leftPushes > rightPushes)) {
           winnerId = leftP.id;
           loserId = rightP.id;
           reason = 'time_dominance';
-        } else if (rightHp > leftHp || rightPushes > leftPushes) {
+        } else if (rightHp > leftHp || (leftHp === rightHp && rightPushes > leftPushes)) {
           winnerId = rightP.id;
           loserId = leftP.id;
           reason = 'time_dominance';
@@ -3958,11 +4029,11 @@ export function SumoRoyaleMultiplayer({
           winnerId = m.ringOutWinnerId;
           loserId = winnerId === leftT.id ? rightT.id : leftT.id;
           reason = 'ring_out';
-        } else if (leftHp > rightHp || leftPushes > rightPushes) {
+        } else if (leftHp > rightHp || (leftHp === rightHp && leftPushes > rightPushes)) {
           winnerId = leftT.id;
           loserId = rightT.id;
           reason = 'time_dominance';
-        } else if (rightHp > leftHp || rightPushes > leftPushes) {
+        } else if (rightHp > leftHp || (leftHp === rightHp && rightPushes > leftPushes)) {
           winnerId = rightT.id;
           loserId = leftT.id;
           reason = 'time_dominance';
@@ -4415,6 +4486,7 @@ export function SumoRoyaleMultiplayer({
       totalTimeMs: 0,
       roundPushes: 0,
       roundWrong: 0,
+      roundSpam: 0,
       lastByeRound: undefined
     }));
 
@@ -4442,6 +4514,7 @@ export function SumoRoyaleMultiplayer({
           totalTimeMs: 0,
           roundPushes: 0,
           roundWrong: 0,
+          roundSpam: 0,
           isBot: true
         });
       }
@@ -4492,6 +4565,7 @@ export function SumoRoyaleMultiplayer({
             totalTimeMs: 0,
             roundPushes: 0,
             roundWrong: 0,
+            roundSpam: 0,
             isBot: true
           });
         }
@@ -5113,8 +5187,7 @@ export function SumoRoyaleMultiplayer({
     const hasOpenBout = myMatchupsList.some((m) => !m.isBye && !m.ringOutWinnerId);
     if (
       phase !== 'QUESTION' ||
-      studentStunned ||
-      (isPushWars && showPushHoldModal) ||
+      (isPushWars && (studentStunned || showPushHoldModal)) ||
       !canPlay ||
       !myContenderId ||
       !hasOpenBout
@@ -5122,9 +5195,168 @@ export function SumoRoyaleMultiplayer({
       return;
     }
 
-    const isCorrect = optIndex === activeQ.answerIndex;
     const now = Date.now();
     touchActiveSumoStudentSession();
+
+    const showStudentPenalty = (
+      title: string,
+      subtitle: string,
+      reason: 'wrong' | 'spam'
+    ) => {
+      setStudentPenaltyNotice({
+        title,
+        subtitle,
+        hpLost: 10,
+        reason,
+        key: now + Math.random()
+      });
+      if (studentPenaltyTimerRef.current) {
+        window.clearTimeout(studentPenaltyTimerRef.current);
+      }
+      studentPenaltyTimerRef.current = window.setTimeout(() => {
+        setStudentPenaltyNotice(null);
+      }, 1450);
+    };
+
+    const applyOptimisticSelfHpDrain = (deltaHp = 10) => {
+      const openIds = new Set(
+        myMatchupsList.filter((m) => !m.isBye && !m.ringOutWinnerId).map((m) => m.id)
+      );
+      if (openIds.size === 0) return;
+      setMatchups((prev) =>
+        prev.map((m) => {
+          if (!openIds.has(m.id) || m.ringOutWinnerId || m.isBye) return m;
+          const isLeftInBout = m.leftId === myContenderId;
+          const curLeftHp = typeof m.leftHp === 'number' ? m.leftHp : 100;
+          const curRightHp = typeof m.rightHp === 'number' ? m.rightHp : 100;
+          const nextLeftHp = isLeftInBout ? Math.max(0, curLeftHp - deltaHp) : curLeftHp;
+          const nextRightHp = !isLeftInBout ? Math.max(0, curRightHp - deltaHp) : curRightHp;
+          const ringOutWinnerId =
+            nextRightHp <= 0
+              ? m.leftId
+              : nextLeftHp <= 0
+              ? m.rightId
+              : null;
+          const rawPos = 50 + ((nextLeftHp - nextRightHp) / 10) * getPushStepPercent(matchType);
+          const clamped = Math.max(15, Math.min(85, rawPos));
+          return {
+            ...m,
+            leftHp: ringOutWinnerId === m.rightId ? 0 : nextLeftHp,
+            rightHp: ringOutWinnerId === m.leftId ? 0 : nextRightHp,
+            battlePos: ringOutWinnerId
+              ? ringOutWinnerId === m.leftId
+                ? 85
+                : 15
+              : clamped,
+            ringOutWinnerId
+          };
+        })
+      );
+    };
+
+    const syncStudentActionPayload = async (payload: Record<string, any>) => {
+      try {
+        broadcastChannelRef.current?.postMessage({
+          type: 'student_join',
+          player: payload
+        });
+      } catch {}
+      const sentRealtime = Boolean(
+        sumoRealtimeRef.current?.sendFromStudent(
+          { type: 'student_action', roomCode, player: payload },
+          { mirrorToServer: true }
+        )
+      );
+      if (!sentRealtime) {
+        mirrorStudentActionToFirestore(roomCode, payload).catch(() => {});
+        try {
+          await fetchSumoApi(
+            `/api/sumo/room/${encodeURIComponent(roomCode)}/player`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                verifiedFirestoreHost: verifiedFirestoreHostRef.current,
+                roomState: verifiedFirestoreRoomRef.current || undefined,
+                player: payload
+              })
+            },
+            3500
+          );
+        } catch {}
+      }
+    };
+
+    // Tournament-parity spam / repeated press detection (-10 HP penalty!) for Hamster Combat
+    if (!isPushWars) {
+      const history = studentPressTimestampsRef.current.filter((ts) => now - ts <= 1300);
+      const prevPressGap = history.length > 0 ? now - history[history.length - 1] : Infinity;
+      history.push(now);
+      studentPressTimestampsRef.current = history;
+
+      // 1. Repeated pressing while stunned or frozen -> -10 HP!
+      if (studentStunned || studentFrozen) {
+        const sinceLocked = now - studentLockedAtRef.current;
+        if (
+          (sinceLocked >= 180 || history.length >= 2) &&
+          now - studentLastSpamPenaltyAtRef.current >= 550
+        ) {
+          studentLastSpamPenaltyAtRef.current = now;
+          const nextSpam = studentLocalSpamRef.current + 1;
+          studentLocalSpamRef.current = nextSpam;
+          setStudentLocalSpam(nextSpam);
+          playRoyaleSFX('stun', soundMuted);
+          showStudentPenalty('STOP SPAMMING!', 'Repeated pressing drains -10 HP!', 'spam');
+          setStudentPowerCallout('⚠️ STOP SPAMMING! -10 HP!');
+          applyOptimisticSelfHpDrain(10);
+          await syncStudentActionPayload({
+            id: studentId,
+            name: studentName.trim(),
+            character: resolveSumoFighterKey(studentCharacter),
+            characterUpdatedAt: studentCharUpdatedAtRef.current,
+            answeredRound: roundNumber,
+            roundPushes: studentLocalPushesRef.current,
+            roundWrong: studentLocalWrongRef.current,
+            roundSpam: nextSpam,
+            streak: 0,
+            shield: false,
+            answerHistory: studentAnswerHistoryRef.current
+          });
+        }
+        return;
+      }
+
+      // 2. Fast repeated pressing on an active question -> -10 HP!
+      if (prevPressGap < 300 || history.length >= 3) {
+        if (now - studentLastSpamPenaltyAtRef.current >= 550) {
+          studentLastSpamPenaltyAtRef.current = now;
+          const nextSpam = studentLocalSpamRef.current + 1;
+          studentLocalSpamRef.current = nextSpam;
+          setStudentLocalSpam(nextSpam);
+          setStudentStreak(0);
+          playRoyaleSFX('stun', soundMuted);
+          showStudentPenalty('FAST PRESSING DETECTED!', 'Slow down! Repeated pressing drains -10 HP!', 'spam');
+          setStudentPowerCallout('⚠️ FAST PRESSING! -10 HP!');
+          applyOptimisticSelfHpDrain(10);
+          await syncStudentActionPayload({
+            id: studentId,
+            name: studentName.trim(),
+            character: resolveSumoFighterKey(studentCharacter),
+            characterUpdatedAt: studentCharUpdatedAtRef.current,
+            answeredRound: roundNumber,
+            roundPushes: studentLocalPushesRef.current,
+            roundWrong: studentLocalWrongRef.current,
+            roundSpam: nextSpam,
+            streak: 0,
+            shield: false,
+            answerHistory: studentAnswerHistoryRef.current
+          });
+        }
+        return;
+      }
+    }
+
+    const isCorrect = optIndex === activeQ.answerIndex;
     const answerRecord: SumoRoyaleAnswerRecord = {
       id: `${studentId}_${roundNumber}_${now}_${Math.random().toString(36).slice(2, 6)}`,
       round: roundNumber,
@@ -5295,9 +5527,11 @@ export function SumoRoyaleMultiplayer({
             const isLeftInBout = m.leftId === myContenderId;
             const nextLeft = isLeftInBout ? (m.leftPushes || 0) + pushGain : m.leftPushes || 0;
             const nextRight = !isLeftInBout ? (m.rightPushes || 0) + pushGain : m.rightPushes || 0;
-            const nextLeftHp = computeRemainingHp(nextRight, matchType);
-            const nextRightHp = computeRemainingHp(nextLeft, matchType);
-            const rawPos = 50 + (nextLeft - nextRight) * getPushStepPercent(matchType);
+            const curLeftHp = typeof m.leftHp === 'number' ? m.leftHp : 100;
+            const curRightHp = typeof m.rightHp === 'number' ? m.rightHp : 100;
+            const nextLeftHp = !isLeftInBout ? Math.max(0, curLeftHp - 10) : curLeftHp;
+            const nextRightHp = isLeftInBout ? Math.max(0, curRightHp - 10) : curRightHp;
+            const rawPos = 50 + ((nextLeftHp - nextRightHp) / 10) * getPushStepPercent(matchType);
             const clamped = Math.max(15, Math.min(85, rawPos));
             const ringOutWinnerId =
               nextRightHp <= 0
@@ -5331,67 +5565,61 @@ export function SumoRoyaleMultiplayer({
         characterUpdatedAt: studentCharUpdatedAtRef.current,
         answeredRound: roundNumber,
         roundPushes: nextPushes,
-        roundWrong: studentLocalWrong,
+        roundWrong: studentLocalWrongRef.current,
+        roundSpam: studentLocalSpamRef.current,
         lastPushAt: now,
         streak: nextStreak,
         shield: nextShield,
         answerHistory: nextAnswerHistory
       };
-      try {
-        broadcastChannelRef.current?.postMessage({
-          type: 'student_join',
-          player: pushPlayerPayload
-        });
-      } catch {}
-      const sentRealtime = Boolean(
-        sumoRealtimeRef.current?.sendFromStudent(
-          { type: 'student_action', roomCode, player: pushPlayerPayload },
-          { mirrorToServer: true }
-        )
-      );
-      if (!sentRealtime) {
-        mirrorStudentActionToFirestore(roomCode, pushPlayerPayload).catch(() => {});
-        try {
-          await fetchSumoApi(
-            `/api/sumo/room/${encodeURIComponent(roomCode)}/player`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                verifiedFirestoreHost: verifiedFirestoreHostRef.current,
-                roomState: verifiedFirestoreRoomRef.current || undefined,
-                player: pushPlayerPayload
-              })
-            },
-            3500
-          );
-        } catch {}
-      }
+      await syncStudentActionPayload(pushPlayerPayload);
     } else {
-      // Wrong answer: if Iron Mawashi Shield is active, absorb the stun penalty!
-      const nextWrong = studentLocalWrong + 1;
+      // Tournament-parity incorrect answer: drains -10 HP immediately, shows warning, stuns 1s (1st mistake) or freezes 3s (2nd consecutive mistake)!
+      studentLockedAtRef.current = now;
+      const nextWrong = studentLocalWrongRef.current + 1;
+      studentLocalWrongRef.current = nextWrong;
       setStudentLocalWrong(nextWrong);
       setStudentStreak(0);
+      setStudentShield(false);
 
-      if (studentShield) {
-        setStudentShield(false);
-        setStudentPowerCallout('🛡️ IRON MAWASHI SHIELD ABSORBED THE STUN!');
-        setStudentQuestionIdx((idx) => idx + 1);
-        playRoyaleSFX('shield', soundMuted);
-        window.setTimeout(() => {
-          setStudentPowerCallout(null);
-        }, 1200);
-      } else {
-        setStudentStunned(true);
+      applyOptimisticSelfHpDrain(10);
+      showStudentPenalty(
+        'WRONG ANSWER!',
+        'Read carefully — wrong answers drain -10 HP!',
+        'wrong'
+      );
+
+      const nextMistakes = studentMistakesRef.current + 1;
+      if (studentStunTimerRef.current) {
+        window.clearTimeout(studentStunTimerRef.current);
+      }
+
+      if (nextMistakes >= 2) {
+        studentMistakesRef.current = 0;
+        setStudentFrozen(true);
+        setStudentStunned(false);
         setStudentLastFeedback('wrong');
-        setStudentPowerCallout(null);
+        setStudentPowerCallout('❄️ FROZEN! -10 HP!');
+        if (!soundMuted) playFightingSFX('freeze');
+        studentStunTimerRef.current = window.setTimeout(() => {
+          setStudentFrozen(false);
+          setStudentLastFeedback(null);
+          setStudentPowerCallout(null);
+          setStudentQuestionIdx((idx) => idx + 1);
+        }, 3000);
+      } else {
+        studentMistakesRef.current = nextMistakes;
+        setStudentStunned(true);
+        setStudentFrozen(false);
+        setStudentLastFeedback('wrong');
+        setStudentPowerCallout('✖ WRONG ANSWER! -10 HP!');
         playRoyaleSFX('stun', soundMuted);
-
-        window.setTimeout(() => {
+        studentStunTimerRef.current = window.setTimeout(() => {
           setStudentStunned(false);
           setStudentLastFeedback(null);
+          setStudentPowerCallout(null);
           setStudentQuestionIdx((idx) => idx + 1);
-        }, 1350);
+        }, 1000);
       }
 
       const wrongPlayerPayload = {
@@ -5400,42 +5628,14 @@ export function SumoRoyaleMultiplayer({
         character: resolveSumoFighterKey(studentCharacter),
         characterUpdatedAt: studentCharUpdatedAtRef.current,
         answeredRound: roundNumber,
-        roundPushes: studentLocalPushes,
+        roundPushes: studentLocalPushesRef.current,
         roundWrong: nextWrong,
+        roundSpam: studentLocalSpamRef.current,
         streak: 0,
         shield: false,
         answerHistory: nextAnswerHistory
       };
-      try {
-        broadcastChannelRef.current?.postMessage({
-          type: 'student_join',
-          player: wrongPlayerPayload
-        });
-      } catch {}
-      const sentRealtime = Boolean(
-        sumoRealtimeRef.current?.sendFromStudent(
-          { type: 'student_action', roomCode, player: wrongPlayerPayload },
-          { mirrorToServer: true }
-        )
-      );
-      if (!sentRealtime) {
-        mirrorStudentActionToFirestore(roomCode, wrongPlayerPayload).catch(() => {});
-        try {
-          await fetchSumoApi(
-            `/api/sumo/room/${encodeURIComponent(roomCode)}/player`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                verifiedFirestoreHost: verifiedFirestoreHostRef.current,
-                roomState: verifiedFirestoreRoomRef.current || undefined,
-                player: wrongPlayerPayload
-              })
-            },
-            3500
-          );
-        } catch {}
-      }
+      await syncStudentActionPayload(wrongPlayerPayload);
     }
   };
 
@@ -6772,6 +6972,8 @@ export function SumoRoyaleMultiplayer({
                   rightPushing={isRightPushingNow}
                   leftStunned={isFightingInDisplay && amILeftInDisplay && studentStunned}
                   rightStunned={isFightingInDisplay && !amILeftInDisplay && studentStunned}
+                  leftFrozen={isFightingInDisplay && amILeftInDisplay && studentFrozen}
+                  rightFrozen={isFightingInDisplay && !amILeftInDisplay && studentFrozen}
                   leftCharacter={arenaLeft?.character || 'warrior_mouse'}
                   rightCharacter={arenaRight?.character || 'fighter'}
                   leftName={arenaLeft?.name || 'Blue Team'}
@@ -6787,15 +6989,33 @@ export function SumoRoyaleMultiplayer({
                 />
               )}
 
+              {/* Big Floating -10 HP Penalty Popup (Matches Tournament!) */}
+              {studentPenaltyNotice && (
+                <div
+                  key={`royale-penalty-${studentPenaltyNotice.key}`}
+                  className="absolute top-2 z-50 flex flex-col items-center gap-0.5 pointer-events-none animate-in fade-in zoom-in-75 duration-150"
+                >
+                  <div
+                    className="font-black italic uppercase tracking-tight leading-none text-3xl sm:text-5xl tabular-nums text-rose-500 drop-shadow-[0_4px_0_rgba(15,23,42,0.95)]"
+                    style={{ WebkitTextStroke: '2px #ffffff' }}
+                  >
+                    -{studentPenaltyNotice.hpLost} HP
+                  </div>
+                  <div className="px-3.5 py-1 rounded-full bg-rose-600 text-white font-black text-[11px] sm:text-xs uppercase tracking-wider shadow-xl border-2 border-white">
+                    {studentPenaltyNotice.title}
+                  </div>
+                </div>
+              )}
+
               {/* Live Push / Stun Floating Callout */}
-              {studentLastFeedback === 'correct' && !studentPowerCallout && (
+              {studentLastFeedback === 'correct' && !studentPowerCallout && !studentPenaltyNotice && (
                 <div className="absolute top-2 z-40 px-5 py-1.5 rounded-full bg-emerald-500 text-white font-black text-xs sm:text-sm uppercase tracking-wider shadow-xl border-2 border-white animate-bounce">
                   💥 DIRECT HIT! Keep Answering!
                 </div>
               )}
-              {studentLastFeedback === 'wrong' && (
+              {studentLastFeedback === 'wrong' && !studentPenaltyNotice && (
                 <div className="absolute top-2 z-40 px-5 py-1.5 rounded-full bg-rose-600 text-white font-black text-xs sm:text-sm uppercase tracking-wider shadow-xl border-2 border-white animate-bounce">
-                  😵 STUNNED! Wait 1.4s...
+                  {studentFrozen ? '❄️ FROZEN! -10 HP (Wait 3s)' : '😵 WRONG! -10 HP (Wait 1s)'}
                 </div>
               )}
             </div>
@@ -6917,7 +7137,6 @@ export function SumoRoyaleMultiplayer({
                         <button
                           key={idx}
                           type="button"
-                          disabled={studentStunned}
                           onClick={() =>
                             handleStudentArenaAnswer(
                               idx,
@@ -6928,7 +7147,7 @@ export function SumoRoyaleMultiplayer({
                             )
                           }
                           className={`bg-white ${mySideTheme.btnHover} active:translate-y-1 rounded-xl sm:rounded-2xl p-2 sm:p-2.5 flex flex-col items-center justify-center min-h-[54px] sm:min-h-[76px] md:min-h-[90px] shadow-[0_3px_0_#cbd5e1] sm:shadow-[0_6px_0_#94a3b8] transition-all cursor-pointer touch-manipulation ${
-                            studentStunned ? 'opacity-45 cursor-not-allowed' : ''
+                            studentStunned || studentFrozen ? 'opacity-45' : ''
                           }`}
                         >
                           <div className="flex-1 flex flex-col items-center justify-center px-0.5 sm:px-1 gap-1">

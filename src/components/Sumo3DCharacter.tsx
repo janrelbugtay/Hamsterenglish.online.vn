@@ -231,10 +231,13 @@ export interface CachedGlbAsset {
 
 export type FighterLoadPriority = 'high' | 'low';
 
+THREE.Cache.enabled = true;
+
 const gltfLoader = new GLTFLoader();
 const modelCachePromises = new Map<SumoFighterKey, Promise<CachedGlbAsset>>();
 const modelCacheAccessOrder: SumoFighterKey[] = [];
 const GLB_CACHE_STORAGE_NAME = 'sumo-glb-assets-v2';
+const inflightGlbFetches = new Map<string, Promise<ArrayBuffer>>();
 
 function touchModelCacheKey(key: SumoFighterKey) {
   const idx = modelCacheAccessOrder.indexOf(key);
@@ -271,7 +274,13 @@ function isValidGlbOrGltfBuffer(buffer: ArrayBuffer): boolean {
 let activeHighPriorityLoads = 0;
 let activeLowPriorityLoads = 0;
 const MAX_CONCURRENT_LOW_PRIORITY_LOADS = 2;
-const lowPriorityQueue: Array<() => void> = [];
+interface QueuedLowPriorityTask {
+  key: SumoFighterKey;
+  start: () => void;
+  promote: () => void;
+}
+const lowPriorityQueue: QueuedLowPriorityTask[] = [];
+const lowPriorityByKey = new Map<SumoFighterKey, QueuedLowPriorityTask>();
 const highPriorityWaiters: Array<() => void> = [];
 
 function notifyHighPrioritySettled() {
@@ -290,20 +299,32 @@ function pumpLowPriorityQueue() {
     activeLowPriorityLoads < MAX_CONCURRENT_LOW_PRIORITY_LOADS &&
     lowPriorityQueue.length > 0
   ) {
-    const startNext = lowPriorityQueue.shift();
-    if (startNext) startNext();
+    const nextEntry = lowPriorityQueue.shift();
+    if (nextEntry) {
+      lowPriorityByKey.delete(nextEntry.key);
+      nextEntry.start();
+    }
   }
 }
 
-function runWithLowPrioritySlot<T>(task: () => Promise<T>): Promise<T> {
+function runWithLowPrioritySlot<T>(
+  key: SumoFighterKey,
+  task: (priority: FighterLoadPriority) => Promise<T>
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const startTask = () => {
+    let started = false;
+
+    const runAsLow = () => {
+      if (started) return;
       if (activeHighPriorityLoads > 0) {
-        lowPriorityQueue.unshift(startTask);
+        lowPriorityQueue.unshift(entry);
+        lowPriorityByKey.set(key, entry);
         return;
       }
+      started = true;
+      lowPriorityByKey.delete(key);
       activeLowPriorityLoads++;
-      task()
+      task('low')
         .then(resolve, reject)
         .finally(() => {
           activeLowPriorityLoads = Math.max(0, activeLowPriorityLoads - 1);
@@ -311,10 +332,32 @@ function runWithLowPrioritySlot<T>(task: () => Promise<T>): Promise<T> {
         });
     };
 
+    const promoteToHigh = () => {
+      if (started) return;
+      started = true;
+      lowPriorityByKey.delete(key);
+      const qIdx = lowPriorityQueue.indexOf(entry);
+      if (qIdx !== -1) lowPriorityQueue.splice(qIdx, 1);
+      activeHighPriorityLoads++;
+      task('high')
+        .then(resolve, reject)
+        .finally(() => {
+          activeHighPriorityLoads = Math.max(0, activeHighPriorityLoads - 1);
+          notifyHighPrioritySettled();
+        });
+    };
+
+    const entry: QueuedLowPriorityTask = {
+      key,
+      start: runAsLow,
+      promote: promoteToHigh,
+    };
+
     if (activeHighPriorityLoads === 0 && activeLowPriorityLoads < MAX_CONCURRENT_LOW_PRIORITY_LOADS) {
-      startTask();
+      runAsLow();
     } else {
-      lowPriorityQueue.push(startTask);
+      lowPriorityQueue.push(entry);
+      lowPriorityByKey.set(key, entry);
     }
   });
 }
@@ -333,53 +376,66 @@ async function fetchWithTimeout(
   }
 }
 
-async function fetchGlbArrayBuffer(url: string, priority: FighterLoadPriority): Promise<ArrayBuffer> {
-  let cache: Cache | null = null;
-  if (typeof window !== 'undefined' && 'caches' in window) {
-    try {
-      cache = await window.caches.open(GLB_CACHE_STORAGE_NAME);
-      const cachedResp = await cache.match(url);
-      if (cachedResp && cachedResp.ok) {
-        const cachedBuf = await cachedResp.arrayBuffer();
-        if (isValidGlbOrGltfBuffer(cachedBuf)) {
-          return cachedBuf;
+export function fetchGlbArrayBuffer(
+  url: string,
+  priority: FighterLoadPriority = 'high'
+): Promise<ArrayBuffer> {
+  const inflight = inflightGlbFetches.get(url);
+  if (inflight) return inflight;
+
+  const task = (async (): Promise<ArrayBuffer> => {
+    let cache: Cache | null = null;
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      try {
+        cache = await window.caches.open(GLB_CACHE_STORAGE_NAME);
+        const cachedResp = await cache.match(url);
+        if (cachedResp && cachedResp.ok) {
+          const cachedBuf = await cachedResp.arrayBuffer();
+          if (isValidGlbOrGltfBuffer(cachedBuf)) {
+            return cachedBuf;
+          }
+          // Evict any corrupted or non-GLB cached entry
+          await cache.delete(url).catch(() => {});
         }
-        // Evict any corrupted or non-GLB cached entry
-        await cache.delete(url).catch(() => {});
+      } catch {
+        cache = null;
       }
-    } catch {
-      cache = null;
     }
-  }
 
-  let lastError: unknown = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const fetchInit: RequestInit & { priority?: string } = {
-      cache: attempt === 0 ? 'default' : 'reload',
-    };
-    if (priority === 'high') fetchInit.priority = 'high';
-    try {
-      const resp = await fetchWithTimeout(url, fetchInit, attempt === 0 ? 20000 : 28000);
-      if (!resp.ok) {
-        lastError = new Error(`HTTP ${resp.status} loading GLB: ${url}`);
-        continue;
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const fetchInit: RequestInit & { priority?: string } = {
+        cache: attempt === 0 ? 'default' : 'reload',
+      };
+      if (priority === 'high') fetchInit.priority = 'high';
+      try {
+        const resp = await fetchWithTimeout(url, fetchInit, attempt === 0 ? 20000 : 28000);
+        if (!resp.ok) {
+          lastError = new Error(`HTTP ${resp.status} loading GLB: ${url}`);
+          continue;
+        }
+        const clonedForCache = cache ? resp.clone() : null;
+        const buf = await resp.arrayBuffer();
+        if (!isValidGlbOrGltfBuffer(buf)) {
+          lastError = new Error(`Invalid GLB payload for ${url} (${buf.byteLength} bytes)`);
+          continue;
+        }
+        if (cache && clonedForCache) {
+          cache.put(url, clonedForCache).catch(() => {});
+        }
+        return buf;
+      } catch (err) {
+        lastError = err;
       }
-      const clonedForCache = cache ? resp.clone() : null;
-      const buf = await resp.arrayBuffer();
-      if (!isValidGlbOrGltfBuffer(buf)) {
-        lastError = new Error(`Invalid GLB payload for ${url} (${buf.byteLength} bytes)`);
-        continue;
-      }
-      if (cache && clonedForCache) {
-        cache.put(url, clonedForCache).catch(() => {});
-      }
-      return buf;
-    } catch (err) {
-      lastError = err;
     }
-  }
 
-  throw lastError instanceof Error ? lastError : new Error(`Failed to fetch GLB: ${url}`);
+    throw lastError instanceof Error ? lastError : new Error(`Failed to fetch GLB: ${url}`);
+  })().finally(() => {
+    inflightGlbFetches.delete(url);
+  });
+
+  inflightGlbFetches.set(url, task);
+  return task;
 }
 
 function parseGlbBuffer(buffer: ArrayBuffer, url: string, fighterKey: SumoFighterKey): Promise<CachedGlbAsset> {
@@ -422,8 +478,16 @@ export function loadFighterGlbAsset(
   fighterKey: SumoFighterKey,
   options?: { priority?: FighterLoadPriority }
 ): Promise<CachedGlbAsset> {
+  const priority: FighterLoadPriority = options?.priority ?? 'high';
   const existing = modelCachePromises.get(fighterKey);
   if (existing) {
+    // If this fighter was waiting in the low-priority queue and is now needed urgently in-game, promote immediately!
+    if (priority === 'high') {
+      const queued = lowPriorityByKey.get(fighterKey);
+      if (queued) {
+        queued.promote();
+      }
+    }
     touchModelCacheKey(fighterKey);
     return existing;
   }
@@ -443,17 +507,15 @@ export function loadFighterGlbAsset(
     return Promise.reject(new Error(`Missing model URL for fighter: ${fighterKey}`));
   }
 
-  const priority: FighterLoadPriority = options?.priority ?? 'high';
-
-  const executeFetchAndParse = async (): Promise<CachedGlbAsset> => {
-    const buffer = await fetchGlbArrayBuffer(url, priority);
+  const executeFetchAndParse = async (runPriority: FighterLoadPriority): Promise<CachedGlbAsset> => {
+    const buffer = await fetchGlbArrayBuffer(url, runPriority);
     return await parseGlbBuffer(buffer, url, fighterKey);
   };
 
   let promise: Promise<CachedGlbAsset>;
   if (priority === 'high') {
     activeHighPriorityLoads++;
-    promise = executeFetchAndParse()
+    promise = executeFetchAndParse('high')
       .catch((err) => {
         modelCachePromises.delete(fighterKey);
         throw err;
@@ -463,7 +525,7 @@ export function loadFighterGlbAsset(
         notifyHighPrioritySettled();
       });
   } else {
-    promise = runWithLowPrioritySlot(executeFetchAndParse).catch((err) => {
+    promise = runWithLowPrioritySlot(fighterKey, executeFetchAndParse).catch((err) => {
       modelCachePromises.delete(fighterKey);
       throw err;
     });
@@ -475,7 +537,7 @@ export function loadFighterGlbAsset(
 }
 
 /**
- * Preload priority rigged animated 3D fighter models first without saturating bandwidth or RAM on mobile phones.
+ * Preload ONLY priority/selected rigged 3D fighter models without saturating bandwidth or RAM.
  */
 export function preloadSumoModels(
   priorityCharacters?: SumoCharacterType[],
@@ -490,37 +552,20 @@ export function preloadSumoModels(
   if (Array.isArray(priorityCharacters) && priorityCharacters.length > 0) {
     const uniquePriorityKeys = Array.from(
       new Set(priorityCharacters.map((c) => resolveSumoFighterKey(c, team)))
-    ).slice(0, perf.isMobile ? 2 : 6);
+    ).slice(0, perf.isMobile ? 2 : 4);
     uniquePriorityKeys.forEach((k) => {
       loadFighterGlbAsset(k, { priority: 'high' }).catch(() => {});
     });
     return;
   }
 
-  // On phones, NEVER blanket-download all 13 GLBs into RAM (prevents iOS Jetsam / Android OOM tab reloads)
+  // Never blanket-download all 13 GLBs (~82 MB) on mount — only warm the 2 default starters so active fighters load fast!
   if (!perf.preloadAllModels) {
     return;
   }
 
-  const allKeys: SumoFighterKey[] = [
-    'messi',
-    'ronaldo',
-    'warrior_mouse',
-    'fighter',
-    'mia',
-    'mike',
-    'annie',
-    'finn',
-    'shrimpken',
-    'hamster_english',
-    'cyber_bot',
-    'shadow_ninja',
-    'dragon_knight',
-  ];
-  allKeys.slice(0, 2).forEach((k) => {
-    loadFighterGlbAsset(k, { priority: 'high' }).catch(() => {});
-  });
-  allKeys.slice(2).forEach((k) => {
+  const starterKeys: SumoFighterKey[] = ['warrior_mouse', 'fighter'];
+  starterKeys.forEach((k) => {
     loadFighterGlbAsset(k, { priority: 'low' }).catch(() => {});
   });
 }
