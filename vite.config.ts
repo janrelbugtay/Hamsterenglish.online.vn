@@ -98,7 +98,11 @@ export default defineConfig(() => {
         '@firebase/util',
       ],
     },
+    esbuild: {
+      target: 'es2022',
+    },
     build: {
+      target: 'es2022',
       copyPublicDir: false,
       reportCompressedSize: false,
       sourcemap: false,
@@ -117,6 +121,9 @@ export default defineConfig(() => {
     },
     optimizeDeps: {
       entries: ['index.html'],
+      esbuildOptions: {
+        target: 'es2022',
+      },
       include: [
         'firebase/app',
         'firebase/auth',
