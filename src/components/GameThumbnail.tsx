@@ -3,10 +3,7 @@ import { Gamepad2, Sparkles, HelpCircle, CheckCircle2, Gift, Trophy, Zap, Play }
 import { extractGamePreviewMedia, PreviewMediaCandidate } from '../utils/gamePreviewMedia';
 import { parseOptionContent } from '../utils/mediaAndPresets';
 
-import noiseControlCardImg from '../assets/images/noise_control_card_1795022921714.jpg';
-import treasureGoCardImg from '../assets/images/treasurego_hamster_scanner_1797929421086.jpg';
-
-const hamsterPaintballCardImg = '/images/hamster-paintball-card.jpg';
+import { GAME_CARD_IMAGE_BY_ID } from '../data/gameCardArt';
 
 export interface GameThumbnailProps {
   gameType: string;
@@ -549,36 +546,9 @@ export const GameThumbnail = React.memo(({
     mode,
   } = content;
 
-  const localCardMap: Record<string, string> = {
-    'squid-game-picker': '/images/name-picker-card-v3.png?v=3',
-    'flashcards-match': '/images/flashcards-card-v3.jpg?v=3',
-    'hamster-pop-quiz': '/images/video-quiz-card-v3.jpg?v=3',
-    'phonemic-master': '/images/phonemic-master-card-v3.jpg?v=3',
-    'slap-and-chop': '/images/mosquito-slap-card.jpg?v=3',
-    'bubble-pop': '/images/bubble-pop-card.jpg?v=3',
-    'roller-coaster-quiz': '/images/roller-coaster-quiz-card.jpg?v=3',
-    'yoga-quiz': '/images/yoga-quiz-card.jpg?v=3',
-    'mystery-box': '/images/mystery-box-card.jpg?v=3',
-    'neon-chain': '/images/neon-chain-card.jpg?v=3',
-    'bubble-sentence-pro': '/images/bubble-island-card.jpg?v=3',
-    'bubble-island': '/images/bubble-island-card.jpg?v=3',
-    'shark-attack': '/images/shark-attack-card.jpg?v=4',
-    'family-feud': '/images/family-feud-card.jpg?v=3',
-    'sumo': '/images/hamster-combat-card.jpg?v=4',
-    'sumo-tags': '/images/hamster-combat-card.jpg?v=4',
-    'hamster-combat': '/images/hamster-combat-card.jpg?v=4',
-    'push-wars': '/images/push-wars-card.jpg',
-    'pushwars': '/images/push-wars-card.jpg',
-    'hamster-paintball': '/images/hamster-paintball-card.jpg?v=3',
-    'tic-tac-toe': '/images/tic-tac-toe-card.jpg?v=3',
-    'sleeping-hamster': noiseControlCardImg,
-    'treasure-go': treasureGoCardImg,
-    'treasurego': treasureGoCardImg,
-  };
-
   const resolvedCardImg =
-    localCardMap[normalizedType] ||
-    (typeof info?.icon === 'string' && info.icon.startsWith('/images/') ? info.icon : null) ||
+    GAME_CARD_IMAGE_BY_ID[normalizedType] ||
+    (typeof info?.icon === 'string' && (info.icon.startsWith('/images/') || info.icon.startsWith('/assets/') || info.icon.startsWith('data:')) ? info.icon : null) ||
     null;
 
   const renderCompactFallback = () => {

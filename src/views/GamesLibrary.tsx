@@ -45,9 +45,28 @@ import { UNIVERSAL_FORMAT_LIST, UniversalQuestionType } from '../utils/universal
 import { CreateHomeworkModal } from '../components/CreateHomeworkModal';
 import { openGameInNewTab } from '../utils/gameTabLauncher';
 import { logUserActivity } from '../utils/activityTracker';
-import noiseControlCardImg from '../assets/images/noise_control_card_1795022921714.jpg';
-import hamscanCardImg from '../assets/images/hamscan_classroom_banner_1796363160201.jpg';
-import treasureGoCardImg from '../assets/images/treasurego_hamster_scanner_1797929421086.jpg';
+import {
+  noiseControlCardImg,
+  hamscanCardImg,
+  treasureGoCardImg,
+  mosquitoSlapCardImg,
+  hamsterPaintballCardImg,
+  namePickerCardImg,
+  flashcardsCardImg,
+  videoQuizCardImg,
+  phonemicMasterCardImg,
+  bubblePopCardImg,
+  rollerCoasterQuizCardImg,
+  yogaQuizCardImg,
+  hamsterCombatCardImg,
+  pushWarsCardImg,
+  mysteryBoxCardImg,
+  neonChainCardImg,
+  bubbleIslandCardImg,
+  sharkAttackCardImg,
+  familyFeudCardImg,
+  ticTacToeCardImg,
+} from '../data/gameCardArt';
 import {
   getSavedGames,
   mergeAllFolders,
@@ -98,8 +117,6 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
   });
 }
 
-const mosquitoSlapCardImg = '/images/mosquito-slap-card.jpg';
-const hamsterPaintballCardImg = '/images/hamster-paintball-card.jpg';
 
 const FOLDER_PALETTES = [
   {
@@ -267,29 +284,29 @@ export const GamesLibrary = ({
     category: GameCategoryId;
   }[] = [
     // Classroom Tools
-    { id: "squid-game-picker", title: "Name Picker", icon: "/images/name-picker-card-v3.png?v=3", color: "bg-rose-100 text-rose-600", category: "classroom-tools" },
-    { id: "flashcards-match", title: "Flashcard", icon: "/images/flashcards-card-v3.jpg?v=3", color: "bg-indigo-100 text-indigo-600", category: "classroom-tools" },
-    { id: "hamster-pop-quiz", title: "Video Quiz", icon: "/images/video-quiz-card-v3.jpg?v=3", color: "bg-yellow-100 text-yellow-600", category: "classroom-tools" },
-    { id: "phonemic-master", title: "Phonemic Master", icon: "/images/phonemic-master-card-v3.jpg?v=3", color: "bg-emerald-100 text-emerald-600", category: "classroom-tools" },
+    { id: "squid-game-picker", title: "Name Picker", icon: namePickerCardImg, color: "bg-rose-100 text-rose-600", category: "classroom-tools" },
+    { id: "flashcards-match", title: "Flashcard", icon: flashcardsCardImg, color: "bg-indigo-100 text-indigo-600", category: "classroom-tools" },
+    { id: "hamster-pop-quiz", title: "Video Quiz", icon: videoQuizCardImg, color: "bg-yellow-100 text-yellow-600", category: "classroom-tools" },
+    { id: "phonemic-master", title: "Phonemic Master", icon: phonemicMasterCardImg, color: "bg-emerald-100 text-emerald-600", category: "classroom-tools" },
     { id: "sleeping-hamster", title: "Noise Control", icon: noiseControlCardImg, color: "bg-purple-100 text-purple-600", category: "classroom-tools" },
     // AR Camera Games
     { id: "hamscan", title: "HamScan", icon: hamscanCardImg, color: "bg-blue-100 text-blue-600", category: "ar-camera" },
     { id: "treasure-go", title: "TreasureGo", icon: treasureGoCardImg, color: "bg-amber-100 text-amber-700", category: "ar-camera" },
     { id: "slap-and-chop", title: "Mosquito Slap", icon: mosquitoSlapCardImg, color: "bg-purple-100 text-purple-600", category: "ar-camera" },
-    { id: "bubble-pop", title: "Bubble Pop", icon: "/images/bubble-pop-card.jpg?v=3", color: "bg-blue-100 text-blue-600", category: "ar-camera" },
-    { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", icon: "/images/roller-coaster-quiz-card.jpg?v=3", color: "bg-amber-100 text-amber-600", category: "ar-camera" },
-    { id: "yoga-quiz", title: "Yoga Quiz", icon: "/images/yoga-quiz-card.jpg?v=3", color: "bg-emerald-100 text-emerald-600", category: "ar-camera" },
+    { id: "bubble-pop", title: "Bubble Pop", icon: bubblePopCardImg, color: "bg-blue-100 text-blue-600", category: "ar-camera" },
+    { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", icon: rollerCoasterQuizCardImg, color: "bg-amber-100 text-amber-600", category: "ar-camera" },
+    { id: "yoga-quiz", title: "Yoga Quiz", icon: yogaQuizCardImg, color: "bg-emerald-100 text-emerald-600", category: "ar-camera" },
     // Board Trivia & Team Games
-    { id: "sumo", title: "Hamster Combat", icon: "/images/hamster-combat-card.jpg?v=4", color: "bg-red-100 text-red-600", category: "board-trivia" },
-    { id: "push-wars", title: "Push Wars", icon: "/images/push-wars-card.jpg", color: "bg-pink-100 text-pink-600", category: "board-trivia" },
-    { id: "mystery-box", title: "Mystery Box", icon: "/images/mystery-box-card.jpg?v=3", color: "bg-orange-100 text-orange-600", category: "board-trivia" },
-    { id: "neon-chain", title: "Neon Chain", icon: "/images/neon-chain-card.jpg?v=3", color: "bg-cyan-100 text-cyan-600", category: "board-trivia" },
-    { id: "bubble-sentence-pro", title: "Bubble Island", icon: "/images/bubble-island-card.jpg?v=3", color: "bg-sky-100 text-sky-600", category: "board-trivia" },
-    { id: "shark-attack", title: "Shark Attack", icon: "/images/shark-attack-card.jpg?v=4", color: "bg-cyan-100 text-cyan-600", category: "board-trivia" },
-    { id: "family-feud", title: "Family Feud", icon: "/images/family-feud-card.jpg?v=3", color: "bg-yellow-100 text-yellow-600", category: "board-trivia" },
+    { id: "sumo", title: "Hamster Combat", icon: hamsterCombatCardImg, color: "bg-red-100 text-red-600", category: "board-trivia" },
+    { id: "push-wars", title: "Push Wars", icon: pushWarsCardImg, color: "bg-pink-100 text-pink-600", category: "board-trivia" },
+    { id: "mystery-box", title: "Mystery Box", icon: mysteryBoxCardImg, color: "bg-orange-100 text-orange-600", category: "board-trivia" },
+    { id: "neon-chain", title: "Neon Chain", icon: neonChainCardImg, color: "bg-cyan-100 text-cyan-600", category: "board-trivia" },
+    { id: "bubble-sentence-pro", title: "Bubble Island", icon: bubbleIslandCardImg, color: "bg-sky-100 text-sky-600", category: "board-trivia" },
+    { id: "shark-attack", title: "Shark Attack", icon: sharkAttackCardImg, color: "bg-cyan-100 text-cyan-600", category: "board-trivia" },
+    { id: "family-feud", title: "Family Feud", icon: familyFeudCardImg, color: "bg-yellow-100 text-yellow-600", category: "board-trivia" },
     // Multiplayer Games
     { id: "hamster-paintball", title: "Hamster Paintball", icon: hamsterPaintballCardImg, color: "bg-lime-100 text-lime-700", category: "multiplayer-games" },
-    { id: "tic-tac-toe", title: "Tic Tac Toe Battle", icon: "/images/tic-tac-toe-card.jpg?v=3", color: "bg-gray-100 text-gray-800", category: "multiplayer-games" },
+    { id: "tic-tac-toe", title: "Tic Tac Toe Battle", icon: ticTacToeCardImg, color: "bg-gray-100 text-gray-800", category: "multiplayer-games" },
   ];
 
   const gameTemplates = allGameTemplates.filter(g => g.id === 'hamster-paintball' || g.id === 'treasure-go' || isAdmin || effectivePublishedGames[g.id] !== false);

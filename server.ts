@@ -10939,6 +10939,42 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     }
   });
 
+  // Serve /images, /videos, and /favicon.png directly from Express before Vite middleware
+  // so image requests never stall behind Vite compilation in dev or break under production cwd differences.
+  const SERVER_DIR = typeof __dirname !== "undefined" ? __dirname : process.cwd();
+  const PUBLIC_DIR = fs.existsSync(path.resolve("./public"))
+    ? path.resolve("./public")
+    : path.resolve(SERVER_DIR, "..", "public");
+  const PUBLIC_IMAGES_DIR = path.join(PUBLIC_DIR, "images");
+  const PUBLIC_VIDEOS_DIR = path.join(PUBLIC_DIR, "videos");
+  if (fs.existsSync(PUBLIC_IMAGES_DIR)) {
+    app.use(
+      "/images",
+      express.static(PUBLIC_IMAGES_DIR, {
+        maxAge: "7d",
+        etag: true,
+        lastModified: true,
+      })
+    );
+  }
+  if (fs.existsSync(PUBLIC_VIDEOS_DIR)) {
+    app.use(
+      "/videos",
+      express.static(PUBLIC_VIDEOS_DIR, {
+        maxAge: "7d",
+        etag: true,
+      })
+    );
+  }
+  app.get("/favicon.png", (_req, res, next) => {
+    const faviconFile = path.join(PUBLIC_DIR, "favicon.png");
+    if (fs.existsSync(faviconFile)) {
+      res.setHeader("Cache-Control", "public, max-age=604800");
+      return res.sendFile(faviconFile);
+    }
+    return next();
+  });
+
   // Vite middleware for development (bind port 3000 first, then load & initialize Vite asynchronously)
   let vitePromise: Promise<any> | null = null;
   const getViteServer = () => {
@@ -10973,12 +11009,13 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
       }
     });
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    const publicPath = path.join(process.cwd(), 'public');
-    app.use(express.static(distPath));
-    app.use(express.static(publicPath));
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    const distPath = fs.existsSync(path.join(process.cwd(), "dist"))
+      ? path.join(process.cwd(), "dist")
+      : SERVER_DIR;
+    app.use(express.static(distPath, { maxAge: "7d" }));
+    app.use(express.static(PUBLIC_DIR, { maxAge: "1d" }));
+    app.get("*", (req, res) => {
+      res.sendFile(path.join(distPath, "index.html"));
     });
   }
 

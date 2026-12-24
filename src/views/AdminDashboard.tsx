@@ -26,9 +26,28 @@ import {
   getUserCreatedGames,
   markUserDeleted,
 } from '../utils/platformCache';
-import noiseControlCardImg from '../assets/images/noise_control_card_1795022921714.jpg';
-import hamscanCardImg from '../assets/images/hamscan_classroom_banner_1796363160201.jpg';
-import treasureGoCardImg from '../assets/images/treasurego_hamster_scanner_1797929421086.jpg';
+import {
+  noiseControlCardImg,
+  hamscanCardImg,
+  treasureGoCardImg,
+  namePickerCardImg,
+  flashcardsCardImg,
+  videoQuizCardImg,
+  phonemicMasterCardImg,
+  mosquitoSlapCardImg,
+  bubblePopCardImg,
+  rollerCoasterQuizCardImg,
+  yogaQuizCardImg,
+  hamsterCombatCardImg,
+  pushWarsCardImg,
+  mysteryBoxCardImg,
+  neonChainCardImg,
+  bubbleIslandCardImg,
+  sharkAttackCardImg,
+  familyFeudCardImg,
+  hamsterPaintballCardImg,
+  ticTacToeCardImg,
+} from '../data/gameCardArt';
 
 // Helper to safely parse timestamps into epoch milliseconds
 const getTimestampMillis = (val: any): number => {
@@ -312,29 +331,29 @@ const Avatar = ({ src, alt, size = 'md' }: any) => {
 // --- APP GAMES CONFIG (Aligned with Home Studio Categories & 3D Artwork) ---
 const APP_GAMES = [
   // Classroom Tools
-  { id: "squid-game-picker", title: "Name Picker", category: "Classroom Tools", imageUrl: "/images/name-picker-card-v3.png?v=3", icon: "🎯" },
-  { id: "flashcards-match", title: "Flashcard", category: "Classroom Tools", imageUrl: "/images/flashcards-card-v3.jpg?v=3", icon: "🃏" },
-  { id: "hamster-pop-quiz", title: "Video Quiz", category: "Classroom Tools", imageUrl: "/images/video-quiz-card-v3.jpg?v=3", icon: "🎬" },
-  { id: "phonemic-master", title: "Phonemic Master", category: "Classroom Tools", imageUrl: "/images/phonemic-master-card-v3.jpg?v=3", icon: "🗣️" },
+  { id: "squid-game-picker", title: "Name Picker", category: "Classroom Tools", imageUrl: namePickerCardImg, icon: "🎯" },
+  { id: "flashcards-match", title: "Flashcard", category: "Classroom Tools", imageUrl: flashcardsCardImg, icon: "🃏" },
+  { id: "hamster-pop-quiz", title: "Video Quiz", category: "Classroom Tools", imageUrl: videoQuizCardImg, icon: "🎬" },
+  { id: "phonemic-master", title: "Phonemic Master", category: "Classroom Tools", imageUrl: phonemicMasterCardImg, icon: "🗣️" },
   { id: "sleeping-hamster", title: "Noise Control", category: "Classroom Tools", imageUrl: noiseControlCardImg, icon: "🐹" },
   // AR Camera Games
   { id: "hamscan", title: "HamScan", category: "AR Camera Games", imageUrl: hamscanCardImg, icon: "📱" },
   { id: "treasure-go", title: "TreasureGo", category: "AR Camera Games", imageUrl: treasureGoCardImg, icon: "🧭" },
-  { id: "slap-and-chop", title: "Mosquito Slap", category: "AR Camera Games", imageUrl: "/images/mosquito-slap-card.jpg?v=3", icon: "🦟" },
-  { id: "bubble-pop", title: "Bubble Pop", category: "AR Camera Games", imageUrl: "/images/bubble-pop-card.jpg?v=3", icon: "🫧" },
-  { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", category: "AR Camera Games", imageUrl: "/images/roller-coaster-quiz-card.jpg?v=3", icon: "🎢" },
-  { id: "yoga-quiz", title: "Yoga Quiz", category: "AR Camera Games", imageUrl: "/images/yoga-quiz-card.jpg?v=3", icon: "🧘" },
+  { id: "slap-and-chop", title: "Mosquito Slap", category: "AR Camera Games", imageUrl: mosquitoSlapCardImg, icon: "🦟" },
+  { id: "bubble-pop", title: "Bubble Pop", category: "AR Camera Games", imageUrl: bubblePopCardImg, icon: "🫧" },
+  { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", category: "AR Camera Games", imageUrl: rollerCoasterQuizCardImg, icon: "🎢" },
+  { id: "yoga-quiz", title: "Yoga Quiz", category: "AR Camera Games", imageUrl: yogaQuizCardImg, icon: "🧘" },
   // Board Trivia & Team Games
-  { id: "sumo", title: "Hamster Combat", category: "Board Trivia & Team Games", imageUrl: "/images/hamster-combat-card.jpg?v=4", icon: "⚔️" },
-  { id: "push-wars", title: "Push Wars", category: "Board Trivia & Team Games", imageUrl: "/images/push-wars-card.jpg", icon: "💥" },
-  { id: "mystery-box", title: "Mystery Box", category: "Board Trivia & Team Games", imageUrl: "/images/mystery-box-card.jpg?v=3", icon: "🎁" },
-  { id: "neon-chain", title: "Neon Chain", category: "Board Trivia & Team Games", imageUrl: "/images/neon-chain-card.jpg?v=3", icon: "⚡" },
-  { id: "bubble-sentence-pro", title: "Bubble Island", category: "Board Trivia & Team Games", imageUrl: "/images/bubble-island-card.jpg?v=3", icon: "🏝️" },
-  { id: "shark-attack", title: "Shark Attack", category: "Board Trivia & Team Games", imageUrl: "/images/shark-attack-card.jpg?v=4", icon: "🦈" },
-  { id: "family-feud", title: "Family Feud", category: "Board Trivia & Team Games", imageUrl: "/images/family-feud-card.jpg?v=3", icon: "👨‍👩‍👧‍👦" },
+  { id: "sumo", title: "Hamster Combat", category: "Board Trivia & Team Games", imageUrl: hamsterCombatCardImg, icon: "⚔️" },
+  { id: "push-wars", title: "Push Wars", category: "Board Trivia & Team Games", imageUrl: pushWarsCardImg, icon: "💥" },
+  { id: "mystery-box", title: "Mystery Box", category: "Board Trivia & Team Games", imageUrl: mysteryBoxCardImg, icon: "🎁" },
+  { id: "neon-chain", title: "Neon Chain", category: "Board Trivia & Team Games", imageUrl: neonChainCardImg, icon: "⚡" },
+  { id: "bubble-sentence-pro", title: "Bubble Island", category: "Board Trivia & Team Games", imageUrl: bubbleIslandCardImg, icon: "🏝️" },
+  { id: "shark-attack", title: "Shark Attack", category: "Board Trivia & Team Games", imageUrl: sharkAttackCardImg, icon: "🦈" },
+  { id: "family-feud", title: "Family Feud", category: "Board Trivia & Team Games", imageUrl: familyFeudCardImg, icon: "👨‍👩‍👧‍👦" },
   // Multiplayer Games
-  { id: "hamster-paintball", title: "Hamster Paintball", category: "Multiplayer Games", imageUrl: "/images/hamster-paintball-card.jpg?v=3", icon: "🎯" },
-  { id: "tic-tac-toe", title: "Tic Tac Toe Battle", category: "Multiplayer Games", imageUrl: "/images/tic-tac-toe-card.jpg?v=3", icon: "❌" },
+  { id: "hamster-paintball", title: "Hamster Paintball", category: "Multiplayer Games", imageUrl: hamsterPaintballCardImg, icon: "🎯" },
+  { id: "tic-tac-toe", title: "Tic Tac Toe Battle", category: "Multiplayer Games", imageUrl: ticTacToeCardImg, icon: "❌" },
 ];
 
 // --- DASHBOARD OVERVIEW ---

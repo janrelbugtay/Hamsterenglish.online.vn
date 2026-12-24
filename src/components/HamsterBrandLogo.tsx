@@ -1,5 +1,9 @@
-import React from "react";
+import React, { useState } from "react";
 import { cn } from "../lib/utils";
+import {
+  hamsterBrandLogoImg,
+  hamsterMascotFallbackImg,
+} from "../data/gameCardArt";
 
 export function HamsterMascotIcon({
   size = "md",
@@ -8,6 +12,7 @@ export function HamsterMascotIcon({
   size?: "sm" | "md" | "lg";
   className?: string;
 }) {
+  const [src, setSrc] = useState(hamsterBrandLogoImg);
   const sizeClasses =
     size === "sm"
       ? "w-10 h-10"
@@ -24,14 +29,14 @@ export function HamsterMascotIcon({
       )}
     >
       <img
-        src="/images/hamster-logo-transparent.png?v=4"
+        src={src}
         alt="Hamsterenglish.online mascot"
+        decoding="async"
         referrerPolicy="no-referrer"
         className="w-full h-full object-contain drop-shadow-sm select-none pointer-events-none"
-        onError={(e) => {
-          const target = e.currentTarget;
-          if (!target.src.includes("hamster_mascot_fullbody_1795367067754.jpg")) {
-            target.src = "/src/assets/images/hamster_mascot_fullbody_1795367067754.jpg";
+        onError={() => {
+          if (src !== hamsterMascotFallbackImg) {
+            setSrc(hamsterMascotFallbackImg);
           }
         }}
       />

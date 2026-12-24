@@ -26,7 +26,7 @@
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
     "multer": "^2.4.0",
-    "papaparse": "^5.7.1",
+    "papaparse": "^5.7.2",
     "qrcode.react": "^4.2.0",
     "react": "^19.0.1",
     "react-confetti": "^6.4.0",
@@ -48,5 +48,11 @@
     "tsx": "^4.21.0",
     "typescript": "~5.8.2",
     "vite": "^6.4.6"
+  },
+  "overrides": {
+    "websocket-driver": ">=0.8.3",
+    "@google/genai": {
+      "ws": ">=8.23.2"
+    }
   }
 }

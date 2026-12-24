@@ -323,16 +323,24 @@ function GameCard({
   onViewChange?: (view: ViewState, data?: any) => void;
 }) {
   const [imgSrc, setImgSrc] = useState(game.imageUrl || "");
+  const [retryCount, setRetryCount] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
     setImgSrc(game.imageUrl || "");
+    setRetryCount(0);
     setImgFailed(false);
   }, [game.imageUrl]);
 
   const handleImgError = () => {
-    if (game.id === "hamster-paintball" && imgSrc !== "/images/hamster-paintball-card.png") {
-      setImgSrc("/images/hamster-paintball-card.png");
+    if (retryCount < 2 && game.imageUrl) {
+      const nextRetry = retryCount + 1;
+      setRetryCount(nextRetry);
+      const base = game.imageUrl;
+      const sep = base.includes("?") ? "&" : "?";
+      window.setTimeout(() => {
+        setImgSrc(`${base}${sep}retry=${nextRetry}`);
+      }, nextRetry * 400);
       return;
     }
     setImgFailed(true);
@@ -343,14 +351,14 @@ function GameCard({
       type="button"
       onClick={() => onViewChange && onViewChange(game.id as ViewState)}
       aria-label={`Launch ${game.title}`}
-      className="w-full relative aspect-[4/3] bg-transparent rounded-[2.25rem] overflow-hidden shadow-lg hover:shadow-2xl group hover:-translate-y-1.5 transition-transform duration-200 cursor-pointer select-none text-left focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-purple/70"
+      className="w-full relative aspect-[4/3] bg-slate-100 dark:bg-slate-800 rounded-[2.25rem] overflow-hidden shadow-lg hover:shadow-2xl group hover:-translate-y-1.5 transition-transform duration-200 cursor-pointer select-none text-left focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-purple/70"
     >
       {imgSrc && !imgFailed ? (
         <>
           <img
             src={imgSrc}
             alt={game.title}
-            loading="lazy"
+            loading="eager"
             decoding="async"
             referrerPolicy="no-referrer"
             onError={handleImgError}

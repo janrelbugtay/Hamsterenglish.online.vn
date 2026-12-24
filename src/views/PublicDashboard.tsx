@@ -44,10 +44,27 @@ import {
   withSaveTimeout,
 } from "../utils/platformCache";
 
-import noiseControlCardImg from "../assets/images/noise_control_card_1795022921714.jpg";
-import treasureGoCardImg from "../assets/images/treasurego_hamster_scanner_1797929421086.jpg";
-
-const mosquitoSlapCardImg = "/images/mosquito-slap-card.jpg";
+import {
+  noiseControlCardImg,
+  treasureGoCardImg,
+  mosquitoSlapCardImg,
+  hamsterCombatCardImg,
+  pushWarsCardImg,
+  mysteryBoxCardImg,
+  bubblePopCardImg,
+  rollerCoasterQuizCardImg,
+  hamsterPaintballCardImg,
+  sharkAttackCardImg,
+  flashcardsCardImg,
+  bubbleIslandCardImg,
+  yogaQuizCardImg,
+  familyFeudCardImg,
+  videoQuizCardImg,
+  namePickerCardImg,
+  neonChainCardImg,
+  ticTacToeCardImg,
+  phonemicMasterCardImg,
+} from "../data/gameCardArt";
 
 export type CambridgeType = 'Starters' | 'Movers' | 'Flyers' | 'KET' | 'PET' | 'IELTS';
 export type GradeType = 
@@ -542,24 +559,24 @@ export function PublicDashboard({
   };
 
   const allGameTemplates = [
-    { id: "sumo", title: "Hamster Combat", color: "text-red-600", icon: "/images/hamster-combat-card.jpg?v=4" },
-    { id: "push-wars", title: "Push Wars", color: "text-pink-600", icon: "/images/push-wars-card.jpg" },
-    { id: "mystery-box", title: "Mystery Box", color: "text-orange-600", icon: "/images/mystery-box-card.jpg?v=3" },
-    { id: "bubble-pop", title: "Bubble Pop", color: "text-blue-600", icon: "/images/bubble-pop-card.jpg?v=3" },
-    { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", color: "text-amber-600", icon: "/images/roller-coaster-quiz-card.jpg?v=3" },
-    { id: "hamster-paintball", title: "Hamster Paintball", color: "text-orange-600", icon: "/images/hamster-paintball-card.jpg?v=3" },
+    { id: "sumo", title: "Hamster Combat", color: "text-red-600", icon: hamsterCombatCardImg },
+    { id: "push-wars", title: "Push Wars", color: "text-pink-600", icon: pushWarsCardImg },
+    { id: "mystery-box", title: "Mystery Box", color: "text-orange-600", icon: mysteryBoxCardImg },
+    { id: "bubble-pop", title: "Bubble Pop", color: "text-blue-600", icon: bubblePopCardImg },
+    { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", color: "text-amber-600", icon: rollerCoasterQuizCardImg },
+    { id: "hamster-paintball", title: "Hamster Paintball", color: "text-orange-600", icon: hamsterPaintballCardImg },
     { id: "treasure-go", title: "TreasureGo", color: "text-amber-600", icon: treasureGoCardImg },
     { id: "slap-and-chop", title: "Mosquito Slap", color: "text-purple-600", icon: mosquitoSlapCardImg },
-    { id: "shark-attack", title: "Shark Attack", color: "text-cyan-600", icon: "/images/shark-attack-card.jpg?v=4" },
-    { id: "flashcards-match", title: "Flashcard", color: "text-indigo-600", icon: "/images/flashcards-card-v3.jpg?v=3" },
-    { id: "bubble-sentence-pro", title: "Bubble Island", color: "text-sky-600", icon: "/images/bubble-island-card.jpg?v=3" },
-    { id: "yoga-quiz", title: "Yoga Quiz", color: "text-emerald-600", icon: "/images/yoga-quiz-card.jpg?v=3" },
-    { id: "family-feud", title: "Family Feud", color: "text-yellow-600", icon: "/images/family-feud-card.jpg?v=3" },
-    { id: "hamster-pop-quiz", title: "Video Quiz", color: "text-pink-600", icon: "/images/video-quiz-card-v3.jpg?v=3" },
-    { id: "squid-game-picker", title: "Name Picker", color: "text-rose-600", icon: "/images/name-picker-card-v3.png?v=3" },
-    { id: "neon-chain", title: "Neon Chain", color: "text-cyan-600", icon: "/images/neon-chain-card.jpg?v=3" },
-    { id: "tic-tac-toe", title: "Tic Tac Toe Battle", color: "text-gray-800", icon: "/images/tic-tac-toe-card.jpg?v=3" },
-    { id: "phonemic-master", title: "Phonemic Master", color: "text-emerald-600", icon: "/images/phonemic-master-card-v3.jpg?v=3" },
+    { id: "shark-attack", title: "Shark Attack", color: "text-cyan-600", icon: sharkAttackCardImg },
+    { id: "flashcards-match", title: "Flashcard", color: "text-indigo-600", icon: flashcardsCardImg },
+    { id: "bubble-sentence-pro", title: "Bubble Island", color: "text-sky-600", icon: bubbleIslandCardImg },
+    { id: "yoga-quiz", title: "Yoga Quiz", color: "text-emerald-600", icon: yogaQuizCardImg },
+    { id: "family-feud", title: "Family Feud", color: "text-yellow-600", icon: familyFeudCardImg },
+    { id: "hamster-pop-quiz", title: "Video Quiz", color: "text-pink-600", icon: videoQuizCardImg },
+    { id: "squid-game-picker", title: "Name Picker", color: "text-rose-600", icon: namePickerCardImg },
+    { id: "neon-chain", title: "Neon Chain", color: "text-cyan-600", icon: neonChainCardImg },
+    { id: "tic-tac-toe", title: "Tic Tac Toe Battle", color: "text-gray-800", icon: ticTacToeCardImg },
+    { id: "phonemic-master", title: "Phonemic Master", color: "text-emerald-600", icon: phonemicMasterCardImg },
     { id: "sleeping-hamster", title: "Noise Control", color: "text-purple-600", icon: noiseControlCardImg }
   ];
 
