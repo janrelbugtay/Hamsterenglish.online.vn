@@ -29,6 +29,7 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { GameCategoryId } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
+import { useAuth } from '../contexts/AuthContext';
 import { CreateHomeworkModal } from './CreateHomeworkModal';
 import { UnifiedStudyMode } from './UnifiedStudyMode';
 import {
@@ -53,6 +54,7 @@ import {
   sharkAttackCardImg,
   familyFeudCardImg,
   ticTacToeCardImg,
+  magicBallCardImg,
 } from '../data/gameCardArt';
 import {
   FLASHCARD_GAME_MODES,
@@ -75,7 +77,8 @@ export type PlayableGameMode =
   | 'tic-tac-toe'
   | 'flashcards-match'
   | 'hamster-pop-quiz'
-  | 'family-feud';
+  | 'family-feud'
+  | 'magic-ball';
 
 export interface GameModeSelectionModalProps {
   isOpen: boolean;
@@ -391,6 +394,24 @@ export const PLAYABLE_GAME_OPTIONS: GameOptionConfig[] = [
 
   // 4. Multiplayer Games
   {
+    id: 'magic-ball',
+    title: 'Magic Ball',
+    shortAction: 'Play Magic Ball',
+    tagline: 'Single Device & Live Multiplayer Poké Ball Reveal',
+    description: 'Host shows the mystery Magic Ball while student devices pick options — click Show to reveal and award +1 pt with live scoring!',
+    players: 'Single Device & Multiplayer · QR & PIN',
+    category: 'multiplayer-games',
+    emoji: '🔴',
+    image: magicBallCardImg,
+    fallbackImage: magicBallCardImg,
+    gradient: 'from-red-500 via-rose-600 to-amber-500',
+    cardBg: 'bg-rose-50/70 dark:bg-rose-950/25 hover:bg-rose-100/80 dark:hover:bg-rose-900/35',
+    cardBorder: 'border-rose-300 dark:border-rose-700/70',
+    btnBg: 'bg-rose-600 hover:bg-rose-700',
+    btnShadow: 'shadow-[0_4px_0_#9f1239]',
+    accentText: 'text-rose-600 dark:text-rose-400',
+  },
+  {
     id: 'hamster-paintball',
     title: 'Hamster Paintball',
     shortAction: 'Play in Paintball',
@@ -522,6 +543,7 @@ const EXPLICIT_NON_MYSTERY_BOX_MODES = new Set([
   'familyfeud',
   'treasurego',
   'treasureverse',
+  'magicball',
 ]);
 
 function isExplicitNonMysteryBoxGameType(gameData: any): boolean {
@@ -583,6 +605,7 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
     if (normalized === 'universalcreator' || normalized === 'universalgame') return 'mystery-box';
     if (normalized === 'hamscan') return 'hamscan';
     if (normalized === 'treasurego' || normalized === 'treasureverse') return 'treasure-go';
+    if (normalized === 'magicball') return 'magic-ball';
     if (normalized === 'bubblepop') return 'bubble-pop';
     if (normalized === 'rollercoasterquiz' || normalized === 'coasterquiz') return 'roller-coaster-quiz';
     if (normalized === 'hamsterpaintball' || normalized === 'paintball') return 'hamster-paintball';
@@ -609,6 +632,7 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
   const title = (gameData.name || gameData.title || gameData.topic || '').toLowerCase();
   if (title.includes('hamscan')) return 'hamscan';
   if (title.includes('treasurego') || title.includes('treasure go') || title.includes('treasureverse')) return 'treasure-go';
+  if (title.includes('magic ball') || title.includes('magicball')) return 'magic-ball';
   if (title.includes('bubble pop')) return 'bubble-pop';
   if (title.includes('roller coaster') || title.includes('coaster')) return 'roller-coaster-quiz';
   if (title.includes('paintball') || title.includes('speedball')) return 'hamster-paintball';
@@ -630,9 +654,14 @@ export function isGameModePublished(
   modeId: PlayableGameMode,
   publishedMap: Record<string, boolean>
 ): boolean {
-  if (modeId === 'hamscan' || modeId === 'hamster-paintball' || modeId === 'treasure-go') return true;
   if (!publishedMap || Object.keys(publishedMap).length === 0) return true;
   if (publishedMap[modeId] === false) return false;
+  if (modeId === 'treasure-go' && (publishedMap['treasurego'] === false || publishedMap['treasureverse'] === false)) {
+    return false;
+  }
+  if (modeId === 'magic-ball' && publishedMap['magicball'] === false) {
+    return false;
+  }
   if (modeId === 'sumo' && (publishedMap['sumo-tags'] === false || publishedMap['sumo-showdown'] === false)) {
     return false;
   }
@@ -747,6 +776,10 @@ export function GameModeModal({
   initialShowFlashcardsPicker = false,
 }: GameModeSelectionModalProps) {
   const { t } = useLanguage();
+  const { user } = useAuth();
+  const isAdmin = Boolean(
+    user && !user.isAnonymous && user.email?.toLowerCase().trim() === 'janrelbugtay03@gmail.com'
+  );
   const [selectedCategory, setSelectedCategory] = useState<'all' | GameCategoryId>('all');
   const [activeHubView, setActiveHubView] = useState<'modes' | 'questions'>('modes');
   const [questionDisplayFormat, setQuestionDisplayFormat] = useState<'prompt-only' | 'multiple-choice'>('prompt-only');
@@ -897,29 +930,36 @@ export function GameModeModal({
   );
 
   const publishedOptions = useMemo(() => {
+    const canUseMode = (modeId: PlayableGameMode) =>
+      isAdmin || isGameModePublished(modeId, livePublishedGames);
+
     if (isVideoQuizOnly) {
-      return PLAYABLE_GAME_OPTIONS.filter((opt) => opt.id === 'hamster-pop-quiz');
+      return PLAYABLE_GAME_OPTIONS.filter(
+        (opt) => opt.id === 'hamster-pop-quiz' && canUseMode(opt.id)
+      );
     }
     if (isFlashcardsOnly) {
       return PLAYABLE_GAME_OPTIONS.filter(
         (opt) =>
-          opt.id === 'flashcards-match' ||
-          (isOneWordFlashcardForSumo && (opt.id === 'sumo' || opt.id === 'push-wars'))
+          (opt.id === 'flashcards-match' ||
+            opt.id === 'magic-ball' ||
+            (isOneWordFlashcardForSumo && (opt.id === 'sumo' || opt.id === 'push-wars'))) &&
+          canUseMode(opt.id)
       );
     }
     if (isSingleAnswerOnly) {
       return PLAYABLE_GAME_OPTIONS.filter(
         (opt) =>
-          opt.id === 'mystery-box' ||
-          (isOneWordFlashcardForSumo && (opt.id === 'sumo' || opt.id === 'push-wars'))
+          (opt.id === 'mystery-box' ||
+            (isOneWordFlashcardForSumo && (opt.id === 'sumo' || opt.id === 'push-wars'))) &&
+          canUseMode(opt.id)
       );
     }
     return PLAYABLE_GAME_OPTIONS.filter(
-      (opt) =>
-        opt.id !== 'hamster-pop-quiz' &&
-        (opt.id === originalModeId || isGameModePublished(opt.id, livePublishedGames))
+      (opt) => opt.id !== 'hamster-pop-quiz' && canUseMode(opt.id)
     );
   }, [
+    isAdmin,
     livePublishedGames,
     originalModeId,
     isVideoQuizOnly,
@@ -1497,6 +1537,7 @@ export function GameModeModal({
 
   const renderGameCard = (option: GameOptionConfig, isPrimaryBuiltFor: boolean = false) => {
     const isFlashcardTouchSumo = isFlashcardsOnly && (option.id === 'sumo' || option.id === 'push-wars');
+    const isHiddenAdminOnly = isAdmin && !isGameModePublished(option.id, livePublishedGames);
     const cardTitle = isFlashcardTouchSumo
       ? `${option.title} · Touch Mode`
       : option.title;
@@ -1513,6 +1554,8 @@ export function GameModeModal({
             ? 'ring-4 ring-emerald-500 shadow-[0_18px_40px_-10px_rgba(16,185,129,0.45)]'
             : isFlashcardTouchSumo
             ? 'ring-4 ring-rose-500/90 shadow-[0_18px_40px_-10px_rgba(244,63,94,0.4)]'
+            : isHiddenAdminOnly
+            ? 'ring-2 ring-amber-400/90 shadow-[0_14px_32px_-10px_rgba(15,23,42,0.28)] hover:shadow-[0_24px_48px_-12px_rgba(15,23,42,0.42)]'
             : 'ring-1 ring-slate-200/80 dark:ring-slate-800 shadow-[0_14px_32px_-10px_rgba(15,23,42,0.28)] hover:shadow-[0_24px_48px_-12px_rgba(15,23,42,0.42)]'
         }`}
       >
@@ -1534,6 +1577,13 @@ export function GameModeModal({
         {isFlashcardTouchSumo && (
           <div className="absolute top-3 left-3 px-3 py-1 rounded-xl bg-gradient-to-r from-rose-600 to-amber-500 text-white text-xs font-black uppercase tracking-wider shadow-lg border border-white/60">
             Touch Mode · Drag &amp; Drop
+          </div>
+        )}
+
+        {isHiddenAdminOnly && (
+          <div className="absolute top-3 right-3 px-2.5 py-1 rounded-xl bg-slate-950/85 backdrop-blur-md text-amber-300 text-[11px] font-black uppercase tracking-wider shadow-lg border border-amber-400/60 flex items-center gap-1">
+            <EyeOff size={12} />
+            <span>Hidden · Admin</span>
           </div>
         )}
 

@@ -38,6 +38,7 @@ function lucideDirectImportsPlugin(): Plugin {
 
   return {
     name: 'lucide-direct-imports',
+    apply: 'build',
     enforce: 'pre',
     transform(code, id) {
       if (id.includes('node_modules') || !/\.[tj]sx?$/.test(id)) return null;
@@ -120,20 +121,38 @@ export default defineConfig(() => {
       },
     },
     optimizeDeps: {
-      entries: ['index.html'],
+      noDiscovery: true,
+      holdUntilCrawlEnd: false,
       esbuildOptions: {
         target: 'es2022',
       },
       include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        'clsx',
+        'tailwind-merge',
+        'gsap',
+        'motion/react',
+        'papaparse',
+        'qrcode.react',
+        'react-confetti',
         'firebase/app',
         'firebase/auth',
         'firebase/firestore',
         'three',
+        'three/addons/environments/RoomEnvironment.js',
         'three/examples/jsm/utils/BufferGeometryUtils.js',
         'three/examples/jsm/loaders/GLTFLoader.js',
         'three/examples/jsm/utils/SkeletonUtils.js',
         'three/examples/jsm/controls/OrbitControls.js',
         'three/examples/jsm/environments/RoomEnvironment.js',
+        'three/examples/jsm/postprocessing/EffectComposer.js',
+        'three/examples/jsm/postprocessing/ShaderPass.js',
+        'three/examples/jsm/postprocessing/UnrealBloomPass.js',
       ],
     },
     server: {

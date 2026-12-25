@@ -43,6 +43,7 @@ import { MySlides } from "./views/MySlides";
 import { Tutorials } from "./views/Tutorials";
 import { UniversalGameCreator } from "./views/UniversalGameCreator";
 const TreasureGo = React.lazy(() => import("./views/TreasureGo"));
+import { MagicBall } from "./views/MagicBall";
 import { useAuth } from "./contexts/AuthContext";
 import { useLanguage } from "./contexts/LanguageContext";
 import { doc, getDoc, setDoc, onSnapshot, increment } from "firebase/firestore";
@@ -74,6 +75,7 @@ import {
 } from "./utils/gameTabLauncher";
 import { GameModeModal } from "./components/GameModeModal";
 import { CharacterLibrary3D } from "./components/CharacterLibrary3D";
+import { HammyAssistant } from "./hammy/HammyAssistant";
 import {
   readActiveSumoStudentSession,
   isActiveMatchAuthShieldActive,
@@ -240,13 +242,46 @@ export default function App() {
     }
   };
 
+  // Synchronously detect direct Magic Ball student QR/link join (?game=magic-ball&room=XXXXXX)
+  const getUrlMagicBallParams = (): { roomCode?: string; isStudentJoin: boolean } | null => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const searchParams = new URLSearchParams(window.location.search);
+      let gameParam = (searchParams.get('game') || '').toLowerCase();
+      let roomParam =
+        searchParams.get('magicBallRoom') ||
+        (gameParam === 'magic-ball' || gameParam === 'magicball' ? searchParams.get('room') : null);
+      let roleParam = searchParams.get('role');
+
+      if (!gameParam && !roomParam && window.location.hash) {
+        const rawHash = window.location.hash;
+        if (rawHash.includes('magic-ball') || rawHash.includes('magicBallRoom=')) {
+          const qPart = rawHash.includes('?') ? rawHash.split('?')[1] : rawHash.replace(/^#\/?/, '');
+          const hashParams = new URLSearchParams(qPart);
+          gameParam = (hashParams.get('game') || (rawHash.includes('magic-ball') ? 'magic-ball' : '')).toLowerCase();
+          roomParam = hashParams.get('magicBallRoom') || hashParams.get('room');
+          roleParam = hashParams.get('role');
+        }
+      }
+
+      if (gameParam === 'magic-ball' || gameParam === 'magicball' || searchParams.get('magicBallRoom')) {
+        const cleanRoom = (roomParam || '').trim().replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 6);
+        return { roomCode: cleanRoom || undefined, isStudentJoin: roleParam !== 'host' };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
   const initialHwPin = getUrlHwPin();
-  const initialTreasureGo = !initialHwPin ? getUrlTreasureGoParams() : null;
-  const initialPaintball = !initialHwPin && !initialTreasureGo ? getUrlPaintballParams() : null;
-  const initialSumo = !initialHwPin && !initialTreasureGo && !initialPaintball ? getUrlSumoParams() : null;
-  const initialHamScan = !initialHwPin && !initialTreasureGo && !initialPaintball && !initialSumo ? getUrlHamScanParams() : null;
+  const initialMagicBall = !initialHwPin ? getUrlMagicBallParams() : null;
+  const initialTreasureGo = !initialHwPin && !initialMagicBall ? getUrlTreasureGoParams() : null;
+  const initialPaintball = !initialHwPin && !initialMagicBall && !initialTreasureGo ? getUrlPaintballParams() : null;
+  const initialSumo = !initialHwPin && !initialMagicBall && !initialTreasureGo && !initialPaintball ? getUrlSumoParams() : null;
+  const initialHamScan = !initialHwPin && !initialMagicBall && !initialTreasureGo && !initialPaintball && !initialSumo ? getUrlHamScanParams() : null;
   const recoveredSumoSession =
-    !initialHwPin && !initialTreasureGo && !initialPaintball && !initialSumo && !initialHamScan && !hasTabLaunchUrlParams()
+    !initialHwPin && !initialMagicBall && !initialTreasureGo && !initialPaintball && !initialSumo && !initialHamScan && !hasTabLaunchUrlParams()
       ? readActiveSumoStudentSession()
       : null;
   const [isLockedHomeworkLink, setIsLockedHomeworkLink] = useState<boolean>(Boolean(initialHwPin));
@@ -254,6 +289,8 @@ export default function App() {
   const [currentView, setCurrentView] = useState<ViewState>(
     initialHwPin
       ? "homework"
+      : initialMagicBall
+      ? "magic-ball"
       : initialTreasureGo
       ? "treasure-go"
       : initialPaintball
@@ -269,6 +306,8 @@ export default function App() {
   const [selectedGame, setSelectedGame] = useState<any>(
     initialHwPin
       ? { pinCode: initialHwPin }
+      : initialMagicBall
+      ? { roomCode: initialMagicBall.roomCode, isStudentJoin: initialMagicBall.isStudentJoin }
       : initialTreasureGo
       ? { roomCode: initialTreasureGo.roomCode, isStudentJoin: initialTreasureGo.isStudentJoin }
       : initialPaintball
@@ -316,6 +355,7 @@ export default function App() {
   // Listen to publishedGamesV2 from settings/general (skip while student is directly inside Hamster Paintball or Hamster Combat to avoid extra Firestore listener overhead on phones)
   useEffect(() => {
     if (
+      (currentView === "magic-ball" && Boolean(initialMagicBall)) ||
       (currentView === "treasure-go" && Boolean(initialTreasureGo)) ||
       (currentView === "hamster-paintball" && Boolean(initialPaintball)) ||
       ((currentView === "sumo" || currentView === "push-wars") &&
@@ -362,6 +402,7 @@ export default function App() {
       if (justLoggedIn) {
         const activePin = getUrlHwPin(true);
         const hasHwInUrl = Boolean(activePin) || isLockedHomeworkLink;
+        const activeMb = getUrlMagicBallParams();
         const activeTg = getUrlTreasureGoParams();
         const activePb = getUrlPaintballParams();
         const activeSumo = getUrlSumoParams();
@@ -372,6 +413,10 @@ export default function App() {
 
         if (hasHwInUrl && activePin) {
           setSelectedGame((prev: any) => (prev?.pinCode ? prev : { pinCode: activePin }));
+        } else if (activeMb) {
+          setSelectedGame((prev: any) =>
+            prev?.roomCode ? prev : { roomCode: activeMb.roomCode, isStudentJoin: activeMb.isStudentJoin }
+          );
         } else if (activeTg) {
           setSelectedGame((prev: any) =>
             prev?.roomCode ? prev : { roomCode: activeTg.roomCode, isStudentJoin: activeTg.isStudentJoin }
@@ -393,6 +438,7 @@ export default function App() {
         setCurrentView((prev) => {
           if (hasTabLaunchUrlParams() || isLockedGameTabRef.current) return prev;
           if (prev === 'homework' || hasHwInUrl) return 'homework';
+          if (prev === 'magic-ball' || activeMb) return 'magic-ball';
           if (prev === 'treasure-go' || activeTg) return 'treasure-go';
           if (prev === 'hamster-paintball' || activePb) return 'hamster-paintball';
           if (prev === 'sumo') return 'sumo';
@@ -593,6 +639,16 @@ export default function App() {
         setCurrentView('homework');
         return;
       }
+      const mbParams = getUrlMagicBallParams();
+      if (mbParams) {
+        setSelectedGame((prev: any) => ({
+          ...(prev || {}),
+          roomCode: mbParams.roomCode,
+          isStudentJoin: mbParams.isStudentJoin,
+        }));
+        setCurrentView('magic-ball');
+        return;
+      }
       const tgParams = getUrlTreasureGoParams();
       if (tgParams) {
         setSelectedGame((prev: any) => ({
@@ -721,7 +777,7 @@ export default function App() {
 
   // Name Picker games, Homework, My Slides, and Hamster Paintball multiplayer links can be used freely by students without signing in
   const isNamePickerView = (v: ViewState) => v === "squid-game-picker" || v === "student-race";
-  const isPublicStudentView = (v: ViewState) => isNamePickerView(v) || v === "homework" || v === "public-dashboard" || v === "hamster-paintball" || v === "treasure-go" || v === "sleeping-hamster" || v === "my-slides" || v === "tutorials";
+  const isPublicStudentView = (v: ViewState) => isNamePickerView(v) || v === "homework" || v === "public-dashboard" || v === "hamster-paintball" || v === "treasure-go" || v === "magic-ball" || v === "sleeping-hamster" || v === "my-slides" || v === "tutorials";
 
   // Proactively redirect to home if visitor has no session and is on an action view
   useEffect(() => {
@@ -733,7 +789,7 @@ export default function App() {
     const hasSavedSumoRoom =
       (currentView === "sumo" || currentView === "push-wars") && Boolean(readActiveSumoStudentSession());
     const isJoiningStudentRoom =
-      ((currentView === "tic-tac-toe" || currentView === "sumo" || currentView === "push-wars" || currentView === "hamscan" || currentView === "treasure-go") &&
+      ((currentView === "tic-tac-toe" || currentView === "sumo" || currentView === "push-wars" || currentView === "hamscan" || currentView === "treasure-go" || currentView === "magic-ball") &&
         Boolean(selectedGame?.isStudentJoin || selectedGame?.roomCode || selectedGame?.scanRoom)) ||
       hasSavedSumoRoom ||
       (currentView === "hamscan" && hasUrlScanRoom);
@@ -765,6 +821,7 @@ export default function App() {
     "flashcards-match",
     "hamscan",
     "treasure-go",
+    "magic-ball",
   ]);
 
   const STUDIO_TOOL_LOG_VIEWS = new Set<ViewState>([
@@ -847,6 +904,16 @@ export default function App() {
     }
 
     if ((view === "admin-dashboard" || view === "ai-3d-character-studio") && !isAdmin) {
+      setCurrentView("home");
+      return;
+    }
+
+    // Hidden apps can only be opened/tested by the admin (janrelbugtay03@gmail.com),
+    // except active room-code student joins so the admin can test multiplayer on a second device.
+    const isActiveRoomStudentJoin = Boolean(
+      data?.isStudentJoin && (data?.roomCode || data?.scanRoom)
+    );
+    if (!isAdmin && publishedGames[view] === false && !isActiveRoomStudentJoin) {
       setCurrentView("home");
       return;
     }
@@ -1300,6 +1367,8 @@ export default function App() {
             <TreasureGo onViewChange={handleViewChange} initialGame={selectedGame} />
           </React.Suspense>
         );
+      case "magic-ball":
+        return <MagicBall onViewChange={handleViewChange} initialGame={selectedGame} />;
       case "universal-creator":
         return <UniversalGameCreator onViewChange={handleViewChange} initialGame={selectedGame} />;
       case "dashboard":
@@ -1347,7 +1416,7 @@ export default function App() {
     "universal-creator", "mystery-box", "bubble-pop", "roller-coaster-quiz", "hamster-paintball", "slap-and-chop", "shark-attack", "yoga-quiz", "bubble-sentence-pro",
     "family-feud", "sumo", "push-wars", "hamster-pop-quiz", "student-race",
     "squid-game-picker", "letter-lock", "tic-tac-toe", "neon-chain",
-    "flashcards-match", "phonemic-master", "sleeping-hamster", "hamscan", "treasure-go"
+    "flashcards-match", "phonemic-master", "sleeping-hamster", "hamscan", "treasure-go", "magic-ball"
   ].includes(currentView);
   const isClass = currentView === "class-record" || currentView === "class-rewards";
   const isAutoFullscreenView = isGame || isClass || isTabLaunchPending || Boolean(newTabPickerGame) || isLockedGameTab;
@@ -1499,6 +1568,17 @@ export default function App() {
           )}
         </main>
       </div>
+      {!isLockedHomeworkLink && !isLockedGameTab && (
+        <HammyAssistant
+          currentView={currentView}
+          selectedGame={selectedGame}
+          isAdmin={isAdmin}
+          publishedGames={publishedGames}
+          isFullscreenGame={isAutoFullscreenView}
+          onViewChange={handleViewChange}
+          openAuthModal={() => setIsAuthModalOpen(true)}
+        />
+      )}
     </div>
   );
 }

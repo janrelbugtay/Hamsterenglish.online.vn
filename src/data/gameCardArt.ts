@@ -6,6 +6,7 @@ import hamscanCardImg from "../assets/images/hamscan_classroom_banner_1796363160
 import treasureGoCardImg from "../assets/images/treasure_go_card_1797924330794.jpg";
 import noiseControlCardImg from "../assets/images/noise_control_card_1795022921714.jpg";
 import hamsterCombatCardImg from "../assets/images/hamster_combat_card_1796549898053.jpg";
+import magicBallCardImg from "../assets/images/flashcard_magic_ball_1798021015446.jpg";
 
 // All game card covers bundled directly by Vite so they load reliably in dev & production
 import mosquitoSlapCardImg from "../assets/images/cards/mosquito-slap-card.jpg";
@@ -48,6 +49,7 @@ export {
   flashcardsCardImg,
   videoQuizCardImg,
   phonemicMasterCardImg,
+  magicBallCardImg,
 };
 
 export const GAME_CARD_IMAGE_BY_ID: Record<string, string> = {
@@ -76,4 +78,6 @@ export const GAME_CARD_IMAGE_BY_ID: Record<string, string> = {
   "family-feud": familyFeudCardImg,
   "hamster-paintball": hamsterPaintballCardImg,
   "tic-tac-toe": ticTacToeCardImg,
+  "magic-ball": magicBallCardImg,
+  magicball: magicBallCardImg,
 };

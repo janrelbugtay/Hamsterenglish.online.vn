@@ -66,6 +66,7 @@ import {
   sharkAttackCardImg,
   familyFeudCardImg,
   ticTacToeCardImg,
+  magicBallCardImg,
 } from '../data/gameCardArt';
 import {
   getSavedGames,
@@ -250,7 +251,7 @@ export const GamesLibrary = ({
       return false;
     }
 
-    if (['bubblepop', 'rollercoasterquiz', 'hamsterpaintball', 'slapandchop', 'sharkattack', 'sumo', 'sumotags', 'hamstercombat', 'pushwars', 'yoga', 'yogaquiz', 'mysterybox', 'tictactoe', 'flashcardsmatch', 'familyfeud', 'treasurego', 'treasureverse'].includes(normalized)) {
+    if (['bubblepop', 'rollercoasterquiz', 'hamsterpaintball', 'slapandchop', 'sharkattack', 'sumo', 'sumotags', 'hamstercombat', 'pushwars', 'yoga', 'yogaquiz', 'mysterybox', 'tictactoe', 'flashcardsmatch', 'familyfeud', 'treasurego', 'treasureverse', 'magicball'].includes(normalized)) {
       return true;
     }
 
@@ -305,11 +306,12 @@ export const GamesLibrary = ({
     { id: "shark-attack", title: "Shark Attack", icon: sharkAttackCardImg, color: "bg-cyan-100 text-cyan-600", category: "board-trivia" },
     { id: "family-feud", title: "Family Feud", icon: familyFeudCardImg, color: "bg-yellow-100 text-yellow-600", category: "board-trivia" },
     // Multiplayer Games
+    { id: "magic-ball", title: "Magic Ball", icon: magicBallCardImg, color: "bg-rose-100 text-rose-700", category: "multiplayer-games" },
     { id: "hamster-paintball", title: "Hamster Paintball", icon: hamsterPaintballCardImg, color: "bg-lime-100 text-lime-700", category: "multiplayer-games" },
     { id: "tic-tac-toe", title: "Tic Tac Toe Battle", icon: ticTacToeCardImg, color: "bg-gray-100 text-gray-800", category: "multiplayer-games" },
   ];
 
-  const gameTemplates = allGameTemplates.filter(g => g.id === 'hamster-paintball' || g.id === 'treasure-go' || isAdmin || effectivePublishedGames[g.id] !== false);
+  const gameTemplates = allGameTemplates.filter(g => isAdmin || effectivePublishedGames[g.id] !== false);
 
   useEffect(() => {
     if (user) {

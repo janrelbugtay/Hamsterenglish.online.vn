@@ -47,6 +47,7 @@ import {
   familyFeudCardImg,
   hamsterPaintballCardImg,
   ticTacToeCardImg,
+  magicBallCardImg,
 } from '../data/gameCardArt';
 
 // Helper to safely parse timestamps into epoch milliseconds
@@ -352,6 +353,7 @@ const APP_GAMES = [
   { id: "shark-attack", title: "Shark Attack", category: "Board Trivia & Team Games", imageUrl: sharkAttackCardImg, icon: "🦈" },
   { id: "family-feud", title: "Family Feud", category: "Board Trivia & Team Games", imageUrl: familyFeudCardImg, icon: "👨‍👩‍👧‍👦" },
   // Multiplayer Games
+  { id: "magic-ball", title: "Magic Ball", category: "Multiplayer Games", imageUrl: magicBallCardImg, icon: "🔴" },
   { id: "hamster-paintball", title: "Hamster Paintball", category: "Multiplayer Games", imageUrl: hamsterPaintballCardImg, icon: "🎯" },
   { id: "tic-tac-toe", title: "Tic Tac Toe Battle", category: "Multiplayer Games", imageUrl: ticTacToeCardImg, icon: "❌" },
 ];
@@ -370,7 +372,8 @@ const DashboardOverview = ({
   games = [],
   activities = [],
   onInspectUserActivity,
-  onNavigateToRoute
+  onNavigateToRoute,
+  onTestApp
 }: any) => {
   const [showGuestModal, setShowGuestModal] = React.useState(false);
   const [recentFilter, setRecentFilter] = React.useState<'all' | 'today' | 'week' | 'registered' | 'guests' | 'creators' | 'threats'>('all');
@@ -696,40 +699,55 @@ const DashboardOverview = ({
                     : 'bg-slate-100/70 dark:bg-slate-900/30 border-slate-200/60 dark:border-slate-800 opacity-75'
                 }`}
               >
-                <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => onTestApp?.(game.id)}
+                  title={`Test ${game.title}${isGamePublished ? '' : ' (Hidden · Admin Only)'}`}
+                  className="flex items-center gap-3 min-w-0 flex-1 text-left group cursor-pointer focus:outline-none"
+                >
                   <img
                     src={game.imageUrl}
                     alt={game.title}
                     referrerPolicy="no-referrer"
-                    className="w-14 h-11 rounded-lg object-cover shadow-xs shrink-0 bg-slate-200 dark:bg-slate-700"
+                    className="w-14 h-11 rounded-lg object-cover shadow-xs shrink-0 bg-slate-200 dark:bg-slate-700 group-hover:scale-105 transition-transform"
                   />
                   <div className="min-w-0">
-                    <p className="font-bold text-sm text-slate-800 dark:text-slate-100 truncate">
+                    <p className="font-bold text-sm text-slate-800 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 truncate transition-colors">
                       {game.title}
                     </p>
                     <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                      {isGamePublished ? 'Published' : 'Hidden'} · {game.category.replace(' & Team Games', '')}
+                      {isGamePublished ? 'Published' : 'Hidden · Admin Test'} · {game.category.replace(' & Team Games', '')}
                     </p>
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onToggleGamePublish(game.id)}
-                  role="switch"
-                  aria-checked={isGamePublished}
-                  className={`w-11 h-6 shrink-0 ${
-                    isGamePublished
-                      ? 'bg-emerald-500 hover:bg-emerald-600'
-                      : 'bg-slate-300 dark:bg-slate-600 hover:bg-slate-400'
-                  } rounded-full relative transition-colors duration-200 focus:outline-none cursor-pointer`}
-                  title={isGamePublished ? 'Unpublish App' : 'Publish App'}
-                >
-                  <div
-                    className={`w-4 h-4 bg-white rounded-full absolute top-1 shadow-xs transition-all duration-200 ${
-                      isGamePublished ? 'left-6' : 'left-1'
-                    }`}
-                  />
                 </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onTestApp?.(game.id)}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/70 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 transition-colors cursor-pointer"
+                    title={`Launch & Test ${game.title}`}
+                  >
+                    Test
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleGamePublish(game.id)}
+                    role="switch"
+                    aria-checked={isGamePublished}
+                    className={`w-11 h-6 shrink-0 ${
+                      isGamePublished
+                        ? 'bg-emerald-500 hover:bg-emerald-600'
+                        : 'bg-slate-300 dark:bg-slate-600 hover:bg-slate-400'
+                    } rounded-full relative transition-colors duration-200 focus:outline-none cursor-pointer`}
+                    title={isGamePublished ? 'Unpublish App' : 'Publish App'}
+                  >
+                    <div
+                      className={`w-4 h-4 bg-white rounded-full absolute top-1 shadow-xs transition-all duration-200 ${
+                        isGamePublished ? 'left-6' : 'left-1'
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
             );
           })}
@@ -2837,6 +2855,7 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
                   activities={activities}
                   onInspectUserActivity={(u: any) => setInspectingUserActivity(u)}
                   onNavigateToRoute={(r: string) => setCurrentRoute(r)}
+                  onTestApp={(appId: string) => onViewChange(appId as any)}
                 />
               )}
               {currentRoute === 'users' && (

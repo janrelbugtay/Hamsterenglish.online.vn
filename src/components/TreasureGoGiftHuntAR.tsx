@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUp,
   Camera,
   CameraOff,
   CheckCircle2,
   ChevronUp,
   Coins,
   Compass,
+  Crosshair,
   Gift,
   HelpCircle,
   Play,
+  Scan,
   ShieldAlert,
   ShoppingBag,
   Sparkles,
@@ -35,6 +38,27 @@ import {
   GiftHuntVfxHandle,
   triggerGiftHaptic,
 } from './GiftHuntVfxCanvas';
+import {
+  adaptiveQuatFilter,
+  ARAnchorProjection,
+  clamp,
+  computeEffectiveCameraFov,
+  createFloorWorldAnchor,
+  DEFAULT_FLOOR_HEIGHT_M,
+  deviceOrientationToCameraQuat,
+  EffectiveCameraFov,
+  getCameraBasis,
+  integrateGyroRotationRate,
+  MultiScaleOpticalFlowTracker,
+  predictRotationalFlowPixels,
+  projectWorldAnchorToScreen,
+  Quat,
+  rotateVecByQuat,
+  Vec3,
+  WorldARAnchor,
+  yawPitchToCameraQuat,
+} from '../utils/giftHuntArEngine';
+import { checkWebXRArSupport, GiftHuntWebXRController } from '../utils/giftHuntWebXR';
 
 // Single-item photorealistic 3D studio renders
 import toyTeddyBearImg from '../assets/images/gift_toy_teddy_bear_1798005576071.jpg';
@@ -74,147 +98,24 @@ export interface TreasureGoGiftHuntARProps {
 }
 
 const TARGET_WALK_METERS = 100;
-const DEG2RAD = Math.PI / 180;
-const TAN_HALF_H_FOV = Math.tan(28 * DEG2RAD);
-const TAN_HALF_V_FOV = Math.tan(35 * DEG2RAD);
-const FLOOR_HEIGHT_OFFSET_M = -1.25; // Floor plane ~1.25m below handheld camera eye level
 
-// ============================================================================
-// 3D QUATERNION, VECTOR & OPTICAL-FLOW MATH HELPERS (GIMBAL-LOCK FREE AR)
-// ============================================================================
-interface Vec3 {
-  x: number;
-  y: number;
-  z: number;
-}
-
-interface Quat {
-  x: number;
-  y: number;
-  z: number;
-  w: number;
-}
-
-interface ARFloorProjection {
-  leftPct: number;
-  topPct: number;
-  perspectiveScale: number;
-  distanceMeters: number;
-  inView: boolean;
-}
-
-function clamp(val: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, val));
-}
-
-function hashStringToUnit(seed: string, salt = 0): number {
-  let h = 2166136261 ^ salt;
-  for (let i = 0; i < seed.length; i++) {
-    h ^= seed.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return ((h >>> 0) % 10000) / 10000;
-}
-
-function quatMultiply(a: Quat, b: Quat): Quat {
-  return {
-    w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
-    x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
-    y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-    z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
-  };
-}
-
-function quatNormalize(q: Quat): Quat {
-  const len = Math.hypot(q.x, q.y, q.z, q.w) || 1;
-  return { x: q.x / len, y: q.y / len, z: q.z / len, w: q.w / len };
-}
-
-function quatNlerp(a: Quat, b: Quat, t: number): Quat {
-  const dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
-  const sign = dot < 0 ? -1 : 1;
-  return quatNormalize({
-    x: a.x + (b.x * sign - a.x) * t,
-    y: a.y + (b.y * sign - a.y) * t,
-    z: a.z + (b.z * sign - a.z) * t,
-    w: a.w + (b.w * sign - a.w) * t,
-  });
-}
-
-function quatFromAxisAngle(axis: Vec3, rad: number): Quat {
-  const half = rad * 0.5;
-  const s = Math.sin(half);
-  return { x: axis.x * s, y: axis.y * s, z: axis.z * s, w: Math.cos(half) };
-}
-
-// W3C Z-X'-Y'' DeviceOrientation Euler -> World-space Camera Quaternion (Y-up world)
-function deviceOrientationToCameraQuat(
-  alphaDeg: number,
-  betaDeg: number,
-  gammaDeg: number,
-  screenOrientDeg: number
-): Quat {
-  const z = alphaDeg * DEG2RAD;
-  const x = betaDeg * DEG2RAD;
-  const y = gammaDeg * DEG2RAD;
-
-  const c1 = Math.cos(x / 2);
-  const c2 = Math.cos(y / 2);
-  const c3 = Math.cos(z / 2);
-  const s1 = Math.sin(x / 2);
-  const s2 = Math.sin(y / 2);
-  const s3 = Math.sin(z / 2);
-
-  // Intrinsic ZXY order
-  const qZxy: Quat = {
-    x: s1 * c2 * c3 - c1 * s2 * s3,
-    y: c1 * s2 * c3 + s1 * c2 * s3,
-    z: c1 * c2 * s3 + s1 * s2 * c3,
-    w: c1 * c2 * c3 - s1 * s2 * s3,
-  };
-
-  // Convert Z-up Earth frame to Y-up AR world frame (-90deg around X)
-  const qWorldAdjust: Quat = { x: -Math.SQRT1_2, y: 0, z: 0, w: Math.SQRT1_2 };
-  // Screen orientation compensation around camera Z axis
-  const qScreen = quatFromAxisAngle({ x: 0, y: 0, z: 1 }, -screenOrientDeg * DEG2RAD);
-
-  return quatNormalize(quatMultiply(quatMultiply(qWorldAdjust, qZxy), qScreen));
-}
-
-function yawPitchToCameraQuat(yawDeg: number, pitchDeg: number): Quat {
-  const qYaw = quatFromAxisAngle({ x: 0, y: 1, z: 0 }, yawDeg * DEG2RAD);
-  const qPitch = quatFromAxisAngle({ x: 1, y: 0, z: 0 }, pitchDeg * DEG2RAD);
-  return quatNormalize(quatMultiply(qYaw, qPitch));
-}
-
-function rotateVecByQuat(v: Vec3, q: Quat): Vec3 {
-  const ux = q.x;
-  const uy = q.y;
-  const uz = q.z;
-  const s = q.w;
-  const dotUV = ux * v.x + uy * v.y + uz * v.z;
-  const dotUU = ux * ux + uy * uy + uz * uz;
-  const cx = uy * v.z - uz * v.y;
-  const cy = uz * v.x - ux * v.z;
-  const cz = ux * v.y - uy * v.x;
-  return {
-    x: 2 * dotUV * ux + (s * s - dotUU) * v.x + 2 * s * cx,
-    y: 2 * dotUV * uy + (s * s - dotUU) * v.y + 2 * s * cy,
-    z: 2 * dotUV * uz + (s * s - dotUU) * v.z + 2 * s * cz,
-  };
-}
-
-function getCameraBasis(q: Quat): { right: Vec3; up: Vec3; forward: Vec3 } {
-  return {
-    right: rotateVecByQuat({ x: 1, y: 0, z: 0 }, q),
-    up: rotateVecByQuat({ x: 0, y: 1, z: 0 }, q),
-    forward: rotateVecByQuat({ x: 0, y: 0, z: -1 }, q),
-  };
-}
-
-function dotVec3(a: Vec3, b: Vec3): number {
-  return a.x * b.x + a.y * b.y + a.z * b.z;
-}
+const INITIAL_AR_PROJECTION: ARAnchorProjection = {
+  screenX: 195,
+  screenY: 430,
+  leftPct: 50,
+  topPct: 62,
+  perspectiveScale: 1,
+  gravityRollDeg: 0,
+  shadowSquashY: 0.52,
+  elevationDeg: 28,
+  distanceMeters: 2.3,
+  inView: false,
+  edgeSide: null,
+  edgeX: 195,
+  edgeY: 350,
+  arrowAngleDeg: 0,
+  directionCue: '',
+};
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371000;
@@ -505,32 +406,53 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const [cameraActive, setCameraActive] = useState<boolean>(false);
 
-  // HYBRID 3D QUATERNION + OPTICAL-FLOW FLOOR-ANCHORED AR ENGINE
+  // 6DoF WORLD TRACKING, AR ANCHORING & GIMBAL STABILIZATION REFS
   const cameraQuatRef = useRef<Quat>(yawPitchToCameraQuat(0, -16));
   const virtualYawRef = useRef<number>(0);
   const virtualPitchRef = useRef<number>(-16);
   const sensorActiveRef = useRef<boolean>(false);
   const sensorInitRef = useRef<boolean>(false);
   const cameraPosRef = useRef<Vec3>({ x: 0, y: 0, z: 0 });
-  const anchorPosRef = useRef<Vec3 | null>(null);
+  const cameraVelRef = useRef<Vec3>({ x: 0, y: 0, z: 0 });
+  const anchorRef = useRef<WorldARAnchor | null>(null);
   const anchoredPresentIdRef = useRef<string | null>(null);
-  const opticalFlowCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const prevLumaRef = useRef<Uint8Array | null>(null);
+  const opticalFlowTrackerRef = useRef<MultiScaleOpticalFlowTracker | null>(null);
+  const prevFlowQuatRef = useRef<Quat | null>(null);
+  const lastGyroRateMagRef = useRef<number>(0);
+  const lastMotionTsRef = useRef<number>(0);
   const bgPanStartRef = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
+
+  // Native WebXR 6DoF AR state
+  const webXrControllerRef = useRef<GiftHuntWebXRController | null>(null);
+  const webXrActiveRef = useRef<boolean>(false);
+  const webXrFovRef = useRef<EffectiveCameraFov | null>(null);
+  const webXrHitFloorRef = useRef<Vec3 | null>(null);
+  const [webXrSupported, setWebXrSupported] = useState<boolean>(false);
+  const [webXrActive, setWebXrActive] = useState<boolean>(false);
+  const [anchorRenderKey, setAnchorRenderKey] = useState<number>(0);
+
+  // Direct 60fps compositor DOM refs (eliminates per-frame React re-render lag)
+  const presentDomRef = useRef<HTMLDivElement | null>(null);
+  const shadowDomRef = useRef<HTMLDivElement | null>(null);
+  const edgeArrowDomRef = useRef<HTMLDivElement | null>(null);
+  const edgeChevronDomRef = useRef<HTMLDivElement | null>(null);
+
+  // Always-fresh present ref so the 1x-mounted orientation listener never resets on room updates
+  const sharedGiftPresentRef = useRef<SharedGiftPresent | null>(sharedGiftPresent);
+  sharedGiftPresentRef.current = sharedGiftPresent;
+
   const [needsMotionUnlock, setNeedsMotionUnlock] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const orientEvt = (window as unknown as { DeviceOrientationEvent?: { requestPermission?: unknown } })
       .DeviceOrientationEvent;
     return typeof orientEvt?.requestPermission === 'function';
   });
-  const [anchorProjection, setAnchorProjection] = useState<ARFloorProjection>({
-    leftPct: 50,
-    topPct: 62,
-    perspectiveScale: 1,
-    distanceMeters: 2.3,
-    inView: false,
-  });
-  const anchorProjectionRef = useRef<ARFloorProjection>(anchorProjection);
+  const anchorProjectionRef = useRef<ARAnchorProjection>(INITIAL_AR_PROJECTION);
+  const [presentInView, setPresentInView] = useState<boolean>(false);
+  const [offScreenCue, setOffScreenCue] = useState<{
+    side: ARAnchorProjection['edgeSide'];
+    cue: string;
+  }>({ side: null, cue: '' });
   const [hasSeenActivePresent, setHasSeenActivePresent] = useState<boolean>(false);
   const hasSeenActivePresentRef = useRef<boolean>(false);
 
@@ -655,38 +577,38 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
   // ANCHOR NEWLY SPAWNED PRESENT ON THE ROOM FLOOR (FIXED IN 3D WORLD SPACE!)
   // ============================================================================
   const createFloorAnchorForPresent = useCallback((present: SharedGiftPresent) => {
-    const basis = getCameraBasis(cameraQuatRef.current);
-    // Horizontal forward direction where camera is pointing right now (ignore vertical tilt)
-    let fx = basis.forward.x;
-    let fz = basis.forward.z;
-    const fLen = Math.hypot(fx, fz);
-    if (fLen < 0.08) {
-      fx = 0;
-      fz = -1;
-    } else {
-      fx /= fLen;
-      fz /= fLen;
+    // Reset residual 6DoF velocity (and local VIO camera origin) so drift never accumulates across rounds
+    cameraVelRef.current = { x: 0, y: 0, z: 0 };
+    if (!webXrActiveRef.current) {
+      cameraPosRef.current = { x: 0, y: 0, z: 0 };
     }
-    const rx = -fz;
-    const rz = fx;
 
-    // Slight natural horizontal spread around facing direction (-16° to +16°) so it NEVER locks permanently off-left
-    const hSpreadRad = (hashStringToUnit(present.id, 17) * 32 - 16) * DEG2RAD;
-    const cosH = Math.cos(hSpreadRad);
-    const sinH = Math.sin(hSpreadRad);
-    const dirX = fx * cosH + rx * sinH;
-    const dirZ = fz * cosH + rz * sinH;
+    const floorY = webXrActiveRef.current ? 0 : DEFAULT_FLOOR_HEIGHT_M;
+    const hitPos = webXrActiveRef.current ? webXrHitFloorRef.current : null;
 
-    // Realistic floor distance: 1.9m (near) to 3.6m (farther across the room)
-    const spawnDistMeters = 1.9 + hashStringToUnit(present.id, 53) * 1.7;
-
-    anchorPosRef.current = {
-      x: cameraPosRef.current.x + dirX * spawnDistMeters,
-      y: FLOOR_HEIGHT_OFFSET_M,
-      z: cameraPosRef.current.z + dirZ * spawnDistMeters,
-    };
+    const anchor = createFloorWorldAnchor(
+      present.id,
+      cameraPosRef.current,
+      cameraQuatRef.current,
+      floorY,
+      hitPos
+    );
+    anchorRef.current = anchor;
     anchoredPresentIdRef.current = present.id;
+    setAnchorRenderKey((k) => k + 1);
+
+    // If native WebXR 6DoF session is running, attach a persistent hardware XRAnchor
+    if (webXrActiveRef.current && webXrControllerRef.current) {
+      webXrControllerRef.current.requestAnchorPlacement(anchor.position);
+    }
   }, []);
+
+  const handleRecenterAnchor = useCallback(() => {
+    const active = sharedGiftPresentRef.current;
+    if (!active) return;
+    createFloorAnchorForPresent(active);
+    showTemporaryToast('Present anchored on the floor ahead!', 1700);
+  }, [createFloorAnchorForPresent, showTemporaryToast]);
 
   // ============================================================================
   // REACT TO SHARED PRESENT SPAWN / DISAPPEARANCE FROM SERVER
@@ -727,11 +649,14 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
         });
       }
     } else if (!nextId) {
-      anchorPosRef.current = null;
+      anchorRef.current = null;
       anchoredPresentIdRef.current = null;
+      webXrControllerRef.current?.clearAnchor();
       bloomedPresentIdRef.current = null;
       hasSeenActivePresentRef.current = false;
       setHasSeenActivePresent(false);
+      setPresentInView(false);
+      setOffScreenCue({ side: null, cue: '' });
       if (prevId && prevStatus === 'active' && throwPhase !== 'wrapped-reward') {
         // 1-minute catch window elapsed on server without anyone catching it!
         setThrowPhase('idle');
@@ -747,7 +672,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
   // Floor sparkle bloom on first sight + gentle ambient glints while toy waits on the floor
   useEffect(() => {
     if (!sharedGiftPresent || !activeToyDef || sharedGiftPresent.status !== 'active') return;
-    if (!anchorProjection.inView || throwPhase !== 'idle') return;
+    if (!presentInView || throwPhase !== 'idle') return;
 
     if (bloomedPresentIdRef.current !== sharedGiftPresent.id) {
       bloomedPresentIdRef.current = sharedGiftPresent.id;
@@ -763,7 +688,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     }, 680);
 
     return () => window.clearInterval(intervalId);
-  }, [activeToyDef, anchorProjection.inView, getPresentStageCoords, sharedGiftPresent, throwPhase]);
+  }, [activeToyDef, getPresentStageCoords, presentInView, sharedGiftPresent, throwPhase]);
 
   // ============================================================================
   // PLAY LIVE REMOTE PLAYER THROW ANIMATIONS ON THE SHARED PRESENT!
@@ -865,7 +790,116 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
   }, [recentGiftThrows, triggerRemoteThrowAnimation]);
 
   // ============================================================================
-  // 3D QUATERNION DEVICE ORIENTATION SENSOR (iPhone & Android Gimbal-Lock Free)
+  // NATIVE WEBXR 6DoF AR PROBE & SESSION TOGGLE (Android / WebXR Browsers)
+  // ============================================================================
+  useEffect(() => {
+    let mounted = true;
+    checkWebXRArSupport().then((supported) => {
+      if (mounted) setWebXrSupported(supported);
+    });
+    return () => {
+      mounted = false;
+      if (webXrControllerRef.current) {
+        void webXrControllerRef.current.stop();
+        webXrControllerRef.current = null;
+      }
+      webXrActiveRef.current = false;
+    };
+  }, []);
+
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    opticalFlowTrackerRef.current?.reset();
+    prevFlowQuatRef.current = null;
+    setCameraActive(false);
+  }, []);
+
+  const startCamera = useCallback(async () => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCameraActive(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+      setCameraActive(true);
+    } catch {
+      setCameraActive(false);
+    }
+  }, []);
+
+  const toggleWebXRSession = useCallback(async () => {
+    if (webXrActiveRef.current && webXrControllerRef.current) {
+      await webXrControllerRef.current.stop();
+      webXrActiveRef.current = false;
+      webXrFovRef.current = null;
+      webXrHitFloorRef.current = null;
+      setWebXrActive(false);
+      void startCamera();
+      return;
+    }
+
+    const root = stageRef.current;
+    if (!root) return;
+
+    // Release getUserMedia camera before requesting WebXR immersive-ar camera stream
+    stopCamera();
+    if (!webXrControllerRef.current) {
+      webXrControllerRef.current = new GiftHuntWebXRController();
+    }
+
+    const started = await webXrControllerRef.current.start(root, {
+      onFramePose: (xrPose) => {
+        cameraPosRef.current = xrPose.cameraPos;
+        cameraQuatRef.current = xrPose.cameraQuat;
+        webXrFovRef.current = xrPose.fov;
+        webXrHitFloorRef.current = xrPose.hitFloorPos;
+
+        // Keep world anchor strictly pinned to the hardware XRAnchor pose when available
+        if (xrPose.anchorWorldPos && anchorRef.current) {
+          anchorRef.current.position = xrPose.anchorWorldPos;
+          anchorRef.current.floorHeight = xrPose.anchorWorldPos.y;
+          anchorRef.current.source = 'webxr-hit';
+        }
+      },
+      onSessionEnded: () => {
+        webXrActiveRef.current = false;
+        webXrFovRef.current = null;
+        webXrHitFloorRef.current = null;
+        setWebXrActive(false);
+        void startCamera();
+      },
+    });
+
+    if (started) {
+      webXrActiveRef.current = true;
+      setWebXrActive(true);
+      showTemporaryToast('6DoF World Tracking active!', 2000);
+      if (sharedGiftPresentRef.current) {
+        createFloorAnchorForPresent(sharedGiftPresentRef.current);
+      }
+    } else {
+      showTemporaryToast('Using 6DoF hybrid camera tracking.', 2000);
+      void startCamera();
+    }
+  }, [createFloorAnchorForPresent, showTemporaryToast, startCamera, stopCamera]);
+
+  // ============================================================================
+  // PERSISTENT 1x MOUNTED GIMBAL-LOCK-FREE GYROSCOPE & ZUPT 6DoF SENSOR ENGINE
+  // Never unmounts on room updates -> eliminates Android frame-reset teleports!
   // ============================================================================
   const requestMotionPermissionsIfNeeded = useCallback(async () => {
     let grantedAny = false;
@@ -896,7 +930,9 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    let hasAbsoluteCompass = false;
+    // Lock onto ONE consistent orientation frame for the entire session (prefer relative gyro to avoid indoor compass distortion)
+    let lockedFrame: 'relative' | 'absolute' | null = null;
+    let relativeEventsSeen = 0;
 
     const getScreenOrientDeg = (): number => {
       if (typeof window.screen?.orientation?.angle === 'number') {
@@ -906,10 +942,8 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       return typeof legacy === 'number' ? legacy : 0;
     };
 
-    const processOrientation = (ev: DeviceOrientationEvent, isAbsoluteEvent: boolean) => {
-      if (isAbsoluteEvent) hasAbsoluteCompass = true;
-      if (!isAbsoluteEvent && hasAbsoluteCompass) return;
-
+    const processOrientation = (ev: DeviceOrientationEvent, fromAbsoluteEvent: boolean) => {
+      if (webXrActiveRef.current) return;
       if (
         typeof ev.alpha !== 'number' ||
         typeof ev.beta !== 'number' ||
@@ -921,15 +955,19 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
         return;
       }
 
-      const webkitHeading = (ev as DeviceOrientationEvent & { webkitCompassHeading?: number })
-        .webkitCompassHeading;
-      const alphaToUse =
-        typeof webkitHeading === 'number' && !Number.isNaN(webkitHeading)
-          ? (360 - webkitHeading + 360) % 360
-          : ev.alpha;
+      // Prefer pure relative gyroscope orientation indoors (no metal-desk magnetometer wobble!).
+      // Only fall back to absolute event if no relative deviceorientation event arrives.
+      if (!fromAbsoluteEvent) {
+        relativeEventsSeen++;
+        if (!lockedFrame) lockedFrame = 'relative';
+        if (lockedFrame !== 'relative') return;
+      } else {
+        if (lockedFrame === 'relative' || relativeEventsSeen > 0) return;
+        lockedFrame = 'absolute';
+      }
 
       const targetQuat = deviceOrientationToCameraQuat(
-        alphaToUse,
+        ev.alpha,
         ev.beta,
         ev.gamma,
         getScreenOrientDeg()
@@ -941,235 +979,264 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       if (!sensorInitRef.current) {
         sensorInitRef.current = true;
         cameraQuatRef.current = targetQuat;
-        // Re-anchor an already active present cleanly on first real sensor reading so it sits on the floor ahead
-        if (sharedGiftPresent && !hasSeenActivePresentRef.current) {
-          createFloorAnchorForPresent(sharedGiftPresent);
+        prevFlowQuatRef.current = targetQuat;
+        // Re-anchor cleanly on first real gyro sample so the present starts firmly on the floor ahead
+        const currentPresent = sharedGiftPresentRef.current;
+        if (currentPresent) {
+          createFloorAnchorForPresent(currentPresent);
         }
       } else {
-        cameraQuatRef.current = quatNlerp(cameraQuatRef.current, targetQuat, 0.34);
+        cameraQuatRef.current = adaptiveQuatFilter(cameraQuatRef.current, targetQuat);
       }
     };
 
-    const onAbs = (ev: Event) => processOrientation(ev as DeviceOrientationEvent, true);
-    const onRel = (ev: DeviceOrientationEvent) => processOrientation(ev, false);
+    const processGyroAndZuptMotion = (ev: DeviceMotionEvent) => {
+      if (webXrActiveRef.current) return;
+      const now = performance.now();
+      const dtSec = lastMotionTsRef.current > 0 ? (now - lastMotionTsRef.current) / 1000 : 0;
+      lastMotionTsRef.current = now;
 
-    window.addEventListener('deviceorientationabsolute', onAbs, true);
-    window.addEventListener('deviceorientation', onRel, true);
-    return () => {
-      window.removeEventListener('deviceorientationabsolute', onAbs, true);
-      window.removeEventListener('deviceorientation', onRel, true);
+      // 1. Track angular velocity magnitude + smooth inter-frame gyro prediction
+      const rr = ev.rotationRate;
+      if (rr && typeof rr.alpha === 'number' && typeof rr.beta === 'number' && typeof rr.gamma === 'number') {
+        const rateMag = Math.hypot(rr.alpha || 0, rr.beta || 0, rr.gamma || 0);
+        lastGyroRateMagRef.current = rateMag;
+        if (sensorActiveRef.current && dtSec > 0.002 && dtSec < 0.06 && rateMag > 1.2) {
+          // Micro-step prediction between DeviceOrientation callbacks for silky 60fps gimbal response
+          cameraQuatRef.current = integrateGyroRotationRate(
+            cameraQuatRef.current,
+            (rr.alpha || 0) * 0.25,
+            (rr.beta || 0) * 0.25,
+            (rr.gamma || 0) * 0.25,
+            dtSec,
+            getScreenOrientDeg()
+          );
+        }
+      }
+
+      // 2. ZUPT-gated gravity-free linear acceleration -> gentle 6DoF world translation
+      const lin = ev.acceleration;
+      if (
+        lin &&
+        sensorActiveRef.current &&
+        anchorRef.current &&
+        dtSec > 0.004 &&
+        dtSec < 0.08
+      ) {
+        const ax = lin.x || 0;
+        const ay = lin.y || 0;
+        const az = lin.z || 0;
+        const linMag = Math.hypot(ax, ay, az);
+
+        // Zero-Velocity Update (ZUPT): ignore small noise or fast hand rotations (prevents tilt drift!)
+        if (linMag > 0.45 && linMag < 8.5 && lastGyroRateMagRef.current < 42) {
+          // Device frame linear accel -> world frame
+          const worldAcc = rotateVecByQuat({ x: ax, y: ay, z: az }, cameraQuatRef.current);
+          cameraVelRef.current.x = clamp(cameraVelRef.current.x + worldAcc.x * dtSec * 0.22, -0.65, 0.65);
+          cameraVelRef.current.z = clamp(cameraVelRef.current.z + worldAcc.z * dtSec * 0.22, -0.65, 0.65);
+        } else {
+          // Strong exponential damping toward exact zero velocity when stationary
+          const damp = Math.exp(-9.5 * dtSec);
+          cameraVelRef.current.x *= damp;
+          cameraVelRef.current.y *= damp;
+          cameraVelRef.current.z *= damp;
+          if (Math.hypot(cameraVelRef.current.x, cameraVelRef.current.z) < 0.012) {
+            cameraVelRef.current.x = 0;
+            cameraVelRef.current.y = 0;
+            cameraVelRef.current.z = 0;
+          }
+        }
+
+        if (Math.hypot(cameraVelRef.current.x, cameraVelRef.current.z) > 0.015) {
+          const nextX = cameraPosRef.current.x + cameraVelRef.current.x * dtSec;
+          const nextZ = cameraPosRef.current.z + cameraVelRef.current.z * dtSec;
+          const anchorPos = anchorRef.current.position;
+          const nextDist = Math.hypot(anchorPos.x - nextX, anchorPos.z - nextZ);
+          if (nextDist >= 0.85 && nextDist <= 4.8) {
+            cameraPosRef.current.x = nextX;
+            cameraPosRef.current.z = nextZ;
+          }
+        }
+      }
     };
-  }, [createFloorAnchorForPresent, sharedGiftPresent]);
+
+    const onRel = (ev: DeviceOrientationEvent) => processOrientation(ev, false);
+    const onAbs = (ev: Event) => processOrientation(ev as DeviceOrientationEvent, true);
+
+    window.addEventListener('deviceorientation', onRel, true);
+    window.addEventListener('deviceorientationabsolute', onAbs, true);
+    window.addEventListener('devicemotion', processGyroAndZuptMotion, true);
+    return () => {
+      window.removeEventListener('deviceorientation', onRel, true);
+      window.removeEventListener('deviceorientationabsolute', onAbs, true);
+      window.removeEventListener('devicemotion', processGyroAndZuptMotion, true);
+    };
+  }, [createFloorAnchorForPresent]);
 
   // ============================================================================
-  // LIVE OPTICAL-FLOW VISUAL TRACKER + 3D FLOOR PROJECTION LOOP (~30-60fps)
-  // Pins present to physical room floor + updates Near/Far camera distance!
+  // 60FPS 6DoF VIO OPTICAL-FLOW + DIRECT GPU-COMPOSITED FLOOR PROJECTION LOOP
+  // Pins present rigidly to physical room spot with gravity-aligned gimbal roll!
   // ============================================================================
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let rafId = 0;
     let lastFlowTs = 0;
+    let lastUiInView = false;
+    let lastEdgeSide: ARAnchorProjection['edgeSide'] = null;
+    let lastEdgeCue = '';
 
-    const FW = 72;
-    const FH = 54;
-    if (!opticalFlowCanvasRef.current) {
-      const c = document.createElement('canvas');
-      c.width = FW;
-      c.height = FH;
-      opticalFlowCanvasRef.current = c;
+    if (!opticalFlowTrackerRef.current) {
+      opticalFlowTrackerRef.current = new MultiScaleOpticalFlowTracker();
     }
 
-    const patchCols = [16, 36, 56];
-    const patchRows = [12, 27, 42];
-    const patchHalf = 3;
-    const searchRad = 4;
-
-    const runVisualOpticalFlow = () => {
-      const video = videoRef.current;
-      const canvas = opticalFlowCanvasRef.current;
-      if (!cameraActive || !video || !canvas || video.readyState < 2 || video.videoWidth < 32) {
-        prevLumaRef.current = null;
-        return;
-      }
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      if (!ctx) return;
-
-      ctx.drawImage(video, 0, 0, FW, FH);
-      const rgba = ctx.getImageData(0, 0, FW, FH).data;
-      const luma = new Uint8Array(FW * FH);
-      for (let i = 0, p = 0; i < luma.length; i++, p += 4) {
-        luma[i] = (rgba[p] * 77 + rgba[p + 1] * 150 + rgba[p + 2] * 29) >> 8;
-      }
-
-      const prev = prevLumaRef.current;
-      prevLumaRef.current = luma;
-      if (!prev) return;
-
-      const dxs: number[] = [];
-      const dys: number[] = [];
-      let radialSum = 0;
-      let radialCount = 0;
-
-      for (let r = 0; r < patchRows.length; r++) {
-        for (let c = 0; c < patchCols.length; c++) {
-          const cx = patchCols[c];
-          const cy = patchRows[r];
-
-          // Check patch texture variance (skip blank flat walls/sky)
-          let sum = 0;
-          let sumSq = 0;
-          const n = (patchHalf * 2 + 1) * (patchHalf * 2 + 1);
-          for (let py = -patchHalf; py <= patchHalf; py++) {
-            const rowOff = (cy + py) * FW;
-            for (let px = -patchHalf; px <= patchHalf; px++) {
-              const v = prev[rowOff + cx + px];
-              sum += v;
-              sumSq += v * v;
-            }
-          }
-          const mean = sum / n;
-          const variance = sumSq / n - mean * mean;
-          if (variance < 45) continue;
-
-          let bestSad = Infinity;
-          let bestDx = 0;
-          let bestDy = 0;
-          for (let sy = -searchRad; sy <= searchRad; sy++) {
-            for (let sx = -searchRad; sx <= searchRad; sx++) {
-              let sad = 0;
-              for (let py = -patchHalf; py <= patchHalf; py++) {
-                const prevRow = (cy + py) * FW + cx;
-                const currRow = (cy + py + sy) * FW + cx + sx;
-                for (let px = -patchHalf; px <= patchHalf; px++) {
-                  sad += Math.abs(prev[prevRow + px] - luma[currRow + px]);
-                }
-              }
-              if (sad < bestSad) {
-                bestSad = sad;
-                bestDx = sx;
-                bestDy = sy;
-              }
-            }
-          }
-
-          if (bestSad / n < 26) {
-            dxs.push(bestDx);
-            dys.push(bestDy);
-
-            // Outer 8 patches measure radial expansion (moving closer) / contraction (moving away)
-            const rx = cx - FW / 2;
-            const ry = cy - FH / 2;
-            const rLen = Math.hypot(rx, ry);
-            if (rLen > 8) {
-              radialSum += (bestDx * rx + bestDy * ry) / rLen;
-              radialCount++;
-            }
-          }
-        }
-      }
-
-      if (dxs.length >= 3) {
-        dxs.sort((a, b) => a - b);
-        dys.sort((a, b) => a - b);
-        const medDx = dxs[Math.floor(dxs.length / 2)];
-        const medDy = dys[Math.floor(dys.length / 2)];
-
-        // When motion sensors are unavailable/locked (e.g. iOS before tap or desktop),
-        // optical flow directly turns virtual camera so the present stays locked on the real room spot!
-        if (!sensorActiveRef.current) {
-          const degPerPxH = 56 / FW;
-          const degPerPxV = 70 / FH;
-          virtualYawRef.current = (virtualYawRef.current + medDx * degPerPxH * 1.15 + 360) % 360;
-          virtualPitchRef.current = clamp(
-            virtualPitchRef.current - medDy * degPerPxV * 1.15,
-            -75,
-            65
-          );
-          cameraQuatRef.current = yawPitchToCameraQuat(
-            virtualYawRef.current,
-            virtualPitchRef.current
-          );
-        }
-
-        // Radial zoom flow updates camera distance toward/away from anchored floor spot!
-        if (radialCount >= 4 && anchorPosRef.current && anchorProjectionRef.current.inView) {
-          const avgRadial = radialSum / radialCount;
-          // Subtract pure translation influence: only respond to clear radial expansion/contraction
-          if (Math.abs(avgRadial) > 0.32 && Math.abs(medDx) < 2.2 && Math.abs(medDy) < 2.2) {
-            const anchor = anchorPosRef.current;
-            const toX = anchor.x - cameraPosRef.current.x;
-            const toZ = anchor.z - cameraPosRef.current.z;
-            const horizDist = Math.hypot(toX, toZ);
-            if (horizDist > 0.1) {
-              // Positive avgRadial => scene expanding => camera moving closer to present!
-              const stepM = clamp(avgRadial * 0.055, -0.09, 0.09);
-              const nextDist = clamp(horizDist - stepM, 0.85, 5.4);
-              const diff = horizDist - nextDist;
-              cameraPosRef.current.x += (toX / horizDist) * diff;
-              cameraPosRef.current.z += (toZ / horizDist) * diff;
-            }
-          }
-        }
-      }
-    };
-
     const tick = (ts: number) => {
-      if (ts - lastFlowTs >= 42) {
+      const stageRect = stageRef.current?.getBoundingClientRect();
+      const stageW = stageRect?.width || 390;
+      const stageH = stageRect?.height || 700;
+      const video = videoRef.current;
+      const videoW = video?.videoWidth || 0;
+      const videoH = video?.videoHeight || 0;
+
+      const effFov =
+        webXrActiveRef.current && webXrFovRef.current
+          ? webXrFovRef.current
+          : computeEffectiveCameraFov(stageW, stageH, videoW, videoH);
+
+      // Run 2-stage coarse-to-fine optical flow (~28fps) when live camera is active outside WebXR
+      if (cameraActive && !webXrActiveRef.current && ts - lastFlowTs >= 36) {
         lastFlowTs = ts;
-        runVisualOpticalFlow();
+        const flow = opticalFlowTrackerRef.current?.processVideoFrame(video);
+
+        if (flow && flow.valid) {
+          if (!sensorActiveRef.current) {
+            // VISUAL-LOCK FALLBACK (Desktop webcams, iframes, iOS before motion unlock):
+            // Both horizontal AND vertical signs match camera basis:
+            //   Pan right -> scene pixels shift left (dx < 0) -> yaw decreases -> anchor moves left
+            //   Tilt up   -> scene pixels shift down (dy > 0) -> pitch increases -> anchor moves down
+            const degPerPxH = effFov.hFovDeg / flow.fineWidth;
+            const degPerPxV = effFov.vFovDeg / flow.fineHeight;
+            virtualYawRef.current = (virtualYawRef.current + flow.flowDxFine * degPerPxH + 360) % 360;
+            virtualPitchRef.current = clamp(
+              virtualPitchRef.current + flow.flowDyFine * degPerPxV,
+              -78,
+              72
+            );
+            cameraQuatRef.current = yawPitchToCameraQuat(
+              virtualYawRef.current,
+              virtualPitchRef.current
+            );
+          } else if (anchorRef.current && prevFlowQuatRef.current) {
+            // 6DoF VIO MODE (Gyroscope active):
+            // Subtract exact predicted pure-rotation flow from measured flow -> isolates pure 3D translation!
+            const { rotDxFine, rotDyFine } = predictRotationalFlowPixels(
+              prevFlowQuatRef.current,
+              cameraQuatRef.current,
+              effFov,
+              flow.fineWidth,
+              flow.fineHeight
+            );
+
+            const resDx = flow.flowDxFine - rotDxFine;
+            const resDy = flow.flowDyFine - rotDyFine;
+            const isCalmRotation = lastGyroRateMagRef.current < 32;
+
+            // Lateral 6DoF strafe parallax (only when clearly translating with calm camera rotation)
+            if (isCalmRotation && Math.abs(resDx) > 0.95 && Math.abs(resDx) < 12) {
+              const basis = getCameraBasis(cameraQuatRef.current);
+              const anchorPos = anchorRef.current.position;
+              const dist = Math.max(1.0, Math.hypot(anchorPos.x - cameraPosRef.current.x, anchorPos.z - cameraPosRef.current.z));
+              // Scene shifts right (resDx > 0) -> camera strafed left (-basis.right)
+              const strafeMeters = clamp(-(resDx / flow.fineWidth) * dist * effFov.tanHalfH * 0.45, -0.045, 0.045);
+              const nextX = cameraPosRef.current.x + basis.right.x * strafeMeters;
+              const nextZ = cameraPosRef.current.z + basis.right.z * strafeMeters;
+              const nextDist = Math.hypot(anchorPos.x - nextX, anchorPos.z - nextZ);
+              if (nextDist >= 0.85 && nextDist <= 4.8) {
+                cameraPosRef.current.x = nextX;
+                cameraPosRef.current.z = nextZ;
+              }
+            }
+
+            // Forward / backward radial depth flow (subtle clamped zoom when stepping closer/farther)
+            if (
+              isCalmRotation &&
+              flow.radialCount >= 5 &&
+              anchorProjectionRef.current.inView &&
+              Math.abs(flow.radialExpandFine) > 0.55 &&
+              Math.abs(resDx) < 2.4 &&
+              Math.abs(resDy) < 2.4
+            ) {
+              const anchorPos = anchorRef.current.position;
+              const toX = anchorPos.x - cameraPosRef.current.x;
+              const toZ = anchorPos.z - cameraPosRef.current.z;
+              const horizDist = Math.hypot(toX, toZ);
+              if (horizDist > 0.2) {
+                const stepM = clamp(flow.radialExpandFine * 0.026, -0.045, 0.045);
+                const nextDist = clamp(horizDist - stepM, 0.95, 4.6);
+                const diff = horizDist - nextDist;
+                cameraPosRef.current.x += (toX / horizDist) * diff;
+                cameraPosRef.current.z += (toZ / horizDist) * diff;
+              }
+            }
+          }
+          prevFlowQuatRef.current = cameraQuatRef.current;
+        }
       }
 
-      const anchor = anchorPosRef.current;
-      if (anchor && sharedGiftPresent) {
-        const basis = getCameraBasis(cameraQuatRef.current);
-        const rel: Vec3 = {
-          x: anchor.x - cameraPosRef.current.x,
-          y: anchor.y - cameraPosRef.current.y,
-          z: anchor.z - cameraPosRef.current.z,
-        };
+      const anchor = anchorRef.current;
+      const activePresent = sharedGiftPresentRef.current;
+      if (anchor && activePresent) {
+        const nextProj = projectWorldAnchorToScreen(
+          anchor,
+          cameraPosRef.current,
+          cameraQuatRef.current,
+          effFov,
+          stageW,
+          stageH
+        );
+        anchorProjectionRef.current = nextProj;
 
-        const camX = dotVec3(rel, basis.right);
-        const camY = dotVec3(rel, basis.up);
-        const camZ = dotVec3(rel, basis.forward);
-        const distMeters = Math.max(0.65, Math.hypot(rel.x, rel.y, rel.z));
-
-        let nextProj: ARFloorProjection;
-        if (camZ > 0.25) {
-          const ndcX = camX / (camZ * TAN_HALF_H_FOV);
-          const ndcY = camY / (camZ * TAN_HALF_V_FOV);
-          const leftPct = 50 + ndcX * 50;
-          const topPct = 50 - ndcY * 50;
-          // Perspective size scaling: far away -> smaller (~0.40x), close -> larger (~1.85x)
-          const perspectiveScale = clamp(2.15 / distMeters, 0.4, 1.85);
-          const inView =
-            camZ > 0.45 && leftPct >= 6 && leftPct <= 94 && topPct >= 10 && topPct <= 88;
-          nextProj = {
-            leftPct,
-            topPct,
-            perspectiveScale,
-            distanceMeters: distMeters,
-            inView,
-          };
-        } else {
-          nextProj = {
-            leftPct: camX >= 0 ? 140 : -40,
-            topPct: 60,
-            perspectiveScale: clamp(2.15 / distMeters, 0.4, 1.85),
-            distanceMeters: distMeters,
-            inView: false,
-          };
+        // Direct GPU-composited transform write on the world-locked present (zero React lag!)
+        const pEl = presentDomRef.current;
+        if (pEl) {
+          pEl.style.transform = `translate3d(${nextProj.screenX.toFixed(1)}px, ${nextProj.screenY.toFixed(
+            1
+          )}px, 0) translate3d(-50%, -76%, 0) rotate(${nextProj.gravityRollDeg.toFixed(
+            2
+          )}deg) scale(${nextProj.perspectiveScale.toFixed(3)})`;
+        }
+        const sEl = shadowDomRef.current;
+        if (sEl) {
+          sEl.style.transform = `scaleY(${nextProj.shadowSquashY.toFixed(3)})`;
         }
 
-        const prev = anchorProjectionRef.current;
-        const changed =
-          prev.inView !== nextProj.inView ||
-          Math.abs(prev.leftPct - nextProj.leftPct) > 0.14 ||
-          Math.abs(prev.topPct - nextProj.topPct) > 0.14 ||
-          Math.abs(prev.perspectiveScale - nextProj.perspectiveScale) > 0.008;
+        // Direct GPU-composited transform write on the off-screen directional edge arrow
+        const eEl = edgeArrowDomRef.current;
+        if (eEl && !nextProj.inView) {
+          eEl.style.transform = `translate3d(${nextProj.edgeX.toFixed(1)}px, ${nextProj.edgeY.toFixed(
+            1
+          )}px, 0) translate3d(-50%, -50%, 0)`;
+        }
+        const cEl = edgeChevronDomRef.current;
+        if (cEl && !nextProj.inView) {
+          cEl.style.transform = `rotate(${(nextProj.arrowAngleDeg + 90).toFixed(1)}deg)`;
+        }
 
-        if (changed) {
-          anchorProjectionRef.current = nextProj;
-          setAnchorProjection(nextProj);
+        // Only update React state on discrete visibility or edge-direction transitions
+        if (nextProj.inView !== lastUiInView) {
+          lastUiInView = nextProj.inView;
+          setPresentInView(nextProj.inView);
+        }
+        if (
+          !nextProj.inView &&
+          (nextProj.edgeSide !== lastEdgeSide || nextProj.directionCue !== lastEdgeCue)
+        ) {
+          lastEdgeSide = nextProj.edgeSide;
+          lastEdgeCue = nextProj.directionCue;
+          setOffScreenCue({ side: nextProj.edgeSide, cue: nextProj.directionCue });
+        } else if (nextProj.inView && lastEdgeSide !== null) {
+          lastEdgeSide = null;
+          lastEdgeCue = '';
+          setOffScreenCue({ side: null, cue: '' });
         }
 
         // Hide "A present has appeared!" banner the moment the player sees the present!
@@ -1177,16 +1244,13 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
           hasSeenActivePresentRef.current = true;
           setHasSeenActivePresent(true);
         }
-      } else if (anchorProjectionRef.current.inView) {
-        const emptyProj: ARFloorProjection = {
-          leftPct: 50,
-          topPct: 62,
-          perspectiveScale: 1,
-          distanceMeters: 2.3,
-          inView: false,
-        };
-        anchorProjectionRef.current = emptyProj;
-        setAnchorProjection(emptyProj);
+      } else if (lastUiInView || lastEdgeSide !== null) {
+        anchorProjectionRef.current = INITIAL_AR_PROJECTION;
+        lastUiInView = false;
+        lastEdgeSide = null;
+        lastEdgeCue = '';
+        setPresentInView(false);
+        setOffScreenCue({ side: null, cue: '' });
       }
 
       rafId = window.requestAnimationFrame(tick);
@@ -1196,45 +1260,11 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [cameraActive, sharedGiftPresent]);
+  }, [cameraActive]);
 
   // ============================================================================
   // LIVE AR CAMERA LIFECYCLE
   // ============================================================================
-  const stopCamera = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    prevLumaRef.current = null;
-    setCameraActive(false);
-  }, []);
-
-  const startCamera = useCallback(async () => {
-    await requestMotionPermissionsIfNeeded();
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setCameraActive(false);
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' } },
-        audio: false,
-      });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play().catch(() => {});
-      }
-      setCameraActive(true);
-    } catch {
-      setCameraActive(false);
-    }
-  }, [requestMotionPermissionsIfNeeded]);
-
   useEffect(() => {
     startCamera();
     return () => stopCamera();
@@ -1271,27 +1301,8 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     const addMetersWalked = (meters: number) => {
       if (meters <= 0) return;
 
-      // While a present is active on the floor, walking steps smoothly move the camera in 3D space
-      // so walking toward it makes it grow larger and walking away makes it shrink!
-      if (anchorPosRef.current && sharedGiftPresent) {
-        const basis = getCameraBasis(cameraQuatRef.current);
-        let fx = basis.forward.x;
-        let fz = basis.forward.z;
-        const fLen = Math.hypot(fx, fz);
-        if (fLen > 0.1) {
-          fx /= fLen;
-          fz /= fLen;
-          const nextX = cameraPosRef.current.x + fx * Math.min(meters, 0.72);
-          const nextZ = cameraPosRef.current.z + fz * Math.min(meters, 0.72);
-          const nextDist = Math.hypot(
-            anchorPosRef.current.x - nextX,
-            anchorPosRef.current.z - nextZ
-          );
-          if (nextDist >= 0.8 && nextDist <= 5.8) {
-            cameraPosRef.current.x = nextX;
-            cameraPosRef.current.z = nextZ;
-          }
-        }
+      // Keep anchored present strictly locked in world space — never drag camera position via noisy step pulses!
+      if (anchorRef.current && sharedGiftPresent) {
         return;
       }
 
@@ -1324,6 +1335,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     }
 
     const onMotion = (ev: DeviceMotionEvent) => {
+      if (sharedGiftPresent) return;
       const acc = ev.accelerationIncludingGravity || ev.acceleration;
       if (!acc) return;
       const ax = acc.x || 0;
@@ -1353,7 +1365,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     if (needsMotionUnlock) {
       requestMotionPermissionsIfNeeded();
     }
-    if (cameraActive) return;
+    if (cameraActive || webXrActiveRef.current) return;
     if ((e.target as HTMLElement).closest('button, [data-wrap-launcher="true"]')) return;
     bgPanStartRef.current = {
       x: e.clientX,
@@ -1364,7 +1376,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
   };
 
   const onStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!bgPanStartRef.current || cameraActive) return;
+    if (!bgPanStartRef.current || cameraActive || webXrActiveRef.current) return;
     const dx = e.clientX - bgPanStartRef.current.x;
     const dy = e.clientY - bgPanStartRef.current.y;
     const nextYaw = (bgPanStartRef.current.yaw + dx * 0.22 + 360) % 360;
@@ -1379,10 +1391,10 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
   };
 
   const onStageWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (cameraActive || !anchorPosRef.current) return;
-    const anchor = anchorPosRef.current;
-    const toX = anchor.x - cameraPosRef.current.x;
-    const toZ = anchor.z - cameraPosRef.current.z;
+    if (cameraActive || webXrActiveRef.current || !anchorRef.current) return;
+    const anchorPos = anchorRef.current.position;
+    const toX = anchorPos.x - cameraPosRef.current.x;
+    const toZ = anchorPos.z - cameraPosRef.current.z;
     const horizDist = Math.hypot(toX, toZ);
     if (horizDist < 0.05) return;
     const step = e.deltaY < 0 ? 0.22 : -0.22;
@@ -1883,23 +1895,34 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       onPointerMove={onStagePointerMove}
       onPointerUp={onStagePointerUp}
       onWheel={onStageWheel}
-      className="relative w-full flex-1 flex flex-col justify-between overflow-hidden select-none bg-sky-400"
+      className={`relative w-full flex-1 flex flex-col justify-between overflow-hidden select-none ${
+        webXrActive ? 'bg-transparent' : 'bg-sky-400'
+      }`}
       style={{ touchAction: 'none' }}
     >
-      {/* Parabolic Local Throw, Miss Arc, Synced Remote Throw, Floor Pop-In & Q3 Reveal Keyframes */}
+      {/* Parabolic Local Throw, Miss Arc, Synced Remote Throw, Gimbal Floor Pop-In & Q3 Reveal Keyframes */}
       <style>{`
         @keyframes giftFloorPopIn {
-          0% { transform: translateY(34px) scale(0.3); opacity: 0; }
-          65% { transform: translateY(-6px) scale(1.06); opacity: 1; }
-          100% { transform: translateY(0px) scale(1); opacity: 1; }
+          0% { transform: translate3d(0, 44px, 0) scale(0.24, 0.18); opacity: 0; }
+          54% { transform: translate3d(0, -10px, 0) scale(1.07, 1.09); opacity: 1; }
+          78% { transform: translate3d(0, 2px, 0) scale(0.98, 0.96); opacity: 1; }
+          100% { transform: translate3d(0, 0px, 0) scale(1, 1); opacity: 1; }
+        }
+        @keyframes giftAnchorRingBloom {
+          0% { transform: scale(0.25); opacity: 0.95; }
+          70% { transform: scale(1.12); opacity: 0.65; }
+          100% { transform: scale(1.38); opacity: 0; }
         }
         @keyframes giftGroundedIdle {
-          0%, 100% { transform: translateY(0px) scale(1); }
-          50% { transform: translateY(-5px) scale(1.02); }
+          0%, 100% { transform: translate3d(0, 0px, 0) scale(1); }
+          50% { transform: translate3d(0, -4px, 0) scale(1.015); }
         }
         @keyframes giftChevronRise {
-          0%, 100% { transform: translateY(5px); opacity: 0.45; }
-          50% { transform: translateY(-6px); opacity: 1; }
+          0%, 100% { transform: translate3d(0, 5px, 0); opacity: 0.45; }
+          50% { transform: translate3d(0, -6px, 0); opacity: 1; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .gift-grounded-idle { animation: none !important; }
         }
         @keyframes giftSpinRing {
           0% { transform: rotate(0deg) scale(1.2); opacity: 0.95; }
@@ -1985,19 +2008,19 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
         }
       `}</style>
 
-      {/* LIVE AR CAMERA VIDEO BACKDROP */}
+      {/* LIVE AR CAMERA VIDEO BACKDROP (Hidden during native WebXR passthrough) */}
       <video
         ref={videoRef}
         playsInline
         muted
         autoPlay
         className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-300 ${
-          cameraActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          cameraActive && !webXrActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       />
 
-      {/* BRIGHT SKY-BLUE AR FALLBACK WHEN CAMERA IS OFF */}
-      {!cameraActive && (
+      {/* BRIGHT SKY-BLUE AR FALLBACK WHEN CAMERA IS OFF AND WEBXR IS INACTIVE */}
+      {!cameraActive && !webXrActive && (
         <div
           className="absolute inset-0"
           style={{
@@ -2022,38 +2045,72 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       <div className="absolute inset-0 bg-gradient-to-b from-[#0c2d57]/30 via-transparent to-[#0c2d57]/55 pointer-events-none" />
 
       {/* ==================================================================== */}
-      {/* TOP BAR: Camera Toggle (+ iOS Motion Unlock) · Gold Coins Pill       */}
+      {/* TOP BAR: Camera Toggle · Motion/6DoF · Recenter · Gold Coins         */}
       {/* ==================================================================== */}
       <div className="relative z-20 px-3.5 pt-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => (cameraActive ? stopCamera() : startCamera())}
-            className="p-2.5 rounded-2xl bg-white/90 border-2 border-[#7dd3fc] text-[#0c2d57] shadow-md cursor-pointer active:scale-95 transition"
-            title={cameraActive ? 'Turn Camera Off' : 'Turn Camera On'}
-            aria-label={cameraActive ? 'Turn Camera Off' : 'Turn Camera On'}
-          >
-            {cameraActive ? (
-              <Camera className="w-4 h-4 text-emerald-600" />
-            ) : (
-              <CameraOff className="w-4 h-4 text-[#0369a1]" />
-            )}
-          </button>
-
-          {needsMotionUnlock && (
+          {!webXrActive && (
             <button
               type="button"
-              onClick={() => requestMotionPermissionsIfNeeded()}
-              className="px-3 py-2 rounded-2xl bg-amber-400 border-2 border-white text-[#0c2d57] text-xs font-black shadow-md flex items-center gap-1.5 cursor-pointer active:scale-95 transition"
+              onClick={() => {
+                void requestMotionPermissionsIfNeeded();
+                if (cameraActive) stopCamera();
+                else void startCamera();
+              }}
+              className="min-w-[44px] min-h-[44px] p-2.5 rounded-2xl bg-white/90 border-2 border-[#7dd3fc] text-[#0c2d57] shadow-md flex items-center justify-center cursor-pointer active:scale-95 transition"
+              title={cameraActive ? 'Turn Camera Off' : 'Turn Camera On'}
+              aria-label={cameraActive ? 'Turn Camera Off' : 'Turn Camera On'}
             >
-              <Compass className="w-3.5 h-3.5" />
-              <span>Enable AR Motion</span>
+              {cameraActive ? (
+                <Camera className="w-4 h-4 text-emerald-600" />
+              ) : (
+                <CameraOff className="w-4 h-4 text-[#0369a1]" />
+              )}
+            </button>
+          )}
+
+          {needsMotionUnlock && !webXrActive && (
+            <button
+              type="button"
+              onClick={() => void requestMotionPermissionsIfNeeded()}
+              className="min-h-[44px] px-3.5 py-2 rounded-2xl bg-amber-400 border-2 border-white text-[#0c2d57] text-xs font-black shadow-md flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition"
+            >
+              <Compass className="w-4 h-4 shrink-0" />
+              <span>Enable Motion</span>
+            </button>
+          )}
+
+          {webXrSupported && (
+            <button
+              type="button"
+              onClick={() => void toggleWebXRSession()}
+              className={`min-h-[44px] px-3 py-2 rounded-2xl border-2 text-xs font-black shadow-md flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition ${
+                webXrActive
+                  ? 'bg-emerald-500 border-white text-white'
+                  : 'bg-[#0c2d57]/85 border-[#7dd3fc] text-white backdrop-blur-md'
+              }`}
+              title={webXrActive ? 'Exit 6DoF AR' : 'Start 6DoF AR'}
+            >
+              <Scan className="w-4 h-4 shrink-0" />
+              <span>{webXrActive ? '6DoF AR On' : 'Start 6DoF AR'}</span>
+            </button>
+          )}
+
+          {sharedGiftPresent && sharedGiftPresent.status === 'active' && throwPhase !== 'wrapped-reward' && (
+            <button
+              type="button"
+              onClick={handleRecenterAnchor}
+              className="min-w-[44px] min-h-[44px] p-2.5 rounded-2xl bg-[#0c2d57]/85 border-2 border-[#7dd3fc] text-white shadow-md flex items-center justify-center backdrop-blur-md cursor-pointer active:scale-95 transition"
+              title="Recenter present on floor ahead"
+              aria-label="Recenter present on floor ahead"
+            >
+              <Crosshair className="w-4 h-4 text-amber-300" />
             </button>
           )}
         </div>
 
-        {/* Gold Coins HUD Pill */}
-        <div className="px-4 py-1.5 rounded-full bg-[#0c2d57]/85 border-2 border-amber-300 shadow-lg flex items-center gap-2 backdrop-blur-md tabular-nums">
+        {/* Gold Coins HUD */}
+        <div className="px-4 py-1.5 min-h-[44px] rounded-2xl bg-[#0c2d57]/85 border-2 border-amber-300 shadow-lg flex items-center gap-2 backdrop-blur-md tabular-nums shrink-0">
           <div className="w-6 h-6 rounded-full bg-gradient-to-b from-yellow-300 to-amber-500 border border-amber-100 flex items-center justify-center text-[#0c2d57] shadow-inner">
             <Coins className="w-3.5 h-3.5 stroke-[2.8]" />
           </div>
@@ -2067,7 +2124,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       <div className="relative z-20 px-3 pt-1.5 text-center space-y-1.5 pointer-events-none">
         {sharedGiftPresent &&
           sharedGiftPresent.status === 'active' &&
-          !anchorProjection.inView &&
+          !presentInView &&
           !hasSeenActivePresent &&
           throwPhase !== 'wrapped-reward' && (
             <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-gradient-to-r from-[#0284c7] to-[#0ea5e9] border-2 border-amber-300 text-white text-xs sm:text-sm font-black shadow-xl animate-bounce">
@@ -2078,7 +2135,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
 
         {sharedGiftPresent &&
           activeToyDef &&
-          anchorProjection.inView &&
+          presentInView &&
           throwPhase !== 'wrapped-reward' && (
             <>
               <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/92 border-2 border-[#7dd3fc] shadow-md">
@@ -2135,23 +2192,26 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       </div>
 
       {/* ==================================================================== */}
-      {/* FLOOR-ANCHORED 3D AR PRESENT STAGE (SCALES WITH CAMERA DISTANCE!)    */}
+      {/* WORLD-LOCKED 6DoF AR PRESENT STAGE (GIMBAL ROLL & FLOOR ANCHORED!)   */}
       {/* ==================================================================== */}
       <div className="absolute inset-0 z-10 pointer-events-none overflow-hidden">
         {sharedGiftPresent && activeToyDef && throwPhase !== 'wrapped-reward' && (
           <div
+            ref={presentDomRef}
             key={sharedGiftPresent.id}
-            className={`absolute flex flex-col items-center justify-end transition-opacity duration-200 ${
-              anchorProjection.inView ? 'opacity-100' : 'opacity-0'
+            className={`absolute left-0 top-0 flex flex-col items-center justify-end transition-opacity duration-150 ${
+              presentInView ? 'opacity-100' : 'opacity-0'
             }`}
             style={{
-              left: `${anchorProjection.leftPct}%`,
-              top: `${anchorProjection.topPct}%`,
-              transform: `translate3d(-50%, -72%, 0) scale(${anchorProjection.perspectiveScale.toFixed(
-                3
-              )})`,
+              transform: `translate3d(${anchorProjectionRef.current.screenX.toFixed(
+                1
+              )}px, ${anchorProjectionRef.current.screenY.toFixed(
+                1
+              )}px, 0) translate3d(-50%, -76%, 0) rotate(${anchorProjectionRef.current.gravityRollDeg.toFixed(
+                2
+              )}deg) scale(${anchorProjectionRef.current.perspectiveScale.toFixed(3)})`,
               transformOrigin: 'center bottom',
-              willChange: 'transform, left, top',
+              willChange: 'transform, opacity',
             }}
           >
             {/* REMOTE PLAYER'S FLYING / BOUNCING WRAP ROLL (SEEN BY ALL PLAYERS!) */}
@@ -2237,36 +2297,93 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
               </div>
             ) : (
               <div
+                key={`popup-${sharedGiftPresent.id}-${anchorRenderKey}`}
                 className="relative flex flex-col items-center"
-                style={{ animation: 'giftFloorPopIn 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards' }}
+                style={{ animation: 'giftFloorPopIn 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards' }}
               >
-                {/* Photorealistic 3D Toy Sprite Grounded on the Room Floor */}
+                {/* Photorealistic 3D Toy Sprite Grounded Upright via Gravity-Aligned Gimbal */}
                 <div
-                  className={`relative z-10 transition-all duration-300 ${
+                  className={`gift-grounded-idle relative z-10 transition-all duration-300 ${
                     isPresentBeingWrapped ? 'scale-50 rotate-180 opacity-40' : 'scale-100'
                   }`}
                   style={
                     !isPresentBeingWrapped
-                      ? { animation: 'giftGroundedIdle 2.8s ease-in-out infinite' }
+                      ? { animation: 'giftGroundedIdle 3s ease-in-out infinite' }
                       : undefined
                   }
                 >
                   <ToySpriteVisual toy={activeToyDef} sizeClass="w-40 h-40 sm:w-48 sm:h-48" />
                 </div>
 
-                {/* Realistic Grounded Floor Contact Shadow + Subtle Rarity Surface Sheen */}
+                {/* Elevation-Foreshortened Floor Contact Shadow + Expanding World Anchor Ring */}
                 <div
-                  className="-mt-4 w-36 h-8 rounded-full"
+                  ref={shadowDomRef}
+                  className="relative -mt-4 flex items-center justify-center"
                   style={{
-                    background:
-                      'radial-gradient(ellipse at center, rgba(12,45,87,0.52) 0%, rgba(12,45,87,0.22) 52%, transparent 76%)',
-                    boxShadow: `0 0 18px ${activeToyDef.ringHex}66`,
+                    transform: `scaleY(${anchorProjectionRef.current.shadowSquashY.toFixed(3)})`,
+                    transformOrigin: 'center center',
+                    willChange: 'transform',
                   }}
-                />
+                >
+                  <div
+                    className="absolute w-40 h-16 rounded-full border-2 pointer-events-none"
+                    style={{
+                      borderColor: activeToyDef.ringHex,
+                      boxShadow: `0 0 18px ${activeToyDef.ringHex}`,
+                      animation: 'giftAnchorRingBloom 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+                    }}
+                  />
+                  <div
+                    className="w-36 h-12 rounded-full"
+                    style={{
+                      background:
+                        'radial-gradient(ellipse at center, rgba(12,45,87,0.56) 0%, rgba(12,45,87,0.24) 52%, transparent 76%)',
+                      boxShadow: `0 0 18px ${activeToyDef.ringHex}66`,
+                    }}
+                  />
+                </div>
               </div>
             )}
           </div>
         )}
+
+        {/* OFF-SCREEN DIRECTIONAL EDGE ARROW (Guides player back to fixed world-space anchor) */}
+        {sharedGiftPresent &&
+          sharedGiftPresent.status === 'active' &&
+          !presentInView &&
+          throwPhase !== 'wrapped-reward' && (
+            <div
+              ref={edgeArrowDomRef}
+              className="absolute left-0 top-0 z-25 pointer-events-none transition-opacity duration-150"
+              style={{
+                transform: `translate3d(${anchorProjectionRef.current.edgeX.toFixed(
+                  1
+                )}px, ${anchorProjectionRef.current.edgeY.toFixed(1)}px, 0) translate3d(-50%, -50%, 0)`,
+                willChange: 'transform',
+              }}
+            >
+              <div className="flex flex-col items-center gap-1">
+                <div className="w-11 h-11 rounded-2xl bg-[#0c2d57]/90 border-2 border-amber-300 shadow-[0_6px_18px_rgba(12,45,87,0.55)] backdrop-blur-md flex items-center justify-center">
+                  <div
+                    ref={edgeChevronDomRef}
+                    style={{
+                      transform: `rotate(${(anchorProjectionRef.current.arrowAngleDeg + 90).toFixed(
+                        1
+                      )}deg)`,
+                      willChange: 'transform',
+                    }}
+                  >
+                    <ArrowUp className="w-5 h-5 text-amber-300 stroke-[3]" />
+                  </div>
+                </div>
+                {offScreenCue.cue && (
+                  <span className="px-2.5 py-0.5 rounded-lg bg-[#0c2d57]/90 text-white text-[11px] font-bold tracking-tight whitespace-nowrap shadow-md backdrop-blur-md">
+                    {offScreenCue.cue}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
       </div>
 
       {/* 60FPS SPARKLE, IMPACT BURST & CONFETTI PARTICLE OVERLAY */}
@@ -2336,7 +2453,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
           >
             {sharedGiftPresent &&
               sharedGiftPresent.status === 'active' &&
-              anchorProjection.inView &&
+              presentInView &&
               throwPhase === 'idle' && (
                 <div
                   className="flex flex-col items-center -mb-2 pointer-events-none"

@@ -1,5 +1,6 @@
 @import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=Fredoka:wght@600;700&family=JetBrains+Mono:wght@500;700&family=Nunito:wght@700;800;900&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
-@import "tailwindcss";
+@import "tailwindcss" source("../src");
+@source "../index.html";
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {

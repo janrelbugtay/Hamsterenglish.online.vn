@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import Confetti from 'react-confetti';
-import { useWindowSize } from 'react-use';
+import { useWindowSize } from '../hooks/useWindowSize';
 import { 
   ArrowLeft, Users, Play, History, Trash2, Plus, 
   ChevronRight, Trophy, X, Save, Check

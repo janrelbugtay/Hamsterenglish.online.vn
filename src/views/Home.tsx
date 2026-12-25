@@ -158,7 +158,7 @@ function FeaturedGamesSection({
   }, []);
 
   const games = STUDIO_GAMES.filter(
-    (g) => g.id === "hamster-paintball" || g.id === "treasure-go" || isAdmin || publishedGames[g.id] !== false
+    (g) => isAdmin || publishedGames[g.id] !== false
   );
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -301,6 +301,7 @@ function FeaturedGamesSection({
                       game={game}
                       delay={idx * 0.06}
                       onViewChange={onViewChange}
+                      isHiddenAdminOnly={isAdmin && publishedGames[game.id] === false}
                     />
                   ))}
                 </div>
@@ -316,11 +317,13 @@ function FeaturedGamesSection({
 function GameCard({
   game,
   onViewChange,
+  isHiddenAdminOnly = false,
 }: {
   key?: string;
   game: Game & { icon?: string };
   delay?: number;
   onViewChange?: (view: ViewState, data?: any) => void;
+  isHiddenAdminOnly?: boolean;
 }) {
   const [imgSrc, setImgSrc] = useState(game.imageUrl || "");
   const [retryCount, setRetryCount] = useState(0);
@@ -351,7 +354,9 @@ function GameCard({
       type="button"
       onClick={() => onViewChange && onViewChange(game.id as ViewState)}
       aria-label={`Launch ${game.title}`}
-      className="w-full relative aspect-[4/3] bg-slate-100 dark:bg-slate-800 rounded-[2.25rem] overflow-hidden shadow-lg hover:shadow-2xl group hover:-translate-y-1.5 transition-transform duration-200 cursor-pointer select-none text-left focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-purple/70"
+      className={`w-full relative aspect-[4/3] bg-slate-100 dark:bg-slate-800 rounded-[2.25rem] overflow-hidden shadow-lg hover:shadow-2xl group hover:-translate-y-1.5 transition-transform duration-200 cursor-pointer select-none text-left focus:outline-none focus-visible:ring-4 focus-visible:ring-brand-purple/70 ${
+        isHiddenAdminOnly ? "ring-2 ring-amber-400" : ""
+      }`}
     >
       {imgSrc && !imgFailed ? (
         <>
@@ -364,6 +369,11 @@ function GameCard({
             onError={handleImgError}
             className="w-full h-full object-cover scale-[1.01] group-hover:scale-[1.05] transition-transform duration-200"
           />
+          {isHiddenAdminOnly && (
+            <div className="pointer-events-none absolute top-3.5 right-3.5 z-10 px-2.5 py-1 rounded-xl bg-slate-950/85 backdrop-blur-md text-amber-300 text-[11px] font-black uppercase tracking-wider shadow-lg border border-amber-400/60">
+              Hidden · Admin Only
+            </div>
+          )}
           <div className="pointer-events-none absolute inset-0 rounded-[2.25rem] ring-1 ring-inset ring-white/25" />
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/15 to-transparent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 flex flex-col justify-between p-5">
             <div className="flex-1 flex items-center justify-center">

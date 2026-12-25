@@ -64,6 +64,7 @@ import {
   neonChainCardImg,
   ticTacToeCardImg,
   phonemicMasterCardImg,
+  magicBallCardImg,
 } from "../data/gameCardArt";
 
 export type CambridgeType = 'Starters' | 'Movers' | 'Flyers' | 'KET' | 'PET' | 'IELTS';
@@ -565,6 +566,7 @@ export function PublicDashboard({
     { id: "bubble-pop", title: "Bubble Pop", color: "text-blue-600", icon: bubblePopCardImg },
     { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", color: "text-amber-600", icon: rollerCoasterQuizCardImg },
     { id: "hamster-paintball", title: "Hamster Paintball", color: "text-orange-600", icon: hamsterPaintballCardImg },
+    { id: "magic-ball", title: "Magic Ball", color: "text-rose-600", icon: magicBallCardImg },
     { id: "treasure-go", title: "TreasureGo", color: "text-amber-600", icon: treasureGoCardImg },
     { id: "slap-and-chop", title: "Mosquito Slap", color: "text-purple-600", icon: mosquitoSlapCardImg },
     { id: "shark-attack", title: "Shark Attack", color: "text-cyan-600", icon: sharkAttackCardImg },
@@ -598,6 +600,7 @@ export function PublicDashboard({
     if (clean === "sleepinghamster") return "sleeping-hamster";
     if (clean === "tictactoe") return "tic-tac-toe";
     if (clean === "treasurego" || clean === "treasureverse") return "treasure-go";
+    if (clean === "magicball") return "magic-ball";
     return type;
   };
 

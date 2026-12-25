@@ -39,7 +39,7 @@ import {
   Sliders
 } from 'lucide-react';
 import Confetti from 'react-confetti';
-import { useWindowSize } from 'react-use';
+import { useWindowSize } from '../hooks/useWindowSize';
 import { playSound } from '../lib/audio';
 import { collection, query, where, getDocs, doc, addDoc, updateDoc } from "firebase/firestore";
 import { db } from "../lib/firebase";

@@ -186,9 +186,41 @@ async function checkTreasureGoFirestore(code: string): Promise<boolean> {
   }
 }
 
+async function checkMagicBallServer(code: string): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/magic-ball/room/${encodeURIComponent(code)}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    const roomObj = data?.state || data?.room;
+    return Boolean(data?.exists === true && (!roomObj || !roomObj.closed));
+  } catch {
+    return false;
+  }
+}
+
+async function checkMagicBallFirestore(code: string): Promise<boolean> {
+  if (isFirestoreQuotaExhausted()) return false;
+  try {
+    const mbSnap = await getDoc(doc(db, "ttt_rooms", `magic_ball_${code}`));
+    if (!mbSnap.exists()) return false;
+    const mbData = mbSnap.data();
+    if (!mbData || mbData.roomCode !== code || mbData.active === false || mbData.closed === true) {
+      return false;
+    }
+    if (typeof mbData.updatedAt === "number" && Date.now() - mbData.updatedAt > 3 * 60 * 60 * 1000) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Validates whether a 6-character room code was actively created by a host
- * in a multiplayer game or live classroom scanner (TreasureGo, Hamster Paintball, Sumo Royale, Tic-Tac-Toe, or HamScan).
+ * in a multiplayer game or live classroom scanner (Magic Ball, TreasureGo, Hamster Paintball, Sumo Royale, Tic-Tac-Toe, or HamScan).
  */
 export async function verifyMultiplayerRoomCode(rawCode: string): Promise<RoomCodeValidationResult> {
   const cleaned = String(rawCode || "")
@@ -207,6 +239,8 @@ export async function verifyMultiplayerRoomCode(rawCode: string): Promise<RoomCo
 
   // Run fast server API + same-browser checks first in parallel
   const [
+    mbServer,
+    mbBroadcast,
     tgServer,
     tgBroadcast,
     pbServer,
@@ -218,6 +252,8 @@ export async function verifyMultiplayerRoomCode(rawCode: string): Promise<RoomCo
     hsServer,
     hsBroadcast,
   ] = await Promise.all([
+    checkMagicBallServer(cleaned),
+    pingSameBrowserHost(`magic_ball_net_${cleaned}`, cleaned),
     checkTreasureGoServer(cleaned),
     pingSameBrowserHost(`treasure_go_net_${cleaned}`, cleaned),
     checkPaintballServer(cleaned),
@@ -229,6 +265,14 @@ export async function verifyMultiplayerRoomCode(rawCode: string): Promise<RoomCo
     checkHamScanServer(cleaned),
     pingSameBrowserHost(`hamscan_net_${cleaned}`, cleaned),
   ]);
+
+  if (mbServer || mbBroadcast) {
+    return {
+      valid: true,
+      gameView: "magic-ball",
+      roomCode: cleaned,
+    };
+  }
 
   if (tgServer || tgBroadcast) {
     return {
@@ -271,13 +315,23 @@ export async function verifyMultiplayerRoomCode(rawCode: string): Promise<RoomCo
   }
 
   // Fallback to Firestore checks in parallel
-  const [tgFirestore, hsFirestore, pbFirestore, sumoFirestore, tttFirestore] = await Promise.all([
-    checkTreasureGoFirestore(cleaned),
-    checkHamScanFirestore(cleaned),
-    checkPaintballFirestore(cleaned),
-    checkSumoFirestore(cleaned),
-    checkTicTacToeFirestore(cleaned),
-  ]);
+  const [mbFirestore, tgFirestore, hsFirestore, pbFirestore, sumoFirestore, tttFirestore] =
+    await Promise.all([
+      checkMagicBallFirestore(cleaned),
+      checkTreasureGoFirestore(cleaned),
+      checkHamScanFirestore(cleaned),
+      checkPaintballFirestore(cleaned),
+      checkSumoFirestore(cleaned),
+      checkTicTacToeFirestore(cleaned),
+    ]);
+
+  if (mbFirestore) {
+    return {
+      valid: true,
+      gameView: "magic-ball",
+      roomCode: cleaned,
+    };
+  }
 
   if (tgFirestore) {
     return {

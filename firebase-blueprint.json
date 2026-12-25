@@ -262,6 +262,56 @@
         "createdAtMs": { "type": "number" }
       },
       "required": ["userId", "action"]
+    },
+    "DeveloperFeedbackThread": {
+      "title": "Developer Suggestion Thread",
+      "description": "Direct two-way suggestion and support thread between a platform user and Admin Teacher Jan",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "userEmail": { "type": "string", "maxLength": 160 },
+        "userPhoto": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "enum": ["feature", "new-game", "bug", "question", "general"] },
+        "status": { "type": "string", "enum": ["open", "replied", "resolved"] },
+        "lastMessagePreview": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "lastSenderRole": { "type": "string", "enum": ["user", "admin"] },
+        "unreadForAdmin": { "type": "number" },
+        "unreadForUser": { "type": "number" },
+        "messageCount": { "type": "number" },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": [
+        "userId",
+        "userName",
+        "userEmail",
+        "category",
+        "status",
+        "lastMessagePreview",
+        "lastSenderRole",
+        "unreadForAdmin",
+        "unreadForUser",
+        "messageCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DeveloperFeedbackMessage": {
+      "title": "Developer Suggestion Message",
+      "description": "Individual message inside a user's Talk to Teacher Jan suggestion thread",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "senderRole": { "type": "string", "enum": ["user", "admin"] },
+        "category": { "type": "string", "maxLength": 32 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "threadId", "senderUid", "senderName", "senderRole", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -318,6 +368,18 @@
         "$ref": "#/entities/UserActivity"
       },
       "description": "Detailed user activity logs across game plays, creations, and classroom tools"
+    },
+    "developerFeedbackThreads/{threadId}": {
+      "schema": {
+        "$ref": "#/entities/DeveloperFeedbackThread"
+      },
+      "description": "Per-user direct suggestion and support thread with Admin Teacher Jan"
+    },
+    "developerFeedbackThreads/{threadId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/DeveloperFeedbackMessage"
+      },
+      "description": "Immutable chat messages between the user and Admin Teacher Jan"
     }
   }
 }

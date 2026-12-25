@@ -289,11 +289,7 @@ export function Header({
   const searchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const visibleGames = STUDIO_GAMES.filter(
-      (g) =>
-        g.id === "hamster-paintball" ||
-        g.id === "treasure-go" ||
-        resolvedIsAdmin ||
-        publishedGames[g.id] !== false
+      (g) => resolvedIsAdmin || publishedGames[g.id] !== false
     );
     if (!q) return visibleGames.slice(0, 6);
     return visibleGames

@@ -1,0 +1,626 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import Confetti from 'react-confetti';
+import {
+  ArrowLeft,
+  Check,
+  Crown,
+  Loader2,
+  Sparkles,
+  Trophy,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  MAGIC_BALL_AVATARS,
+  MAGIC_BALL_TEAMS,
+  MagicBallRoomPublicState,
+} from '../utils/magicBallTypes';
+import { FlashcardMediaThumb } from './flashcardGames/flashcardGameUtils';
+import magicBallCardArt from '../assets/images/flashcard_magic_ball_1798021015446.jpg';
+
+export interface MagicBallStudentViewProps {
+  initialRoomCode?: string;
+  defaultPlayerName?: string;
+  onExit: () => void;
+}
+
+const OPTION_STYLES = [
+  { letter: 'A', bg: 'from-rose-500 to-red-600 border-rose-300 border-b-red-900' },
+  { letter: 'B', bg: 'from-sky-500 to-blue-600 border-sky-300 border-b-blue-900' },
+  { letter: 'C', bg: 'from-amber-400 to-orange-500 border-yellow-200 border-b-orange-800 text-slate-950' },
+  { letter: 'D', bg: 'from-emerald-500 to-teal-600 border-emerald-300 border-b-teal-900' },
+  { letter: 'E', bg: 'from-violet-500 to-purple-600 border-violet-300 border-b-purple-900' },
+  { letter: 'F', bg: 'from-pink-500 to-fuchsia-600 border-pink-300 border-b-fuchsia-900' },
+];
+
+export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
+  initialRoomCode = '',
+  defaultPlayerName = '',
+  onExit,
+}) => {
+  const [roomCode, setRoomCode] = useState(
+    initialRoomCode.replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 6)
+  );
+  const [playerName, setPlayerName] = useState(defaultPlayerName);
+  const [avatar, setAvatar] = useState(
+    () => MAGIC_BALL_AVATARS[Math.floor(Math.random() * MAGIC_BALL_AVATARS.length)]
+  );
+  const [selectedTeamId, setSelectedTeamId] = useState<string>('');
+  const [previewRoom, setPreviewRoom] = useState<MagicBallRoomPublicState | null>(null);
+  const [playerId, setPlayerId] = useState<string>('');
+  const [roomState, setRoomState] = useState<MagicBallRoomPublicState | null>(null);
+  const [joining, setJoining] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [localChoiceId, setLocalChoiceId] = useState<string | null>(null);
+  const [lastRoundIdx, setLastRoundIdx] = useState<number>(-1);
+  const [viewport, setViewport] = useState({ width: 420, height: 800 });
+
+  const wsRef = useRef<WebSocket | null>(null);
+
+  useEffect(() => {
+    const update = () => {
+      if (typeof window !== 'undefined') {
+        setViewport({ width: window.innerWidth, height: window.innerHeight });
+      }
+    };
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
+
+  useEffect(() => {
+    if (playerId) return;
+    const clean = roomCode.trim().toUpperCase();
+    if (clean.length < 4) {
+      setPreviewRoom(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/magic-ball/room/${clean}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (!cancelled && data?.state) {
+            setPreviewRoom(data.state);
+            setErrorMsg('');
+          }
+        } else if (!cancelled) {
+          setPreviewRoom(null);
+        }
+      } catch {}
+    }, 260);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [playerId, roomCode]);
+
+  useEffect(() => {
+    if (!roomState) return;
+    if (roomState.roundIndex !== lastRoundIdx || roomState.phase === 'LOBBY') {
+      setLocalChoiceId(null);
+      setLastRoundIdx(roomState.roundIndex);
+    }
+  }, [lastRoundIdx, roomState]);
+
+  useEffect(() => {
+    if (!playerId || !roomCode) return;
+    let cancelled = false;
+    const cleanCode = roomCode.trim().toUpperCase();
+
+    const connectWs = () => {
+      if (cancelled || typeof window === 'undefined') return;
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${proto}//${window.location.host}/ws/magic-ball?room=${encodeURIComponent(
+        cleanCode
+      )}&role=player&playerId=${encodeURIComponent(playerId)}`;
+      try {
+        const ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg?.type === 'state' && msg.state) {
+              setRoomState(msg.state);
+            }
+          } catch {}
+        };
+        ws.onclose = () => {
+          if (!cancelled) window.setTimeout(connectWs, 1800);
+        };
+      } catch {}
+    };
+    connectWs();
+
+    const poll = window.setInterval(async () => {
+      if (cancelled) return;
+      try {
+        const res = await fetch(
+          `/api/magic-ball/room/${cleanCode}?role=player&playerId=${encodeURIComponent(playerId)}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (!cancelled && data?.state) {
+            setRoomState(data.state);
+          }
+        }
+      } catch {}
+    }, 1600);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(poll);
+      try {
+        wsRef.current?.close();
+      } catch {}
+      wsRef.current = null;
+    };
+  }, [playerId, roomCode]);
+
+  const handleJoin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanCode = roomCode.replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 6);
+    const cleanName = playerName.trim();
+    if (!cleanCode || cleanCode.length < 4) {
+      setErrorMsg('Please enter the 6-character Game PIN.');
+      return;
+    }
+    if (!cleanName) {
+      setErrorMsg('Please enter your name.');
+      return;
+    }
+
+    setJoining(true);
+    setErrorMsg('');
+    try {
+      const res = await fetch(`/api/magic-ball/room/${cleanCode}/player`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: cleanName,
+          avatar,
+          teamId: selectedTeamId || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'Could not join Magic Ball room.');
+      }
+      setRoomCode(cleanCode);
+      setPlayerId(data.playerId);
+      setRoomState(data.state);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Room not found. Check the PIN and try again.');
+    } finally {
+      setJoining(false);
+    }
+  };
+
+  const handleSelectOption = async (optionId: string) => {
+    if (!roomState || roomState.phase !== 'QUESTION' || submitting || !playerId) return;
+    if (me?.hasAnsweredCurrentRound || localChoiceId) return;
+    setLocalChoiceId(optionId);
+    setSubmitting(true);
+    try {
+      const res = await fetch(`/api/magic-ball/room/${roomCode}/answer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerId, optionId }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.state) setRoomState(data.state);
+      }
+    } catch {
+      setLocalChoiceId(null);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const me = useMemo(
+    () => roomState?.players.find((p) => p.id === playerId) || null,
+    [playerId, roomState]
+  );
+
+  const myTeam = useMemo(() => {
+    if (!roomState || !me?.teamId) return null;
+    return roomState.teams.find((t) => t.id === me.teamId) || null;
+  }, [me?.teamId, roomState]);
+
+  if (!playerId || !roomState) {
+    const showTeamPicker = previewRoom?.settings.matchFormat === 'teams';
+    return (
+      <div className="min-h-screen w-full bg-gradient-to-br from-[#070d20] via-[#10204d] to-[#1d1245] text-white flex flex-col items-center justify-center p-4">
+        <div className="w-full max-w-md rounded-3xl bg-slate-900/90 border-2 border-sky-400/30 p-6 shadow-2xl space-y-5">
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={onExit}
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+            >
+              <ArrowLeft size={18} />
+            </button>
+            <div className="flex items-center gap-2">
+              <img
+                src={magicBallCardArt}
+                alt="Magic Ball"
+                className="w-9 h-9 rounded-xl object-cover border-2 border-amber-300"
+              />
+              <span className="font-black text-lg tracking-tight">Magic Ball</span>
+            </div>
+            <div className="w-9" />
+          </div>
+
+          <form onSubmit={handleJoin} className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-black uppercase tracking-wider text-amber-300">
+                Game PIN
+              </label>
+              <input
+                type="text"
+                value={roomCode}
+                onChange={(e) =>
+                  setRoomCode(e.target.value.replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 6))
+                }
+                placeholder="ABC123"
+                className="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border-2 border-white/15 focus:border-amber-400 font-mono text-2xl font-black tracking-[0.22em] text-center text-amber-300 outline-none uppercase"
+              />
+              {previewRoom && (
+                <p className="text-xs font-bold text-emerald-300 text-center">
+                  Found room: {previewRoom.title}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-black uppercase tracking-wider text-sky-300">
+                Your Name
+              </label>
+              <input
+                type="text"
+                value={playerName}
+                maxLength={18}
+                onChange={(e) => setPlayerName(e.target.value)}
+                placeholder="Enter your name"
+                className="w-full px-4 py-3 rounded-2xl bg-slate-950 border-2 border-white/15 focus:border-sky-400 font-bold text-base text-white outline-none"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-black uppercase tracking-wider text-sky-300">
+                Pick Avatar
+              </label>
+              <div className="grid grid-cols-6 gap-2">
+                {MAGIC_BALL_AVATARS.map((av) => (
+                  <button
+                    key={av}
+                    type="button"
+                    onClick={() => setAvatar(av)}
+                    className={`h-11 rounded-xl text-2xl flex items-center justify-center border-2 cursor-pointer transition ${
+                      avatar === av
+                        ? 'bg-amber-400/25 border-amber-300 scale-105'
+                        : 'bg-slate-950/70 border-white/10 hover:border-white/30'
+                    }`}
+                  >
+                    {av}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {showTeamPicker && previewRoom && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-black uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                  <Users size={13} />
+                  <span>Choose Team (or Auto-Assign)</span>
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {previewRoom.teams.map((team) => {
+                    const active = selectedTeamId === team.id;
+                    return (
+                      <button
+                        key={team.id}
+                        type="button"
+                        onClick={() => setSelectedTeamId(active ? '' : team.id)}
+                        className={`p-2.5 rounded-xl border-2 text-left flex items-center gap-2 cursor-pointer transition ${
+                          active
+                            ? 'bg-white/15 border-amber-300 shadow'
+                            : 'bg-slate-950/70 border-white/15 hover:border-white/35'
+                        }`}
+                      >
+                        <span className="text-xl">{team.emoji}</span>
+                        <div className="min-w-0">
+                          <p className="font-black text-xs truncate">{team.name}</p>
+                          <p className="text-[10px] font-bold text-slate-400">
+                            {team.memberCount} joined
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {errorMsg && (
+              <p className="text-xs font-bold text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded-xl px-3 py-2 text-center">
+                {errorMsg}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={joining}
+              className="w-full py-4 rounded-2xl bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 hover:brightness-105 text-slate-950 font-black text-lg border-b-[5px] border-orange-800 shadow-xl cursor-pointer transition flex items-center justify-center gap-2"
+            >
+              {joining ? <Loader2 size={20} className="animate-spin" /> : <Sparkles size={20} />}
+              <span>{joining ? 'Joining...' : 'Join Magic Ball!'}</span>
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  const isTeams = roomState.settings.matchFormat === 'teams';
+  const myTeamCfg = myTeam ? MAGIC_BALL_TEAMS.find((t) => t.id === myTeam.id) : null;
+  const chosenId = localChoiceId || me?.currentChoiceId || null;
+  const hasLockedIn = Boolean(me?.hasAnsweredCurrentRound || chosenId);
+  const chosenOption = roomState.roundOptions.find((o) => o.id === chosenId) || null;
+
+  const rankedUnits = isTeams
+    ? [...roomState.teams].sort((a, b) => b.score - a.score)
+    : [...roomState.players].sort((a, b) => b.score - a.score || b.correctCount - a.correctCount);
+  const myUnitId = isTeams ? myTeam?.id : me?.id;
+  const myRank = Math.max(1, rankedUnits.findIndex((u) => u.id === myUnitId) + 1);
+  const wonRound = isTeams ? Boolean(myTeam?.wonLastRound) : Boolean(me?.wonLastRound);
+
+  return (
+    <div className="min-h-screen w-full bg-gradient-to-br from-[#070d20] via-[#10204d] to-[#1a113b] text-white flex flex-col select-none">
+      {roomState.phase === 'CHAMPION' && myRank === 1 && (
+        <Confetti
+          width={viewport.width}
+          height={viewport.height}
+          numberOfPieces={160}
+          recycle={false}
+          style={{ position: 'fixed', inset: 0, zIndex: 100, pointerEvents: 'none' }}
+        />
+      )}
+
+      <header className="px-4 py-3 bg-slate-950/75 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-2xl">{me?.avatar || avatar}</span>
+          <div className="min-w-0">
+            <p className="font-black text-sm truncate">{me?.name || playerName}</p>
+            {myTeam ? (
+              <span
+                className={`inline-flex items-center gap-1 text-[11px] font-black px-2 py-0.5 rounded-md bg-gradient-to-r ${
+                  myTeamCfg?.bgClass || 'from-sky-500 to-blue-600'
+                }`}
+              >
+                {myTeam.emoji} {myTeam.name}
+              </span>
+            ) : (
+              <p className="text-[11px] font-bold text-sky-300">PIN {roomCode}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="px-3 py-1 rounded-xl bg-amber-400/15 border border-amber-300/40 font-mono font-black text-amber-300 text-sm">
+            {isTeams ? myTeam?.score ?? 0 : me?.score ?? 0} pts
+          </div>
+          <button
+            type="button"
+            onClick={onExit}
+            className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-slate-300 cursor-pointer"
+            title="Leave game"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      </header>
+
+      <main className="flex-1 flex flex-col items-center justify-center p-4 max-w-xl w-full mx-auto">
+        {roomState.closed ? (
+          <div className="text-center space-y-4">
+            <p className="text-2xl font-black">Host Ended the Room</p>
+            <button
+              type="button"
+              onClick={onExit}
+              className="px-6 py-3 rounded-2xl bg-amber-400 text-slate-950 font-black cursor-pointer"
+            >
+              Back to Home
+            </button>
+          </div>
+        ) : roomState.phase === 'LOBBY' ? (
+          <div className="w-full rounded-3xl bg-slate-900/85 border-2 border-sky-400/30 p-7 text-center space-y-4 shadow-2xl">
+            <div className="w-20 h-20 mx-auto rounded-full bg-gradient-to-b from-red-500 via-red-600 to-white border-4 border-slate-950 flex items-center justify-center relative overflow-hidden shadow-lg animate-bounce">
+              <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-2.5 bg-slate-950" />
+              <div className="relative z-10 w-7 h-7 rounded-full bg-white border-4 border-slate-950" />
+            </div>
+            <h2 className="text-2xl font-black">You&apos;re In!</h2>
+            <p className="text-sm font-bold text-slate-300">
+              Watch the Host screen for the Magic Ball. Your answer choices will appear here as soon
+              as the game starts!
+            </p>
+            {myTeam && (
+              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-white/10 border border-white/15 font-black text-sm">
+                <span>{myTeam.emoji}</span>
+                <span>{myTeam.name}</span>
+              </div>
+            )}
+          </div>
+        ) : roomState.phase === 'QUESTION' ? (
+          hasLockedIn ? (
+            <div className="w-full rounded-3xl bg-slate-900/90 border-2 border-emerald-400/60 p-7 text-center space-y-4 shadow-2xl">
+              <div className="w-16 h-16 mx-auto rounded-full bg-emerald-400 text-slate-950 flex items-center justify-center shadow-lg">
+                <Check size={34} strokeWidth={3.5} />
+              </div>
+              <h2 className="text-2xl font-black text-emerald-300">Answer Locked!</h2>
+              {chosenOption && (
+                <div className="px-5 py-3 rounded-2xl bg-white/10 border border-white/20 text-xl font-black">
+                  {chosenOption.label}
+                </div>
+              )}
+              <p className="text-sm font-bold text-slate-300">
+                Look up at the Host&apos;s Magic Ball! Waiting for the Host to click{' '}
+                <span className="text-amber-300 font-black">Show</span>...
+              </p>
+            </div>
+          ) : (
+            <div className="w-full space-y-4">
+              <div className="text-center space-y-1">
+                <p className="text-xs font-black uppercase tracking-widest text-amber-300">
+                  Ball {roomState.roundIndex + 1} of {roomState.totalRounds}
+                </p>
+                <h2 className="text-2xl sm:text-3xl font-black">
+                  Tap what&apos;s inside the Magic Ball!
+                </h2>
+                {roomState.roundClueText && (
+                  <p className="text-xs sm:text-sm font-bold text-sky-200">
+                    Hint: {roomState.roundClueText}
+                  </p>
+                )}
+              </div>
+
+              <div
+                className={`grid gap-3 ${
+                  roomState.roundOptions.length <= 3 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
+                }`}
+              >
+                {roomState.roundOptions.map((opt, idx) => {
+                  const style = OPTION_STYLES[idx % OPTION_STYLES.length];
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => handleSelectOption(opt.id)}
+                      className={`min-h-[82px] px-5 py-4 rounded-2xl bg-gradient-to-b ${style.bg} border-2 border-b-[6px] font-black text-xl sm:text-2xl shadow-xl active:translate-y-0.5 transition cursor-pointer flex items-center gap-3.5 text-left`}
+                    >
+                      <span className="w-10 h-10 rounded-xl bg-black/25 text-white font-mono text-lg font-black flex items-center justify-center shrink-0">
+                        {style.letter}
+                      </span>
+                      <span className="flex-1 leading-snug break-words">{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )
+        ) : roomState.phase === 'COUNTDOWN' ? (
+          <div className="w-full rounded-3xl bg-slate-900/90 border-2 border-amber-400/70 p-8 text-center space-y-4 shadow-2xl">
+            <p className="text-sm font-black uppercase tracking-widest text-amber-300">
+              Look at the Host Screen!
+            </p>
+            <div className="w-28 h-28 mx-auto rounded-full bg-gradient-to-b from-amber-300 to-orange-500 border-4 border-white text-slate-950 font-mono text-6xl font-black flex items-center justify-center shadow-2xl animate-bounce">
+              {Math.max(1, roomState.countdownSecondsLeft)}
+            </div>
+            <p className="text-lg font-black">Opening the Magic Ball...</p>
+          </div>
+        ) : roomState.phase === 'REVEAL' ? (
+          <div
+            className={`w-full rounded-3xl border-2 p-6 text-center space-y-4 shadow-2xl ${
+              wonRound
+                ? 'bg-emerald-950/85 border-emerald-400'
+                : 'bg-slate-900/90 border-white/20'
+            }`}
+          >
+            <div
+              className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-black text-sm ${
+                wonRound ? 'bg-emerald-400 text-slate-950' : 'bg-rose-500/25 text-rose-200'
+              }`}
+            >
+              {wonRound ? <Sparkles size={16} /> : <X size={16} />}
+              <span>{wonRound ? 'YOU GOT IT! +1 POINT!' : 'Not This Time!'}</span>
+            </div>
+
+            {roomState.revealedCard && (
+              <div className="w-48 h-48 mx-auto rounded-3xl bg-white text-slate-950 border-4 border-amber-300 p-3 flex flex-col items-center justify-center gap-2 shadow-xl">
+                <div className="flex-1 w-full min-h-0 flex items-center justify-center">
+                  <FlashcardMediaThumb
+                    media={roomState.revealedCard.media}
+                    alt={roomState.revealedCard.word}
+                    className="w-full h-full object-contain"
+                    emojiStyle={{ fontSize: '4.5rem' }}
+                  />
+                </div>
+                <p className="font-black text-lg truncate w-full">{roomState.revealedCard.word}</p>
+              </div>
+            )}
+
+            <p className="text-xs font-bold text-slate-300">Live scoreboard coming right up...</p>
+          </div>
+        ) : roomState.phase === 'SCOREBOARD' ? (
+          <div className="w-full rounded-3xl bg-slate-900/90 border-2 border-amber-400/50 p-6 space-y-4 shadow-2xl">
+            <div className="text-center space-y-1">
+              <p className="text-xs font-black uppercase tracking-widest text-amber-300">
+                Live Scoring
+              </p>
+              <h2 className="text-2xl font-black">
+                You&apos;re #{myRank} · {isTeams ? myTeam?.score ?? 0 : me?.score ?? 0} pts
+              </h2>
+            </div>
+
+            <div className="space-y-2">
+              {rankedUnits.slice(0, 6).map((unit: any, idx: number) => {
+                const isMine = unit.id === myUnitId;
+                return (
+                  <div
+                    key={unit.id}
+                    className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl border ${
+                      isMine
+                        ? 'bg-amber-400/20 border-amber-300 font-black'
+                        : 'bg-slate-950/70 border-white/10 font-bold'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="font-mono text-sm text-amber-300 w-6">#{idx + 1}</span>
+                      <span>{unit.emoji || unit.avatar}</span>
+                      <span className="truncate text-sm">{unit.name}</span>
+                      {unit.wonLastRound && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px] font-black">
+                          +1
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-mono font-black text-amber-300">{unit.score}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <p className="text-xs text-center font-bold text-slate-400">
+              Get ready for the next Magic Ball...
+            </p>
+          </div>
+        ) : (
+          <div className="w-full rounded-3xl bg-slate-900/90 border-2 border-amber-400 p-7 text-center space-y-4 shadow-2xl">
+            <div className="w-20 h-20 mx-auto rounded-full bg-gradient-to-b from-amber-300 to-orange-500 flex items-center justify-center shadow-xl">
+              {myRank === 1 ? (
+                <Crown size={40} className="text-slate-950" />
+              ) : (
+                <Trophy size={38} className="text-slate-950" />
+              )}
+            </div>
+            <h2 className="text-3xl font-black">
+              {myRank === 1 ? 'Champions!' : `Finished #${myRank}!`}
+            </h2>
+            <p className="text-lg font-black text-amber-300">
+              Final Score: {isTeams ? myTeam?.score ?? 0 : me?.score ?? 0} points
+            </p>
+            <p className="text-xs font-bold text-slate-300">
+              Waiting for the Host to start a new game or return to lobby...
+            </p>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+};
+
+export default MagicBallStudentView;

@@ -6,6 +6,8 @@ import zlib from "zlib";
 import { GoogleGenAI, Type, ThinkingLevel, GenerateVideosOperation } from "@google/genai";
 import multer from "multer";
 import { WebSocketServer, WebSocket } from "ws";
+import { registerHammyRoutes } from "./server/hammy/routes";
+import { attachHammyLiveVoiceServer } from "./server/hammy/liveVoice";
 import {
   MAX_AI_BOTS,
   BotTeamId,
@@ -34,6 +36,18 @@ import {
   tickAllActiveTreasureRooms,
   triggerSharedGiftSpawnAuthoritative,
 } from "./src/utils/treasureGoServerEngine";
+import {
+  controlMagicBallRoom,
+  createOrResetMagicBallRoom,
+  isMagicBallRoomActive,
+  joinMagicBallPlayer,
+  normalizeMagicBallCode,
+  removeMagicBallPlayer,
+  serializeMagicBallRoom,
+  setMagicBallPlayerConnected,
+  submitMagicBallAnswer,
+  tickAllMagicBallRooms,
+} from "./server/magicBallEngine";
 
 const getResolvedGeminiKey = () => {
   const raw = (process.env.GEMINI_API_KEY || process.env.API_KEY || "").trim();
@@ -170,6 +184,9 @@ async function startServer() {
   });
 
   app.use(express.json({ limit: "25mb" }));
+
+  // Mount HAMMY AI orchestration & session endpoints
+  registerHammyRoutes(app, { getAiClient, formatGeminiError: recordGeminiFailure });
 
   // Persistent Server-Side Platform Cache (Games, Registered Users, Activities, Page Visits, Homework)
   const PLATFORM_CACHE_FILE = path.resolve("./.platform-cache.json");
@@ -8077,6 +8094,102 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
   }, 1000);
   treasureGoTickInterval.unref?.();
 
+  // =========================================================================
+  // MAGIC BALL MULTIPLAYER ENGINE (REST + WEBSOCKET + AUTHORITATIVE TICK)
+  // =========================================================================
+  interface MagicBallWsClient {
+    ws: WebSocket;
+    roomCode: string;
+    playerId: string;
+    isHost: boolean;
+    isAlive: boolean;
+  }
+  const magicBallWsRooms = new Map<string, Set<MagicBallWsClient>>();
+
+  const broadcastMagicBallRoom = (rawCode: string) => {
+    const cleanCode = normalizeMagicBallCode(rawCode);
+    const clients = magicBallWsRooms.get(cleanCode);
+    if (!clients || clients.size === 0) return;
+    clients.forEach((client) => {
+      if (client.ws.readyState !== WebSocket.OPEN) return;
+      const state = serializeMagicBallRoom(cleanCode, client.isHost, client.playerId || undefined);
+      if (!state) return;
+      try {
+        client.ws.send(JSON.stringify({ type: "state", state }));
+      } catch {}
+    });
+  };
+
+  const magicBallTickInterval = setInterval(() => {
+    try {
+      const changed = tickAllMagicBallRooms();
+      changed.forEach((code) => broadcastMagicBallRoom(code));
+    } catch {}
+  }, 400);
+  magicBallTickInterval.unref?.();
+
+  app.use("/api/magic-ball", (_req, res, next) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+    if (_req.method === "OPTIONS") return res.status(204).end();
+    next();
+  });
+
+  app.get("/api/magic-ball/room/:code", (req, res) => {
+    const clean = normalizeMagicBallCode(req.params.code);
+    if (!clean) return res.status(400).json({ exists: false, error: "Invalid room code" });
+    const isHost = req.query.role === "host" || req.query.host === "1";
+    const playerId = typeof req.query.playerId === "string" ? req.query.playerId : undefined;
+    const state = serializeMagicBallRoom(clean, isHost, playerId);
+    if (!state) return res.status(404).json({ exists: false, error: "Room not found" });
+    return res.json({ exists: isMagicBallRoomActive(clean), state });
+  });
+
+  app.post("/api/magic-ball/room/:code", (req, res) => {
+    const clean = normalizeMagicBallCode(req.params.code);
+    if (!clean || clean.length < 4) {
+      return res.status(400).json({ error: "Invalid room code" });
+    }
+    const state = createOrResetMagicBallRoom(clean, req.body || {});
+    broadcastMagicBallRoom(clean);
+    return res.json({ ok: true, state });
+  });
+
+  app.post("/api/magic-ball/room/:code/control", (req, res) => {
+    const clean = normalizeMagicBallCode(req.params.code);
+    const { action, payload } = req.body || {};
+    const state = controlMagicBallRoom(clean, String(action || ""), payload);
+    if (!state) return res.status(404).json({ error: "Room not found" });
+    broadcastMagicBallRoom(clean);
+    return res.json({ ok: true, state });
+  });
+
+  app.post("/api/magic-ball/room/:code/player", (req, res) => {
+    const clean = normalizeMagicBallCode(req.params.code);
+    const result = joinMagicBallPlayer(clean, req.body || {});
+    if (!result) return res.status(404).json({ error: "Magic Ball room not found or closed" });
+    broadcastMagicBallRoom(clean);
+    return res.json({ ok: true, playerId: result.playerId, state: result.state });
+  });
+
+  app.post("/api/magic-ball/room/:code/answer", (req, res) => {
+    const clean = normalizeMagicBallCode(req.params.code);
+    const { playerId, optionId } = req.body || {};
+    const state = submitMagicBallAnswer(clean, String(playerId || ""), String(optionId || ""));
+    if (!state) return res.status(400).json({ error: "Unable to record answer" });
+    broadcastMagicBallRoom(clean);
+    return res.json({ ok: true, state });
+  });
+
+  app.delete("/api/magic-ball/room/:code/player/:playerId", (req, res) => {
+    const clean = normalizeMagicBallCode(req.params.code);
+    removeMagicBallPlayer(clean, String(req.params.playerId || ""));
+    broadcastMagicBallRoom(clean);
+    return res.json({ ok: true });
+  });
+
   app.use("/api/treasure-go", (_req, res, next) => {
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
@@ -10986,23 +11099,30 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
 
   // Vite middleware for development (bind port 3000 first, then load & initialize Vite asynchronously)
   let vitePromise: Promise<any> | null = null;
+  let viteReady = false;
   const getViteServer = () => {
     if (!vitePromise) {
       const disableHmr = process.env.DISABLE_HMR === "true";
-      vitePromise = import("vite").then(({ createServer: createViteServer }) =>
-        createViteServer({
-          server: {
-            middlewareMode: true,
-            hmr: !disableHmr,
-            ws: disableHmr ? (false as const) : undefined,
-            watch: disableHmr ? null : undefined,
-          },
-          appType: "spa",
-        })
-      );
+      vitePromise = import("vite")
+        .then(({ createServer: createViteServer }) =>
+          createViteServer({
+            server: {
+              middlewareMode: true,
+              hmr: !disableHmr,
+              ws: disableHmr ? (false as const) : undefined,
+              watch: disableHmr ? null : undefined,
+            },
+            appType: "spa",
+          })
+        )
+        .then((vite) => {
+          viteReady = true;
+          return vite;
+        });
       vitePromise.catch((err) => {
         console.error("Vite middleware initialization error:", err);
         vitePromise = null;
+        viteReady = false;
       });
     }
     return vitePromise;
@@ -11010,6 +11130,9 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
 
   if (process.env.NODE_ENV !== "production") {
     app.use(async (req, res, next) => {
+      if (req.method === "HEAD" && (req.path === "/" || req.path === "/index.html") && !viteReady) {
+        return res.status(200).end();
+      }
       try {
         const vite = await getViteServer();
         return vite.middlewares(req, res, next);
@@ -11059,6 +11182,17 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     maxPayload: 512 * 1024,
     perMessageDeflate: false,
   });
+  const magicBallWss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 512 * 1024,
+    perMessageDeflate: false,
+  });
+  const hammyLiveWss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 2 * 1024 * 1024,
+    perMessageDeflate: false,
+  });
+  attachHammyLiveVoiceServer(hammyLiveWss, getResolvedGeminiKey);
 
   httpServer.on("upgrade", (request, socket, head) => {
     try {
@@ -11080,6 +11214,14 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
       } else if (reqUrl.pathname === "/ws/treasure-go") {
         treasureGoWss.handleUpgrade(request, socket, head, (ws) => {
           treasureGoWss.emit("connection", ws, request, reqUrl);
+        });
+      } else if (reqUrl.pathname === "/ws/magic-ball") {
+        magicBallWss.handleUpgrade(request, socket, head, (ws) => {
+          magicBallWss.emit("connection", ws, request, reqUrl);
+        });
+      } else if (reqUrl.pathname === "/ws/hammy-live") {
+        hammyLiveWss.handleUpgrade(request, socket, head, (ws) => {
+          hammyLiveWss.emit("connection", ws, request, reqUrl);
         });
       }
     } catch {
@@ -11118,6 +11260,7 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     sweepRoomMap(sumoWsRooms);
     sweepRoomMap(tttWsRooms);
     sweepRoomMap(treasureGoWsRooms);
+    sweepRoomMap(magicBallWsRooms);
   }, 25000);
   allWsHeartbeat.unref?.();
 
@@ -12052,6 +12195,82 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
       if (msgType === "join") {
         attach(msg.roomCode, msg.playerId, Boolean(msg.isHost));
       }
+    });
+
+    ws.on("close", detach);
+    ws.on("error", detach);
+  });
+
+  magicBallWss.on("connection", (ws: WebSocket, _req: any, reqUrl?: URL) => {
+    const client: MagicBallWsClient = {
+      ws,
+      roomCode: "",
+      playerId: "",
+      isHost: false,
+      isAlive: true,
+    };
+
+    const detach = () => {
+      if (client.roomCode) {
+        const set = magicBallWsRooms.get(client.roomCode);
+        if (set) {
+          set.delete(client);
+          if (set.size === 0) magicBallWsRooms.delete(client.roomCode);
+        }
+        if (client.playerId && !client.isHost) {
+          setMagicBallPlayerConnected(client.roomCode, client.playerId, false);
+          broadcastMagicBallRoom(client.roomCode);
+        }
+        client.roomCode = "";
+      }
+    };
+
+    const attach = (roomCode: string, playerId: string, isHost: boolean) => {
+      const clean = normalizeMagicBallCode(roomCode);
+      if (!clean) return;
+      detach();
+      client.roomCode = clean;
+      client.playerId = String(playerId || "").trim();
+      client.isHost = Boolean(isHost);
+      let set = magicBallWsRooms.get(clean);
+      if (!set) {
+        set = new Set();
+        magicBallWsRooms.set(clean, set);
+      }
+      set.add(client);
+      if (client.playerId && !client.isHost) {
+        setMagicBallPlayerConnected(clean, client.playerId, true);
+      }
+      const state = serializeMagicBallRoom(clean, client.isHost, client.playerId || undefined);
+      if (state && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: "state", state }));
+        } catch {}
+      }
+    };
+
+    if (reqUrl) {
+      const qRoom = reqUrl.searchParams.get("room") || "";
+      const qPlayer = reqUrl.searchParams.get("playerId") || "";
+      const qHost =
+        reqUrl.searchParams.get("role") === "host" || reqUrl.searchParams.get("isHost") === "1";
+      if (qRoom) attach(qRoom, qPlayer, qHost);
+    }
+
+    ws.on("pong", () => {
+      client.isAlive = true;
+    });
+
+    ws.on("message", (raw) => {
+      client.isAlive = true;
+      try {
+        const msg = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf8"));
+        if (msg?.type === "ping" && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "pong", serverNow: Date.now() }));
+        } else if (msg?.type === "join") {
+          attach(msg.roomCode, msg.playerId, Boolean(msg.isHost));
+        }
+      } catch {}
     });
 
     ws.on("close", detach);

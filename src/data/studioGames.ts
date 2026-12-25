@@ -22,6 +22,7 @@ import {
   sharkAttackCardImg,
   familyFeudCardImg,
   ticTacToeCardImg,
+  magicBallCardImg,
 } from "./gameCardArt";
 
 export const GAME_CATEGORY_SECTIONS: {
@@ -354,7 +355,25 @@ export const STUDIO_GAMES: Game[] = [
     category: "board-trivia",
   },
 
-  // 4. Multiplayer Games (2)
+  // 4. Multiplayer Games (3)
+  {
+    id: "magic-ball",
+    title: "Magic Ball",
+    description:
+      "Play Single Device or Live Multiplayer! Host shows the Magic Ball, student devices see the options, Host clicks Show to reveal, winning teams get +1 pt, and live scoring appears every round!",
+    difficulty: "Easy",
+    players: "Single Device & Multiplayer · QR & PIN",
+    time: "5-15m",
+    subject: "ESL · 12+ Topics (Christmas, Colors, RPS, Vehicles & More)",
+    grade: "All",
+    imageUrl: magicBallCardImg,
+    isPopular: true,
+    isNew: true,
+    isAI: false,
+    color: "from-red-500 via-rose-600 to-amber-500",
+    icon: "🔴",
+    category: "multiplayer-games",
+  },
   {
     id: "hamster-paintball",
     title: "Hamster Paintball",

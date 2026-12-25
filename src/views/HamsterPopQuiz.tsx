@@ -1,6 +1,4 @@
 import React, { useState, useEffect, useRef, useCallback, forwardRef, useImperativeHandle } from 'react';
-import ReactPlayer from 'react-player';
-const Player: any = ReactPlayer;
 import {
   Play, Pause, Video, Settings,
   CheckCircle, XCircle, Sparkles, Volume2, VolumeX,
@@ -21,6 +19,116 @@ import {
   UnifiedFolderItem,
 } from "../lib/gameStore";
 import { videoQuizCardImg } from "../data/gameCardArt";
+
+const Player = forwardRef<any, any>(function FallbackVideoPlayer(
+  {
+    src,
+    width = '100%',
+    height = '100%',
+    playing = false,
+    muted = false,
+    volume = 1,
+    controls = false,
+    style,
+    onReady,
+    onTimeUpdate,
+    onPlay,
+    onPause,
+    onEnded,
+    onDurationChange,
+    onError,
+  },
+  ref
+) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const readyFiredRef = useRef(false);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      get currentTime() {
+        return videoRef.current?.currentTime ?? 0;
+      },
+      set currentTime(val: number) {
+        if (videoRef.current && Number.isFinite(val)) {
+          videoRef.current.currentTime = val;
+        }
+      },
+      seekTo(seconds: number) {
+        if (videoRef.current && Number.isFinite(seconds)) {
+          videoRef.current.currentTime = seconds;
+        }
+      },
+    }),
+    []
+  );
+
+  useEffect(() => {
+    readyFiredRef.current = false;
+  }, [src]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = Boolean(muted);
+  }, [muted]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
+    el.volume = clamped;
+  }, [volume]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (playing) {
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+    } else if (!el.paused) {
+      el.pause();
+    }
+  }, [playing, src]);
+
+  const handleReadyOnce = (e: React.SyntheticEvent<HTMLVideoElement>) => {
+    if (onDurationChange) {
+      onDurationChange(e);
+    }
+    if (!readyFiredRef.current) {
+      readyFiredRef.current = true;
+      onReady?.();
+    }
+  };
+
+  return (
+    <video
+      ref={videoRef}
+      src={src}
+      playsInline
+      preload="metadata"
+      controls={Boolean(controls)}
+      muted={Boolean(muted)}
+      onLoadedMetadata={handleReadyOnce}
+      onCanPlay={handleReadyOnce}
+      onTimeUpdate={onTimeUpdate}
+      onPlay={onPlay}
+      onPause={onPause}
+      onEnded={onEnded}
+      onDurationChange={onDurationChange}
+      onError={onError}
+      style={{
+        width,
+        height,
+        objectFit: 'contain',
+        backgroundColor: '#000',
+        ...style,
+      }}
+    />
+  );
+});
 
 const customStyles = `
   @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap');

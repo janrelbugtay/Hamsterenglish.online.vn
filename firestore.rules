@@ -259,5 +259,95 @@ service cloud.firestore {
         ]);
       allow delete: if isSignedIn() && isValidId(classKey) && (request.auth.uid == userId || isAdmin());
     }
+
+    function isValidFeedbackThread(data, threadId) {
+      return data.keys().hasAll([
+          'userId', 'userName', 'userEmail', 'category', 'status',
+          'lastMessagePreview', 'lastSenderRole', 'unreadForAdmin',
+          'unreadForUser', 'messageCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'userName', 'userEmail', 'userPhoto', 'category', 'status',
+          'lastMessagePreview', 'lastSenderRole', 'unreadForAdmin',
+          'unreadForUser', 'messageCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.userId == threadId &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 100 &&
+        data.userEmail is string && data.userEmail.size() <= 160 &&
+        (!('userPhoto' in data) || (data.userPhoto is string && data.userPhoto.size() <= 500)) &&
+        data.category in ['feature', 'new-game', 'bug', 'question', 'general'] &&
+        data.status in ['open', 'replied', 'resolved'] &&
+        data.lastMessagePreview is string && data.lastMessagePreview.size() >= 1 && data.lastMessagePreview.size() <= 300 &&
+        data.lastSenderRole in ['user', 'admin'] &&
+        data.unreadForAdmin is number && data.unreadForAdmin >= 0 && data.unreadForAdmin <= 999 &&
+        data.unreadForUser is number && data.unreadForUser >= 0 && data.unreadForUser <= 999 &&
+        data.messageCount is number && data.messageCount >= 1 && data.messageCount <= 5000 &&
+        data.createdAt is number &&
+        data.updatedAt is number;
+    }
+
+    function isValidFeedbackMessage(data, threadId, messageId) {
+      return data.keys().hasAll([
+          'id', 'threadId', 'senderUid', 'senderName', 'senderRole', 'text', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'threadId', 'senderUid', 'senderName', 'senderRole', 'category', 'text', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == messageId &&
+        isValidId(data.threadId) &&
+        data.threadId == threadId &&
+        data.senderUid is string && data.senderUid == request.auth.uid && data.senderUid.size() <= 128 &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
+        data.senderRole in ['user', 'admin'] &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 32)) &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 1500 &&
+        data.createdAt is number;
+    }
+
+    // Talk to Developer / Suggestions (strictly owner + verified Admin Teacher Jan)
+    match /developerFeedbackThreads/{threadId} {
+      allow get: if isSignedIn() && isValidId(threadId) && (request.auth.uid == threadId || isVerifiedAdmin());
+      allow list: if isVerifiedAdmin();
+      allow create: if isSignedIn() &&
+        isValidId(threadId) &&
+        request.auth.uid == threadId &&
+        isValidFeedbackThread(request.resource.data, threadId) &&
+        request.resource.data.lastSenderRole == 'user' &&
+        request.resource.data.unreadForUser == 0;
+      allow update: if isSignedIn() &&
+        isValidId(threadId) &&
+        isValidFeedbackThread(request.resource.data, threadId) &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        (
+          isVerifiedAdmin() ||
+          (
+            request.auth.uid == threadId &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'userName', 'userEmail', 'userPhoto', 'category', 'status',
+              'lastMessagePreview', 'lastSenderRole', 'unreadForAdmin',
+              'unreadForUser', 'messageCount', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedAdmin() && isValidId(threadId);
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(threadId) && isValidId(messageId) && (request.auth.uid == threadId || isVerifiedAdmin());
+        allow list: if isSignedIn() && (request.auth.uid == threadId || isVerifiedAdmin());
+        allow create: if isSignedIn() &&
+          isValidId(threadId) &&
+          isValidId(messageId) &&
+          isValidFeedbackMessage(request.resource.data, threadId, messageId) &&
+          (
+            (request.auth.uid == threadId && request.resource.data.senderRole == 'user') ||
+            (isVerifiedAdmin() && request.resource.data.senderRole == 'admin')
+          );
+        allow update: if false;
+        allow delete: if isVerifiedAdmin() && isValidId(threadId) && isValidId(messageId);
+      }
+    }
   }
 }

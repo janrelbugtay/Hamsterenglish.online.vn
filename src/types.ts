@@ -33,6 +33,7 @@ export type ViewState =
   | "sleeping-hamster"
   | "hamscan"
   | "treasure-go"
+  | "magic-ball"
   | "my-slides"
   | "tutorials"
   | "ai-3d-character-studio"
