@@ -441,7 +441,6 @@ const FIGHTER_CONFETTI_PALETTES: Record<string, string[]> = {
   ronaldo: ['#10b981', '#facc15', '#ef4444', '#ffffff'],
   messi: ['#38bdf8', '#ffffff', '#facc15', '#60a5fa'],
   warrior_mouse: ['#ef4444', '#f8fafc', '#fb7185', '#facc15'],
-  fighter: ['#f59e0b', '#fef08a', '#dc2626', '#ffffff'],
   finn: ['#38bdf8', '#22c55e', '#facc15', '#ffffff'],
   shrimpken: ['#fb923c', '#fde047', '#ef4444', '#ffffff'],
   hamster_english: ['#f59e0b', '#38bdf8', '#ef4444', '#fde047'],
@@ -661,7 +660,7 @@ export function createCharacterCinematicVfxRig(
   ) => {
     const palette = FIGHTER_CONFETTI_PALETTES[fighterKey] || FIGHTER_CONFETTI_PALETTES.ronaldo;
     const isPetalStyle =
-      fighterKey === 'shadow_ninja' || fighterKey === 'fighter' || fighterKey === 'warrior_mouse';
+      fighterKey === 'shadow_ninja' || fighterKey === 'warrior_mouse';
     const isElectricStyle =
       fighterKey === 'cyber_bot' || fighterKey === 'finn' || fighterKey === 'dragon_knight';
 

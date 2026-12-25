@@ -34,6 +34,10 @@ import {
 } from '../utils/treasureGoTypes';
 import { speakTreasurePrompt, treasureAudio } from '../utils/treasureGoAudio';
 import {
+  dispatchTreasureStudentAction,
+  fetchTreasureGoApi,
+} from '../utils/treasureGoTransport';
+import {
   GiftHuntVfxCanvas,
   GiftHuntVfxHandle,
   triggerGiftHaptic,
@@ -1276,19 +1280,26 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
   const requestSharedGiftSpawn = useCallback(async () => {
     if (spawnRequestInFlightRef.current || sharedGiftPresent) return;
     spawnRequestInFlightRef.current = true;
+    const spawnPayload = {
+      playerId,
+      anchorYawDeg: virtualYawRef.current,
+      anchorPitchDeg: virtualPitchRef.current,
+    };
     try {
-      const res = await fetch(`/api/treasure-go/room/${roomCode}/gift-spawn`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          playerId,
-          anchorYawDeg: virtualYawRef.current,
-          anchorPitchDeg: virtualPitchRef.current,
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.state) onRoomStateUpdate(data.state);
+      const apiRes = await fetchTreasureGoApi(
+        roomCode,
+        `/api/treasure-go/room/${roomCode}/gift-spawn`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(spawnPayload),
+        },
+        3500
+      );
+      if (apiRes.ok && apiRes.isJson && apiRes.data) {
+        if (apiRes.data.state) onRoomStateUpdate(apiRes.data.state);
+      } else {
+        await dispatchTreasureStudentAction(roomCode, 'gift-spawn', playerId, spawnPayload, 0);
       }
     } catch {} finally {
       spawnRequestInFlightRef.current = false;
@@ -1466,17 +1477,44 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
   const handleSubmitWrapQuestion = async (answerVal: string) => {
     if (!currentQuestion || isCheckingAnswer) return;
     setIsCheckingAnswer(true);
+    const questionPayload = {
+      playerId,
+      questionId: currentQuestion.id,
+      answer: answerVal,
+    };
     try {
-      const res = await fetch(`/api/treasure-go/room/${roomCode}/gift-question`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      let data: GiftQuestionServerResult | null = null;
+      const apiRes = await fetchTreasureGoApi<GiftQuestionServerResult>(
+        roomCode,
+        `/api/treasure-go/room/${roomCode}/gift-question`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(questionPayload),
+        },
+        3500
+      );
+      if (apiRes.ok && apiRes.isJson && apiRes.data) {
+        data = apiRes.data;
+      } else {
+        const relayed = await dispatchTreasureStudentAction<GiftQuestionServerResult>(
+          roomCode,
+          'gift-question',
           playerId,
-          questionId: currentQuestion.id,
-          answer: answerVal,
-        }),
-      });
-      const data: GiftQuestionServerResult = await res.json();
+          questionPayload,
+          4500
+        );
+        data = relayed.result;
+      }
+
+      if (!data) {
+        setQuestionFeedback({
+          correct: false,
+          message: 'Connection hiccup — tap to try again.',
+        });
+        return;
+      }
+
       if (data.state) {
         onRoomStateUpdate(data.state);
       }
@@ -1702,25 +1740,42 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
         440
       );
 
-      // Broadcast hit throw to server so ALL other players see it live!
-      const serverPromise: Promise<GiftThrowServerResult> = fetch(
-        `/api/treasure-go/room/${roomCode}/gift-throw`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            playerId,
-            presentId,
-            wrapId: wrapUsed,
-          }),
+      // Broadcast hit throw to Express or Firestore host so ALL other players see it live!
+      const throwPayload = {
+        playerId,
+        presentId,
+        wrapId: wrapUsed,
+      };
+      const serverPromise: Promise<GiftThrowServerResult> = (async () => {
+        const apiRes = await fetchTreasureGoApi<GiftThrowServerResult>(
+          roomCode,
+          `/api/treasure-go/room/${roomCode}/gift-throw`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(throwPayload),
+          },
+          3200
+        );
+        if (apiRes.ok && apiRes.isJson && apiRes.data) {
+          return apiRes.data;
         }
-      )
-        .then((r) => r.json())
-        .catch(() => ({
+        const relayed = await dispatchTreasureStudentAction<GiftThrowServerResult>(
+          roomCode,
+          'gift-throw',
+          playerId,
+          throwPayload,
+          3500
+        );
+        if (relayed.result) {
+          return relayed.result;
+        }
+        return {
           ok: true,
           outcome: !toy.requiresExpensiveWrap || isExpensiveWrap ? 'wrapping' : 'bounced',
           coinsEarned: sharedGiftPresent.coinValue,
-        }));
+        };
+      })();
 
       const tImpact = window.setTimeout(async () => {
         const serverData = await serverPromise;

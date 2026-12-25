@@ -1542,401 +1542,360 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   // STAGE 0: SETUP SCREEN (SINGLE DEVICE + MULTIPLAYER + 12+ TOPICS)
   return (
     <GameBackground>
-      <div className="min-h-screen w-full flex flex-col items-center justify-start py-5 px-3 sm:px-6">
-        <div className="w-full max-w-5xl flex items-center justify-between gap-3 mb-4">
+      <div className="min-h-screen w-full flex flex-col items-center justify-center py-2.5 sm:py-3 px-3 sm:px-5">
+        <div className="w-full max-w-[1040px] flex items-center justify-between gap-2 mb-2.5 sm:mb-3">
           <button
             type="button"
             onClick={onExit}
-            className="px-4 py-2 rounded-2xl bg-white/90 hover:bg-white text-[#1e3a8a] font-black text-sm shadow-md border-2 border-sky-200 flex items-center gap-1.5 cursor-pointer transition"
+            className="px-3.5 py-1.5 rounded-xl bg-white/90 hover:bg-white text-[#1e3a8a] font-black text-xs sm:text-sm shadow-md border-2 border-sky-200 flex items-center gap-1.5 cursor-pointer transition shrink-0"
           >
-            <ArrowLeft size={16} />
+            <ArrowLeft size={15} />
             <span>Back</span>
           </button>
 
-          <div className="flex items-center gap-2">
-            {onSwitchToStudentJoin && (
-              <button
-                type="button"
-                onClick={() => onSwitchToStudentJoin('')}
-                className="px-4 py-2 rounded-2xl bg-[#1e3a8a] hover:bg-[#172e6e] text-white font-black text-xs sm:text-sm shadow-md border-2 border-sky-300 flex items-center gap-1.5 cursor-pointer transition"
-              >
-                <Smartphone size={15} />
-                <span>Join with PIN</span>
-              </button>
-            )}
-            <FullscreenButton className="!px-3 !py-2 !rounded-2xl !bg-white/90 !text-[#1e3a8a] !border-2 !border-sky-200 !shadow-md" />
-          </div>
-        </div>
-
-        <div className="flex items-center justify-center gap-4 mb-5">
-          <img
-            src={magicBallCardArt}
-            alt="Magic Ball"
-            className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-[3px] border-white shadow-xl -rotate-3"
-          />
-          <div className="text-center">
+          <div className="flex items-center justify-center gap-2.5 min-w-0">
+            <img
+              src={magicBallCardArt}
+              alt="Magic Ball"
+              className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl object-cover border-2 border-white shadow-lg -rotate-3 shrink-0"
+            />
             <h1
-              className="text-3xl sm:text-5xl font-black tracking-tight text-amber-300 uppercase"
+              className="text-2xl sm:text-4xl font-black tracking-tight text-amber-300 uppercase whitespace-nowrap leading-none"
               style={{
-                WebkitTextStroke: '2px #172554',
-                textShadow: '0 4px 0 #172554',
+                WebkitTextStroke: '1.5px #172554',
+                textShadow: '0 3px 0 #172554',
               }}
             >
               MAGIC BALL
             </h1>
-            <p className="text-xs sm:text-sm font-black text-[#172554] bg-white/85 px-3 py-0.5 rounded-full inline-block mt-1 shadow-sm">
-              Single Device Smart Board & Live Multiplayer Classroom Game
-            </p>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onSwitchToStudentJoin && (
+              <button
+                type="button"
+                onClick={() => onSwitchToStudentJoin('')}
+                className="px-3 py-1.5 rounded-xl bg-[#1e3a8a] hover:bg-[#172e6e] text-white font-black text-xs shadow-md border-2 border-sky-300 flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <Smartphone size={14} />
+                <span className="hidden sm:inline">Join with PIN</span>
+              </button>
+            )}
+            <FullscreenButton className="!px-2.5 !py-1.5 !rounded-xl !bg-white/90 !text-[#1e3a8a] !border-2 !border-sky-200 !shadow-md" />
           </div>
         </div>
 
-        <div className="w-full max-w-5xl">
-          <MainGamePanel>
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => setPlayMode('single')}
-              className={`p-4 rounded-2xl border-2 text-left flex items-center gap-3.5 transition cursor-pointer ${
-                playMode === 'single'
-                  ? 'bg-[#172554] text-white border-[#172554] shadow-lg scale-[1.01]'
-                  : 'bg-white text-[#1e3a8a] border-sky-300 hover:border-sky-500'
-              }`}
-            >
-              <div
-                className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
-                  playMode === 'single' ? 'bg-amber-400 text-slate-950' : 'bg-sky-100 text-sky-700'
-                }`}
-              >
-                <Monitor size={24} />
-              </div>
-              <div className="min-w-0">
-                <p className="font-black text-base sm:text-lg leading-tight">Single Device</p>
-                <p
-                  className={`text-xs font-bold mt-0.5 ${
-                    playMode === 'single' ? 'text-sky-200' : 'text-slate-500'
-                  }`}
-                >
-                  Classic Smart Board Magic Ball · Poké Ball + options + team scoreboard
-                </p>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPlayMode('multiplayer')}
-              className={`p-4 rounded-2xl border-2 text-left flex items-center gap-3.5 transition cursor-pointer ${
-                playMode === 'multiplayer'
-                  ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white border-rose-700 shadow-lg scale-[1.01]'
-                  : 'bg-white text-[#1e3a8a] border-sky-300 hover:border-rose-400'
-              }`}
-            >
-              <div
-                className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
-                  playMode === 'multiplayer'
-                    ? 'bg-amber-300 text-slate-950'
-                    : 'bg-rose-100 text-rose-600'
-                }`}
-              >
-                <Smartphone size={24} />
-              </div>
-              <div className="min-w-0">
-                <p className="font-black text-base sm:text-lg leading-tight">
-                  Multiplayer (QR & PIN)
-                </p>
-                <p
-                  className={`text-xs font-bold mt-0.5 ${
-                    playMode === 'multiplayer' ? 'text-rose-100' : 'text-slate-500'
-                  }`}
-                >
-                  Host shows Magic Ball · Devices see options · Host clicks Show for +1 pt!
-                </p>
-              </div>
-            </button>
-          </div>
-
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Sparkles size={18} className="text-rose-600" />
-                <h2 className="text-sm sm:text-base font-black uppercase tracking-wide text-[#172554]">
-                  Choose Topic ({MAGIC_BALL_TOPIC_PRESETS.length} Built-In Topics)
-                </h2>
-              </div>
+        <MainGamePanel compact>
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => setShowCardEditor(true)}
-                className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-sky-50 border-2 border-sky-300 text-[#1e3a8a] font-black text-xs flex items-center gap-1.5 cursor-pointer transition"
+                onClick={() => setPlayMode('single')}
+                className={`px-3.5 py-2.5 rounded-2xl border-2 text-left flex items-center gap-3 transition cursor-pointer ${
+                  playMode === 'single'
+                    ? 'bg-[#172554] text-white border-[#172554] shadow-md'
+                    : 'bg-white text-[#1e3a8a] border-sky-300 hover:border-sky-500'
+                }`}
               >
-                <Edit3 size={13} />
-                <span>Edit Cards ({cards.length})</span>
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    playMode === 'single' ? 'bg-amber-400 text-slate-950' : 'bg-sky-100 text-sky-700'
+                  }`}
+                >
+                  <Monitor size={19} />
+                </div>
+                <span className="font-black text-sm sm:text-base leading-tight truncate">
+                  Single Device
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPlayMode('multiplayer')}
+                className={`px-3.5 py-2.5 rounded-2xl border-2 text-left flex items-center gap-3 transition cursor-pointer ${
+                  playMode === 'multiplayer'
+                    ? 'bg-gradient-to-r from-rose-600 to-red-600 text-white border-rose-700 shadow-md'
+                    : 'bg-white text-[#1e3a8a] border-sky-300 hover:border-rose-400'
+                }`}
+              >
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    playMode === 'multiplayer'
+                      ? 'bg-amber-300 text-slate-950'
+                      : 'bg-rose-100 text-rose-600'
+                  }`}
+                >
+                  <Smartphone size={19} />
+                </div>
+                <span className="font-black text-sm sm:text-base leading-tight truncate">
+                  Multiplayer (QR & PIN)
+                </span>
               </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-              {hasLoadedCustom && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles size={15} className="text-rose-600" />
+                  <h2 className="text-xs sm:text-sm font-black uppercase tracking-wide text-[#172554]">
+                    Choose Topic
+                  </h2>
+                </div>
                 <button
                   type="button"
-                  onClick={() => handleSelectTopic('loaded-deck')}
-                  className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-2.5 ${
-                    selectedTopicId === 'loaded-deck'
-                      ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
-                      : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-400'
-                  }`}
+                  onClick={() => setShowCardEditor(true)}
+                  className="px-3 py-1 rounded-xl bg-white hover:bg-sky-50 border-2 border-sky-300 text-[#1e3a8a] font-black text-xs flex items-center gap-1.5 cursor-pointer transition"
                 >
-                  <span className="text-2xl shrink-0">📚</span>
-                  <div className="min-w-0">
-                    <p className="font-black text-xs sm:text-sm truncate">
-                      {initialGame?.title || 'Loaded Deck'}
-                    </p>
-                    <p
-                      className={`text-[11px] font-bold ${
-                        selectedTopicId === 'loaded-deck' ? 'text-amber-300' : 'text-slate-500'
-                      }`}
-                    >
-                      {loadedDeckCards.length} cards
-                    </p>
-                  </div>
+                  <Edit3 size={12} />
+                  <span>Edit Cards ({cards.length})</span>
                 </button>
-              )}
+              </div>
 
-              {MAGIC_BALL_TOPIC_PRESETS.map((topic) => {
-                const active = selectedTopicId === topic.id;
-                return (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                {hasLoadedCustom && (
                   <button
-                    key={topic.id}
                     type="button"
-                    onClick={() => handleSelectTopic(topic.id)}
-                    className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-2.5 ${
-                      active
+                    onClick={() => handleSelectTopic('loaded-deck')}
+                    className={`px-3 py-2 rounded-xl border-2 text-left transition cursor-pointer flex items-center gap-2 ${
+                      selectedTopicId === 'loaded-deck'
                         ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
                         : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-400'
                     }`}
                   >
-                    <span className="text-2xl shrink-0">{topic.emoji}</span>
-                    <div className="min-w-0">
-                      <p className="font-black text-xs sm:text-sm truncate">{topic.title}</p>
-                      <p
-                        className={`text-[11px] font-bold ${
-                          active ? 'text-amber-300' : 'text-slate-500'
-                        }`}
-                      >
-                        {topic.cards.length} cards
-                      </p>
-                    </div>
+                    <span className="text-xl shrink-0 leading-none">📚</span>
+                    <span className="font-black text-xs sm:text-sm truncate">
+                      {initialGame?.title || 'Loaded Deck'}
+                    </span>
                   </button>
-                );
-              })}
-            </div>
-          </div>
+                )}
 
-          {playMode === 'single' ? (
-            <div className="rounded-2xl bg-white/80 border-2 border-sky-200 p-4 flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <p className="font-black text-sm text-[#172554] uppercase">Classroom Teams</p>
-                <p className="text-xs font-bold text-slate-600">
-                  Take turns picking words to open the Poké Ball on the Smart Board
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                {[2, 3, 4, 5, 6].map((cnt) => (
-                  <button
-                    key={cnt}
-                    type="button"
-                    onClick={() => setSingleTeamCount(cnt)}
-                    className={`w-11 h-11 rounded-xl font-black text-base border-2 transition cursor-pointer ${
-                      singleTeamCount === cnt
-                        ? 'bg-[#172554] text-amber-300 border-[#172554] shadow'
-                        : 'bg-white text-[#1e3a8a] border-sky-300 hover:border-sky-500'
-                    }`}
-                  >
-                    {cnt}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 rounded-2xl bg-white/80 border-2 border-sky-200 p-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-black uppercase text-[#172554]">
-                  Match Format
-                </label>
-                <div className="flex items-center gap-2">
-                  {(['teams', 'solo'] as MagicBallFormat[]).map((fmt) => (
+                {MAGIC_BALL_TOPIC_PRESETS.map((topic) => {
+                  const active = selectedTopicId === topic.id;
+                  return (
                     <button
-                      key={fmt}
+                      key={topic.id}
                       type="button"
-                      onClick={() => setSettings((s) => ({ ...s, matchFormat: fmt }))}
-                      className={`flex-1 py-2.5 px-3 rounded-xl font-black text-xs sm:text-sm border-2 cursor-pointer transition ${
-                        settings.matchFormat === fmt
-                          ? 'bg-[#172554] text-white border-[#172554]'
-                          : 'bg-white text-[#1e3a8a] border-sky-300'
+                      onClick={() => handleSelectTopic(topic.id)}
+                      className={`px-3 py-2 rounded-xl border-2 text-left transition cursor-pointer flex items-center gap-2 ${
+                        active
+                          ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
+                          : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-400'
                       }`}
                     >
-                      {fmt === 'teams' ? 'Teams (+1 pt/team)' : 'Solo (+1 pt/player)'}
+                      <span className="text-xl shrink-0 leading-none">{topic.emoji}</span>
+                      <span className="font-black text-xs sm:text-sm truncate">{topic.title}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {playMode === 'single' ? (
+              <div className="rounded-2xl bg-white/80 border-2 border-sky-200 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                <p className="font-black text-xs sm:text-sm text-[#172554] uppercase">
+                  Teams
+                </p>
+                <div className="flex items-center gap-1.5">
+                  {[2, 3, 4, 5, 6].map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => setSingleTeamCount(cnt)}
+                      className={`w-9 h-9 rounded-xl font-black text-sm border-2 transition cursor-pointer ${
+                        singleTeamCount === cnt
+                          ? 'bg-[#172554] text-amber-300 border-[#172554] shadow'
+                          : 'bg-white text-[#1e3a8a] border-sky-300 hover:border-sky-500'
+                      }`}
+                    >
+                      {cnt}
                     </button>
                   ))}
                 </div>
-                {settings.matchFormat === 'teams' && (
-                  <div className="flex items-center gap-1.5 pt-1">
-                    <span className="text-xs font-bold text-slate-600 mr-1">Teams:</span>
-                    {[2, 3, 4, 5, 6].map((n) => (
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-2.5 rounded-2xl bg-white/80 border-2 border-sky-200 px-3.5 py-2.5">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-black uppercase tracking-wide text-[#172554]">
+                    Format
+                  </label>
+                  <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
+                    {(['teams', 'solo'] as MagicBallFormat[]).map((fmt) => (
                       <button
-                        key={n}
+                        key={fmt}
                         type="button"
-                        onClick={() => setSettings((s) => ({ ...s, teamCount: n }))}
-                        className={`w-8 h-8 rounded-lg font-black text-xs border-2 cursor-pointer ${
-                          settings.teamCount === n
-                            ? 'bg-rose-600 text-white border-rose-700'
-                            : 'bg-white text-[#1e3a8a] border-sky-200'
+                        onClick={() => setSettings((s) => ({ ...s, matchFormat: fmt }))}
+                        className={`py-1.5 px-3 rounded-xl font-black text-xs border-2 cursor-pointer transition whitespace-nowrap ${
+                          settings.matchFormat === fmt
+                            ? 'bg-[#172554] text-white border-[#172554]'
+                            : 'bg-white text-[#1e3a8a] border-sky-300'
                         }`}
                       >
-                        {n}
+                        {fmt === 'teams' ? 'Teams' : 'Solo'}
                       </button>
                     ))}
+                    {settings.matchFormat === 'teams' && (
+                      <div className="flex items-center gap-1 ml-auto">
+                        {[2, 3, 4, 5, 6].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setSettings((s) => ({ ...s, teamCount: n }))}
+                            className={`w-7 h-7 rounded-lg font-black text-xs border-2 cursor-pointer ${
+                              settings.teamCount === n
+                                ? 'bg-rose-600 text-white border-rose-700'
+                                : 'bg-white text-[#1e3a8a] border-sky-200'
+                            }`}
+                          >
+                            {n}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-black uppercase text-[#172554]">
-                  Rounds & Card Order
-                </label>
-                <div className="flex items-center gap-1.5">
-                  {[5, 10, 15, 0].map((r) => (
+                <div className="space-y-1">
+                  <label className="text-[11px] font-black uppercase tracking-wide text-[#172554]">
+                    Rounds & Order
+                  </label>
+                  <div className="flex items-center gap-1">
+                    {[5, 10, 15, 0].map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setSettings((s) => ({ ...s, maxRounds: r }))}
+                        className={`flex-1 py-1.5 px-1.5 rounded-xl font-black text-xs border-2 cursor-pointer whitespace-nowrap ${
+                          settings.maxRounds === r
+                            ? 'bg-[#172554] text-amber-300 border-[#172554]'
+                            : 'bg-white text-[#1e3a8a] border-sky-300'
+                        }`}
+                      >
+                        {r === 0 ? `All (${cards.length})` : r}
+                      </button>
+                    ))}
                     <button
-                      key={r}
                       type="button"
-                      onClick={() => setSettings((s) => ({ ...s, maxRounds: r }))}
-                      className={`flex-1 py-2 rounded-xl font-black text-xs border-2 cursor-pointer ${
-                        settings.maxRounds === r
+                      onClick={() =>
+                        setSettings((s) => ({
+                          ...s,
+                          questionOrder: s.questionOrder === 'random' ? 'ordered' : 'random',
+                        }))
+                      }
+                      className={`py-1.5 px-2.5 rounded-xl font-black text-xs border-2 cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                        settings.questionOrder === 'random'
+                          ? 'bg-sky-600 text-white border-sky-700'
+                          : 'bg-white text-slate-600 border-sky-300'
+                      }`}
+                    >
+                      <Shuffle size={12} />
+                      <span>{settings.questionOrder === 'random' ? 'Shuffle' : 'Ordered'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-black uppercase tracking-wide text-[#172554]">
+                    Reveal
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSettings((s) => ({ ...s, autoRevealWhenAllAnswered: false }))
+                      }
+                      className={`flex-1 py-1.5 px-2.5 rounded-xl font-black text-xs border-2 cursor-pointer whitespace-nowrap ${
+                        !settings.autoRevealWhenAllAnswered
                           ? 'bg-[#172554] text-amber-300 border-[#172554]'
                           : 'bg-white text-[#1e3a8a] border-sky-300'
                       }`}
                     >
-                      {r === 0 ? `All (${cards.length})` : `${r} Balls`}
+                      Host Clicks
                     </button>
-                  ))}
-                </div>
-                <div className="flex items-center gap-2 pt-1">
-                  {(['random', 'ordered'] as MagicBallOrder[]).map((ord) => (
                     <button
-                      key={ord}
                       type="button"
-                      onClick={() => setSettings((s) => ({ ...s, questionOrder: ord }))}
-                      className={`flex-1 py-1.5 rounded-lg font-bold text-xs border cursor-pointer flex items-center justify-center gap-1 ${
-                        settings.questionOrder === ord
-                          ? 'bg-sky-600 text-white border-sky-700'
-                          : 'bg-white text-slate-600 border-sky-200'
-                      }`}
-                    >
-                      <Shuffle size={12} />
-                      <span>{ord === 'random' ? 'Shuffle' : 'Ordered'}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-black uppercase text-[#172554]">
-                  Ball Reveal Trigger
-                </label>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSettings((s) => ({ ...s, autoRevealWhenAllAnswered: false }))}
-                    className={`flex-1 py-2 px-2.5 rounded-xl font-black text-xs border-2 cursor-pointer ${
-                      !settings.autoRevealWhenAllAnswered
-                        ? 'bg-[#172554] text-amber-300 border-[#172554]'
-                        : 'bg-white text-[#1e3a8a] border-sky-300'
-                    }`}
-                  >
-                    Host Clicks Show
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSettings((s) => ({ ...s, autoRevealWhenAllAnswered: true }))}
-                    className={`flex-1 py-2 px-2.5 rounded-xl font-black text-xs border-2 cursor-pointer ${
-                      settings.autoRevealWhenAllAnswered
-                        ? 'bg-[#172554] text-amber-300 border-[#172554]'
-                        : 'bg-white text-[#1e3a8a] border-sky-300'
-                    }`}
-                  >
-                    Auto When All Answer
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-black uppercase text-[#172554]">
-                  Device Options & Live Scoreboard
-                </label>
-                <div className="flex items-center gap-2">
-                  {([4, 6] as const).map((cnt) => (
-                    <button
-                      key={cnt}
-                      type="button"
-                      onClick={() => setSettings((s) => ({ ...s, optionCount: cnt }))}
-                      className={`px-3 py-2 rounded-xl font-black text-xs border-2 cursor-pointer ${
-                        settings.optionCount === cnt
-                          ? 'bg-[#172554] text-white border-[#172554]'
+                      onClick={() =>
+                        setSettings((s) => ({ ...s, autoRevealWhenAllAnswered: true }))
+                      }
+                      className={`flex-1 py-1.5 px-2.5 rounded-xl font-black text-xs border-2 cursor-pointer whitespace-nowrap ${
+                        settings.autoRevealWhenAllAnswered
+                          ? 'bg-[#172554] text-amber-300 border-[#172554]'
                           : 'bg-white text-[#1e3a8a] border-sky-300'
                       }`}
                     >
-                      {cnt} Choices
+                      Auto All Answer
                     </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSettings((s) => ({
-                        ...s,
-                        autoAdvanceScoreboard: !s.autoAdvanceScoreboard,
-                      }))
-                    }
-                    className={`flex-1 py-2 px-2.5 rounded-xl font-black text-xs border-2 cursor-pointer ${
-                      settings.autoAdvanceScoreboard
-                        ? 'bg-emerald-600 text-white border-emerald-700'
-                        : 'bg-white text-[#1e3a8a] border-sky-300'
-                    }`}
-                  >
-                    {settings.autoAdvanceScoreboard ? 'Auto Next (5s)' : 'Manual Next'}
-                  </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-black uppercase tracking-wide text-[#172554]">
+                    Options & Next
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {([4, 6] as const).map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => setSettings((s) => ({ ...s, optionCount: cnt }))}
+                        className={`px-2.5 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer whitespace-nowrap ${
+                          settings.optionCount === cnt
+                            ? 'bg-[#172554] text-white border-[#172554]'
+                            : 'bg-white text-[#1e3a8a] border-sky-300'
+                        }`}
+                      >
+                        {cnt} Choices
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSettings((s) => ({
+                          ...s,
+                          autoAdvanceScoreboard: !s.autoAdvanceScoreboard,
+                        }))
+                      }
+                      className={`flex-1 py-1.5 px-2 rounded-xl font-black text-xs border-2 cursor-pointer whitespace-nowrap ${
+                        settings.autoAdvanceScoreboard
+                          ? 'bg-emerald-600 text-white border-emerald-700'
+                          : 'bg-white text-[#1e3a8a] border-sky-300'
+                      }`}
+                    >
+                      {settings.autoAdvanceScoreboard ? 'Auto Next (5s)' : 'Manual Next'}
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
-
-          {hostError && (
-            <div className="p-3 rounded-xl bg-rose-100 border border-rose-300 text-rose-800 text-sm font-bold text-center">
-              {hostError}
-            </div>
-          )}
-
-          <div className="flex justify-center pt-1">
-            {playMode === 'single' ? (
-              <BaamboozleBlueButton
-                onClick={handleStartSingleDevice}
-                className="!px-10 !py-4 !text-xl"
-              >
-                <Play size={22} className="fill-current" />
-                <span>Play Single Device · {deckTitle}</span>
-              </BaamboozleBlueButton>
-            ) : (
-              <BaamboozleBlueButton
-                onClick={() => {
-                  if (!isHosting) void handleHostMultiplayer();
-                }}
-                className={`!px-10 !py-4 !text-xl ${isHosting ? 'opacity-60 pointer-events-none' : ''}`}
-              >
-                <ArrowRight size={22} />
-                <span>{isHosting ? 'Creating Room...' : `Host Now · ${deckTitle}`}</span>
-              </BaamboozleBlueButton>
             )}
-          </div>
+
+            {hostError && (
+              <div className="px-3 py-2 rounded-xl bg-rose-100 border border-rose-300 text-rose-800 text-xs font-bold text-center">
+                {hostError}
+              </div>
+            )}
+
+            <div className="flex justify-center pt-0.5">
+              {playMode === 'single' ? (
+                <BaamboozleBlueButton
+                  onClick={handleStartSingleDevice}
+                  className="!px-8 !py-3 !text-base sm:!text-lg"
+                >
+                  <Play size={20} className="fill-current" />
+                  <span>Play · {deckTitle}</span>
+                </BaamboozleBlueButton>
+              ) : (
+                <BaamboozleBlueButton
+                  onClick={() => {
+                    if (!isHosting) void handleHostMultiplayer();
+                  }}
+                  className={`!px-8 !py-3 !text-base sm:!text-lg ${isHosting ? 'opacity-60 pointer-events-none' : ''}`}
+                >
+                  <ArrowRight size={20} />
+                  <span>{isHosting ? 'Creating Room...' : `Host Now · ${deckTitle}`}</span>
+                </BaamboozleBlueButton>
+              )}
             </div>
-          </MainGamePanel>
-        </div>
+          </div>
+        </MainGamePanel>
       </div>
 
       {showCardEditor && (

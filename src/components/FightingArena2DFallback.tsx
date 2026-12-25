@@ -51,7 +51,6 @@ interface ActiveStrike2D {
 
 const FIGHTER_AVATAR_THEMES: Record<string, { bg: string; initials: string }> = {
   warrior_mouse: { bg: 'from-rose-500 to-orange-600', initials: 'WM' },
-  fighter: { bg: 'from-amber-500 to-yellow-600', initials: 'FG' },
   ronaldo: { bg: 'from-emerald-500 to-teal-600', initials: 'CR' },
   messi: { bg: 'from-sky-500 to-blue-600', initials: 'LM' },
   mia: { bg: 'from-pink-500 to-fuchsia-600', initials: 'MA' },

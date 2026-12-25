@@ -171,7 +171,7 @@ export function pickDistinctRandomFighters(
 ): [SumoCharacterType, SumoCharacterType] {
   const pool = SUMO_CHARACTER_OPTIONS.map((c) => c.id);
   if (pool.length < 2) {
-    return ['warrior_mouse', 'fighter'];
+    return ['warrior_mouse', 'ronaldo'];
   }
 
   const shuffled = [...pool];

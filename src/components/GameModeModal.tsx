@@ -292,7 +292,7 @@ export const PLAYABLE_GAME_OPTIONS: GameOptionConfig[] = [
     title: 'Hamster Combat',
     shortAction: 'Play Hamster Combat',
     tagline: '3D Fighting Arena · Combos & K.O. Battles',
-    description: 'Choose Warrior Mouse or Fighter, answer fast to unleash 2x–3x combos, and knock out your rival.',
+    description: 'Choose from 9 3D fighters, answer fast to unleash 2x–3x combos, and knock out your rival.',
     players: '2 Teams · Split or Single Q',
     category: 'board-trivia',
     emoji: '⚔️',

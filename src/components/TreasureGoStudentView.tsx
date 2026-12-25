@@ -27,6 +27,13 @@ import {
   TreasureRoomPublicState,
 } from '../utils/treasureGoTypes';
 import { speakTreasurePrompt, treasureAudio } from '../utils/treasureGoAudio';
+import {
+  computeLiveRemainingSec,
+  dispatchTreasureStudentAction,
+  fetchTreasureGoApi,
+  fetchTreasureRoomFromFirestore,
+  subscribeTreasureRoomFromFirestore,
+} from '../utils/treasureGoTransport';
 import { TreasureGoChest3DScanner } from './TreasureGoChest3D';
 import { TreasureGoGiftHuntAR } from './TreasureGoGiftHuntAR';
 import { TreasureGoDinoGame } from './TreasureGoDinoGame';
@@ -178,8 +185,10 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
   const prevStatusRef = useRef<string>('LOBBY');
   const prevRemSecRef = useRef<number>(999);
   const wsRef = useRef<WebSocket | null>(null);
+  const transportModeRef = useRef<'express' | 'firestore'>('express');
+  const seenThrowIdsRef = useRef<Set<string>>(new Set());
 
-  // Fetch room metadata automatically whenever a 6-character PIN is scanned or typed
+  // Fetch room metadata automatically whenever a 6-character PIN is scanned or typed (Express + Firestore)
   useEffect(() => {
     const clean = pinInput.replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 6);
     if (clean.length < 6 || joinedRoomCode) {
@@ -187,16 +196,21 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
       return;
     }
     let cancelled = false;
-    fetch(`/api/treasure-go/room/${clean}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.exists && data.state) {
-          setRoomPreview(data.state);
-        } else if (!cancelled) {
-          setRoomPreview(null);
-        }
-      })
-      .catch(() => {});
+
+    const loadPreview = async () => {
+      const fsLookup = await fetchTreasureRoomFromFirestore(clean);
+      if (!cancelled && fsLookup.exists && fsLookup.state) {
+        setRoomPreview(fsLookup.state);
+      }
+      const apiRes = await fetchTreasureGoApi(clean, `/api/treasure-go/room/${clean}`, undefined, 3200);
+      if (!cancelled && apiRes.ok && apiRes.isJson && apiRes.data?.exists && apiRes.data.state) {
+        setRoomPreview(apiRes.data.state);
+      } else if (!cancelled && !fsLookup.exists) {
+        setRoomPreview(null);
+      }
+    };
+    void loadPreview();
+
     return () => {
       cancelled = true;
     };
@@ -217,7 +231,7 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
     [me?.avatarId, selectedAvatarId]
   );
 
-  // Join room handler
+  // Join room handler (Express first, seamless Firestore live fallback for hamsterenglish.online & multi-instance Cloud Run)
   const handleJoinExpedition = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const cleanPin = pinInput.replace(/[^0-9A-Za-z]/g, '').toUpperCase().slice(0, 6);
@@ -234,36 +248,115 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
     setIsJoining(true);
     setJoinError(null);
 
-    const previewIsTeamMode = roomPreview?.settings.matchFormat === 'teams';
-
     try {
-      const res = await fetch(`/api/treasure-go/room/${cleanPin}/player`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          playerId,
-          displayName: cleanName,
-          avatarId: selectedAvatarId,
-          preferredTeamId: previewIsTeamMode && selectedTeamId ? selectedTeamId : undefined,
-          connected: true,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.exists) {
-        setJoinError(data.error || `No active session found for PIN ${cleanPin}.`);
-        setIsJoining(false);
+      // 1. Discover room & hostApiOrigin in Firestore first
+      const fsLookup = await fetchTreasureRoomFromFirestore(cleanPin);
+      const effectivePreview = roomPreview || fsLookup.state;
+      const previewIsTeamMode = effectivePreview?.settings?.matchFormat === 'teams';
+
+      const joinPayload = {
+        playerId,
+        displayName: cleanName,
+        avatarId: selectedAvatarId,
+        preferredTeamId: previewIsTeamMode && selectedTeamId ? selectedTeamId : undefined,
+        connected: true,
+      };
+
+      // 2. Attempt authoritative Express join (trying discovered hostApiOrigin first, then local origin)
+      const apiRes = await fetchTreasureGoApi(
+        cleanPin,
+        `/api/treasure-go/room/${cleanPin}/player`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(joinPayload),
+        },
+        4200
+      );
+
+      if (apiRes.ok && apiRes.isJson && apiRes.data?.exists && apiRes.data?.state) {
+        transportModeRef.current = 'express';
+        if (!isEmbeddedPreview) {
+          try {
+            localStorage.setItem('treasure_go_explorer_name', cleanName);
+          } catch {}
+        }
+        treasureAudio.playTreasureDetected();
+        setRoomState(apiRes.data.state);
+        setJoinedRoomCode(cleanPin);
         return;
       }
 
-      if (!isEmbeddedPreview) {
-        try {
-          localStorage.setItem('treasure_go_explorer_name', cleanName);
-        } catch {}
+      // 3. Seamless Firestore live fallback when Express API is unreachable (e.g. hamsterenglish.online static host or split Cloud Run instances)
+      if (fsLookup.exists && fsLookup.state) {
+        transportModeRef.current = 'firestore';
+        const dispatched = await dispatchTreasureStudentAction(
+          cleanPin,
+          'join',
+          playerId,
+          joinPayload,
+          0
+        );
+        if (!dispatched.sent) {
+          setJoinError('Unable to reach game server. Check your connection and try again.');
+          return;
+        }
+
+        const baseState = fsLookup.state;
+        const alreadyInList = baseState.players.some((p) => p.id === playerId);
+        const fallbackTeamId =
+          (previewIsTeamMode && selectedTeamId) ||
+          baseState.teams?.[0]?.id ||
+          DEFAULT_TREASURE_TEAMS[0].id;
+        const now = Date.now();
+        const optimisticState: TreasureRoomPublicState = alreadyInList
+          ? baseState
+          : {
+              ...baseState,
+              players: [
+                ...baseState.players,
+                {
+                  id: playerId,
+                  displayName: cleanName,
+                  avatarId: selectedAvatarId,
+                  teamId: fallbackTeamId,
+                  gold: 0,
+                  gems: 0,
+                  xp: 0,
+                  treasuresCollected: 0,
+                  correctAnswers: 0,
+                  incorrectAnswers: 0,
+                  streak: 0,
+                  badges: [],
+                  discoveredRarities: [],
+                  attemptsByTreasure: {},
+                  connected: true,
+                  joinedAt: now,
+                  lastSeenAt: now,
+                },
+              ],
+            };
+
+        if (!isEmbeddedPreview) {
+          try {
+            localStorage.setItem('treasure_go_explorer_name', cleanName);
+          } catch {}
+        }
+        treasureAudio.playTreasureDetected();
+        setRoomState(optimisticState);
+        setJoinedRoomCode(cleanPin);
+        return;
       }
 
-      treasureAudio.playTreasureDetected();
-      setRoomState(data.state);
-      setJoinedRoomCode(cleanPin);
+      // 4. Clear, accurate error messaging
+      if (fsLookup.networkError && !apiRes.isJson) {
+        setJoinError('Unable to reach game server. Check your connection and try again.');
+      } else {
+        setJoinError(
+          (apiRes.isJson && apiRes.data?.error) ||
+            `No active session found for PIN ${cleanPin}. Make sure your teacher clicked Host Now!`
+        );
+      }
     } catch {
       setJoinError('Unable to reach game server. Check your connection and try again.');
     } finally {
@@ -279,14 +372,58 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEmbeddedPreview, initialRoomCode]);
 
-  // Live WebSocket + HTTP fallback sync once joined
+  // Live Firestore + WebSocket/HTTP sync once joined
   useEffect(() => {
     if (!joinedRoomCode) return;
     let disposed = false;
     let reconnectTimer: number | null = null;
 
-    const connectWs = () => {
+    const applyIncomingState = (nextState: TreasureRoomPublicState) => {
       if (disposed) return;
+      // Forward any unseen live gift throws so throw animations & bounces play in both Express & Firestore modes
+      if (Array.isArray(nextState.recentGiftThrows) && nextState.recentGiftThrows.length > 0) {
+        const latest = nextState.recentGiftThrows[nextState.recentGiftThrows.length - 1];
+        if (latest?.throwId && !seenThrowIdsRef.current.has(latest.throwId)) {
+          seenThrowIdsRef.current.add(latest.throwId);
+          if (Date.now() - Number(latest.createdAt || 0) < 8000) {
+            setLiveGiftThrow(latest);
+          }
+        }
+      }
+      setRoomState((prev) => {
+        // Preserve optimistic local player entry briefly until host publishes our join
+        const hasMeInNext = nextState.players.some((p) => p.id === playerId);
+        if (!hasMeInNext && prev) {
+          const prevMe = prev.players.find((p) => p.id === playerId);
+          if (prevMe) {
+            return {
+              ...nextState,
+              players: [...nextState.players, prevMe],
+            };
+          }
+        }
+        return nextState;
+      });
+    };
+
+    // Always subscribe to Firestore realtime updates so static hosts & cross-instance sessions stay synced live
+    const unsubFirestore = subscribeTreasureRoomFromFirestore(joinedRoomCode, (nextState) => {
+      applyIncomingState(nextState);
+    });
+
+    // Smooth 1-second local countdown timer while ACTIVE (avoids per-second Firestore writes)
+    const countdownId = window.setInterval(() => {
+      if (disposed) return;
+      setRoomState((prev) => {
+        if (!prev || prev.status !== 'ACTIVE') return prev;
+        const liveRem = computeLiveRemainingSec(prev);
+        if (liveRem === prev.remainingSec) return prev;
+        return { ...prev, remainingSec: liveRem };
+      });
+    }, 1000);
+
+    const connectWs = () => {
+      if (disposed || transportModeRef.current !== 'express') return;
       try {
         const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const url = `${proto}//${window.location.host}/ws/treasure-go?room=${encodeURIComponent(
@@ -299,36 +436,45 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
           try {
             const msg = JSON.parse(ev.data);
             if (msg.type === 'room_state' && msg.state) {
-              setRoomState(msg.state);
+              applyIncomingState(msg.state);
             } else if (msg.type === 'gift_throw' && msg.throwEvent) {
+              if (msg.throwEvent.throwId) {
+                seenThrowIdsRef.current.add(msg.throwEvent.throwId);
+              }
               setLiveGiftThrow(msg.throwEvent as SharedGiftThrowEvent);
             }
           } catch {}
         };
 
         ws.onclose = () => {
-          if (!disposed) {
-            reconnectTimer = window.setTimeout(connectWs, 2200);
+          if (!disposed && transportModeRef.current === 'express') {
+            reconnectTimer = window.setTimeout(connectWs, 2500);
           }
         };
       } catch {}
     };
 
-    connectWs();
+    if (transportModeRef.current === 'express') {
+      connectWs();
+    }
 
     const pollId = window.setInterval(async () => {
-      if (disposed) return;
-      try {
-        const res = await fetch(`/api/treasure-go/room/${joinedRoomCode}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.state) setRoomState(data.state);
-        }
-      } catch {}
+      if (disposed || transportModeRef.current !== 'express') return;
+      const apiRes = await fetchTreasureGoApi(
+        joinedRoomCode,
+        `/api/treasure-go/room/${joinedRoomCode}`,
+        undefined,
+        3500
+      );
+      if (apiRes.ok && apiRes.isJson && apiRes.data?.state) {
+        applyIncomingState(apiRes.data.state);
+      }
     }, 2500);
 
     return () => {
       disposed = true;
+      unsubFirestore();
+      window.clearInterval(countdownId);
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       window.clearInterval(pollId);
       if (wsRef.current) {
@@ -387,20 +533,51 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
     const elapsedMs = Math.max(300, Date.now() - challengeOpenedAt);
     const attemptCount = (me?.attemptsByTreasure?.[activeChest.id] || 0) + 1;
     const attemptKey = `${playerId}:${activeChest.id}:${attemptCount}`;
+    const answerPayload = {
+      playerId,
+      treasureId: activeChest.id,
+      answer: trimmed,
+      elapsedMs,
+      attemptKey,
+    };
 
     try {
-      const res = await fetch(`/api/treasure-go/room/${joinedRoomCode}/answer`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      let data: SubmitAnswerServerResult | null = null;
+      if (transportModeRef.current === 'express') {
+        const apiRes = await fetchTreasureGoApi<SubmitAnswerServerResult>(
+          joinedRoomCode,
+          `/api/treasure-go/room/${joinedRoomCode}/answer`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(answerPayload),
+          },
+          4200
+        );
+        if (apiRes.ok && apiRes.isJson && apiRes.data) {
+          data = apiRes.data;
+        }
+      }
+
+      if (!data) {
+        const relayed = await dispatchTreasureStudentAction<SubmitAnswerServerResult>(
+          joinedRoomCode,
+          'answer',
           playerId,
-          treasureId: activeChest.id,
-          answer: trimmed,
-          elapsedMs,
-          attemptKey,
-        }),
-      });
-      const data: SubmitAnswerServerResult = await res.json();
+          answerPayload,
+          4500
+        );
+        data = relayed.result;
+      }
+
+      if (!data) {
+        setSubmissionResult({
+          ok: false,
+          error: 'Waiting for teacher connection. Tap Try Again.',
+        });
+        return;
+      }
+
       if (data.state) {
         setRoomState(data.state);
       }

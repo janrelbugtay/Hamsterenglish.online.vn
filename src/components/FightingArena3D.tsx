@@ -1767,7 +1767,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
         const isSoccerStriker = attackerKey === 'ronaldo' || attackerKey === 'messi';
         const isClassroomThrower =
           attackerKey === 'mia' || attackerKey === 'annie' || attackerKey === 'mike';
-        const isPureBrawler = attackerKey === 'warrior_mouse' || attackerKey === 'fighter';
+        const isPureBrawler = attackerKey === 'warrior_mouse';
         const isAiLaserFighter =
           attackerKey === 'cyber_bot' ||
           attackerKey === 'shadow_ninja' ||
@@ -1790,7 +1790,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
               : 1;
 
         // Character-Specific Choreography:
-        // - Warrior Mouse & Fighter: Pure close-combat kicking & punching!
+        // - Warrior Mouse: Pure close-combat kicking & punching!
         // - Ronaldo & Messi: Alternate Soccer Ball kicks + close-combat kicking & punching!
         // - Mia, Annie & Mike: Alternate throwing Books, Bags, Pens, Pencils, Chairs & Tables + close-combat kicking & punching!
         // - Finn: Dragon Ball Kamehameha energy beam (on alternating hits & 3x/Rage supers) + karate chops & kicks!
@@ -3220,9 +3220,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                       ? 'ko'
                       : defenderGuarded
                         ? 'parry'
-                        : attackerKey === 'fighter'
-                          ? 'slash'
-                          : 'punch'
+                        : 'punch'
                   );
                   window.setTimeout(() => playFighterBattleCry(defenderKey, isKO ? 'ko' : 'hurt'), 55);
 
@@ -3239,9 +3237,7 @@ export const FightingArena3D: React.FC<FightingArena3DProps> = ({
                       ? 'POWER STRIKE K.O.!'
                       : defenderGuarded
                         ? 'COUNTER-PARRY 60%!'
-                        : attackerKey === 'fighter'
-                          ? 'KATANA SLASH!'
-                          : attackerKey === 'mia'
+                        : attackerKey === 'mia'
                             ? 'MIA RAPID BOXING!'
                             : attackerKey === 'mike'
                               ? 'MIKE SNAP KICK!'

@@ -996,7 +996,7 @@ export function Sumo({
     if (!match.playerA || !match.playerB) return;
     tournamentPairingMusicRef.current?.stop();
     const fA: SumoCharacterType = match.fighterA || 'warrior_mouse';
-    const fB: SumoCharacterType = match.fighterB || 'fighter';
+    const fB: SumoCharacterType = match.fighterB || 'ronaldo';
     setLeftCharacter(fA);
     setRightCharacter(fB);
     preloadSumoModels([fA, fB]);
@@ -2626,7 +2626,7 @@ export function Sumo({
           teamsSubtitle={
             isPushWars
               ? "Pick from 12 colorful 2D Push Wars champions — each fighter brings their own signature color to the arena!"
-              : "Click a fighter portrait to pick from 10 3D fighters — including Warrior Mouse, Fighter, Ronaldo, Messi GOAT, Mia, Mike, Annie, Finn, Shrimpken, and Hamster English!"
+              : "Click a fighter portrait to pick from 9 3D fighters — including Warrior Mouse, Ronaldo, Messi GOAT, Mia, Mike, Annie, Finn, Shrimpken, and Hamster English!"
           }
           customCharacterOptions={
             isPushWars
@@ -2662,7 +2662,6 @@ export function Sumo({
               : SUMO_CHARACTER_OPTIONS.map((opt, i) => {
                   const swatchMap: Record<string, string[]> = {
                     warrior_mouse: ['#ef4444', '#1e293b', '#f8fafc', '#94a3b8'],
-                    fighter: ['#f59e0b', '#dc2626', '#78350f', '#fde68a'],
                     ronaldo: ['#10b981', '#dc2626', '#facc15', '#0f172a'],
                     messi: ['#38bdf8', '#facc15', '#ffffff', '#0f172a'],
                     mia: ['#ec4899', '#f472b6', '#ffffff', '#1e293b'],

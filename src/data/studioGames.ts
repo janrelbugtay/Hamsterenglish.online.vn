@@ -246,7 +246,7 @@ export const STUDIO_GAMES: Game[] = [
     id: "sumo",
     title: "Hamster Combat",
     description:
-      "3D Beach Fighting Arena! Pick Warrior Mouse or Fighter, chain 2x–3x attack combos, and knock out your rival!",
+      "3D Beach Fighting Arena! Pick your 3D champion, chain 2x–3x attack combos, and knock out your rival!",
     difficulty: "Medium",
     players: "2 Teams",
     time: "10m",

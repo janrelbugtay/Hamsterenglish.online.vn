@@ -433,7 +433,6 @@ export function announceTekkenVoice(
 export function playFighterBattleCry(
   fighter:
     | 'warrior_mouse'
-    | 'fighter'
     | 'ronaldo'
     | 'messi'
     | 'mia'
@@ -1498,16 +1497,6 @@ export const FIGHTER_SIGNATURE_SHOUTS: Record<string, FighterSignatureVoicePrese
     victorySpeech: 'Warrior victory!',
     pitch: 1.25,
     rate: 1.08,
-  },
-  fighter: {
-    superLabel: 'SHORYUU!',
-    rageLabel: 'BLADE FURY!',
-    victoryLabel: 'UNDEFEATED!',
-    superSpeech: 'Shor-yuu!',
-    rageSpeech: 'Blade fury!',
-    victorySpeech: 'Undefeated!',
-    pitch: 0.62,
-    rate: 0.88,
   },
   finn: {
     superLabel: 'KAMEHAMEHA!',

@@ -8300,31 +8300,6 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     return res.json(result);
   });
 
-  app.post("/api/treasure-go/room/:code/gift-spawn", (req, res) => {
-    const cleanCode = normalizeTreasureCode(req.params.code);
-    if (!cleanCode) return res.status(400).json({ ok: false, error: "Invalid room code" });
-    const result = triggerSharedGiftSpawnAuthoritative(cleanCode, req.body || {});
-    if (result.ok) {
-      broadcastTreasureGoRoom(cleanCode);
-    }
-    return res.json(result);
-  });
-
-  app.post("/api/treasure-go/room/:code/gift-throw", (req, res) => {
-    const cleanCode = normalizeTreasureCode(req.params.code);
-    if (!cleanCode) return res.status(400).json({ ok: false, error: "Invalid room code" });
-    const result = recordSharedGiftThrowAuthoritative(cleanCode, req.body || {});
-    if (result.throwEvent) {
-      broadcastTreasureGoEvent(cleanCode, {
-        type: "gift_throw",
-        throwEvent: result.throwEvent,
-      });
-    }
-    if (result.ok || result.state) {
-      broadcastTreasureGoRoom(cleanCode);
-    }
-    return res.json(result);
-  });
 
 
   // ============================================================================

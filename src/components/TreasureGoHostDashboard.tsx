@@ -68,6 +68,14 @@ import {
   adaptStudioQuestionsToTreasureGo,
 } from '../utils/treasureGoTypes';
 import { treasureAudio } from '../utils/treasureGoAudio';
+import {
+  TreasureGoLocalHostEngine,
+  computeLiveRemainingSec,
+  fetchTreasureGoApi,
+  markTreasureActionProcessed,
+  publishTreasureRoomToFirestore,
+  subscribeTreasureHostActions,
+} from '../utils/treasureGoTransport';
 import { TreasureGoStudentView } from './TreasureGoStudentView';
 import {
   BaamboozleBlueButton,
@@ -255,6 +263,23 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
   const wsRef = useRef<WebSocket | null>(null);
   const archivedReportIdsRef = useRef<Set<string>>(new Set());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const localEngineRef = useRef<TreasureGoLocalHostEngine | null>(null);
+  const expressAvailableRef = useRef<boolean | null>(null);
+  const roomStateRef = useRef<TreasureRoomPublicState | null>(null);
+
+  useEffect(() => {
+    roomStateRef.current = roomState;
+  }, [roomState]);
+
+  const getOrCreateLocalEngine = useCallback(
+    (code: string) => {
+      if (!localEngineRef.current || localEngineRef.current.roomCode !== code) {
+        localEngineRef.current = new TreasureGoLocalHostEngine(code, hostId);
+      }
+      return localEngineRef.current;
+    },
+    [hostId]
+  );
 
   const showToast = useCallback((msg: string) => {
     setStatusNotice(msg);
@@ -268,24 +293,27 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
     return `${window.location.origin}${window.location.pathname}?game=treasure-go&room=${roomCode}`;
   }, [roomCode]);
 
-  const syncDiscoveryDoc = useCallback((code: string, status: string, sessionTitle: string) => {
-    if (!code) return;
-    safeFirestoreWrite(async () => {
-      await setDoc(
-        doc(db, 'ttt_rooms', `treasure_go_${code}`),
-        {
-          roomCode: code,
-          gameType: 'treasure-go',
-          status,
-          closed: status === 'CLOSED',
-          hostClosed: status === 'CLOSED',
-          sessionName: sessionTitle.slice(0, 80),
-          updatedAt: Date.now(),
-        },
-        { merge: true }
-      );
-    }).catch(() => {});
-  }, []);
+  const syncDiscoveryDoc = useCallback(
+    (
+      code: string,
+      status: string,
+      sessionTitle: string,
+      stateSnapshot?: TreasureRoomPublicState | null
+    ) => {
+      if (!code) return;
+      const isClosed = status === 'CLOSED';
+      const hasExpress = expressAvailableRef.current === true;
+      const origin =
+        hasExpress && typeof window !== 'undefined' ? window.location.origin : '';
+      void publishTreasureRoomToFirestore(code, isClosed ? null : stateSnapshot || roomStateRef.current, {
+        closed: isClosed,
+        sessionName: sessionTitle,
+        hostApiOrigin: origin,
+        firestoreMode: !hasExpress,
+      });
+    },
+    []
+  );
 
   const fetchSessionHistory = useCallback(async () => {
     const combined = new Map<string, TreasureSessionReport>();
@@ -371,34 +399,63 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
       overrideSettings?: TreasureSessionSettings,
       overrideQuestions?: TreasureQuestion[]
     ) => {
-      try {
-        const res = await fetch(`/api/treasure-go/room/${targetCode}`, {
+      const activeSettings = overrideSettings || settings;
+      const activeQuestions = overrideQuestions || questions;
+      const apiRes = await fetchTreasureGoApi(
+        targetCode,
+        `/api/treasure-go/room/${targetCode}`,
+        {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             hostId,
-            settings: overrideSettings || settings,
-            questions: overrideQuestions || questions,
+            settings: activeSettings,
+            questions: activeQuestions,
             regenerateTreasures: true,
           }),
+        },
+        4500
+      );
+
+      if (apiRes.ok && apiRes.isJson && apiRes.data?.state) {
+        expressAvailableRef.current = true;
+        const data = apiRes.data;
+        setRoomState(data.state);
+        setSettings(data.state.settings);
+        await publishTreasureRoomToFirestore(targetCode, data.state, {
+          closed: false,
+          sessionName: data.state.settings.sessionName,
+          hostApiOrigin: typeof window !== 'undefined' ? window.location.origin : '',
+          firestoreMode: false,
         });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.state) {
-            setRoomState(data.state);
-            setSettings(data.state.settings);
-            syncDiscoveryDoc(targetCode, data.state.status, data.state.settings.sessionName);
-          }
-          if (Array.isArray(data.questions) && data.questions.length > 0) {
-            setQuestions(data.questions);
-          }
-          if (data.report) {
-            setActiveReport(data.report);
-          }
+        if (Array.isArray(data.questions) && data.questions.length > 0) {
+          setQuestions(data.questions);
         }
-      } catch {}
+        if (data.report) {
+          setActiveReport(data.report);
+        }
+        return;
+      }
+
+      // Express API unavailable (e.g. static hosting on hamsterenglish.online) -> run local authoritative host engine + Firestore sync!
+      expressAvailableRef.current = false;
+      const engine = getOrCreateLocalEngine(targetCode);
+      const localState = engine.initOrUpdate({
+        hostId,
+        settings: activeSettings,
+        questions: activeQuestions,
+        regenerateTreasures: true,
+      });
+      setRoomState(localState);
+      setSettings(localState.settings);
+      await publishTreasureRoomToFirestore(targetCode, localState, {
+        closed: false,
+        sessionName: localState.settings.sessionName,
+        hostApiOrigin: '',
+        firestoreMode: true,
+      });
     },
-    [hostId, questions, settings, syncDiscoveryDoc]
+    [getOrCreateLocalEngine, hostId, questions, settings]
   );
 
   const handleHostNow = useCallback(async () => {
@@ -427,7 +484,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
     setSettings(finalSettings);
     setQuestions(finalQuestions);
     treasureAudio.playTreasureDetected();
-    // Register room on server FIRST so the Game ID is immediately valid for students
+    // Register room on Express and/or Firestore FIRST so the Game ID & QR code are immediately valid for students
     await bootstrapRoom(roomCode, finalSettings, finalQuestions);
     setHostViewPhase('LOBBY');
   }, [bootstrapRoom, questions, roomCode, settings]);
@@ -444,14 +501,83 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
         bc = new BroadcastChannel(`treasure_go_net_${roomCode}`);
         bc.onmessage = (ev) => {
           if (ev?.data?.type === 'ping_host') {
-            bc?.postMessage({ type: 'pong_host', roomCode });
+            bc?.postMessage({ type: 'pong_host', roomCode, state: roomStateRef.current });
           }
         };
       } catch {}
     }
 
-    const connectWs = () => {
+    // Subscribe to Firestore student actions subcollection (bridges static hosts like hamsterenglish.online & multi-instance Cloud Run)
+    const unsubActions = subscribeTreasureHostActions(roomCode, async (action) => {
       if (disposed) return;
+
+      // Path A: Express backend is active on this host -> forward student action into Express & mirror state to Firestore
+      if (expressAvailableRef.current === true) {
+        let endpoint = '';
+        if (action.type === 'join') endpoint = `/api/treasure-go/room/${roomCode}/player`;
+        else if (action.type === 'gift-spawn') endpoint = `/api/treasure-go/room/${roomCode}/gift-spawn`;
+        else if (action.type === 'gift-question') endpoint = `/api/treasure-go/room/${roomCode}/gift-question`;
+        else if (action.type === 'gift-throw') endpoint = `/api/treasure-go/room/${roomCode}/gift-throw`;
+        else if (action.type === 'answer') endpoint = `/api/treasure-go/room/${roomCode}/answer`;
+
+        if (endpoint) {
+          const forwarded = await fetchTreasureGoApi(
+            roomCode,
+            endpoint,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ playerId: action.playerId, ...action.payload }),
+            },
+            4000
+          );
+          if (forwarded.ok && forwarded.isJson && forwarded.data) {
+            if (forwarded.data.state) {
+              setRoomState(forwarded.data.state);
+              syncDiscoveryDoc(
+                roomCode,
+                forwarded.data.state.status,
+                forwarded.data.state.settings.sessionName,
+                forwarded.data.state
+              );
+            }
+            await markTreasureActionProcessed(roomCode, action.id, action.seq, forwarded.data);
+            return;
+          }
+        }
+      }
+
+      // Path B: Static host / local authoritative engine -> process action directly & publish updated room state to Firestore
+      const engine = getOrCreateLocalEngine(roomCode);
+      if (engine.treasures.size === 0) {
+        engine.initOrUpdate({ hostId, settings, questions, regenerateTreasures: true });
+      }
+      let result: Record<string, any> = { ok: false };
+      if (action.type === 'join') {
+        result = engine.joinOrUpdatePlayer({ playerId: action.playerId, ...action.payload });
+      } else if (action.type === 'gift-spawn') {
+        result = engine.triggerGiftSpawn(action.payload);
+      } else if (action.type === 'gift-question') {
+        result = engine.submitGiftQuestion({ playerId: action.playerId, ...action.payload });
+      } else if (action.type === 'gift-throw') {
+        result = engine.recordGiftThrow({ playerId: action.playerId, ...action.payload });
+      } else if (action.type === 'answer') {
+        result = engine.submitAnswer({ playerId: action.playerId, ...action.payload });
+      }
+
+      const nextState = result.state || engine.getPublicState();
+      setRoomState(nextState);
+      await publishTreasureRoomToFirestore(roomCode, nextState, {
+        closed: false,
+        sessionName: nextState.settings.sessionName,
+        hostApiOrigin: expressAvailableRef.current === true && typeof window !== 'undefined' ? window.location.origin : '',
+        firestoreMode: expressAvailableRef.current !== true,
+      });
+      await markTreasureActionProcessed(roomCode, action.id, action.seq, result);
+    });
+
+    const connectWs = () => {
+      if (disposed || expressAvailableRef.current === false) return;
       try {
         const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const url = `${proto}//${window.location.host}/ws/treasure-go?room=${encodeURIComponent(
@@ -465,6 +591,12 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
             const msg = JSON.parse(ev.data);
             if (msg.type === 'room_state' && msg.state) {
               setRoomState(msg.state);
+              syncDiscoveryDoc(
+                roomCode,
+                msg.state.status,
+                msg.state.settings.sessionName,
+                msg.state
+              );
               if (Array.isArray(msg.questions) && msg.questions.length > 0) {
                 setQuestions(msg.questions);
               }
@@ -476,37 +608,64 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
         };
 
         ws.onclose = () => {
-          if (!disposed) {
-            reconnectTimer = window.setTimeout(connectWs, 2200);
+          if (!disposed && expressAvailableRef.current !== false) {
+            reconnectTimer = window.setTimeout(connectWs, 2500);
           }
         };
       } catch {}
     };
 
-    connectWs();
+    if (expressAvailableRef.current !== false) {
+      connectWs();
+    }
 
-    const pollId = window.setInterval(async () => {
-      if (disposed) return;
-      try {
-        const res = await fetch(`/api/treasure-go/room/${roomCode}?host=1`, {
-          cache: 'no-store',
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.exists && data.state) {
-            setRoomState(data.state);
-            if (data.report) setActiveReport(data.report);
-          } else if (!data.exists) {
-            // Auto-heal: re-register room on server if server restarted while host lobby stayed open
-            bootstrapRoom(roomCode);
-          }
+    // 1-second local lifecycle tick when running in Firestore/Static Host Mode
+    const localTickId = window.setInterval(() => {
+      if (disposed || expressAvailableRef.current !== false) return;
+      const engine = localEngineRef.current;
+      if (!engine || engine.roomCode !== roomCode) return;
+      if (engine.status !== 'ACTIVE') return;
+      const { changed, endedNow } = engine.tick(Date.now());
+      const nextState = engine.getPublicState();
+      setRoomState(nextState);
+      if (changed) {
+        if (endedNow) {
+          setActiveReport(engine.buildReport());
         }
-      } catch {}
+        void publishTreasureRoomToFirestore(roomCode, nextState, {
+          closed: false,
+          sessionName: nextState.settings.sessionName,
+          hostApiOrigin: '',
+          firestoreMode: true,
+        });
+      }
+    }, 1000);
+
+    // Express HTTP poll (only when Express backend is active)
+    const pollId = window.setInterval(async () => {
+      if (disposed || expressAvailableRef.current === false) return;
+      const apiRes = await fetchTreasureGoApi(
+        roomCode,
+        `/api/treasure-go/room/${roomCode}?host=1`,
+        undefined,
+        3500
+      );
+      if (apiRes.ok && apiRes.isJson && apiRes.data) {
+        if (apiRes.data.exists && apiRes.data.state) {
+          setRoomState(apiRes.data.state);
+          if (apiRes.data.report) setActiveReport(apiRes.data.report);
+        } else if (!apiRes.data.exists) {
+          // Auto-heal: re-register room on server if server restarted while host lobby stayed open
+          void bootstrapRoom(roomCode);
+        }
+      }
     }, 2500);
 
     return () => {
       disposed = true;
+      unsubActions();
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      window.clearInterval(localTickId);
       window.clearInterval(pollId);
       try {
         bc?.close();
@@ -518,7 +677,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
         wsRef.current = null;
       }
     };
-  }, [roomCode, hostId, hostViewPhase, bootstrapRoom]);
+  }, [roomCode, hostId, hostViewPhase, bootstrapRoom, getOrCreateLocalEngine, syncDiscoveryDoc, settings, questions]);
 
   useEffect(() => {
     if (!roomState) return;
@@ -537,29 +696,41 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
       treasures?: TreasureNode[];
       regenerateTreasures?: boolean;
     }) => {
-      try {
-        const res = await fetch(`/api/treasure-go/room/${roomCode}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            hostId,
-            ...payload,
-          }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.state) {
-            setRoomState(data.state);
-            setSettings(data.state.settings);
-            syncDiscoveryDoc(roomCode, data.state.status, data.state.settings.sessionName);
-          }
+      if (expressAvailableRef.current !== false) {
+        const apiRes = await fetchTreasureGoApi(
+          roomCode,
+          `/api/treasure-go/room/${roomCode}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              hostId,
+              ...payload,
+            }),
+          },
+          4000
+        );
+        if (apiRes.ok && apiRes.isJson && apiRes.data?.state) {
+          expressAvailableRef.current = true;
+          const data = apiRes.data;
+          setRoomState(data.state);
+          setSettings(data.state.settings);
+          syncDiscoveryDoc(roomCode, data.state.status, data.state.settings.sessionName, data.state);
           if (Array.isArray(data.questions) && data.questions.length > 0) {
             setQuestions(data.questions);
           }
+          return;
         }
-      } catch {}
+      }
+
+      expressAvailableRef.current = false;
+      const engine = getOrCreateLocalEngine(roomCode);
+      const nextState = engine.initOrUpdate({ hostId, ...payload });
+      setRoomState(nextState);
+      setSettings(nextState.settings);
+      syncDiscoveryDoc(roomCode, nextState.status, nextState.settings.sessionName, nextState);
     },
-    [hostId, roomCode, syncDiscoveryDoc]
+    [getOrCreateLocalEngine, hostId, roomCode, syncDiscoveryDoc]
   );
 
   const sendHostControl = useCallback(
@@ -581,49 +752,74 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
         teamId?: string;
       }
     ) => {
-      try {
-        const res = await fetch(`/api/treasure-go/room/${roomCode}/control`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action,
-            ...extra,
-          }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.state) {
-            setRoomState(data.state);
-            syncDiscoveryDoc(roomCode, data.state.status, data.state.settings.sessionName);
-            if (action === 'start') {
-              treasureAudio.playChestOpen('golden');
-              setHostViewPhase('LIVE');
-              showToast('Treasure hunt started for all connected students.');
-            } else if (action === 'pause') {
-              showToast('Game paused on all student screens.');
-            } else if (action === 'resume') {
-              treasureAudio.playTreasureDetected();
-              showToast('Game resumed.');
-            } else if (action === 'end') {
-              treasureAudio.playVictoryFanfare();
-              setActiveTab('reports');
-              showToast('Session completed. Final report generated.');
-            } else if (action === 'auto-balance-teams' || action === 'shuffle-teams') {
-              showToast('Explorers shuffled across active teams.');
-            } else if (action === 'remove-player') {
-              showToast('Explorer removed from lobby.');
-            } else if (action === 'trigger-event') {
-              treasureAudio.playBadgeUnlocked();
-              showToast('Live classroom bonus event triggered.');
-            }
-          }
-          if (data.report) {
-            setActiveReport(data.report);
-          }
+      let nextState: TreasureRoomPublicState | null = null;
+      let nextReport: TreasureSessionReport | null = null;
+
+      if (expressAvailableRef.current !== false) {
+        const apiRes = await fetchTreasureGoApi(
+          roomCode,
+          `/api/treasure-go/room/${roomCode}/control`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action,
+              ...extra,
+            }),
+          },
+          4000
+        );
+        if (apiRes.ok && apiRes.isJson && apiRes.data?.state) {
+          expressAvailableRef.current = true;
+          nextState = apiRes.data.state;
+          if (apiRes.data.report) nextReport = apiRes.data.report;
         }
-      } catch {}
+      }
+
+      if (!nextState) {
+        expressAvailableRef.current = false;
+        const engine = getOrCreateLocalEngine(roomCode);
+        if (engine.treasures.size === 0) {
+          engine.initOrUpdate({ hostId, settings, questions, regenerateTreasures: true });
+        }
+        const localRes = engine.performControl(action, extra);
+        nextState = {
+          ...localRes.state,
+          remainingSec: computeLiveRemainingSec(localRes.state),
+        };
+        if (localRes.report) nextReport = localRes.report;
+      }
+
+      if (nextState) {
+        setRoomState(nextState);
+        syncDiscoveryDoc(roomCode, nextState.status, nextState.settings.sessionName, nextState);
+        if (action === 'start') {
+          treasureAudio.playChestOpen('golden');
+          setHostViewPhase('LIVE');
+          showToast('Treasure hunt started for all connected students.');
+        } else if (action === 'pause') {
+          showToast('Game paused on all student screens.');
+        } else if (action === 'resume') {
+          treasureAudio.playTreasureDetected();
+          showToast('Game resumed.');
+        } else if (action === 'end') {
+          treasureAudio.playVictoryFanfare();
+          setActiveTab('reports');
+          showToast('Session completed. Final report generated.');
+        } else if (action === 'auto-balance-teams' || action === 'shuffle-teams') {
+          showToast('Explorers shuffled across active teams.');
+        } else if (action === 'remove-player') {
+          showToast('Explorer removed from lobby.');
+        } else if (action === 'trigger-event') {
+          treasureAudio.playBadgeUnlocked();
+          showToast('Live classroom bonus event triggered.');
+        }
+      }
+      if (nextReport) {
+        setActiveReport(nextReport);
+      }
     },
-    [roomCode, showToast, syncDiscoveryDoc]
+    [getOrCreateLocalEngine, hostId, questions, roomCode, settings, showToast, syncDiscoveryDoc]
   );
 
   const handleCreateNewSession = useCallback(

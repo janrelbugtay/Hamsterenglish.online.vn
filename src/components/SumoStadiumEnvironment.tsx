@@ -34,12 +34,6 @@ export const SUMO_CHARACTER_OPTIONS: SumoCharacterOption[] = [
     badge: 'WM',
   },
   {
-    id: 'fighter',
-    name: 'Fighter',
-    title: 'Golden samurai armor, fast kicks & power punches • Right Corner',
-    badge: 'FG',
-  },
-  {
     id: 'ronaldo',
     name: 'Ronaldo',
     title: 'Blazing soccer ball shots plus power kicks & punches • Center Pitch',

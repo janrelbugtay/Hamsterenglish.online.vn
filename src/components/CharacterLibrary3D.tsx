@@ -45,14 +45,6 @@ export const GAME_GLB_CHARACTERS: GlbLibraryCharacter[] = [
     builtIn: true,
   },
   {
-    id: 'fighter',
-    name: 'Fighter',
-    game: 'Characters',
-    glbUrl: '/models/fighter.glb?v=10anims',
-    fileName: 'fighter.glb',
-    builtIn: true,
-  },
-  {
     id: 'ronaldo',
     name: 'Ronaldo',
     game: 'Characters',

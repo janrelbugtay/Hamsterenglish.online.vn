@@ -16,7 +16,6 @@ import {
 
 export type SumoCharacterType =
   | 'warrior_mouse'
-  | 'fighter'
   | 'ronaldo'
   | 'messi'
   | 'mia'
@@ -113,7 +112,6 @@ export type SumoAnimPreset =
 
 export type SumoFighterKey =
   | 'warrior_mouse'
-  | 'fighter'
   | 'ronaldo'
   | 'messi'
   | 'mia'
@@ -138,7 +136,6 @@ const PROCEDURAL_FIGHTER_KEYS = new Set<ProceduralFighterKey>([
 
 export const SUMO_MODEL_URLS: Partial<Record<SumoFighterKey, string>> = {
   warrior_mouse: '/models/warrior-mouse.glb?v=10anims',
-  fighter: '/models/fighter.glb?v=10anims',
   ronaldo: '/models/ronaldo.glb?v=12anims',
   messi: '/models/messi-goat.glb?v=12anims',
   mia: '/models/mia.glb?v=14anims',
@@ -155,7 +152,6 @@ export const SUMO_MODEL_URLS: Partial<Record<SumoFighterKey, string>> = {
 
 export const FIGHTER_DISPLAY_NAMES: Record<SumoFighterKey, string> = {
   warrior_mouse: 'Warrior Mouse',
-  fighter: 'Fighter',
   ronaldo: 'Ronaldo',
   messi: 'Messi GOAT',
   mia: 'Mia',
@@ -186,7 +182,6 @@ export function resolveSumoFighterKey(
   team: 'left' | 'right' = 'left'
 ): SumoFighterKey {
   if (character === 'warrior_mouse') return 'warrior_mouse';
-  if (character === 'fighter') return 'fighter';
   if (character === 'ronaldo') return 'ronaldo';
   if (character === 'messi') return 'messi';
   if (character === 'mia') return 'mia';
@@ -216,9 +211,9 @@ export function resolveSumoFighterKey(
     return 'warrior_mouse';
   }
   if (character === 'panda' || character === 'tiger') {
-    return 'fighter';
+    return 'ronaldo';
   }
-  return team === 'right' ? 'fighter' : 'warrior_mouse';
+  return team === 'right' ? 'ronaldo' : 'warrior_mouse';
 }
 
 // ============================================================================
@@ -564,7 +559,7 @@ export function preloadSumoModels(
     return;
   }
 
-  const starterKeys: SumoFighterKey[] = ['warrior_mouse', 'fighter'];
+  const starterKeys: SumoFighterKey[] = ['warrior_mouse', 'ronaldo'];
   starterKeys.forEach((k) => {
     loadFighterGlbAsset(k, { priority: 'low' }).catch(() => {});
   });

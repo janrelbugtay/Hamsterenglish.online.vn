@@ -432,7 +432,7 @@ const DOJO_TEAM_PRESETS: Array<{
   {
     id: 'team-golden-1',
     name: 'Red Corner Squad',
-    character: 'fighter',
+    character: 'ronaldo',
     colorHex: '#DC2626',
     bgClass: 'from-rose-600 to-red-700',
     borderClass: 'border-rose-300'
@@ -504,7 +504,7 @@ const DOJO_TEAM_PRESETS: Array<{
   {
     id: 'team-silver-6',
     name: 'Golden Fighters',
-    character: 'fighter',
+    character: 'ronaldo',
     colorHex: '#D97706',
     bgClass: 'from-amber-600 to-yellow-700',
     borderClass: 'border-amber-300'
@@ -6246,7 +6246,7 @@ export function SumoRoyaleMultiplayer({
                           </div>
                           <SumoCharacter
                             team="right"
-                            character={bRight?.character || 'fighter'}
+                            character={bRight?.character || 'ronaldo'}
                             size="card"
                           />
                           <div className="mt-1 scale-90 sm:scale-100">
@@ -6318,7 +6318,7 @@ export function SumoRoyaleMultiplayer({
                   <div className="p-2 sm:p-4 rounded-2xl sm:rounded-3xl bg-white/95 border-[2.5px] sm:border-[3px] border-rose-400 shadow-md">
                     <SumoCharacter
                       team="right"
-                      character={rightFighter?.character || 'fighter'}
+                      character={rightFighter?.character || 'ronaldo'}
                       compact={!isMobileClient}
                       size={isMobileClient ? 'card' : undefined}
                     />
@@ -6803,7 +6803,7 @@ export function SumoRoyaleMultiplayer({
                 leftName={arenaLeft?.name || 'Blue Fighter'}
                 rightName={arenaRight?.name || 'Red Fighter'}
                 leftCharacter={arenaLeft?.character || 'warrior_mouse'}
-                rightCharacter={arenaRight?.character || 'fighter'}
+                rightCharacter={arenaRight?.character || 'ronaldo'}
                 battlePos={liveBattlePos}
                 leftHp={displayMatchup?.leftHp}
                 rightHp={displayMatchup?.rightHp}
@@ -6916,7 +6916,7 @@ export function SumoRoyaleMultiplayer({
                             leftStunned={bLeftIsMe && studentStunned}
                             rightStunned={!bLeftIsMe && studentStunned}
                             leftCharacter={bLeft?.character || 'warrior_mouse'}
-                            rightCharacter={bRight?.character || 'fighter'}
+                            rightCharacter={bRight?.character || 'ronaldo'}
                             leftName={bLeft?.name || 'Blue Team'}
                             rightName={bRight?.name || 'Red Team'}
                             leftTeamMembers={matchType === 'teams' ? bLeft?.members : undefined}
@@ -6975,7 +6975,7 @@ export function SumoRoyaleMultiplayer({
                   leftFrozen={isFightingInDisplay && amILeftInDisplay && studentFrozen}
                   rightFrozen={isFightingInDisplay && !amILeftInDisplay && studentFrozen}
                   leftCharacter={arenaLeft?.character || 'warrior_mouse'}
-                  rightCharacter={arenaRight?.character || 'fighter'}
+                  rightCharacter={arenaRight?.character || 'ronaldo'}
                   leftName={arenaLeft?.name || 'Blue Team'}
                   rightName={arenaRight?.name || 'Red Team'}
                   leftTeamMembers={matchType === 'teams' ? arenaLeft?.members : undefined}
@@ -7255,7 +7255,7 @@ export function SumoRoyaleMultiplayer({
                 leftName={showcaseLeft?.name || 'Blue Fighter'}
                 rightName={showcaseRight?.name || 'Red Fighter'}
                 leftCharacter={showcaseLeft?.character || 'warrior_mouse'}
-                rightCharacter={showcaseRight?.character || 'fighter'}
+                rightCharacter={showcaseRight?.character || 'ronaldo'}
                 battlePos={showcaseMatchup?.battlePos ?? 50}
                 leftHp={showcaseMatchup?.leftHp}
                 rightHp={showcaseMatchup?.rightHp}
@@ -7338,7 +7338,7 @@ export function SumoRoyaleMultiplayer({
                             leftPushing={false}
                             rightPushing={false}
                             leftCharacter={bLeft?.character || 'warrior_mouse'}
-                            rightCharacter={bRight?.character || 'fighter'}
+                            rightCharacter={bRight?.character || 'ronaldo'}
                             leftName={bLeft?.name || 'Blue Fighter'}
                             rightName={bRight?.name || 'Red Fighter'}
                             leftTeamMembers={matchType === 'teams' ? bLeft?.members : undefined}
@@ -7386,7 +7386,7 @@ export function SumoRoyaleMultiplayer({
                   leftPushing={false}
                   rightPushing={false}
                   leftCharacter={showcaseLeft?.character || 'warrior_mouse'}
-                  rightCharacter={showcaseRight?.character || 'fighter'}
+                  rightCharacter={showcaseRight?.character || 'ronaldo'}
                   leftName={showcaseLeft?.name || 'Blue Fighter'}
                   rightName={showcaseRight?.name || 'Red Fighter'}
                   leftTeamMembers={matchType === 'teams' ? showcaseLeft?.members : undefined}
