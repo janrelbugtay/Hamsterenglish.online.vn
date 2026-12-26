@@ -71,6 +71,7 @@ export const TreasureGo: React.FC<TreasureGoProps> = ({ onViewChange, initialGam
   return (
     <TreasureGoHostDashboard
       initialGame={initialGame}
+      onViewChange={onViewChange}
       onSwitchToStudentJoin={(pin) => {
         if (pin) setStudentRoomPin(pin);
         setRole('student');

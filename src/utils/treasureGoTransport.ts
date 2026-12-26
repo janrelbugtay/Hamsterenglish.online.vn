@@ -35,10 +35,13 @@ import {
 } from './treasureGoTypes';
 
 const ROOM_TTL_MS = 3 * 60 * 60 * 1000;
-const GIFT_AUTO_SPAWN_DELAY_MS = 30_000;
-const GIFT_FIRST_SPAWN_DELAY_MS = 8_000;
+const GIFT_AUTO_SPAWN_DELAY_MS = 18_000;
+const GIFT_FIRST_SPAWN_DELAY_MS = 3_500;
 const GIFT_MAX_CATCH_WINDOW_MS = 60_000;
-const GIFT_POST_CATCH_DISPLAY_MS = 1_900;
+const GIFT_WRAPPING_STEAL_WINDOW_MS = 2_300;
+const GIFT_SOLO_WRAPPING_WINDOW_MS = 1_050;
+const GIFT_STEAL_EXTEND_MS = 1_550;
+const GIFT_POST_CATCH_DISPLAY_MS = 1_800;
 
 export function normalizeTreasurePin(raw: unknown): string {
   return String(raw || '')
@@ -99,7 +102,7 @@ export async function fetchTreasureGoApi<T = any>(
   roomCode: string,
   path: string,
   init?: RequestInit,
-  timeoutMs = 4200
+  timeoutMs = 2000
 ): Promise<SafeApiResult<T>> {
   const bases = getCandidateApiBases(roomCode);
   let last: SafeApiResult<T> = {
@@ -360,7 +363,8 @@ export type TreasureStudentActionType =
   | 'gift-spawn'
   | 'gift-question'
   | 'gift-throw'
-  | 'answer';
+  | 'answer'
+  | 'rtc-offer';
 
 export interface TreasureActionDoc {
   id: string;
@@ -725,7 +729,12 @@ export class TreasureGoLocalHostEngine {
     );
   }
 
-  private spawnSharedGift(now: number, anchorYawDeg?: number, anchorPitchDeg?: number) {
+  private spawnSharedGift(
+    now: number,
+    anchorYawDeg?: number,
+    anchorPitchDeg?: number,
+    spawnedByPlayerId?: string
+  ) {
     const toy = pickWeightedGiftToy();
     const coinValue = Math.round(
       toy.minCoins + Math.random() * (toy.maxCoins - toy.minCoins)
@@ -751,11 +760,70 @@ export class TreasureGoLocalHostEngine {
       status: 'active',
       wrapHits: 0,
       requiredWraps: toy.requiresExpensiveWrap ? 2 : 1,
+      spawnedByPlayerId: spawnedByPlayerId || undefined,
     };
     this.addActivity({
       kind: 'discovery',
       message: `A ${toy.rarityLabel} ${toy.name} (${coinValue} Coins) appeared in the classroom!`,
     });
+  }
+
+  private finalizeWrappedGift(now: number): boolean {
+    const present = this.sharedGiftPresent;
+    if (!present || present.status !== 'wrapping') return false;
+    if (now < (present.wrappingUntil || 0)) return false;
+
+    const holderId = present.wrappingByPlayerId || '';
+    const holder = this.players.get(holderId);
+    const toyDef = GIFT_TOY_CATALOG.find((t) => t.id === present.toyId) || GIFT_TOY_CATALOG[0];
+    const wrapDef =
+      GIFT_WRAP_DEFS.find((w) => w.id === present.wrappingWithWrapId) || GIFT_WRAP_DEFS[2];
+    const goldRushMult = this.activeEvent?.type === 'GOLD_RUSH' ? 2 : 1;
+    const totalCoinsEarned = Math.round(
+      present.coinValue * (this.settings.goldMultiplier || 1) * goldRushMult
+    );
+
+    present.status = 'caught';
+    present.caughtByPlayerId = holder?.id || holderId;
+    present.caughtByPlayerName =
+      holder?.displayName || present.wrappingByPlayerName || 'Explorer';
+    present.caughtWithWrapId = wrapDef.id;
+    present.caughtAt = now;
+
+    if (holder) {
+      holder.gold += totalCoinsEarned;
+      holder.treasuresCollected += 1;
+      holder.xp += Math.max(20, Math.round(totalCoinsEarned * 0.35));
+      holder.gems += toyDef.rarity === 'legendary' ? 10 : toyDef.rarity === 'epic' ? 5 : 2;
+      holder.lastSeenAt = now;
+
+      const mappedRarity: TreasureChestRarity =
+        toyDef.rarity === 'legendary'
+          ? 'legendary'
+          : toyDef.rarity === 'epic'
+          ? 'diamond'
+          : toyDef.rarity === 'rare'
+          ? 'golden'
+          : 'wooden';
+      if (!holder.discoveredRarities.includes(mappedRarity)) {
+        holder.discoveredRarities.push(mappedRarity);
+      }
+
+      const msg = present.stolenFromPlayerName
+        ? `${holder.displayName} STOLE a ${toyDef.rarityLabel} ${toyDef.name} from ${present.stolenFromPlayerName} (+${totalCoinsEarned} Coins)!`
+        : `${holder.displayName} wrapped a ${toyDef.rarityLabel} ${toyDef.name} with ${wrapDef.name} (+${totalCoinsEarned} Coins)!`;
+
+      this.addActivity({
+        kind: 'correct',
+        message: msg,
+        teamId: holder.teamId,
+        playerName: holder.displayName,
+        goldDelta: totalCoinsEarned,
+        rarity: mappedRarity,
+      });
+    }
+
+    return true;
   }
 
   initOrUpdate(payload: {
@@ -780,8 +848,10 @@ export class TreasureGoLocalHostEngine {
         this.bossHp = this.bossMaxHp;
       }
     }
+    let questionsUpdated = false;
     if (Array.isArray(payload.questions) && payload.questions.length > 0) {
       this.questions = payload.questions;
+      questionsUpdated = true;
     }
     if (Array.isArray(payload.treasures)) {
       const next = new Map<string, TreasureNode>();
@@ -797,7 +867,11 @@ export class TreasureGoLocalHostEngine {
       });
       this.treasures = next;
       this.settings.totalTreasures = next.size;
-    } else if (payload.regenerateTreasures || this.treasures.size === 0) {
+    } else if (
+      payload.regenerateTreasures ||
+      this.treasures.size === 0 ||
+      (questionsUpdated && this.status === 'LOBBY')
+    ) {
       this.treasures = generateLocalTreasures(
         this.settings.totalTreasures,
         this.questions,
@@ -964,11 +1038,16 @@ export class TreasureGoLocalHostEngine {
     return { exists: true, state: this.getPublicState() };
   }
 
-  triggerGiftSpawn(payload: { anchorYawDeg?: number; anchorPitchDeg?: number }) {
+  triggerGiftSpawn(payload: {
+    playerId?: string;
+    anchorYawDeg?: number;
+    anchorPitchDeg?: number;
+  }) {
     const now = Date.now();
     if (this.status !== 'ACTIVE') return { ok: false, state: this.getPublicState() };
+    this.tick(now);
     if (!this.sharedGiftPresent) {
-      this.spawnSharedGift(now, payload.anchorYawDeg, payload.anchorPitchDeg);
+      this.spawnSharedGift(now, payload.anchorYawDeg, payload.anchorPitchDeg, payload.playerId);
     }
     return { ok: true, present: this.sharedGiftPresent, state: this.getPublicState() };
   }
@@ -1047,6 +1126,60 @@ export class TreasureGoLocalHostEngine {
     const toyDef = GIFT_TOY_CATALOG.find((t) => t.id === present.toyId) || GIFT_TOY_CATALOG[0];
     const wrapDef = GIFT_WRAP_DEFS.find((w) => w.id === payload.wrapId) || GIFT_WRAP_DEFS[2];
     const avatarEmoji = EXPLORER_AVATARS.find((a) => a.id === player.avatarId)?.emoji || '🧭';
+    const goldRushMult = this.activeEvent?.type === 'GOLD_RUSH' ? 2 : 1;
+    const totalCoinsEarned = Math.round(
+      present.coinValue * (this.settings.goldMultiplier || 1) * goldRushMult
+    );
+
+    // CONTESTED STEAL PATH: Another player throws a wrap while someone is wrapping -> STEAL IT!
+    if (present.status === 'wrapping') {
+      if (present.wrappingByPlayerId === player.id) {
+        return {
+          ok: true,
+          outcome: 'wrapping',
+          wrappingUntil: present.wrappingUntil,
+          coinsEarned: totalCoinsEarned,
+          toyName: toyDef.name,
+          wrapId: wrapDef.id,
+          state: this.getPublicState(),
+        };
+      }
+
+      const stolenFromName = present.wrappingByPlayerName || 'another player';
+      present.wrappingByPlayerId = player.id;
+      present.wrappingByPlayerName = player.displayName;
+      present.wrappingWithWrapId = wrapDef.id;
+      present.stolenFromPlayerName = stolenFromName;
+      present.stealCount = (present.stealCount || 0) + 1;
+      present.wrappingUntil = now + GIFT_STEAL_EXTEND_MS;
+      player.lastSeenAt = now;
+
+      const stealEvent: SharedGiftThrowEvent = {
+        throwId: `throw-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        presentId: present.id,
+        playerId: player.id,
+        playerName: player.displayName,
+        playerAvatarEmoji: avatarEmoji,
+        wrapId: wrapDef.id,
+        outcome: 'stolen',
+        stolenFromPlayerName: stolenFromName,
+        coinsEarned: totalCoinsEarned,
+        createdAt: now,
+      };
+      this.recentGiftThrows = [...this.recentGiftThrows.slice(-11), stealEvent];
+
+      return {
+        ok: true,
+        outcome: 'stolen',
+        stolenFromPlayerName: stolenFromName,
+        wrappingUntil: present.wrappingUntil,
+        coinsEarned: totalCoinsEarned,
+        toyName: toyDef.name,
+        wrapId: wrapDef.id,
+        throwEvent: stealEvent,
+        state: this.getPublicState(),
+      };
+    }
 
     const requiredWraps = present.requiredWraps ?? (toyDef.requiresExpensiveWrap ? 2 : 1);
     const wrapPower = wrapDef.tier === 'expensive' ? 2 : 1;
@@ -1081,33 +1214,18 @@ export class TreasureGoLocalHostEngine {
       };
     }
 
-    const goldRushMult = this.activeEvent?.type === 'GOLD_RUSH' ? 2 : 1;
-    const totalCoinsEarned = Math.round(
-      present.coinValue * (this.settings.goldMultiplier || 1) * goldRushMult
-    );
-    present.status = 'caught';
-    present.caughtByPlayerId = player.id;
-    present.caughtByPlayerName = player.displayName;
-    present.caughtWithWrapId = wrapDef.id;
-    present.caughtAt = now;
+    const activeHumans = Array.from(this.players.values()).filter((p) => !p.isBot).length;
+    const wrapWindowMs =
+      activeHumans > 1 ? GIFT_WRAPPING_STEAL_WINDOW_MS : GIFT_SOLO_WRAPPING_WINDOW_MS;
 
-    player.gold += totalCoinsEarned;
-    player.treasuresCollected += 1;
-    player.xp += Math.max(20, Math.round(totalCoinsEarned * 0.35));
-    player.gems += toyDef.rarity === 'legendary' ? 10 : toyDef.rarity === 'epic' ? 5 : 2;
+    present.status = 'wrapping';
+    present.wrappingByPlayerId = player.id;
+    present.wrappingByPlayerName = player.displayName;
+    present.wrappingWithWrapId = wrapDef.id;
+    present.wrappingUntil = now + wrapWindowMs;
+    present.stolenFromPlayerName = undefined;
+    present.stealCount = 0;
     player.lastSeenAt = now;
-
-    const mappedRarity: TreasureChestRarity =
-      toyDef.rarity === 'legendary'
-        ? 'legendary'
-        : toyDef.rarity === 'epic'
-        ? 'diamond'
-        : toyDef.rarity === 'rare'
-        ? 'golden'
-        : 'wooden';
-    if (!player.discoveredRarities.includes(mappedRarity)) {
-      player.discoveredRarities.push(mappedRarity);
-    }
 
     const wrapEvent: SharedGiftThrowEvent = {
       throwId: `throw-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1121,18 +1239,11 @@ export class TreasureGoLocalHostEngine {
       createdAt: now,
     };
     this.recentGiftThrows = [...this.recentGiftThrows.slice(-11), wrapEvent];
-    this.addActivity({
-      kind: 'correct',
-      message: `${player.displayName} wrapped a ${toyDef.rarityLabel} ${toyDef.name} with ${wrapDef.name} (+${totalCoinsEarned} Coins)!`,
-      teamId: player.teamId,
-      playerName: player.displayName,
-      goldDelta: totalCoinsEarned,
-      rarity: mappedRarity,
-    });
 
     return {
       ok: true,
       outcome: 'wrapping',
+      wrappingUntil: present.wrappingUntil,
       coinsEarned: totalCoinsEarned,
       toyName: toyDef.name,
       wrapId: wrapDef.id,
@@ -1231,7 +1342,11 @@ export class TreasureGoLocalHostEngine {
 
     if (this.settings.huntMode === 'gift-hunt') {
       if (this.sharedGiftPresent) {
-        if (
+        if (this.sharedGiftPresent.status === 'wrapping') {
+          if (this.finalizeWrappedGift(now)) {
+            changed = true;
+          }
+        } else if (
           this.sharedGiftPresent.status === 'active' &&
           now >= this.sharedGiftPresent.expiresAt
         ) {

@@ -8085,13 +8085,13 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     });
   }
 
-  // Server-authoritative 1-second tick for shared Gift Hunt spawns & 1-minute expiration
+  // Server-authoritative 350ms tick for crisp shared Gift Hunt spawns, contested steal finalization & expiration
   const treasureGoTickInterval = setInterval(() => {
     try {
       const changedCodes = tickAllActiveTreasureRooms();
       changedCodes.forEach((code) => broadcastTreasureGoRoom(code));
     } catch {}
-  }, 1000);
+  }, 350);
   treasureGoTickInterval.unref?.();
 
   // =========================================================================
@@ -12169,6 +12169,51 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
       }
       if (msgType === "join") {
         attach(msg.roomCode, msg.playerId, Boolean(msg.isHost));
+        return;
+      }
+      // Fast-path direct same-WiFi WebSocket actions (zero HTTP POST overhead!)
+      if (msgType === "action" && client.roomCode) {
+        const reqId = String(msg.reqId || "");
+        const action = String(msg.action || "");
+        const payload = (msg.payload && typeof msg.payload === "object" ? msg.payload : {}) as Record<string, any>;
+        let result: any = null;
+        try {
+          if (action === "gift-spawn") {
+            result = triggerSharedGiftSpawnAuthoritative(client.roomCode, {
+              playerId: String(payload.playerId || client.playerId || ""),
+              anchorYawDeg: typeof payload.anchorYawDeg === "number" ? payload.anchorYawDeg : undefined,
+              anchorPitchDeg: typeof payload.anchorPitchDeg === "number" ? payload.anchorPitchDeg : undefined,
+            });
+            if (result?.ok) {
+              broadcastTreasureGoRoom(client.roomCode);
+            }
+          } else if (action === "gift-throw") {
+            result = recordSharedGiftThrowAuthoritative(client.roomCode, {
+              playerId: String(payload.playerId || client.playerId || ""),
+              presentId: String(payload.presentId || ""),
+              wrapId: payload.wrapId,
+            });
+            if (result?.throwEvent) {
+              broadcastTreasureGoEvent(client.roomCode, {
+                type: "gift_throw",
+                throwEvent: result.throwEvent,
+              });
+            }
+            broadcastTreasureGoRoom(client.roomCode);
+          } else if (action === "gift-question") {
+            result = submitGiftHuntQuestionAuthoritative(client.roomCode, {
+              playerId: String(payload.playerId || client.playerId || ""),
+              questionId: String(payload.questionId || ""),
+              answer: String(payload.answer || ""),
+            });
+            broadcastTreasureGoRoom(client.roomCode);
+          }
+        } catch {}
+        if (reqId && ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: "action_result", reqId, result }));
+          } catch {}
+        }
       }
     });
 

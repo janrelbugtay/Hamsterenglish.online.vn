@@ -682,9 +682,16 @@ export interface SharedGiftPresent {
   anchorPitchDeg: number;
   spawnedAt: number;
   expiresAt: number;
-  status: 'active' | 'caught';
+  status: 'active' | 'wrapping' | 'caught';
   wrapHits?: number;
   requiredWraps?: number;
+  spawnedByPlayerId?: string;
+  wrappingByPlayerId?: string;
+  wrappingByPlayerName?: string;
+  wrappingWithWrapId?: GiftWrapId;
+  wrappingUntil?: number;
+  stolenFromPlayerName?: string;
+  stealCount?: number;
   caughtByPlayerId?: string;
   caughtByPlayerName?: string;
   caughtWithWrapId?: GiftWrapId;
@@ -698,19 +705,22 @@ export interface SharedGiftThrowEvent {
   playerName: string;
   playerAvatarEmoji: string;
   wrapId: GiftWrapId;
-  outcome: 'wrapping' | 'hit' | 'bounced';
+  outcome: 'wrapping' | 'stolen' | 'hit' | 'bounced';
   wrapHits?: number;
   requiredWraps?: number;
+  stolenFromPlayerName?: string;
   coinsEarned?: number;
   createdAt: number;
 }
 
 export interface GiftThrowServerResult {
   ok: boolean;
-  outcome?: 'wrapping' | 'hit' | 'bounced';
+  outcome?: 'wrapping' | 'stolen' | 'hit' | 'bounced';
   wrapHits?: number;
   requiredWraps?: number;
   alreadyCaughtBy?: string;
+  stolenFromPlayerName?: string;
+  wrappingUntil?: number;
   coinsEarned?: number;
   toyName?: string;
   wrapId?: GiftWrapId;
@@ -1148,72 +1158,253 @@ export const STARTER_TREASURE_QUESTIONS: TreasureQuestion[] = [
   },
 ];
 
+export function splitStudioEmbeddedMedia(raw: unknown): { text: string; media: string } {
+  const s = String(raw ?? '').trim();
+  if (!s) return { text: '', media: '' };
+  if (s.includes('|||')) {
+    const parts = s.split('|||');
+    const text = (parts[0] || '').trim();
+    const media = parts.slice(1).join('|||').trim();
+    return { text, media };
+  }
+  if (/^(https?:\/\/|data:image\/|\/assets\/)/i.test(s)) {
+    return { text: '', media: s };
+  }
+  return { text: s, media: '' };
+}
+
 function extractPlainOptionLabel(rawOpt: string): string {
-  const s = String(rawOpt || '').trim();
-  if (!s.includes('|||')) return s;
-  return s.split('|||')[0].trim();
+  const parsed = splitStudioEmbeddedMedia(rawOpt);
+  return parsed.text || parsed.media || String(rawOpt || '').trim();
+}
+
+function serializeStudioOption(opt: any, fallbackImage?: string): string {
+  if (typeof opt === 'string') {
+    const trimmed = opt.trim();
+    if (!trimmed) return '';
+    if (fallbackImage && !trimmed.includes('|||') && !/^(https?:\/\/|data:image\/)/i.test(trimmed)) {
+      return `${trimmed}|||${fallbackImage}`;
+    }
+    return trimmed;
+  }
+  if (opt && typeof opt === 'object') {
+    const text = String(opt.text ?? opt.label ?? opt.word ?? opt.answer ?? '').trim();
+    const img = String(opt.image ?? opt.imageUrl ?? opt.media ?? fallbackImage ?? '').trim();
+    if (text && img && !text.includes('|||')) return `${text}|||${img}`;
+    return text || img;
+  }
+  return '';
+}
+
+function resolveLetterOrNumberIndex(raw: unknown, length: number): number {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw < length) {
+    return raw;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (n >= 0 && n < length) return n;
+    }
+    if (/^[A-Fa-f]$/.test(trimmed)) {
+      const idx = trimmed.toUpperCase().charCodeAt(0) - 65;
+      if (idx >= 0 && idx < length) return idx;
+    }
+  }
+  return -1;
 }
 
 export function adaptStudioQuestionsToTreasureGo(initialGame: any): TreasureQuestion[] {
   if (!initialGame || typeof initialGame !== 'object') return [];
-  const rawList =
-    (Array.isArray(initialGame.treasureQuestions) && initialGame.treasureQuestions.length > 0 && initialGame.treasureQuestions) ||
-    (Array.isArray(initialGame.customQuestions) && initialGame.customQuestions.length > 0 && initialGame.customQuestions) ||
-    (Array.isArray(initialGame.questions) && initialGame.questions.length > 0 && initialGame.questions) ||
-    [];
+
+  // Prefer the freshest active question list (customQuestions / questions from My Games & GameModeModal)
+  // before falling back to treasureQuestions, universalItems, cards, or sentences.
+  const nestedData =
+    initialGame.data && typeof initialGame.data === 'object' ? initialGame.data : null;
+
+  let rawList: any[] = [];
+  if (Array.isArray(initialGame.customQuestions) && initialGame.customQuestions.length > 0) {
+    rawList = initialGame.customQuestions;
+  } else if (Array.isArray(initialGame.questions) && initialGame.questions.length > 0) {
+    rawList = initialGame.questions;
+  } else if (Array.isArray(initialGame.treasureQuestions) && initialGame.treasureQuestions.length > 0) {
+    rawList = initialGame.treasureQuestions;
+  } else if (Array.isArray(initialGame.universalItems) && initialGame.universalItems.length > 0) {
+    rawList = initialGame.universalItems;
+  } else if (Array.isArray(initialGame.customSentences) && initialGame.customSentences.length > 0) {
+    rawList = initialGame.customSentences;
+  } else if (Array.isArray(initialGame.sentences) && initialGame.sentences.length > 0) {
+    rawList = initialGame.sentences;
+  } else if (Array.isArray(initialGame.cards) && initialGame.cards.length > 0) {
+    const cardDeck = initialGame.cards.filter((c: any) => c && typeof c === 'object');
+    const backPool = Array.from(
+      new Set(
+        cardDeck
+          .map((c: any) =>
+            serializeStudioOption(
+              c.backText || c.back || c.answer || c.definition || c.meaning || '',
+              c.backMedia || c.backImage || ''
+            )
+          )
+          .filter(Boolean)
+      )
+    );
+    rawList = cardDeck.map((c: any, idx: number) => {
+      const frontText = String(c.frontText || c.front || c.term || c.word || '').trim();
+      const frontMedia = String(c.frontMedia || c.frontImage || c.image || c.imageUrl || '').trim();
+      const backOpt = serializeStudioOption(
+        c.backText || c.back || c.answer || c.definition || c.meaning || '',
+        c.backMedia || c.backImage || ''
+      );
+      const distractors = backPool.filter((b) => b !== backOpt).slice(0, 3);
+      const options = backOpt && distractors.length >= 1 ? [backOpt, ...distractors] : backOpt ? [backOpt] : [];
+      return {
+        id: c.id || `card-tg-${idx + 1}`,
+        question: frontText || (frontMedia ? 'Look at the picture and choose the correct answer:' : ''),
+        image: frontMedia,
+        options,
+        answerIndex: 0,
+        correctAnswer: backOpt,
+      };
+    });
+  } else if (nestedData && Array.isArray(nestedData.questions) && nestedData.questions.length > 0) {
+    rawList = nestedData.questions;
+  } else if (Array.isArray(initialGame.items) && initialGame.items.length > 0) {
+    rawList = initialGame.items;
+  }
 
   if (!Array.isArray(rawList) || rawList.length === 0) return [];
+
+  const diffCycle: TreasureQuestionDifficulty[] = ['Easy', 'Medium', 'Hard', 'Expert'];
+  const rewardByDiff: Record<TreasureQuestionDifficulty, number> = {
+    Easy: 50,
+    Medium: 70,
+    Hard: 100,
+    Expert: 150,
+  };
 
   const adapted: TreasureQuestion[] = [];
   rawList.forEach((q: any, idx: number) => {
     if (!q || typeof q !== 'object') return;
-    if (q.prompt && q.correctAnswer && q.type && q.category) {
+
+    // Native TreasureQuestion passthrough (sanitize empty options & preserve exact id)
+    if (
+      typeof q.prompt === 'string' &&
+      q.prompt.trim() &&
+      typeof q.correctAnswer === 'string' &&
+      q.correctAnswer.trim() &&
+      q.type &&
+      q.category &&
+      !('answerIndex' in q) &&
+      !('rawOptions' in q)
+    ) {
+      const cleanOpts = Array.isArray(q.options)
+        ? q.options.map((o: any) => serializeStudioOption(o)).filter(Boolean)
+        : undefined;
       adapted.push({
         ...q,
         id: String(q.id || `custom-tg-${idx + 1}`),
+        options: cleanOpts && cleanOpts.length >= 2 ? cleanOpts : undefined,
       });
       return;
     }
 
-    const qImage =
-      typeof q.image === 'string' && q.image.trim()
-        ? q.image.trim()
-        : typeof q.imageUrl === 'string' && q.imageUrl.trim()
-        ? q.imageUrl.trim()
-        : undefined;
+    const rawPromptCandidate = String(
+      q.question || q.text || q.prompt || q.frontText || q.front || q.sentence || q.clue || q.word || ''
+    ).trim();
+    const parsedPrompt = splitStudioEmbeddedMedia(rawPromptCandidate);
 
-    let promptText = String(q.question || q.text || q.prompt || q.word || '').trim();
-    if (!promptText && qImage) {
+    const qImage =
+      (typeof q.image === 'string' && q.image.trim()) ||
+      (typeof q.imageUrl === 'string' && q.imageUrl.trim()) ||
+      (typeof q.mediaUrl === 'string' && q.mediaUrl.trim()) ||
+      (typeof q.gifUrl === 'string' && q.gifUrl.trim()) ||
+      (typeof q.frontMedia === 'string' && q.frontMedia.trim()) ||
+      parsedPrompt.media ||
+      undefined;
+
+    let promptText = parsedPrompt.text;
+    if (!promptText && q.fullSentence && q.blankWord) {
+      promptText = String(q.fullSentence).replace(
+        new RegExp(String(q.blankWord).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'),
+        '____'
+      );
+    } else if (!promptText && q.anagramWord) {
+      promptText = `Unscramble the letters: ${
+        Array.isArray(q.scrambledLetters) && q.scrambledLetters.length > 0
+          ? q.scrambledLetters.join(' ')
+          : String(q.anagramWord).split('').join(' ')
+      }`;
+    } else if (!promptText && q.targetSentence) {
+      promptText = 'Arrange the words to form the correct sentence:';
+    } else if (!promptText && qImage) {
       promptText = 'Look at the picture and choose the correct answer:';
     }
     if (!promptText) return;
 
-    const sourceOptions =
+    const optionImages: string[] = Array.isArray(q.optionImages)
+      ? q.optionImages.map((img: any) => (typeof img === 'string' ? img.trim() : ''))
+      : [];
+
+    const sourceOptions: any[] =
       Array.isArray(q.rawOptions) && q.rawOptions.length > 0
         ? q.rawOptions
-        : Array.isArray(q.options)
+        : Array.isArray(q.options) && q.options.length > 0
         ? q.options
+        : Array.isArray(q.choices) && q.choices.length > 0
+        ? q.choices
+        : Array.isArray(q.answers) && q.answers.length > 0
+        ? q.answers
         : [];
 
-    const rawOpts: string[] = sourceOptions
-      .map((o: any) => (typeof o === 'string' ? o.trim() : String(o?.text || '').trim()))
-      .filter(Boolean);
+    // Preserve original option indices BEFORE filtering blanks so answerIndex never shifts!
+    const indexedOpts = sourceOptions
+      .map((o: any, origIdx: number) => ({
+        origIdx,
+        value: serializeStudioOption(o, optionImages[origIdx]),
+        isCorrect: Boolean(o && typeof o === 'object' && o.isCorrect),
+      }))
+      .filter((entry) => entry.value.length > 0);
 
-    let correct = '';
-    if (typeof q.answerIndex === 'number' && rawOpts[q.answerIndex]) {
-      correct = rawOpts[q.answerIndex];
-    } else if (typeof q.correctIndex === 'number' && rawOpts[q.correctIndex]) {
-      correct = rawOpts[q.correctIndex];
-    } else if (typeof q.correct === 'number' && rawOpts[q.correct]) {
-      correct = rawOpts[q.correct];
-    } else if (typeof q.correctAnswer === 'string' && q.correctAnswer.trim()) {
-      correct = q.correctAnswer.trim();
-    } else if (typeof q.correctAnswerText === 'string' && q.correctAnswerText.trim()) {
-      correct = q.correctAnswerText.trim();
-    } else if (typeof q.answer === 'string' && q.answer.trim()) {
-      correct = q.answer.trim();
-    } else if (rawOpts.length > 0) {
-      correct = rawOpts[0];
+    const rawOpts: string[] = indexedOpts.map((entry) => entry.value);
+
+    const findByOrigIndex = (rawIdx: unknown): string => {
+      const resolved = resolveLetterOrNumberIndex(rawIdx, sourceOptions.length);
+      if (resolved < 0) return '';
+      const byOrig = indexedOpts.find((entry) => entry.origIdx === resolved);
+      if (byOrig) return byOrig.value;
+      return rawOpts[resolved] || '';
+    };
+
+    let correct =
+      findByOrigIndex(q.answerIndex) ||
+      findByOrigIndex(q.correctIndex) ||
+      findByOrigIndex(q.correct) ||
+      findByOrigIndex(q.correctOptionIndex) ||
+      (indexedOpts.find((entry) => entry.isCorrect)?.value ?? '');
+
+    if (!correct) {
+      const explicitStr = String(
+        q.correctAnswer ??
+          q.correctAnswerText ??
+          q.answer ??
+          q.blankWord ??
+          q.anagramWord ??
+          q.targetSentence ??
+          q.backText ??
+          q.back ??
+          ''
+      ).trim();
+      if (explicitStr) {
+        const matchedOpt = rawOpts.find(
+          (o) =>
+            o === explicitStr ||
+            extractPlainOptionLabel(o).toLowerCase() === extractPlainOptionLabel(explicitStr).toLowerCase()
+        );
+        correct = matchedOpt || explicitStr;
+      } else if (rawOpts.length > 0) {
+        correct = rawOpts[0];
+      }
     }
 
     if (!correct) return;
@@ -1221,18 +1412,10 @@ export function adaptStudioQuestionsToTreasureGo(initialGame: any): TreasureQues
     const plainCorrect = extractPlainOptionLabel(correct);
     const accepted = Array.from(new Set([correct, plainCorrect].filter(Boolean)));
 
-    const diffCycle: TreasureQuestionDifficulty[] = ['Easy', 'Medium', 'Hard', 'Expert'];
     const difficulty: TreasureQuestionDifficulty =
       q.difficulty && ['Easy', 'Medium', 'Hard', 'Expert'].includes(q.difficulty)
         ? q.difficulty
         : diffCycle[idx % diffCycle.length];
-
-    const rewardByDiff: Record<TreasureQuestionDifficulty, number> = {
-      Easy: 50,
-      Medium: 70,
-      Hard: 100,
-      Expert: 150,
-    };
 
     const isTrueFalse =
       rawOpts.length === 2 &&
@@ -1241,13 +1424,35 @@ export function adaptStudioQuestionsToTreasureGo(initialGame: any): TreasureQues
         return l === 'true' || l === 'false';
       });
 
+    const isSentenceOrder =
+      rawOpts.length < 2 &&
+      Boolean(q.targetSentence) &&
+      Array.isArray(q.scrambledWords) &&
+      q.scrambledWords.length >= 2;
+
+    const category: TreasureQuestionCategory =
+      q.category &&
+      ['Vocabulary', 'Grammar', 'Reading', 'Listening', 'Speaking', 'Science', 'Mathematics', 'General Knowledge'].includes(
+        q.category
+      )
+        ? q.category
+        : 'General Knowledge';
+
     adapted.push({
       id: String(q.id || `adapted-tg-${idx + 1}`),
-      category: 'General Knowledge',
+      category,
       difficulty,
-      type: rawOpts.length >= 2 ? (isTrueFalse ? 'true-false' : 'multiple-choice') : 'short-answer',
+      type:
+        rawOpts.length >= 2
+          ? isTrueFalse
+            ? 'true-false'
+            : 'multiple-choice'
+          : isSentenceOrder
+          ? 'sentence-order'
+          : 'short-answer',
       prompt: promptText,
       options: rawOpts.length >= 2 ? rawOpts : undefined,
+      words: isSentenceOrder ? q.scrambledWords.map((w: any) => String(w)) : undefined,
       correctAnswer: correct,
       acceptedAnswers: accepted,
       imageUrl: qImage,
@@ -1257,6 +1462,42 @@ export function adaptStudioQuestionsToTreasureGo(initialGame: any): TreasureQues
   });
 
   return adapted;
+}
+
+/**
+ * Converts TreasureGo questions into standard Studio multiple-choice / quiz questions
+ * so saved TreasureGo games work seamlessly in My Games, Community, and ALL other connected games.
+ */
+export function treasureQuestionsToStudioQuestions(questions: TreasureQuestion[]): any[] {
+  return (questions || []).map((q, idx) => {
+    const opts =
+      Array.isArray(q.options) && q.options.length > 0
+        ? q.options.map((o) => String(o || '').trim()).filter(Boolean)
+        : [q.correctAnswer].filter(Boolean);
+    const plainCorrect = extractPlainOptionLabel(q.correctAnswer).toLowerCase();
+    let answerIndex = opts.findIndex(
+      (o) => o === q.correctAnswer || extractPlainOptionLabel(o).toLowerCase() === plainCorrect
+    );
+    if (answerIndex < 0) answerIndex = 0;
+
+    return {
+      id: q.id || `tg_studio_${idx + 1}`,
+      text: q.prompt,
+      question: q.prompt,
+      options: opts,
+      rawOptions: opts,
+      answerIndex,
+      correct: answerIndex,
+      correctAnswer: q.correctAnswer,
+      correctAnswerText: extractPlainOptionLabel(opts[answerIndex] || q.correctAnswer),
+      image: q.imageUrl || '',
+      imageUrl: q.imageUrl || '',
+      difficulty: q.difficulty || 'Easy',
+      category: q.category || 'General Knowledge',
+      explanation: q.explanation || '',
+      points: q.rewardGold || 50,
+    };
+  });
 }
 
 export function getExplorerLevel(xp: number): { level: number; currentLevelXp: number; nextLevelXp: number } {

@@ -7,6 +7,7 @@ import {
   Crown,
   Flame,
   Gift,
+  Music,
   PauseCircle,
   Play,
   Shield,
@@ -22,6 +23,7 @@ import {
   GraphicsQualityPreset,
   MovementSafetyMode,
   SharedGiftThrowEvent,
+  splitStudioEmbeddedMedia,
   SubmitAnswerServerResult,
   TreasureNode,
   TreasureRoomPublicState,
@@ -32,8 +34,16 @@ import {
   dispatchTreasureStudentAction,
   fetchTreasureGoApi,
   fetchTreasureRoomFromFirestore,
+  getTreasureHostApiOrigin,
   subscribeTreasureRoomFromFirestore,
 } from '../utils/treasureGoTransport';
+import {
+  LanActionKind,
+  TreasureGoLanStudentClient,
+  registerActiveLanStudentClient,
+  registerActiveWsActionSender,
+} from '../utils/treasureGoLanBoost';
+import { TimerMusicHandle, TimerMusicPlayer } from './whatsMissing/TimerMusicPlayer';
 import { TreasureGoChest3DScanner } from './TreasureGoChest3D';
 import { TreasureGoGiftHuntAR } from './TreasureGoGiftHuntAR';
 import { TreasureGoDinoGame } from './TreasureGoDinoGame';
@@ -163,6 +173,17 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
   const [roomState, setRoomState] = useState<TreasureRoomPublicState | null>(null);
   const [liveGiftThrow, setLiveGiftThrow] = useState<SharedGiftThrowEvent | null>(null);
   const [isMuted, setIsMuted] = useState<boolean>(() => treasureAudio.getMuted());
+  const [musicEnabled, setMusicEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return localStorage.getItem('treasure_go_music_enabled') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const timerMusicRef = useRef<TimerMusicHandle | null>(null);
+  const wsOpenRef = useRef<boolean>(false);
+  const lanConnectedRef = useRef<boolean>(false);
 
   // Sync pinInput whenever initialRoomCode changes (e.g. from Home/Sign-in code entry)
   useEffect(() => {
@@ -249,30 +270,56 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
     setJoinError(null);
 
     try {
-      // 1. Discover room & hostApiOrigin in Firestore first
-      const fsLookup = await fetchTreasureRoomFromFirestore(cleanPin);
-      const effectivePreview = roomPreview || fsLookup.state;
-      const previewIsTeamMode = effectivePreview?.settings?.matchFormat === 'teams';
-
-      const joinPayload = {
+      const previewIsTeamModeInitial = roomPreview?.settings?.matchFormat === 'teams';
+      const baseJoinPayload = {
         playerId,
         displayName: cleanName,
         avatarId: selectedAvatarId,
-        preferredTeamId: previewIsTeamMode && selectedTeamId ? selectedTeamId : undefined,
+        preferredTeamId: previewIsTeamModeInitial && selectedTeamId ? selectedTeamId : undefined,
         connected: true,
       };
 
-      // 2. Attempt authoritative Express join (trying discovered hostApiOrigin first, then local origin)
-      const apiRes = await fetchTreasureGoApi(
-        cleanPin,
-        `/api/treasure-go/room/${cleanPin}/player`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(joinPayload),
-        },
-        4200
-      );
+      // Run Firestore discovery + local Express API join CONCURRENTLY for instant same-WiFi join!
+      const [fsLookup, fastApiRes] = await Promise.all([
+        fetchTreasureRoomFromFirestore(cleanPin),
+        fetchTreasureGoApi(
+          cleanPin,
+          `/api/treasure-go/room/${cleanPin}/player`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(baseJoinPayload),
+          },
+          1800
+        ),
+      ]);
+
+      const effectivePreview = roomPreview || fsLookup.state;
+      const previewIsTeamMode = effectivePreview?.settings?.matchFormat === 'teams';
+      const joinPayload = {
+        ...baseJoinPayload,
+        preferredTeamId: previewIsTeamMode && selectedTeamId ? selectedTeamId : undefined,
+      };
+
+      // If fast local Express join failed but Firestore revealed a different hostApiOrigin, try that origin quickly
+      let apiRes = fastApiRes;
+      if (
+        !(apiRes.ok && apiRes.isJson && apiRes.data?.exists && apiRes.data?.state) &&
+        fsLookup.hostApiOrigin &&
+        typeof window !== 'undefined' &&
+        fsLookup.hostApiOrigin !== window.location.origin.replace(/\/+$/, '')
+      ) {
+        apiRes = await fetchTreasureGoApi(
+          cleanPin,
+          `/api/treasure-go/room/${cleanPin}/player`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(joinPayload),
+          },
+          1800
+        );
+      }
 
       if (apiRes.ok && apiRes.isJson && apiRes.data?.exists && apiRes.data?.state) {
         transportModeRef.current = 'express';
@@ -281,13 +328,17 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
             localStorage.setItem('treasure_go_explorer_name', cleanName);
           } catch {}
         }
+        treasureAudio.unlockAudio();
         treasureAudio.playTreasureDetected();
         setRoomState(apiRes.data.state);
         setJoinedRoomCode(cleanPin);
+        if (!isMuted && musicEnabled && apiRes.data.state.status === 'ACTIVE') {
+          window.setTimeout(() => timerMusicRef.current?.play(), 80);
+        }
         return;
       }
 
-      // 3. Seamless Firestore live fallback when Express API is unreachable (e.g. hamsterenglish.online static host or split Cloud Run instances)
+      // 3. Seamless Firestore + Same-WiFi WebRTC LAN Boost fallback when Express API is unreachable
       if (fsLookup.exists && fsLookup.state) {
         transportModeRef.current = 'firestore';
         const dispatched = await dispatchTreasureStudentAction(
@@ -411,6 +462,31 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
       applyIncomingState(nextState);
     });
 
+    // Same-WiFi Direct WebRTC LAN Boost: establish <15ms direct DataChannel to Host on shared classroom WiFi!
+    const lanClient = new TreasureGoLanStudentClient({
+      roomCode: joinedRoomCode,
+      playerId,
+      onRoomState: (nextState) => applyIncomingState(nextState),
+      onGiftThrow: (ev) => {
+        if (ev.throwId) seenThrowIdsRef.current.add(ev.throwId);
+        setLiveGiftThrow(ev);
+      },
+      onStatusChange: (connected) => {
+        lanConnectedRef.current = connected;
+      },
+    });
+    registerActiveLanStudentClient(joinedRoomCode, lanClient);
+    void lanClient.connectViaSignal(async (offerSdp) => {
+      const res = await dispatchTreasureStudentAction<{ ok?: boolean; answerSdp?: string }>(
+        joinedRoomCode,
+        'rtc-offer',
+        playerId,
+        { offerSdp },
+        4000
+      );
+      return res.result;
+    });
+
     // Smooth 1-second local countdown timer while ACTIVE (avoids per-second Firestore writes)
     const countdownId = window.setInterval(() => {
       if (disposed) return;
@@ -422,15 +498,60 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
       });
     }, 1000);
 
+    // Direct WebSocket RPC map for instant same-WiFi gift-spawn / gift-throw / gift-question!
+    const pendingWsRpcs = new Map<
+      string,
+      { resolve: (val: unknown) => void; timer: number }
+    >();
+
+    const wsActionSender = <T = unknown>(
+      action: LanActionKind,
+      payload: Record<string, unknown>,
+      timeoutMs = 1500
+    ): Promise<T | null> => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve(null);
+      const reqId = `ws-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      return new Promise<T | null>((resolve) => {
+        const timer = window.setTimeout(() => {
+          pendingWsRpcs.delete(reqId);
+          resolve(null);
+        }, timeoutMs);
+        pendingWsRpcs.set(reqId, {
+          resolve: (val) => resolve((val as T) ?? null),
+          timer,
+        });
+        try {
+          ws.send(JSON.stringify({ type: 'action', reqId, action, payload }));
+        } catch {
+          window.clearTimeout(timer);
+          pendingWsRpcs.delete(reqId);
+          resolve(null);
+        }
+      });
+    };
+    registerActiveWsActionSender(joinedRoomCode, wsActionSender);
+
     const connectWs = () => {
       if (disposed || transportModeRef.current !== 'express') return;
       try {
-        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const url = `${proto}//${window.location.host}/ws/treasure-go?room=${encodeURIComponent(
+        const discoveredOrigin = getTreasureHostApiOrigin(joinedRoomCode);
+        let wsBase = '';
+        if (discoveredOrigin && /^https?:\/\//i.test(discoveredOrigin)) {
+          wsBase = discoveredOrigin.replace(/^http/i, 'ws');
+        } else {
+          const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+          wsBase = `${proto}//${window.location.host}`;
+        }
+        const url = `${wsBase}/ws/treasure-go?room=${encodeURIComponent(
           joinedRoomCode
         )}&playerId=${encodeURIComponent(playerId)}&isHost=0`;
         const ws = new WebSocket(url);
         wsRef.current = ws;
+
+        ws.onopen = () => {
+          wsOpenRef.current = true;
+        };
 
         ws.onmessage = (ev) => {
           try {
@@ -442,13 +563,21 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
                 seenThrowIdsRef.current.add(msg.throwEvent.throwId);
               }
               setLiveGiftThrow(msg.throwEvent as SharedGiftThrowEvent);
+            } else if (msg.type === 'action_result' && msg.reqId) {
+              const pending = pendingWsRpcs.get(String(msg.reqId));
+              if (pending) {
+                window.clearTimeout(pending.timer);
+                pendingWsRpcs.delete(String(msg.reqId));
+                pending.resolve(msg.result);
+              }
             }
           } catch {}
         };
 
         ws.onclose = () => {
+          wsOpenRef.current = false;
           if (!disposed && transportModeRef.current === 'express') {
-            reconnectTimer = window.setTimeout(connectWs, 2500);
+            reconnectTimer = window.setTimeout(connectWs, 750);
           }
         };
       } catch {}
@@ -458,13 +587,21 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
       connectWs();
     }
 
+    // Fallback HTTP poll ONLY when neither WebSocket nor direct LAN DataChannel is open!
     const pollId = window.setInterval(async () => {
-      if (disposed || transportModeRef.current !== 'express') return;
+      if (
+        disposed ||
+        transportModeRef.current !== 'express' ||
+        wsOpenRef.current ||
+        lanConnectedRef.current
+      ) {
+        return;
+      }
       const apiRes = await fetchTreasureGoApi(
         joinedRoomCode,
         `/api/treasure-go/room/${joinedRoomCode}`,
         undefined,
-        3500
+        2000
       );
       if (apiRes.ok && apiRes.isJson && apiRes.data?.state) {
         applyIncomingState(apiRes.data.state);
@@ -473,7 +610,17 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
 
     return () => {
       disposed = true;
+      wsOpenRef.current = false;
+      lanConnectedRef.current = false;
       unsubFirestore();
+      lanClient.dispose();
+      registerActiveLanStudentClient(joinedRoomCode, null);
+      registerActiveWsActionSender(joinedRoomCode, null);
+      pendingWsRpcs.forEach((p) => {
+        window.clearTimeout(p.timer);
+        p.resolve(null);
+      });
+      pendingWsRpcs.clear();
       window.clearInterval(countdownId);
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       window.clearInterval(pollId);
@@ -609,7 +756,38 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
     const next = !isMuted;
     treasureAudio.setMuted(next);
     setIsMuted(next);
+    if (next) {
+      timerMusicRef.current?.pause();
+    } else if (musicEnabled && roomState?.status === 'ACTIVE') {
+      timerMusicRef.current?.play();
+    }
   };
+
+  const handleToggleMusic = () => {
+    const next = !musicEnabled;
+    setMusicEnabled(next);
+    try {
+      localStorage.setItem('treasure_go_music_enabled', next ? '1' : '0');
+    } catch {}
+    if (!next) {
+      timerMusicRef.current?.pause();
+    } else if (!isMuted && roomState?.status === 'ACTIVE') {
+      timerMusicRef.current?.play();
+    }
+  };
+
+  // Unlock background music seamlessly on first player tap while Gift Hunt is active
+  useEffect(() => {
+    if (!joinedRoomCode || roomState?.status !== 'ACTIVE' || isMuted || !musicEnabled) return;
+    const onFirstGesture = () => {
+      treasureAudio.unlockAudio();
+      timerMusicRef.current?.play();
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onFirstGesture);
+    };
+  }, [joinedRoomCode, roomState?.status, isMuted, musicEnabled]);
 
   // ============================================================================
   // 1. BRIGHT SKY-BLUE STUDENT JOIN SCREEN (EDIT NAME, ICON & TEAM IF TEAM MODE)
@@ -1053,6 +1231,22 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
             </div>
           </div>
 
+          {isGiftHuntMode && (
+            <button
+              type="button"
+              onClick={handleToggleMusic}
+              aria-label={musicEnabled ? 'Mute Music' : 'Play Music'}
+              title={musicEnabled ? 'Mute Music' : 'Play Music'}
+              className={`p-2 rounded-xl text-white cursor-pointer transition ${
+                musicEnabled && !isMuted
+                  ? 'bg-emerald-500/80 hover:bg-emerald-500 border border-white/50'
+                  : 'bg-white/20 hover:bg-white/30 opacity-75'
+              }`}
+            >
+              <Music className="w-4 h-4" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleToggleMute}
@@ -1063,6 +1257,15 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
           </button>
         </div>
       </header>
+
+      {isGiftHuntMode && (
+        <TimerMusicPlayer
+          ref={timerMusicRef}
+          shouldPlay={roomState.status === 'ACTIVE' && !isMuted && musicEnabled}
+          soundEnabled={!isMuted && musicEnabled}
+          soundVolume={0.45}
+        />
+      )}
 
       {/* Active Event or Start Banner */}
       {(huntBanner || roomState.activeEvent) && (
@@ -1255,7 +1458,7 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
               </div>
             ) : (
               <div className="space-y-4">
-                {activeQuestion.type === 'image-id' &&
+                {(activeQuestion.type === 'image-id' || Boolean(activeQuestion.imageUrl)) &&
                   renderArtifactIllustration(activeQuestion.imageKey, activeQuestion.imageUrl)}
 
                 {activeQuestion.type === 'listening' && (
@@ -1298,17 +1501,30 @@ export const TreasureGoStudentView: React.FC<TreasureGoStudentViewProps> = ({
                   activeQuestion.type === 'listening') &&
                   Array.isArray(activeQuestion.options) && (
                     <div className="grid grid-cols-1 gap-2.5">
-                      {activeQuestion.options.map((opt, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          disabled={isSubmitting}
-                          onClick={() => submitChallengeAnswer(opt)}
-                          className="w-full text-left px-4 py-3.5 rounded-2xl bg-white hover:bg-sky-50 border-2 border-[#7dd3fc] hover:border-[#0284c7] text-sm font-extrabold text-[#0c2d57] transition-colors"
-                        >
-                          {opt}
-                        </button>
-                      ))}
+                      {activeQuestion.options.map((opt, idx) => {
+                        const parsedOpt = splitStudioEmbeddedMedia(opt);
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            disabled={isSubmitting}
+                            onClick={() => submitChallengeAnswer(opt)}
+                            className="w-full text-left px-4 py-3.5 rounded-2xl bg-white hover:bg-sky-50 border-2 border-[#7dd3fc] hover:border-[#0284c7] text-sm font-extrabold text-[#0c2d57] transition-colors flex items-center gap-3"
+                          >
+                            {parsedOpt.media && (
+                              <img
+                                src={parsedOpt.media}
+                                alt={parsedOpt.text || `Option ${idx + 1}`}
+                                referrerPolicy="no-referrer"
+                                className="w-11 h-11 rounded-xl object-cover shrink-0 border border-sky-200 bg-sky-50"
+                              />
+                            )}
+                            <span className="flex-1 break-words">
+                              {parsedOpt.text || (parsedOpt.media ? `Option ${idx + 1}` : opt)}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
 

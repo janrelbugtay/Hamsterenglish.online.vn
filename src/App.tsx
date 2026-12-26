@@ -1364,7 +1364,11 @@ export default function App() {
               </div>
             }
           >
-            <TreasureGo onViewChange={handleViewChange} initialGame={selectedGame} />
+            <TreasureGo
+              key={`tg_${selectedGame?.id || selectedGame?.title || 'home'}_${selectedGame?.editMode ? 'edit' : 'play'}_${selectedGame?.roomCode || ''}`}
+              onViewChange={handleViewChange}
+              initialGame={selectedGame}
+            />
           </React.Suspense>
         );
       case "magic-ball":

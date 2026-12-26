@@ -157,6 +157,42 @@ class TreasureGoAudioEngine {
     src.stop(now + duration + 0.03);
   }
 
+  private playFilteredTone(
+    startFreq: number,
+    endFreq: number,
+    startOffset: number,
+    duration: number,
+    type: OscillatorType = 'triangle',
+    filterHz = 1800,
+    peakGain = 0.14
+  ) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime + startOffset;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(20, startFreq), now);
+    if (Math.abs(endFreq - startFreq) > 0.5) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+    }
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(filterHz, now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(240, filterHz * 0.45), now + duration);
+    filter.Q.setValueAtTime(1.2, now);
+
+    gain.gain.setValueAtTime(0.0008, now);
+    gain.gain.exponentialRampToValueAtTime(peakGain, now + Math.min(0.018, duration * 0.2));
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.03);
+  }
+
   public playScanPulse(): void {
     this.playTone(580, 0, 0.11, 'sine', 0.06);
     this.playTone(880, 0.06, 0.14, 'sine', 0.05);
@@ -169,38 +205,49 @@ class TreasureGoAudioEngine {
   }
 
   // ============================================================================
-  // GIFT HUNT AR PROCEDURAL SOUND EFFECTS (SPAWN, THROW, MISS, HIT, BOUNCE, CATCH)
+  // GIFT HUNT AR PROCEDURAL SOUND EFFECTS (SPAWN, THROW, STEAL, HIT, CATCH, QUIZ)
   // ============================================================================
   public playGiftSpawn(rarity: 'common' | 'rare' | 'epic' | 'legendary' = 'common'): void {
     const isHigh = rarity === 'epic' || rarity === 'legendary';
     const baseNotes =
       rarity === 'legendary'
-        ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+        ? [523.25, 659.25, 783.99, 987.77, 1318.5, 1567.98]
         : rarity === 'epic'
-        ? [493.88, 659.25, 783.99, 1174.66]
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
         : rarity === 'rare'
         ? [523.25, 659.25, 880, 1046.5]
-        : [523.25, 659.25, 783.99];
+        : [523.25, 659.25, 783.99, 1046.5];
 
-    // Soft airy pop on floor appearance
-    this.playPitchSlide(260, 580, 0, 0.11, 'sine', 0.09);
+    // Warm magical materialization bloom + airy shimmer dust
+    this.playPitchSlide(190, 520, 0, 0.13, 'sine', 0.13);
+    this.playFilteredNoise(0.01, 0.24, 1600, 4200, 1.5, isHigh ? 0.085 : 0.06, 'bandpass');
+
+    // Enchanted glockenspiel / crystalline bell entrance
     baseNotes.forEach((n, idx) => {
-      this.playTone(n, 0.04 + idx * 0.065, isHigh ? 0.34 : 0.24, 'triangle', 0.11);
-      if (isHigh) {
-        this.playTone(n * 2, 0.06 + idx * 0.065, 0.22, 'sine', 0.045);
+      const t = 0.045 + idx * (isHigh ? 0.058 : 0.065);
+      this.playFilteredTone(n, n, t, isHigh ? 0.42 : 0.3, 'triangle', 3800, 0.135);
+      this.playTone(n * 2, t + 0.012, isHigh ? 0.34 : 0.22, 'sine', isHigh ? 0.065 : 0.042);
+      if (isHigh && idx === baseNotes.length - 1) {
+        this.playTone(n * 0.5, t, 0.45, 'sine', 0.085);
+        this.playTone(n * 1.5, t + 0.03, 0.36, 'sine', 0.05);
       }
     });
   }
 
   public playGiftThrowWhoosh(power = 0.9): void {
-    const clamped = Math.max(0.35, Math.min(1.5, power));
-    const lowHz = 360 + clamped * 240;
-    const highHz = 1250 + clamped * 950;
-    const vol = 0.11 + clamped * 0.06;
-    // Layered airy swoosh + subtle spinning whistle
-    this.playFilteredNoise(0, 0.26, lowHz, highHz, 1.8, vol, 'bandpass');
-    this.playFilteredNoise(0.06, 0.22, highHz * 0.9, lowHz * 0.75, 2.4, vol * 0.65, 'bandpass');
-    this.playPitchSlide(290 + clamped * 90, 590 + clamped * 160, 0.01, 0.16, 'sine', 0.065);
+    const clamped = Math.max(0.4, Math.min(1.5, power));
+    const lowHz = 340 + clamped * 260;
+    const highHz = 1500 + clamped * 1150;
+    const vol = 0.13 + clamped * 0.065;
+
+    // Snappy wrist-flick launch pop
+    this.playPitchSlide(155, 420, 0, 0.065, 'triangle', 0.11);
+    // Crisp rising air whip + trailing spinning ribbon flutter
+    this.playFilteredNoise(0, 0.21, lowHz, highHz, 1.55, vol, 'bandpass');
+    this.playFilteredNoise(0.055, 0.24, highHz * 0.95, lowHz * 0.62, 2.3, vol * 0.72, 'bandpass');
+    // Dynamic pitch arc following the parabolic spin
+    this.playPitchSlide(310 + clamped * 110, 740 + clamped * 190, 0.01, 0.13, 'sine', 0.075);
+    this.playPitchSlide(660 + clamped * 140, 390 + clamped * 60, 0.12, 0.14, 'triangle', 0.045);
   }
 
   public playGiftMiss(): void {
@@ -213,11 +260,33 @@ class TreasureGoAudioEngine {
   }
 
   public playGiftHitImpact(isRareWrap = false): void {
-    // Crisp tactile pop + bright contact chime
-    this.playPitchSlide(180, 620, 0, 0.085, 'triangle', 0.18);
-    this.playFilteredNoise(0, 0.07, 1600, 700, 1.4, 0.12, 'bandpass');
-    this.playTone(isRareWrap ? 1174.66 : 987.77, 0.02, 0.22, 'sine', 0.13);
-    this.playTone(isRareWrap ? 1567.98 : 1318.5, 0.06, 0.25, 'triangle', 0.1);
+    // Punchy tactile contact thump + bright harmonic chime + sparkle burst
+    this.playPitchSlide(210, 72, 0, 0.09, 'sine', 0.17);
+    this.playPitchSlide(240, 740, 0, 0.085, 'triangle', 0.16);
+    this.playFilteredNoise(0, 0.085, 2200, 820, 1.4, 0.13, 'bandpass');
+    this.playFilteredTone(
+      isRareWrap ? 1174.66 : 987.77,
+      isRareWrap ? 1174.66 : 987.77,
+      0.015,
+      0.26,
+      'triangle',
+      4200,
+      0.14
+    );
+    this.playTone(isRareWrap ? 1567.98 : 1318.5, 0.055, 0.28, 'sine', 0.11);
+  }
+
+  public playGiftSteal(): void {
+    // Electrifying steal zip + triumphant double-chime grab!
+    this.playFilteredNoise(0, 0.16, 900, 3400, 2.0, 0.14, 'bandpass');
+    this.playPitchSlide(320, 980, 0, 0.11, 'triangle', 0.15);
+    this.playPitchSlide(180, 78, 0.08, 0.09, 'sine', 0.18);
+    const stealNotes = [783.99, 1046.5, 1318.5, 1567.98];
+    stealNotes.forEach((n, idx) => {
+      const t = 0.07 + idx * 0.05;
+      this.playFilteredTone(n, n, t, 0.28, 'triangle', 4400, 0.15);
+      this.playTone(n * 1.5, t + 0.01, 0.2, 'sine', 0.055);
+    });
   }
 
   public playGiftShieldBounce(): void {
@@ -303,10 +372,18 @@ class TreasureGoAudioEngine {
   }
 
   public playCorrectAnswer(): void {
-    const fanfare = [523.25, 659.25, 783.99, 1046.5];
+    // Joyful layered marimba/bell major-9th chime + bright sparkle tail
+    this.playPitchSlide(260, 520, 0, 0.055, 'sine', 0.1);
+    const fanfare = [523.25, 659.25, 783.99, 1046.5, 1318.5];
     fanfare.forEach((n, idx) => {
-      this.playTone(n, idx * 0.07, 0.22, 'triangle', 0.15);
+      const t = idx * 0.058;
+      this.playFilteredTone(n, n, t, 0.3, 'triangle', 4200, 0.155);
+      this.playTone(n * 2, t + 0.01, 0.2, 'sine', 0.05);
     });
+    // Warm celebratory root chord reinforcement on landing note
+    this.playTone(523.25, 0.22, 0.34, 'sine', 0.09);
+    this.playTone(783.99, 0.22, 0.32, 'sine', 0.075);
+    this.playFilteredNoise(0.2, 0.14, 2400, 5200, 1.8, 0.045, 'bandpass');
   }
 
   public playCoinCollect(): void {
@@ -315,8 +392,11 @@ class TreasureGoAudioEngine {
   }
 
   public playIncorrectAnswer(): void {
-    this.playTone(240, 0, 0.16, 'sawtooth', 0.09);
-    this.playTone(185, 0.12, 0.24, 'sawtooth', 0.09);
+    // Friendly, polished descending game-show "bonk-wah" (warm low-pass filtered dual-tone)
+    this.playFilteredTone(349.23, 311.13, 0, 0.15, 'triangle', 1200, 0.16);
+    this.playFilteredTone(174.61, 155.56, 0, 0.15, 'sine', 800, 0.1);
+    this.playFilteredTone(277.18, 220.0, 0.13, 0.28, 'triangle', 950, 0.15);
+    this.playFilteredTone(138.59, 110.0, 0.13, 0.28, 'sawtooth', 520, 0.065);
   }
 
   public playBadgeUnlocked(): void {

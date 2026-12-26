@@ -943,6 +943,7 @@ export function GameModeModal({
         (opt) =>
           (opt.id === 'flashcards-match' ||
             opt.id === 'magic-ball' ||
+            opt.id === 'treasure-go' ||
             (isOneWordFlashcardForSumo && (opt.id === 'sumo' || opt.id === 'push-wars'))) &&
           canUseMode(opt.id)
       );
@@ -975,6 +976,10 @@ export function GameModeModal({
         ? gameData.customQuestions
         : Array.isArray(gameData.questions) && gameData.questions.length > 0
         ? gameData.questions
+        : Array.isArray(gameData.treasureQuestions) && gameData.treasureQuestions.length > 0
+        ? gameData.treasureQuestions
+        : Array.isArray(gameData.universalItems) && gameData.universalItems.length > 0
+        ? gameData.universalItems
         : Array.isArray(gameData.cards) && gameData.cards.length > 0
         ? gameData.cards.map((c: any, idx: number) => {
             const frontText = c.frontText || c.front || '';
@@ -996,7 +1001,7 @@ export function GameModeModal({
         : []) || [];
 
     const mapped = (Array.isArray(rawQuestions) ? rawQuestions : []).map((q: any, idx: number) => {
-      const rawPrompt = q.text || q.question || q.frontText || q.front || '';
+      const rawPrompt = q.text || q.question || q.prompt || q.frontText || q.front || '';
       const parsedPrompt = splitEmbeddedMediaValue(rawPrompt);
       const image =
         q.image ||
@@ -1008,30 +1013,63 @@ export function GameModeModal({
         '';
       const text = parsedPrompt.text || (image ? '' : `Question ${idx + 1}`);
 
-      let options = Array.isArray(q.options)
+      const sourceOpts: any[] = Array.isArray(q.options)
         ? q.options
-            .map((o: any) => (typeof o === 'string' ? o : o?.text || o?.image || o?.imageUrl || ''))
-            .filter((s: string) => s.trim() !== '')
         : Array.isArray(q.answers)
         ? q.answers
-            .filter((a: any) => a && typeof a.text === 'string' && a.text.trim() !== '')
-            .map((a: any) => a.text)
         : [];
 
-      const foundCorrectObjIdx = Array.isArray(q.options)
-        ? q.options.findIndex((o: any) => typeof o === 'object' && Boolean(o?.isCorrect))
-        : -1;
+      // Keep original option indices before filtering blanks so answerIndex never shifts to the wrong choice!
+      const indexedOptions = sourceOpts
+        .map((o: any, origIdx: number) => {
+          const val =
+            typeof o === 'string'
+              ? o
+              : o?.text || o?.label || o?.image || o?.imageUrl || '';
+          return {
+            origIdx,
+            val: String(val || '').trim(),
+            isCorrect: Boolean(o && typeof o === 'object' && o.isCorrect),
+          };
+        })
+        .filter((entry) => entry.val !== '');
 
-      let answerIndex =
+      let options = indexedOptions.map((entry) => entry.val);
+
+      const rawIdxCandidate =
         typeof q.answerIndex === 'number'
           ? q.answerIndex
           : typeof q.correctIndex === 'number'
           ? q.correctIndex
           : typeof q.correct === 'number'
           ? q.correct
+          : -1;
+
+      const mappedOrigPos =
+        rawIdxCandidate >= 0
+          ? indexedOptions.findIndex((entry) => entry.origIdx === rawIdxCandidate)
+          : -1;
+      const foundCorrectObjIdx = indexedOptions.findIndex((entry) => entry.isCorrect);
+
+      let answerIndex =
+        mappedOrigPos >= 0
+          ? mappedOrigPos
           : foundCorrectObjIdx >= 0
           ? foundCorrectObjIdx
+          : rawIdxCandidate >= 0 && rawIdxCandidate < options.length
+          ? rawIdxCandidate
           : 0;
+
+      if (options.length > 0 && mappedOrigPos < 0 && foundCorrectObjIdx < 0 && rawIdxCandidate < 0) {
+        const explicitAns = String(q.correctAnswer || q.correctAnswerText || q.answer || '').trim().toLowerCase();
+        if (explicitAns) {
+          const matchedTextIdx = options.findIndex((opt) => {
+            const plain = splitEmbeddedMediaValue(opt).text.trim().toLowerCase();
+            return opt.trim().toLowerCase() === explicitAns || plain === explicitAns;
+          });
+          if (matchedTextIdx >= 0) answerIndex = matchedTextIdx;
+        }
+      }
 
       if (options.length === 0) {
         const singleFallback = String(
@@ -1338,9 +1376,13 @@ export function GameModeModal({
       : canLaunchOneWordSumo
       ? targetType
       : isFlashcardsOnly
-      ? 'flashcards-match'
+      ? targetType === 'magic-ball' || targetType === 'treasure-go'
+        ? targetType
+        : 'flashcards-match'
       : isSingleAnswerOnly
-      ? 'mystery-box'
+      ? targetType === 'treasure-go'
+        ? 'treasure-go'
+        : 'mystery-box'
       : targetType;
 
     // Clicking Flashcards opens the 8-mode Smart Board classroom games chooser
@@ -1487,8 +1529,9 @@ export function GameModeModal({
         ? extractSingleWordFlashcardItems({ ...gameData, cards: flashcardPairs })
         : [];
 
+    const { treasureQuestions: _staleTreasureQs, ...cleanGameData } = gameData || {};
     const adaptedGame = {
-      ...gameData,
+      ...cleanGameData,
       id: gameData.id || Date.now(),
       topic: gameTitle,
       name: gameTitle,

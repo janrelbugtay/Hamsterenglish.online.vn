@@ -448,27 +448,47 @@ export interface LaunchedGameResolution {
 
 let cachedLaunchResolutionPromise: Promise<LaunchedGameResolution | null> | null = null;
 
-function findGameInLocalStorage(playGameId: string | null, launchKey: string | null): {
+function findGameInLocalStorage(
+  playGameId: string | null,
+  launchKey: string | null,
+  options?: { exactOnly?: boolean }
+): {
   game: any;
   mode: string | null;
   source?: TabLaunchSource;
   launchedBy?: any;
+  isExactLaunchKey?: boolean;
 } {
   let loadedGame: any = null;
   let loadedMode: string | null = null;
   let loadedSource: TabLaunchSource | undefined = undefined;
   let loadedLaunchedBy: any = undefined;
+  let isExactLaunchKey = false;
 
   try {
     if (launchKey) {
       const raw = localStorage.getItem(launchKey);
       if (raw) {
         const parsed = JSON.parse(raw);
-        loadedGame = parsed?.game || parsed;
-        if (parsed?.mode) loadedMode = parsed.mode;
-        if (parsed?.source) loadedSource = parsed.source;
-        if (parsed?.launchedBy) loadedLaunchedBy = parsed.launchedBy;
+        const candidate = parsed?.game || parsed;
+        if (candidate && (!playGameId || String(candidate.id) === String(playGameId))) {
+          loadedGame = candidate;
+          isExactLaunchKey = true;
+          if (parsed?.mode) loadedMode = parsed.mode;
+          if (parsed?.source) loadedSource = parsed.source;
+          if (parsed?.launchedBy) loadedLaunchedBy = parsed.launchedBy;
+        }
       }
+    }
+
+    if (options?.exactOnly) {
+      return {
+        game: loadedGame,
+        mode: loadedMode,
+        source: loadedSource,
+        launchedBy: loadedLaunchedBy,
+        isExactLaunchKey,
+      };
     }
 
     if (!loadedGame) {
@@ -521,7 +541,13 @@ function findGameInLocalStorage(playGameId: string | null, launchKey: string | n
     }
   } catch {}
 
-  return { game: loadedGame, mode: loadedMode, source: loadedSource, launchedBy: loadedLaunchedBy };
+  return {
+    game: loadedGame,
+    mode: loadedMode,
+    source: loadedSource,
+    launchedBy: loadedLaunchedBy,
+    isExactLaunchKey,
+  };
 }
 
 export function resolveLaunchedGameFromUrl(): Promise<LaunchedGameResolution | null> {
@@ -539,14 +565,17 @@ export function resolveLaunchedGameFromUrl(): Promise<LaunchedGameResolution | n
 
   cachedLaunchResolutionPromise = (async () => {
     try {
-      const localFound = findGameInLocalStorage(playGameId, launchKey);
-      let loadedGame = localFound.game;
-      let loadedMode = playModeParam || localFound.mode;
-      let loadedSource: TabLaunchSource = localFound.source || 'shared-link';
-      let loadedLaunchedBy: any = localFound.launchedBy;
+      // 1. Exact launchKey hit in localStorage (freshest possible payload from same storage partition)
+      const exactLocal = launchKey
+        ? findGameInLocalStorage(playGameId, launchKey, { exactOnly: true })
+        : { game: null, mode: null, source: undefined, launchedBy: undefined, isExactLaunchKey: false };
+      let loadedGame = exactLocal.game;
+      let loadedMode = playModeParam || exactLocal.mode;
+      let loadedSource: TabLaunchSource = exactLocal.source || 'shared-link';
+      let loadedLaunchedBy: any = exactLocal.launchedBy;
 
-      // Fallback to server tab-launch endpoint (essential when localStorage is partitioned
-      // between the cross-site preview iframe and a newly opened top-level browser tab)
+      // 2. Server tab-launch endpoint BEFORE generic local caches (essential when opening a fresh game
+      // from a cross-site iframe so an older cached copy never overrides the freshly launched game!)
       if (!loadedGame || (launchKey && !loadedLaunchedBy)) {
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
@@ -556,10 +585,14 @@ export function resolveLaunchedGameFromUrl(): Promise<LaunchedGameResolution | n
             const resp = await fetch(`/api/platform-cache/tab-launch?${q.toString()}`);
             if (resp.ok) {
               const data = await resp.json();
-              if (data?.game && !loadedGame) {
+              if (
+                data?.game &&
+                !loadedGame &&
+                (!playGameId || String(data.game.id) === String(playGameId))
+              ) {
                 loadedGame = data.game;
               }
-              if (data?.source && !localFound.source) {
+              if (data?.source && !exactLocal.source) {
                 loadedSource = data.source;
               }
               if (data?.launchedBy && !loadedLaunchedBy) {
@@ -570,6 +603,21 @@ export function resolveLaunchedGameFromUrl(): Promise<LaunchedGameResolution | n
           } catch {}
           if (attempt === 0 && !loadedGame) {
             await new Promise((r) => setTimeout(r, 150));
+          }
+        }
+      }
+
+      // 3. Fallback to generic localStorage caches if server didn't have the launch payload
+      if (!loadedGame) {
+        const localFallback = findGameInLocalStorage(playGameId, launchKey);
+        if (localFallback.game) {
+          loadedGame = localFallback.game;
+          loadedMode = loadedMode || localFallback.mode;
+          if (!exactLocal.source && localFallback.source) {
+            loadedSource = localFallback.source;
+          }
+          if (!loadedLaunchedBy && localFallback.launchedBy) {
+            loadedLaunchedBy = localFallback.launchedBy;
           }
         }
       }

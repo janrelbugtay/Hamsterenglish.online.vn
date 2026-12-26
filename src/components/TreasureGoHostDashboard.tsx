@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { QRCodeSVG } from 'qrcode.react';
 import Papa from 'papaparse';
 import Confetti from 'react-confetti';
-import { doc, setDoc, collection, getDocs, query, limit } from 'firebase/firestore';
+import { doc, setDoc, collection, getDocs, query, limit, where } from 'firebase/firestore';
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,10 +14,17 @@ import {
   Copy,
   Crown,
   Download,
+  Edit3,
   Eye,
   EyeOff,
+  FileQuestion,
   FolderOpen,
+  Gamepad2,
   Gift,
+  Image as ImageIcon,
+  Library,
+  Loader2,
+  Music,
   Pause,
   Play,
   Plus,
@@ -30,6 +37,7 @@ import {
   Shield,
   Shuffle,
   Smartphone,
+  Sparkles,
   Square,
   Trash2,
   Trophy,
@@ -41,7 +49,14 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { ViewState } from '../types';
+import { useAuth } from '../contexts/AuthContext';
 import { auth, db, safeFirestoreWrite } from '../lib/firebase';
+import {
+  getAllLocalUserGames,
+  persistUserGameToCloudAndCache,
+} from '../utils/platformCache';
+import { GameModeModal } from './GameModeModal';
 import {
   CHEST_RARITY_CONFIG,
   CLASSROOM_LOCATION_PRESETS,
@@ -66,6 +81,7 @@ import {
   TreasureVocabPair,
   WrongAnswerPolicy,
   adaptStudioQuestionsToTreasureGo,
+  treasureQuestionsToStudioQuestions,
 } from '../utils/treasureGoTypes';
 import { treasureAudio } from '../utils/treasureGoAudio';
 import {
@@ -77,6 +93,8 @@ import {
   subscribeTreasureHostActions,
 } from '../utils/treasureGoTransport';
 import { TreasureGoStudentView } from './TreasureGoStudentView';
+import { TreasureGoLanHostHub } from '../utils/treasureGoLanBoost';
+import { TimerMusicHandle, TimerMusicPlayer } from './whatsMissing/TimerMusicPlayer';
 import {
   BaamboozleBlueButton,
   BaamboozleSlider,
@@ -91,6 +109,15 @@ import giftChristmasBoxImg from '../assets/images/gift_hunt_magic_box_1798103837
 
 type HostTab = 'control' | 'map' | 'questions' | 'reports';
 type HostViewPhase = 'SETUP' | 'LOBBY' | 'LIVE';
+type TreasureDeckSource = 'loaded-game' | 'my-games' | 'custom-setup' | 'starter';
+
+interface DraftTreasureQuizQuestion {
+  id: string;
+  prompt: string;
+  imageUrl: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+}
 
 interface SavedQuestionSet {
   id: string;
@@ -101,6 +128,7 @@ interface SavedQuestionSet {
 
 export interface TreasureGoHostDashboardProps {
   initialGame?: any;
+  onViewChange?: (view: ViewState, data?: any) => void;
   onSwitchToStudentJoin: (roomCode?: string) => void;
   onExit: () => void;
 }
@@ -171,15 +199,65 @@ const MODE_OPTIONS: Array<{
   },
 ];
 
+function treasureQuestionsToDraftQuestions(
+  list: TreasureQuestion[]
+): DraftTreasureQuizQuestion[] {
+  if (!Array.isArray(list) || list.length === 0) {
+    return [
+      {
+        id: `tg_draft_${Date.now()}_1`,
+        prompt: '',
+        imageUrl: '',
+        options: ['', '', '', ''],
+        correctIndex: 0,
+      },
+    ];
+  }
+  return list.map((q, idx) => {
+    const rawOpts =
+      Array.isArray(q.options) && q.options.length > 0
+        ? q.options.map((o) => String(o || '').trim())
+        : [q.correctAnswer || ''];
+    const padded: [string, string, string, string] = [
+      rawOpts[0] || '',
+      rawOpts[1] || '',
+      rawOpts[2] || '',
+      rawOpts[3] || '',
+    ];
+    const cleanTarget = String(q.correctAnswer || '').split('|||')[0].trim().toLowerCase();
+    let correctIdx = padded.findIndex(
+      (opt) =>
+        opt &&
+        (opt === q.correctAnswer || opt.split('|||')[0].trim().toLowerCase() === cleanTarget)
+    );
+    if (correctIdx < 0) correctIdx = 0;
+    return {
+      id: q.id || `tg_draft_${Date.now()}_${idx + 1}`,
+      prompt: q.prompt || '',
+      imageUrl: q.imageUrl || '',
+      options: padded,
+      correctIndex: correctIdx,
+    };
+  });
+}
+
 export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = ({
   initialGame,
+  onViewChange,
   onSwitchToStudentJoin,
   onExit,
 }) => {
+  const { user } = useAuth();
   const [hostViewPhase, setHostViewPhase] = useState<HostViewPhase>('SETUP');
   const [activeTab, setActiveTab] = useState<HostTab>('control');
   const [showLargeQR, setShowLargeQR] = useState<boolean>(false);
   const [showQuestionsModal, setShowQuestionsModal] = useState<boolean>(false);
+  const [showGamesPickerModal, setShowGamesPickerModal] = useState<boolean>(false);
+  const [showGameSetupModal, setShowGameSetupModal] = useState<boolean>(() =>
+    Boolean(initialGame?.editMode)
+  );
+  const [showModeSwitcherModal, setShowModeSwitcherModal] = useState<boolean>(false);
+
   const [hostId] = useState<string>(() => {
     const uid = auth.currentUser?.uid;
     if (uid) return uid;
@@ -193,25 +271,125 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
     return generateSessionPin();
   });
 
+  const adaptedInitialQuestions = useMemo<TreasureQuestion[]>(
+    () => adaptStudioQuestionsToTreasureGo(initialGame),
+    [initialGame]
+  );
+  const hasInitialCustomQuestions = adaptedInitialQuestions.length > 0;
+
+  // NEVER pad custom games with unrelated STARTER_TREASURE_QUESTIONS!
   const initialQuestions = useMemo<TreasureQuestion[]>(() => {
-    const adapted = adaptStudioQuestionsToTreasureGo(initialGame);
-    if (adapted.length >= 5) return adapted;
-    if (adapted.length > 0) {
-      return [...adapted, ...STARTER_TREASURE_QUESTIONS];
-    }
+    if (adaptedInitialQuestions.length > 0) return adaptedInitialQuestions;
     return [...STARTER_TREASURE_QUESTIONS];
-  }, [initialGame]);
+  }, [adaptedInitialQuestions]);
+
+  const initialGameTitle = useMemo(() => {
+    const candidate = String(
+      initialGame?.topic || initialGame?.title || initialGame?.name || ''
+    ).trim();
+    if (candidate) return candidate;
+    return hasInitialCustomQuestions ? 'Custom Gift Hunt' : 'Gift Hunt Starter Pack';
+  }, [hasInitialCustomQuestions, initialGame]);
 
   const orderedQuestionsRef = useRef<TreasureQuestion[]>(initialQuestions);
   const [questions, setQuestions] = useState<TreasureQuestion[]>(initialQuestions);
+  const [deckSource, setDeckSource] = useState<TreasureDeckSource>(() =>
+    hasInitialCustomQuestions ? 'loaded-game' : 'starter'
+  );
+  const [activeDeckTitle, setActiveDeckTitle] = useState<string>(initialGameTitle);
+  const [activeSavedGameRef, setActiveSavedGameRef] = useState<any>(() =>
+    hasInitialCustomQuestions || initialGame?.editMode ? initialGame : null
+  );
+
   const [settings, setSettings] = useState<TreasureSessionSettings>(() => ({
     ...DEFAULT_TREASURE_SETTINGS,
     huntMode: 'gift-hunt',
     matchFormat: 'solo',
     questionOrder: 'random',
     mode: 'classroom-hunt',
-    sessionName: initialGame?.title ? String(initialGame.title) : DEFAULT_TREASURE_SETTINGS.sessionName,
+    sessionName: initialGameTitle || DEFAULT_TREASURE_SETTINGS.sessionName,
   }));
+
+  const latestQuestionsRef = useRef<TreasureQuestion[]>(questions);
+  const latestSettingsRef = useRef<TreasureSessionSettings>(settings);
+  useEffect(() => {
+    latestQuestionsRef.current = questions;
+  }, [questions]);
+  useEffect(() => {
+    latestSettingsRef.current = settings;
+  }, [settings]);
+
+  // Game Setup / Question Builder state (accessible from Home Setup & My Games Edit)
+  const [draftGameTitle, setDraftGameTitle] = useState<string>(() =>
+    hasInitialCustomQuestions || initialGame?.editMode
+      ? String(initialGame?.topic || initialGame?.title || initialGame?.name || 'My Gift Hunt')
+      : ''
+  );
+  const [draftClassLevel, setDraftClassLevel] = useState<string>(() =>
+    String(initialGame?.className || initialGame?.classLevel || '')
+  );
+  const [draftQuestions, setDraftQuestions] = useState<DraftTreasureQuizQuestion[]>(() =>
+    hasInitialCustomQuestions || initialGame?.editMode
+      ? treasureQuestionsToDraftQuestions(adaptedInitialQuestions)
+      : [
+          {
+            id: `tg_draft_${Date.now()}_1`,
+            prompt: '',
+            imageUrl: '',
+            options: ['', '', '', ''],
+            correctIndex: 0,
+          },
+        ]
+  );
+  const [setupBuilderError, setSetupBuilderError] = useState<string>('');
+  const [savingToMyGames, setSavingToMyGames] = useState<boolean>(false);
+  const [setupSaveToast, setSetupSaveToast] = useState<string>('');
+
+  // Connected My Games & Community Picker state
+  const [availableStudioGames, setAvailableStudioGames] = useState<any[]>([]);
+  const [loadingStudioGames, setLoadingStudioGames] = useState<boolean>(false);
+  const [gamesPickerFilter, setGamesPickerFilter] = useState<'all' | 'mine' | 'community'>('all');
+  const [gamesPickerSearch, setGamesPickerSearch] = useState<string>('');
+
+  // Always re-sync questions, orderedQuestionsRef, title, and room PIN whenever initialGame changes!
+  const lastInitialGameSigRef = useRef<string>(
+    `${initialGame?.id || ''}|${initialGame?.updatedAt || ''}|${initialGame?.title || ''}|${adaptedInitialQuestions.length}|${Boolean(initialGame?.editMode)}`
+  );
+  useEffect(() => {
+    const nextSig = `${initialGame?.id || ''}|${initialGame?.updatedAt || ''}|${initialGame?.title || ''}|${adaptedInitialQuestions.length}|${Boolean(initialGame?.editMode)}`;
+    if (nextSig === lastInitialGameSigRef.current) return;
+    lastInitialGameSigRef.current = nextSig;
+
+    const nextList =
+      adaptedInitialQuestions.length > 0
+        ? adaptedInitialQuestions
+        : [...STARTER_TREASURE_QUESTIONS];
+    orderedQuestionsRef.current = nextList;
+    setQuestions(nextList);
+    setDeckSource(adaptedInitialQuestions.length > 0 ? 'loaded-game' : 'starter');
+    setActiveDeckTitle(initialGameTitle);
+    setActiveSavedGameRef(
+      adaptedInitialQuestions.length > 0 || initialGame?.editMode ? initialGame : null
+    );
+    setSettings((prev) => ({
+      ...prev,
+      sessionName: initialGameTitle || DEFAULT_TREASURE_SETTINGS.sessionName,
+    }));
+    setRoomState(null);
+    setRoomCode(
+      initialGame?.roomCode && !initialGame?.isStudentJoin
+        ? String(initialGame.roomCode).toUpperCase().slice(0, 6)
+        : generateSessionPin()
+    );
+    if (initialGame?.editMode) {
+      setDraftGameTitle(
+        String(initialGame?.topic || initialGame?.title || initialGame?.name || 'My Gift Hunt')
+      );
+      setDraftClassLevel(String(initialGame?.className || initialGame?.classLevel || ''));
+      setDraftQuestions(treasureQuestionsToDraftQuestions(adaptedInitialQuestions));
+      setShowGameSetupModal(true);
+    }
+  }, [adaptedInitialQuestions, initialGame, initialGameTitle]);
 
   const [roomState, setRoomState] = useState<TreasureRoomPublicState | null>(null);
   const [activeReport, setActiveReport] = useState<TreasureSessionReport | null>(null);
@@ -260,7 +438,20 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
   });
   const [setNameInput, setSetNameInput] = useState<string>('');
 
+  const [musicEnabled, setMusicEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return localStorage.getItem('treasure_go_music_enabled') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const timerMusicRef = useRef<TimerMusicHandle | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const wsOpenRef = useRef<boolean>(false);
+  const lanHubRef = useRef<TreasureGoLanHostHub | null>(null);
+  const lastDiscoveryPublishAtRef = useRef<number>(0);
+  const lastPublishedPresentKeyRef = useRef<string>('');
   const archivedReportIdsRef = useRef<Set<string>>(new Set());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const localEngineRef = useRef<TreasureGoLocalHostEngine | null>(null);
@@ -298,14 +489,42 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
       code: string,
       status: string,
       sessionTitle: string,
-      stateSnapshot?: TreasureRoomPublicState | null
+      stateSnapshot?: TreasureRoomPublicState | null,
+      force = false
     ) => {
       if (!code) return;
       const isClosed = status === 'CLOSED';
+      const snap = isClosed ? null : stateSnapshot || roomStateRef.current;
+
+      // Always broadcast instantaneously to direct same-WiFi WebRTC LAN peers (<15ms!)
+      if (snap && lanHubRef.current) {
+        lanHubRef.current.broadcastRoomState(snap);
+      }
+
+      const now = Date.now();
+      const presentKey = snap?.sharedGiftPresent
+        ? `${snap.sharedGiftPresent.id}:${snap.sharedGiftPresent.status}:${snap.sharedGiftPresent.wrapHits || 0}:${snap.sharedGiftPresent.wrappingByPlayerId || ''}:${snap.sharedGiftPresent.stealCount || 0}:${snap.sharedGiftPresent.caughtByPlayerId || ''}`
+        : 'none';
+      const criticalPresentChanged = presentKey !== lastPublishedPresentKeyRef.current;
+
+      // Throttle routine Express WS mirrors to protect Firestore quota while pushing spawns/steals/catches immediately
+      if (
+        !force &&
+        !isClosed &&
+        !criticalPresentChanged &&
+        expressAvailableRef.current === true &&
+        now - lastDiscoveryPublishAtRef.current < 900
+      ) {
+        return;
+      }
+
+      lastDiscoveryPublishAtRef.current = now;
+      lastPublishedPresentKeyRef.current = presentKey;
+
       const hasExpress = expressAvailableRef.current === true;
       const origin =
         hasExpress && typeof window !== 'undefined' ? window.location.origin : '';
-      void publishTreasureRoomToFirestore(code, isClosed ? null : stateSnapshot || roomStateRef.current, {
+      void publishTreasureRoomToFirestore(code, snap, {
         closed: isClosed,
         sessionName: sessionTitle,
         hostApiOrigin: origin,
@@ -414,7 +633,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
             regenerateTreasures: true,
           }),
         },
-        4500
+        1600
       );
 
       if (apiRes.ok && apiRes.isJson && apiRes.data?.state) {
@@ -422,7 +641,8 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
         const data = apiRes.data;
         setRoomState(data.state);
         setSettings(data.state.settings);
-        await publishTreasureRoomToFirestore(targetCode, data.state, {
+        // Fire Firestore discovery mirror in parallel so LOBBY opens instantaneously on same WiFi!
+        void publishTreasureRoomToFirestore(targetCode, data.state, {
           closed: false,
           sessionName: data.state.settings.sessionName,
           hostApiOrigin: typeof window !== 'undefined' ? window.location.origin : '',
@@ -437,7 +657,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
         return;
       }
 
-      // Express API unavailable (e.g. static hosting on hamsterenglish.online) -> run local authoritative host engine + Firestore sync!
+      // Express API unavailable (e.g. static hosting) -> run local authoritative host engine + Firestore + WebRTC LAN boost!
       expressAvailableRef.current = false;
       const engine = getOrCreateLocalEngine(targetCode);
       const localState = engine.initOrUpdate({
@@ -448,7 +668,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
       });
       setRoomState(localState);
       setSettings(localState.settings);
-      await publishTreasureRoomToFirestore(targetCode, localState, {
+      void publishTreasureRoomToFirestore(targetCode, localState, {
         closed: false,
         sessionName: localState.settings.sessionName,
         hostApiOrigin: '',
@@ -457,6 +677,295 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
     },
     [getOrCreateLocalEngine, hostId, questions, settings]
   );
+
+    const applyQuestionDeck = useCallback(
+    (
+      nextQuestions: TreasureQuestion[],
+      meta?: {
+        title?: string;
+        source?: TreasureDeckSource;
+        savedGameRef?: any;
+        rotatePin?: boolean;
+      }
+    ) => {
+      const clean = Array.isArray(nextQuestions) && nextQuestions.length > 0
+        ? nextQuestions
+        : [...STARTER_TREASURE_QUESTIONS];
+      orderedQuestionsRef.current = clean;
+      latestQuestionsRef.current = clean;
+      setQuestions(clean);
+      if (meta?.source) setDeckSource(meta.source);
+      if (meta?.title !== undefined) {
+        setActiveDeckTitle(meta.title);
+        setSettings((prev) => ({
+          ...prev,
+          sessionName: meta.title || DEFAULT_TREASURE_SETTINGS.sessionName,
+        }));
+      }
+      if (meta && 'savedGameRef' in meta) {
+        setActiveSavedGameRef(meta.savedGameRef);
+      }
+      if (meta?.rotatePin) {
+        setRoomState(null);
+        setRoomCode(generateSessionPin());
+      }
+    },
+    []
+  );
+
+  const loadStudioGamesForPicker = useCallback(async () => {
+    setLoadingStudioGames(true);
+    try {
+      const localGames = getAllLocalUserGames(user) || [];
+      const mergedMap = new Map<string, any>();
+
+      const addIfPlayable = (g: any, isMineFallback = false) => {
+        if (!g || typeof g !== 'object') return;
+        const adapted = adaptStudioQuestionsToTreasureGo(g);
+        if (adapted.length === 0) return;
+        const id = String(g.id || `${g.topic || g.title || g.name || 'game'}_${mergedMap.size}`);
+        const prev = mergedMap.get(id) || {};
+        mergedMap.set(id, {
+          ...prev,
+          ...g,
+          id,
+          __adaptedCount: adapted.length,
+          __isMine:
+            Boolean(prev.__isMine) ||
+            isMineFallback ||
+            Boolean(user?.uid && g.userId === user.uid) ||
+            g.userId === 'local-user' ||
+            g.userId === 'teacher-studio-user',
+        });
+      };
+
+      localGames.forEach((g) => addIfPlayable(g, true));
+
+      if (user?.uid && !user.isAnonymous) {
+        try {
+          const snap = await getDocs(
+            query(
+              collection(db, 'mysteryBoxGames'),
+              where('userId', '==', user.uid),
+              limit(60)
+            )
+          );
+          snap.forEach((d) => addIfPlayable({ id: d.id, ...d.data() }, true));
+        } catch {}
+      }
+
+      try {
+        const res = await fetch('/api/platform-cache');
+        if (res.ok) {
+          const data = await res.json();
+          const serverGames = Array.isArray(data?.games)
+            ? data.games
+            : Array.isArray(data?.publicGames)
+            ? data.publicGames
+            : [];
+          serverGames.forEach((g: any) => addIfPlayable(g, false));
+          if (Array.isArray(data?.userGames)) {
+            data.userGames.forEach((g: any) => addIfPlayable(g, false));
+          }
+        }
+      } catch {}
+
+      const list = Array.from(mergedMap.values()).sort((a, b) => {
+        const aTime = new Date(a.updatedAt || a.createdAt || 0).getTime() || 0;
+        const bTime = new Date(b.updatedAt || b.createdAt || 0).getTime() || 0;
+        return bTime - aTime;
+      });
+      setAvailableStudioGames(list);
+    } finally {
+      setLoadingStudioGames(false);
+    }
+  }, [user]);
+
+  const openGamesPickerModal = () => {
+    setShowGamesPickerModal(true);
+    void loadStudioGamesForPicker();
+  };
+
+  const handleSelectStudioGame = (game: any) => {
+    const adapted = adaptStudioQuestionsToTreasureGo(game);
+    if (adapted.length === 0) {
+      showToast('This game has no playable questions yet.');
+      return;
+    }
+    const title = String(game.topic || game.title || game.name || 'Saved Game').trim();
+    applyQuestionDeck(adapted, {
+      title,
+      source: 'my-games',
+      savedGameRef: game,
+      rotatePin: true,
+    });
+    setShowGamesPickerModal(false);
+    showToast(`Loaded "${title}" (${adapted.length} questions).`);
+  };
+
+  const openGameSetupModal = () => {
+    setSetupBuilderError('');
+    setSetupSaveToast('');
+    if (deckSource !== 'starter') {
+      setDraftGameTitle(activeDeckTitle || 'My Gift Hunt');
+      setDraftClassLevel(
+        String(activeSavedGameRef?.className || activeSavedGameRef?.classLevel || '')
+      );
+      setDraftQuestions(treasureQuestionsToDraftQuestions(orderedQuestionsRef.current));
+    } else {
+      setDraftGameTitle('');
+      setDraftClassLevel('');
+      setDraftQuestions([
+        {
+          id: `tg_draft_${Date.now()}_1`,
+          prompt: '',
+          imageUrl: '',
+          options: ['', '', '', ''],
+          correctIndex: 0,
+        },
+      ]);
+    }
+    setShowGameSetupModal(true);
+  };
+
+  const buildQuestionsFromDraft = (): TreasureQuestion[] | null => {
+    const built: TreasureQuestion[] = [];
+    const diffCycle: TreasureQuestionDifficulty[] = ['Easy', 'Medium', 'Hard', 'Expert'];
+    const rewardByDiff: Record<TreasureQuestionDifficulty, number> = {
+      Easy: 50,
+      Medium: 70,
+      Hard: 100,
+      Expert: 150,
+    };
+
+    for (let i = 0; i < draftQuestions.length; i++) {
+      const q = draftQuestions[i];
+      const prompt = q.prompt.trim();
+      const img = q.imageUrl.trim();
+      const nonEmptyPairs = q.options
+        .map((opt, origIdx) => ({ text: opt.trim(), origIdx }))
+        .filter((p) => p.text.length > 0);
+
+      if (!prompt && !img && nonEmptyPairs.length === 0) continue;
+      if (!prompt && !img) {
+        setSetupBuilderError(`Question #${i + 1} needs a question prompt or image.`);
+        return null;
+      }
+      if (nonEmptyPairs.length < 2) {
+        setSetupBuilderError(`Question #${i + 1} needs at least 2 answer choices.`);
+        return null;
+      }
+      const mappedCorrectIdx = nonEmptyPairs.findIndex((p) => p.origIdx === q.correctIndex);
+      const safeCorrectIdx = mappedCorrectIdx >= 0 ? mappedCorrectIdx : 0;
+      const cleanOpts = nonEmptyPairs.map((p) => p.text);
+      const correctAnswer = cleanOpts[safeCorrectIdx];
+      const difficulty = diffCycle[i % diffCycle.length];
+      const isTrueFalse =
+        cleanOpts.length === 2 &&
+        cleanOpts.every((o) => {
+          const l = o.toLowerCase();
+          return l === 'true' || l === 'false';
+        });
+
+      built.push({
+        id: q.id || `tg_setup_${Date.now()}_${i + 1}`,
+        category: 'General Knowledge',
+        difficulty,
+        type: isTrueFalse ? 'true-false' : 'multiple-choice',
+        prompt: prompt || 'Look at the picture and choose the correct answer:',
+        options: cleanOpts,
+        correctAnswer,
+        acceptedAnswers: [correctAnswer],
+        imageUrl: img || undefined,
+        explanation: `Correct answer: "${correctAnswer}".`,
+        rewardGold: rewardByDiff[difficulty],
+      });
+    }
+
+    if (built.length === 0) {
+      setSetupBuilderError('Add at least 1 complete question with 2+ choices and a correct answer.');
+      return null;
+    }
+    setSetupBuilderError('');
+    return built;
+  };
+
+  const handleApplySetupQuestions = () => {
+    const built = buildQuestionsFromDraft();
+    if (!built) return;
+    const finalTitle = draftGameTitle.trim() || 'My Gift Hunt';
+    applyQuestionDeck(built, {
+      title: finalTitle,
+      source: 'custom-setup',
+      savedGameRef: activeSavedGameRef
+        ? { ...activeSavedGameRef, title: finalTitle, topic: finalTitle, name: finalTitle }
+        : null,
+      rotatePin: true,
+    });
+    setShowGameSetupModal(false);
+    showToast(`Ready to host "${finalTitle}" (${built.length} questions)!`);
+  };
+
+  const handleSaveSetupToMyGames = async () => {
+    const built = buildQuestionsFromDraft();
+    if (!built) return;
+    const finalTitle = draftGameTitle.trim() || 'My Gift Hunt';
+    const finalClass = draftClassLevel.trim();
+    setSavingToMyGames(true);
+    setSetupSaveToast('');
+    try {
+      const studioQuestions = treasureQuestionsToStudioQuestions(built);
+      const now = new Date().toISOString();
+      const result = await persistUserGameToCloudAndCache(
+        db,
+        user,
+        {
+          name: finalTitle,
+          title: finalTitle,
+          topic: finalTitle,
+          className: finalClass,
+          classLevel: finalClass,
+          folderId: activeSavedGameRef?.folderId || '',
+          gameType: 'treasure-go',
+          originalGameType: 'treasure-go',
+          customQuestions: studioQuestions,
+          questions: studioQuestions,
+          questionCount: studioQuestions.length,
+          userId: user?.uid || 'local-user',
+          creatorName: user?.displayName || user?.email?.split('@')[0] || 'Teacher',
+          creatorEmail: user?.email || '',
+          updatedAt: now,
+          createdAt: activeSavedGameRef?.createdAt || now,
+          isPublic: Boolean(activeSavedGameRef?.isPublic),
+        },
+        {
+          existingGame: activeSavedGameRef,
+          candidateId: activeSavedGameRef?.id || null,
+        }
+      );
+      applyQuestionDeck(built, {
+        title: finalTitle,
+        source: 'my-games',
+        savedGameRef: result.savedGame,
+        rotatePin: true,
+      });
+      setSetupSaveToast('Saved to My Games! You can now play this in TreasureGo or any connected game.');
+    } catch (err: any) {
+      setSetupBuilderError(err?.message || 'Could not save to My Games.');
+    } finally {
+      setSavingToMyGames(false);
+    }
+  };
+
+  const handleSelectStarterPack = () => {
+    applyQuestionDeck([...STARTER_TREASURE_QUESTIONS], {
+      title: 'Gift Hunt Starter Pack',
+      source: 'starter',
+      savedGameRef: null,
+      rotatePin: true,
+    });
+    showToast(`Loaded Starter Pack (${STARTER_TREASURE_QUESTIONS.length} questions).`);
+  };
 
   const handleHostNow = useCallback(async () => {
     const huntMode = 'gift-hunt' as const;
@@ -473,6 +982,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
 
     const finalSettings: TreasureSessionSettings = {
       ...settings,
+      sessionName: activeDeckTitle || settings.sessionName || DEFAULT_TREASURE_SETTINGS.sessionName,
       huntMode,
       matchFormat,
       questionOrder,
@@ -481,13 +991,19 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
       graphicsQuality: settings.graphicsQuality || 'auto',
     };
 
+    latestQuestionsRef.current = finalQuestions;
+    latestSettingsRef.current = finalSettings;
     setSettings(finalSettings);
     setQuestions(finalQuestions);
+    treasureAudio.unlockAudio();
     treasureAudio.playTreasureDetected();
-    // Register room on Express and/or Firestore FIRST so the Game ID & QR code are immediately valid for students
-    await bootstrapRoom(roomCode, finalSettings, finalQuestions);
+    // Switch into LOBBY immediately while room registers cleanly in the background for snappy launch
     setHostViewPhase('LOBBY');
-  }, [bootstrapRoom, questions, roomCode, settings]);
+    void bootstrapRoom(roomCode, finalSettings, finalQuestions);
+    if (!isMuted && musicEnabled) {
+      window.setTimeout(() => timerMusicRef.current?.play(), 80);
+    }
+  }, [activeDeckTitle, bootstrapRoom, isMuted, musicEnabled, questions, roomCode, settings]);
 
   useEffect(() => {
     if (!roomCode || hostViewPhase === 'SETUP') return;
@@ -507,11 +1023,71 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
       } catch {}
     }
 
-    // Subscribe to Firestore student actions subcollection (bridges static hosts like hamsterenglish.online & multi-instance Cloud Run)
+    // Same-WiFi Direct WebRTC LAN Boost Hub (instant <15ms device-to-device sync on shared WiFi!)
+    const processLocalAction = (
+      actionType: string,
+      playerId: string,
+      payload: Record<string, any>
+    ): Record<string, any> => {
+      const engine = getOrCreateLocalEngine(roomCode);
+      if (engine.treasures.size === 0) {
+        engine.initOrUpdate({
+          hostId,
+          settings: latestSettingsRef.current,
+          questions: latestQuestionsRef.current,
+          regenerateTreasures: true,
+        });
+      }
+      let result: Record<string, any> = { ok: false };
+      if (actionType === 'join') {
+        result = engine.joinOrUpdatePlayer({ playerId, ...payload });
+      } else if (actionType === 'gift-spawn') {
+        result = engine.triggerGiftSpawn({ playerId, ...payload });
+      } else if (actionType === 'gift-question') {
+        result = engine.submitGiftQuestion({ playerId, ...payload });
+      } else if (actionType === 'gift-throw') {
+        result = engine.recordGiftThrow({ playerId, ...payload });
+      } else if (actionType === 'answer' || actionType === 'submit') {
+        result = engine.submitAnswer({ playerId, ...payload });
+      }
+
+      const nextState = result.state || engine.getPublicState();
+      setRoomState(nextState);
+      if (result.throwEvent) {
+        lanHubRef.current?.broadcastGiftThrow(result.throwEvent);
+      }
+      lanHubRef.current?.broadcastRoomState(nextState);
+      void publishTreasureRoomToFirestore(roomCode, nextState, {
+        closed: false,
+        sessionName: nextState.settings.sessionName,
+        hostApiOrigin:
+          expressAvailableRef.current === true && typeof window !== 'undefined'
+            ? window.location.origin
+            : '',
+        firestoreMode: expressAvailableRef.current !== true,
+      });
+      return result;
+    };
+
+    const lanHub = new TreasureGoLanHostHub({
+      onRpcAction: (action, playerId, payload) => processLocalAction(action, playerId, payload),
+      getLatestState: () => roomStateRef.current,
+    });
+    lanHubRef.current = lanHub;
+
+    // Subscribe to Firestore student actions subcollection (bridges static hosts, same-WiFi WebRTC offers & multi-instance Cloud Run)
     const unsubActions = subscribeTreasureHostActions(roomCode, async (action) => {
       if (disposed) return;
 
-      // Path A: Express backend is active on this host -> forward student action into Express & mirror state to Firestore
+      // Fast-path WebRTC LAN Boost SDP handshake (zero extra rules, works over same classroom WiFi!)
+      if (action.type === 'rtc-offer') {
+        const offerSdp = String(action.payload?.offerSdp || '');
+        const answer = await lanHub.acceptStudentOffer(action.playerId, offerSdp);
+        await markTreasureActionProcessed(roomCode, action.id, action.seq, answer);
+        return;
+      }
+
+      // Path A: Express backend is active on this host -> forward student action into Express & mirror state
       if (expressAvailableRef.current === true) {
         let endpoint = '';
         if (action.type === 'join') endpoint = `/api/treasure-go/room/${roomCode}/player`;
@@ -529,16 +1105,20 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ playerId: action.playerId, ...action.payload }),
             },
-            4000
+            2000
           );
           if (forwarded.ok && forwarded.isJson && forwarded.data) {
+            if (forwarded.data.throwEvent) {
+              lanHub.broadcastGiftThrow(forwarded.data.throwEvent);
+            }
             if (forwarded.data.state) {
               setRoomState(forwarded.data.state);
               syncDiscoveryDoc(
                 roomCode,
                 forwarded.data.state.status,
                 forwarded.data.state.settings.sessionName,
-                forwarded.data.state
+                forwarded.data.state,
+                true
               );
             }
             await markTreasureActionProcessed(roomCode, action.id, action.seq, forwarded.data);
@@ -547,32 +1127,8 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
         }
       }
 
-      // Path B: Static host / local authoritative engine -> process action directly & publish updated room state to Firestore
-      const engine = getOrCreateLocalEngine(roomCode);
-      if (engine.treasures.size === 0) {
-        engine.initOrUpdate({ hostId, settings, questions, regenerateTreasures: true });
-      }
-      let result: Record<string, any> = { ok: false };
-      if (action.type === 'join') {
-        result = engine.joinOrUpdatePlayer({ playerId: action.playerId, ...action.payload });
-      } else if (action.type === 'gift-spawn') {
-        result = engine.triggerGiftSpawn(action.payload);
-      } else if (action.type === 'gift-question') {
-        result = engine.submitGiftQuestion({ playerId: action.playerId, ...action.payload });
-      } else if (action.type === 'gift-throw') {
-        result = engine.recordGiftThrow({ playerId: action.playerId, ...action.payload });
-      } else if (action.type === 'answer') {
-        result = engine.submitAnswer({ playerId: action.playerId, ...action.payload });
-      }
-
-      const nextState = result.state || engine.getPublicState();
-      setRoomState(nextState);
-      await publishTreasureRoomToFirestore(roomCode, nextState, {
-        closed: false,
-        sessionName: nextState.settings.sessionName,
-        hostApiOrigin: expressAvailableRef.current === true && typeof window !== 'undefined' ? window.location.origin : '',
-        firestoreMode: expressAvailableRef.current !== true,
-      });
+      // Path B: Static host / local authoritative engine -> process action directly & broadcast via LAN + Firestore
+      const result = processLocalAction(action.type, action.playerId, action.payload || {});
       await markTreasureActionProcessed(roomCode, action.id, action.seq, result);
     });
 
@@ -586,10 +1142,16 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
         const ws = new WebSocket(url);
         wsRef.current = ws;
 
+        ws.onopen = () => {
+          wsOpenRef.current = true;
+        };
+
         ws.onmessage = (ev) => {
           try {
             const msg = JSON.parse(ev.data);
-            if (msg.type === 'room_state' && msg.state) {
+            if (msg.type === 'gift_throw' && msg.throwEvent) {
+              lanHub.broadcastGiftThrow(msg.throwEvent);
+            } else if (msg.type === 'room_state' && msg.state) {
               setRoomState(msg.state);
               syncDiscoveryDoc(
                 roomCode,
@@ -608,8 +1170,9 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
         };
 
         ws.onclose = () => {
+          wsOpenRef.current = false;
           if (!disposed && expressAvailableRef.current !== false) {
-            reconnectTimer = window.setTimeout(connectWs, 2500);
+            reconnectTimer = window.setTimeout(connectWs, 800);
           }
         };
       } catch {}
@@ -619,7 +1182,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
       connectWs();
     }
 
-    // 1-second local lifecycle tick when running in Firestore/Static Host Mode
+    // Crisp 350ms local lifecycle tick when running in Firestore/Static Host Mode (finalizes steals smoothly!)
     const localTickId = window.setInterval(() => {
       if (disposed || expressAvailableRef.current !== false) return;
       const engine = localEngineRef.current;
@@ -627,8 +1190,9 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
       if (engine.status !== 'ACTIVE') return;
       const { changed, endedNow } = engine.tick(Date.now());
       const nextState = engine.getPublicState();
-      setRoomState(nextState);
       if (changed) {
+        setRoomState(nextState);
+        lanHub.broadcastRoomState(nextState);
         if (endedNow) {
           setActiveReport(engine.buildReport());
         }
@@ -638,21 +1202,29 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
           hostApiOrigin: '',
           firestoreMode: true,
         });
+      } else {
+        // Keep local countdown clock smooth without extra Firestore writes
+        setRoomState((prev) =>
+          prev && prev.remainingSec !== nextState.remainingSec
+            ? { ...prev, remainingSec: nextState.remainingSec }
+            : prev
+        );
       }
-    }, 1000);
+    }, 350);
 
-    // Express HTTP poll (only when Express backend is active)
+    // Express HTTP fallback poll ONLY when WebSocket is NOT open (eliminates redundant WiFi traffic!)
     const pollId = window.setInterval(async () => {
-      if (disposed || expressAvailableRef.current === false) return;
+      if (disposed || expressAvailableRef.current === false || wsOpenRef.current) return;
       const apiRes = await fetchTreasureGoApi(
         roomCode,
         `/api/treasure-go/room/${roomCode}?host=1`,
         undefined,
-        3500
+        2000
       );
       if (apiRes.ok && apiRes.isJson && apiRes.data) {
         if (apiRes.data.exists && apiRes.data.state) {
           setRoomState(apiRes.data.state);
+          lanHub.broadcastRoomState(apiRes.data.state);
           if (apiRes.data.report) setActiveReport(apiRes.data.report);
         } else if (!apiRes.data.exists) {
           // Auto-heal: re-register room on server if server restarted while host lobby stayed open
@@ -663,7 +1235,12 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
 
     return () => {
       disposed = true;
+      wsOpenRef.current = false;
       unsubActions();
+      lanHub.dispose();
+      if (lanHubRef.current === lanHub) {
+        lanHubRef.current = null;
+      }
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       window.clearInterval(localTickId);
       window.clearInterval(pollId);
@@ -677,7 +1254,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
         wsRef.current = null;
       }
     };
-  }, [roomCode, hostId, hostViewPhase, bootstrapRoom, getOrCreateLocalEngine, syncDiscoveryDoc, settings, questions]);
+  }, [roomCode, hostId, hostViewPhase, bootstrapRoom, getOrCreateLocalEngine, syncDiscoveryDoc]);
 
   useEffect(() => {
     if (!roomState) return;
@@ -792,17 +1369,25 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
 
       if (nextState) {
         setRoomState(nextState);
-        syncDiscoveryDoc(roomCode, nextState.status, nextState.settings.sessionName, nextState);
+        syncDiscoveryDoc(roomCode, nextState.status, nextState.settings.sessionName, nextState, true);
         if (action === 'start') {
           treasureAudio.playChestOpen('golden');
           setHostViewPhase('LIVE');
-          showToast('Treasure hunt started for all connected students.');
+          if (!isMuted && musicEnabled) {
+            window.setTimeout(() => timerMusicRef.current?.play(), 80);
+          }
+          showToast('Gift Hunt started for all connected students.');
         } else if (action === 'pause') {
+          timerMusicRef.current?.pause();
           showToast('Game paused on all student screens.');
         } else if (action === 'resume') {
           treasureAudio.playTreasureDetected();
+          if (!isMuted && musicEnabled) {
+            timerMusicRef.current?.play();
+          }
           showToast('Game resumed.');
         } else if (action === 'end') {
+          timerMusicRef.current?.stop();
           treasureAudio.playVictoryFanfare();
           setActiveTab('reports');
           showToast('Session completed. Final report generated.');
@@ -819,13 +1404,14 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
         setActiveReport(nextReport);
       }
     },
-    [getOrCreateLocalEngine, hostId, questions, roomCode, settings, showToast, syncDiscoveryDoc]
+    [getOrCreateLocalEngine, hostId, isMuted, musicEnabled, questions, roomCode, settings, showToast, syncDiscoveryDoc]
   );
 
   const handleCreateNewSession = useCallback(
     (reuseSettings?: TreasureSessionSettings) => {
       const nextPin = generateSessionPin();
       const baseSettings = reuseSettings ? { ...reuseSettings } : { ...settings };
+      timerMusicRef.current?.stop();
       setActiveReport(null);
       setSelectedReportId(null);
       setRoomState(null);
@@ -855,6 +1441,24 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
     const next = !isMuted;
     treasureAudio.setMuted(next);
     setIsMuted(next);
+    if (next) {
+      timerMusicRef.current?.pause();
+    } else if (musicEnabled && (hostViewPhase === 'LOBBY' || (hostViewPhase === 'LIVE' && roomState?.status === 'ACTIVE'))) {
+      timerMusicRef.current?.play();
+    }
+  };
+
+  const handleToggleMusic = () => {
+    const next = !musicEnabled;
+    setMusicEnabled(next);
+    try {
+      localStorage.setItem('treasure_go_music_enabled', next ? '1' : '0');
+    } catch {}
+    if (!next) {
+      timerMusicRef.current?.pause();
+    } else if (!isMuted && (hostViewPhase === 'LOBBY' || (hostViewPhase === 'LIVE' && roomState?.status === 'ACTIVE'))) {
+      timerMusicRef.current?.play();
+    }
   };
 
   useEffect(() => {
@@ -1043,6 +1647,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
     };
 
     const nextQuestions = [created, ...questions];
+    orderedQuestionsRef.current = nextQuestions;
     setQuestions(nextQuestions);
     pushRoomUpdate({ questions: nextQuestions, regenerateTreasures: roomState?.status === 'LOBBY' });
     setNewQPrompt('');
@@ -1054,17 +1659,19 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
   };
 
   const handleDeleteQuestion = (id: string) => {
-    if (questions.length <= 3) {
-      showToast('Keep at least 3 questions in the active bank.');
+    if (questions.length <= 1) {
+      showToast('Keep at least 1 question in the active bank.');
       return;
     }
     const next = questions.filter((q) => q.id !== id);
+    orderedQuestionsRef.current = next;
     setQuestions(next);
     pushRoomUpdate({ questions: next, regenerateTreasures: roomState?.status === 'LOBBY' });
   };
 
   const handleRandomizeQuestions = () => {
     const shuffled = [...questions].sort(() => Math.random() - 0.5);
+    orderedQuestionsRef.current = shuffled;
     setQuestions(shuffled);
     pushRoomUpdate({ questions: shuffled, regenerateTreasures: roomState?.status === 'LOBBY' });
     showToast('Question order randomized.');
@@ -1133,6 +1740,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
       }
 
       const merged = [...imported, ...questions];
+      orderedQuestionsRef.current = merged;
       setQuestions(merged);
       pushRoomUpdate({ questions: merged, regenerateTreasures: roomState?.status === 'LOBBY' });
       showToast(`Imported ${imported.length} questions.`);
@@ -1167,7 +1775,10 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
   };
 
   const handleLoadQuestionSet = (setItem: SavedQuestionSet) => {
+    orderedQuestionsRef.current = setItem.questions;
     setQuestions(setItem.questions);
+    setActiveDeckTitle(setItem.name);
+    setDeckSource('custom-setup');
     pushRoomUpdate({
       questions: setItem.questions,
       regenerateTreasures: roomState?.status === 'LOBBY',
@@ -1286,7 +1897,19 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
               <span>Back</span>
             </button>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              {onViewChange && (
+                <button
+                  type="button"
+                  onClick={() => setShowModeSwitcherModal(true)}
+                  className="px-3.5 sm:px-4 py-2 rounded-full bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:brightness-105 text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white shadow-[0_4px_0_#b45309] flex items-center gap-1.5 cursor-pointer transition-all active:translate-y-0.5 whitespace-nowrap shrink-0"
+                  title="Play these questions in another connected game"
+                >
+                  <Gamepad2 className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">Switch Game</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setShowQuestionsModal(true)}
@@ -1348,9 +1971,143 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
               </div>
             </div>
 
+            {statusNotice && (
+              <div className="px-4 py-2 rounded-2xl bg-[#0c2d57] text-[#fde047] font-extrabold text-xs sm:text-sm border-2 border-white shadow-lg">
+                {statusNotice}
+              </div>
+            )}
+
             <MainGamePanel>
               <div className="w-full max-w-3xl mx-auto flex flex-col gap-3.5 sm:gap-4 py-1 sm:py-2">
-                {/* Gift Hunt Mode only (Treasure Hunt removed) */}
+                {/* GAME SETUP & CONNECTED GAMES HUB */}
+                <div className="rounded-2xl bg-white/80 border-2 border-[#7dd3fc] p-3 sm:p-3.5 flex flex-col gap-2.5 shadow-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={openGameSetupModal}
+                      className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
+                        deckSource === 'custom-setup'
+                          ? 'bg-[#0c2d57] text-white border-amber-300 shadow-md ring-2 ring-amber-300/70'
+                          : 'bg-white text-[#0c2d57] border-sky-200 hover:border-emerald-400'
+                      }`}
+                    >
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          deckSource === 'custom-setup'
+                            ? 'bg-emerald-400 text-slate-950'
+                            : 'bg-emerald-100 text-emerald-700'
+                        }`}
+                      >
+                        <FileQuestion className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-black text-sm leading-tight truncate">Game Setup</div>
+                        <div
+                          className={`text-[11px] font-bold truncate mt-0.5 ${
+                            deckSource === 'custom-setup' ? 'text-emerald-300' : 'text-slate-500'
+                          }`}
+                        >
+                          Create &amp; save questions
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={openGamesPickerModal}
+                      className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
+                        deckSource === 'my-games' || deckSource === 'loaded-game'
+                          ? 'bg-[#0c2d57] text-white border-amber-300 shadow-md ring-2 ring-amber-300/70'
+                          : 'bg-white text-[#0c2d57] border-sky-200 hover:border-indigo-400'
+                      }`}
+                    >
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          deckSource === 'my-games' || deckSource === 'loaded-game'
+                            ? 'bg-sky-400 text-slate-950'
+                            : 'bg-indigo-100 text-indigo-700'
+                        }`}
+                      >
+                        <Library className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-black text-sm leading-tight truncate">
+                          My Games &amp; Quizzes
+                        </div>
+                        <div
+                          className={`text-[11px] font-bold truncate mt-0.5 ${
+                            deckSource === 'my-games' || deckSource === 'loaded-game'
+                              ? 'text-sky-300'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          Connect saved games
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleSelectStarterPack}
+                      className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
+                        deckSource === 'starter'
+                          ? 'bg-[#0c2d57] text-white border-amber-300 shadow-md ring-2 ring-amber-300/70'
+                          : 'bg-white text-[#0c2d57] border-sky-200 hover:border-amber-400'
+                      }`}
+                    >
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          deckSource === 'starter'
+                            ? 'bg-amber-300 text-slate-950'
+                            : 'bg-amber-100 text-amber-700'
+                        }`}
+                      >
+                        <Sparkles className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-black text-sm leading-tight truncate">Starter Pack</div>
+                        <div
+                          className={`text-[11px] font-bold truncate mt-0.5 ${
+                            deckSource === 'starter' ? 'text-amber-300' : 'text-slate-500'
+                          }`}
+                        >
+                          {STARTER_TREASURE_QUESTIONS.length} built-in questions
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+
+                  {/* Active Loaded Game Summary Bar */}
+                  <div className="rounded-xl bg-sky-50/90 border border-sky-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Gift className="w-4 h-4 text-[#0284c7] shrink-0" />
+                      <span className="font-black text-xs sm:text-sm text-[#0c2d57] truncate">
+                        {activeDeckTitle}
+                      </span>
+                      <span className="text-xs font-extrabold text-[#0369a1] shrink-0 tabular-nums">
+                        · {questions.length} {questions.length === 1 ? 'question' : 'questions'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={openGameSetupModal}
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-black inline-flex items-center gap-1 cursor-pointer transition"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowQuestionsModal(true)}
+                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-100 text-[#0369a1] border border-sky-300 text-xs font-black inline-flex items-center gap-1 cursor-pointer transition"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Preview</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
 
                 {/* ROW 1: FORMAT (Solo vs Teams) */}
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-6">
@@ -1582,23 +2339,42 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
 
         {/* Questions Preview Modal from Setup Screen */}
         {showQuestionsModal && (
-          <div className="fixed inset-0 z-50 bg-[#0c2d57]/75 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="w-full max-w-2xl max-h-[82vh] rounded-[30px] bg-white border-[4px] border-[#38bdf8] shadow-2xl flex flex-col overflow-hidden">
+          <div
+            className="fixed inset-0 z-50 bg-[#0c2d57]/75 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setShowQuestionsModal(false)}
+          >
+            <div
+              className="w-full max-w-2xl max-h-[82vh] rounded-[30px] bg-white border-[4px] border-[#38bdf8] shadow-2xl flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="px-6 py-4 bg-gradient-to-r from-[#0284c7] to-[#0369a1] text-white flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <Trophy className="w-5 h-5 text-[#fde047]" />
-                  <h2 className="text-lg font-black tracking-tight">
-                    Loaded Questions ({questions.length})
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Trophy className="w-5 h-5 text-[#fde047] shrink-0" />
+                  <h2 className="text-lg font-black tracking-tight truncate">
+                    {activeDeckTitle} ({questions.length})
                   </h2>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowQuestionsModal(false)}
-                  className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer"
-                  aria-label="Close questions preview"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowQuestionsModal(false);
+                      openGameSetupModal();
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-black cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowQuestionsModal(false)}
+                    className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+                    aria-label="Close questions preview"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
               <div className="flex-1 overflow-y-auto p-5 space-y-2.5 bg-sky-50/50">
                 {questions.map((q, idx) => (
@@ -1606,13 +2382,45 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
                     key={q.id}
                     className="p-3.5 rounded-2xl bg-white border-2 border-sky-200 flex items-start justify-between gap-3"
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="text-xs font-extrabold text-[#0284c7] uppercase tracking-wider">
                         Q{idx + 1} · {q.category} · {q.difficulty}
                       </div>
                       <div className="text-sm font-bold text-[#0c2d57] mt-0.5">{q.prompt}</div>
+                      {q.imageUrl && (
+                        <img
+                          src={q.imageUrl}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="mt-2 h-20 rounded-xl object-cover border border-sky-200"
+                        />
+                      )}
+                      {Array.isArray(q.options) && q.options.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mt-1.5">
+                          {q.options.map((opt, optIdx) => {
+                            const label = opt.split('|||')[0].trim() || `Option ${optIdx + 1}`;
+                            const isCorrect =
+                              opt === q.correctAnswer ||
+                              label.toLowerCase() ===
+                                q.correctAnswer.split('|||')[0].trim().toLowerCase();
+                            return (
+                              <span
+                                key={optIdx}
+                                className={`px-2 py-0.5 rounded-lg text-[11px] font-bold border ${
+                                  isCorrect
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                    : 'bg-slate-50 text-slate-600 border-slate-200'
+                                }`}
+                              >
+                                {isCorrect ? '✓ ' : ''}
+                                {label}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
                       <div className="text-xs font-semibold text-emerald-700 mt-1">
-                        Answer: {q.correctAnswer}
+                        Answer: {q.correctAnswer.split('|||')[0].trim() || q.correctAnswer}
                       </div>
                     </div>
                     <span className="px-2.5 py-1 rounded-xl bg-amber-100 text-amber-800 text-xs font-black shrink-0 tabular-nums">
@@ -1623,6 +2431,419 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
               </div>
             </div>
           </div>
+        )}
+
+        {/* MY GAMES & QUIZZES PICKER MODAL */}
+        {showGamesPickerModal && (
+          <div
+            className="fixed inset-0 z-50 bg-[#0c2d57]/75 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setShowGamesPickerModal(false)}
+          >
+            <div
+              className="w-full max-w-3xl max-h-[84vh] rounded-[30px] bg-white border-[4px] border-[#38bdf8] shadow-2xl flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-6 py-4 bg-gradient-to-r from-[#0284c7] to-[#1d4ed8] text-white flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Library className="w-5 h-5 text-[#fde047]" />
+                  <div>
+                    <h2 className="text-lg font-black tracking-tight">My Games &amp; Quizzes</h2>
+                    <p className="text-xs font-semibold text-sky-100">
+                      Select any saved game to host its exact questions in TreasureGo
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowGamesPickerModal(false)}
+                  className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+                  aria-label="Close games picker"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="px-5 py-3 bg-sky-50 border-b border-sky-200 flex flex-wrap items-center gap-2.5">
+                <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-sky-200">
+                  {([
+                    { id: 'all', label: 'All Games' },
+                    { id: 'mine', label: 'My Games' },
+                    { id: 'community', label: 'Community' },
+                  ] as const).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setGamesPickerFilter(tab.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-black transition cursor-pointer ${
+                        gamesPickerFilter === tab.id
+                          ? 'bg-[#0284c7] text-white shadow-xs'
+                          : 'text-[#0c2d57] hover:bg-sky-50'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="relative flex-1 min-w-[180px]">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={gamesPickerSearch}
+                    onChange={(e) => setGamesPickerSearch(e.target.value)}
+                    placeholder="Search saved games..."
+                    className="w-full pl-9 pr-3 py-2 rounded-xl bg-white border border-sky-200 text-xs sm:text-sm font-bold text-[#0c2d57] focus:outline-none focus:border-[#0284c7]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-5 bg-sky-50/40">
+                {loadingStudioGames ? (
+                  <div className="py-12 flex flex-col items-center justify-center gap-2 text-[#0369a1]">
+                    <Loader2 className="w-8 h-8 animate-spin" />
+                    <span className="text-sm font-bold">Loading your games...</span>
+                  </div>
+                ) : (() => {
+                    const qTerm = gamesPickerSearch.trim().toLowerCase();
+                    const filtered = availableStudioGames.filter((g) => {
+                      if (gamesPickerFilter === 'mine' && !g.__isMine) return false;
+                      if (gamesPickerFilter === 'community' && g.__isMine) return false;
+                      if (!qTerm) return true;
+                      const hay = `${g.topic || ''} ${g.title || ''} ${g.name || ''} ${g.className || g.classLevel || ''}`.toLowerCase();
+                      return hay.includes(qTerm);
+                    });
+                    if (filtered.length === 0) {
+                      return (
+                        <div className="py-10 text-center space-y-3">
+                          <p className="text-sm font-bold text-slate-600">
+                            No saved games found for this filter.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowGamesPickerModal(false);
+                              openGameSetupModal();
+                            }}
+                            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Plus className="w-4 h-4" />
+                            <span>Create a Game Now</span>
+                          </button>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {filtered.map((g) => {
+                          const title = String(g.topic || g.title || g.name || 'Untitled Game');
+                          const isSelected =
+                            activeSavedGameRef?.id &&
+                            String(activeSavedGameRef.id) === String(g.id);
+                          return (
+                            <button
+                              key={g.id}
+                              type="button"
+                              onClick={() => handleSelectStudioGame(g)}
+                              className={`p-4 rounded-2xl border-2 text-left transition cursor-pointer flex items-center justify-between gap-3 ${
+                                isSelected
+                                  ? 'bg-[#0c2d57] text-white border-amber-300 shadow-md'
+                                  : 'bg-white hover:bg-sky-50 text-[#0c2d57] border-sky-200 hover:border-[#0284c7]'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="font-black text-sm truncate">{title}</div>
+                                <div
+                                  className={`text-xs font-semibold mt-0.5 flex items-center gap-1.5 ${
+                                    isSelected ? 'text-sky-200' : 'text-slate-500'
+                                  }`}
+                                >
+                                  <span>{g.__adaptedCount || 0} questions</span>
+                                  <span>·</span>
+                                  <span>{g.__isMine ? 'My Game' : 'Community'}</span>
+                                </div>
+                              </div>
+                              <span
+                                className={`px-3 py-1.5 rounded-xl text-xs font-black shrink-0 ${
+                                  isSelected
+                                    ? 'bg-amber-300 text-slate-950'
+                                    : 'bg-[#0284c7] text-white'
+                                }`}
+                              >
+                                {isSelected ? 'Loaded' : 'Use'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* GAME SETUP / QUESTION BUILDER MODAL (HOME + MY GAMES SAVE) */}
+        {showGameSetupModal && (
+          <div
+            className="fixed inset-0 z-50 bg-[#0c2d57]/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+            onClick={() => setShowGameSetupModal(false)}
+          >
+            <div
+              className="w-full max-w-3xl max-h-[88vh] rounded-[30px] bg-white border-[4px] border-[#38bdf8] shadow-2xl flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 sm:px-6 py-4 bg-gradient-to-r from-[#0284c7] to-[#0369a1] text-white flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <FileQuestion className="w-5 h-5 text-[#fde047]" />
+                  <div>
+                    <h2 className="text-lg font-black tracking-tight">TreasureGo Game Setup</h2>
+                    <p className="text-xs font-semibold text-sky-100">
+                      Build questions, save to My Games, or play across all connected games
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowGameSetupModal(false)}
+                  className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+                  aria-label="Close game setup"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="px-5 sm:px-6 py-3.5 bg-sky-50 border-b border-sky-200 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-black uppercase tracking-wider text-[#0369a1] mb-1">
+                    Game Title / Topic
+                  </label>
+                  <input
+                    type="text"
+                    value={draftGameTitle}
+                    onChange={(e) => setDraftGameTitle(e.target.value)}
+                    placeholder="e.g. Unit 4 Vocabulary Review"
+                    className="w-full px-3.5 py-2 rounded-xl bg-white border-2 border-sky-200 focus:border-[#0284c7] focus:outline-none text-sm font-black text-[#0c2d57]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-black uppercase tracking-wider text-[#0369a1] mb-1">
+                    Class Level
+                  </label>
+                  <input
+                    type="text"
+                    value={draftClassLevel}
+                    onChange={(e) => setDraftClassLevel(e.target.value)}
+                    placeholder="e.g. Grade 4"
+                    className="w-full px-3.5 py-2 rounded-xl bg-white border-2 border-sky-200 focus:border-[#0284c7] focus:outline-none text-sm font-bold text-[#0c2d57]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-sky-50/40">
+                {setupBuilderError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border-2 border-rose-300 text-rose-700 text-xs font-extrabold">
+                    {setupBuilderError}
+                  </div>
+                )}
+                {setupSaveToast && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border-2 border-emerald-300 text-emerald-800 text-xs font-extrabold">
+                    {setupSaveToast}
+                  </div>
+                )}
+
+                {draftQuestions.map((dq, qIdx) => (
+                  <div
+                    key={dq.id}
+                    className="p-4 rounded-2xl bg-white border-2 border-sky-200 shadow-xs space-y-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black uppercase tracking-wider text-[#0284c7]">
+                        Question {qIdx + 1}
+                      </span>
+                      {draftQuestions.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftQuestions((prev) => prev.filter((_, idx) => idx !== qIdx))
+                          }
+                          className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 cursor-pointer"
+                          title="Delete question"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    <input
+                      type="text"
+                      value={dq.prompt}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraftQuestions((prev) =>
+                          prev.map((item, idx) => (idx === qIdx ? { ...item, prompt: val } : item))
+                        );
+                      }}
+                      placeholder="Type the question..."
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-sky-50/60 border-2 border-sky-200 focus:border-[#0284c7] focus:bg-white focus:outline-none text-sm font-bold text-[#0c2d57]"
+                    />
+
+                    <div className="flex items-center gap-2">
+                      <ImageIcon className="w-4 h-4 text-sky-500 shrink-0" />
+                      <input
+                        type="url"
+                        value={dq.imageUrl}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setDraftQuestions((prev) =>
+                            prev.map((item, idx) =>
+                              idx === qIdx ? { ...item, imageUrl: val } : item
+                            )
+                          );
+                        }}
+                        placeholder="Optional image URL..."
+                        className="flex-1 px-3 py-1.5 rounded-xl bg-white border border-sky-200 focus:border-[#0284c7] focus:outline-none text-xs font-semibold text-slate-700"
+                      />
+                      {dq.imageUrl.trim() && (
+                        <img
+                          src={dq.imageUrl.trim()}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="w-9 h-9 rounded-lg object-cover border border-sky-200 shrink-0"
+                        />
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {dq.options.map((optVal, optIdx) => {
+                        const isCorrect = dq.correctIndex === optIdx;
+                        return (
+                          <div
+                            key={optIdx}
+                            className={`flex items-center gap-2 p-2 rounded-xl border-2 transition ${
+                              isCorrect
+                                ? 'bg-emerald-50 border-emerald-400'
+                                : 'bg-slate-50/80 border-slate-200'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraftQuestions((prev) =>
+                                  prev.map((item, idx) =>
+                                    idx === qIdx ? { ...item, correctIndex: optIdx } : item
+                                  )
+                                )
+                              }
+                              className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border-2 cursor-pointer transition ${
+                                isCorrect
+                                  ? 'bg-emerald-600 border-emerald-700 text-white'
+                                  : 'bg-white border-slate-300 text-slate-400 hover:border-emerald-400'
+                              }`}
+                              title="Mark as correct answer"
+                            >
+                              <Check className="w-4 h-4 stroke-[3]" />
+                            </button>
+                            <input
+                              type="text"
+                              value={optVal}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setDraftQuestions((prev) =>
+                                  prev.map((item, idx) => {
+                                    if (idx !== qIdx) return item;
+                                    const nextOpts = [...item.options] as [
+                                      string,
+                                      string,
+                                      string,
+                                      string
+                                    ];
+                                    nextOpts[optIdx] = val;
+                                    return { ...item, options: nextOpts };
+                                  })
+                                );
+                              }}
+                              placeholder={`Choice ${String.fromCharCode(65 + optIdx)}${
+                                optIdx < 2 ? ' (required)' : ' (optional)'
+                              }`}
+                              className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm font-bold text-[#0c2d57] focus:outline-none"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraftQuestions((prev) => [
+                      ...prev,
+                      {
+                        id: `tg_draft_${Date.now()}_${prev.length + 1}`,
+                        prompt: '',
+                        imageUrl: '',
+                        options: ['', '', '', ''],
+                        correctIndex: 0,
+                      },
+                    ])
+                  }
+                  className="w-full py-3 rounded-2xl border-2 border-dashed border-sky-400 bg-white/80 hover:bg-sky-50 text-[#0284c7] font-black text-sm flex items-center justify-center gap-2 cursor-pointer transition"
+                >
+                  <Plus className="w-4 h-4 stroke-[3]" />
+                  <span>Add Question</span>
+                </button>
+              </div>
+
+              <div className="px-5 sm:px-6 py-3.5 bg-white border-t border-sky-200 flex flex-wrap items-center justify-between gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleSaveSetupToMyGames}
+                  disabled={savingToMyGames}
+                  className="px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-black text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+                >
+                  {savingToMyGames ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4" />
+                  )}
+                  <span>{savingToMyGames ? 'Saving...' : 'Save to My Games'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleApplySetupQuestions}
+                  className="px-5 py-2.5 rounded-2xl bg-gradient-to-b from-emerald-500 to-emerald-600 hover:brightness-105 text-white font-black text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer shadow-[0_4px_0_#047857]"
+                >
+                  <Check className="w-4 h-4 stroke-[3]" />
+                  <span>Use in TreasureGo</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* CONNECTED GAMES MODE SWITCHER MODAL */}
+        {onViewChange && (
+          <GameModeModal
+            isOpen={showModeSwitcherModal}
+            gameData={{
+              id: activeSavedGameRef?.id,
+              name: activeDeckTitle,
+              title: activeDeckTitle,
+              topic: activeDeckTitle,
+              className: activeSavedGameRef?.className || activeSavedGameRef?.classLevel || '',
+              classLevel: activeSavedGameRef?.classLevel || activeSavedGameRef?.className || '',
+              gameType: 'treasure-go',
+              originalGameType: 'treasure-go',
+              customQuestions: treasureQuestionsToStudioQuestions(orderedQuestionsRef.current),
+              questions: treasureQuestionsToStudioQuestions(orderedQuestionsRef.current),
+            }}
+            onClose={() => setShowModeSwitcherModal(false)}
+            onSelectMode={(mode, adaptedData) => {
+              setShowModeSwitcherModal(false);
+              onViewChange(mode as ViewState, adaptedData);
+            }}
+          />
         )}
       </div>
     );
@@ -1645,13 +2866,19 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
           }))
     ).slice(0, settings.teamCount || 2);
 
-    const lobbyTitle = (initialGame?.title || settings.sessionName || 'TREASURE GO').toUpperCase();
+    const lobbyTitle = (activeDeckTitle || settings.sessionName || initialGame?.title || 'TREASURE GO').toUpperCase();
 
     return (
       <div
         id="treasure-go-container"
         className="w-full min-h-screen flex-1 flex flex-col select-none relative"
       >
+        <TimerMusicPlayer
+          ref={timerMusicRef}
+          shouldPlay={isGiftHunt && !isMuted && musicEnabled}
+          soundEnabled={!isMuted && musicEnabled}
+          soundVolume={0.48}
+        />
         <GameBackground>
           {/* Top Glossy Blue Join Header Bar */}
           <div className="relative z-30 w-[96%] max-w-[1280px] mx-auto mt-3 rounded-[28px] bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] border-[4px] border-white shadow-[0_8px_0_#0c2d57,0_16px_32px_rgba(12,45,87,0.3)] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4 text-white">
@@ -1713,6 +2940,20 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
                 targetId="treasure-go-container"
                 className="!p-2.5 !rounded-2xl !bg-[#0c2d57]/60 hover:!bg-[#0c2d57]/80 !text-white !border-2 !border-white/50 !shadow-none cursor-pointer"
               />
+
+              <button
+                type="button"
+                onClick={handleToggleMusic}
+                className={`p-2.5 rounded-2xl border-2 text-white cursor-pointer transition ${
+                  musicEnabled && !isMuted
+                    ? 'bg-emerald-500/80 hover:bg-emerald-500 border-white/80'
+                    : 'bg-[#0c2d57]/60 hover:bg-[#0c2d57]/80 border-white/50 opacity-75'
+                }`}
+                title={musicEnabled ? 'Mute Music' : 'Play Music'}
+                aria-label={musicEnabled ? 'Mute Music' : 'Play Music'}
+              >
+                <Music className="w-5 h-5" />
+              </button>
 
               <button
                 type="button"
@@ -2061,6 +3302,12 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
         className="w-full min-h-screen flex-1 flex flex-col select-none relative"
       >
         {isEnded && <Confetti recycle={false} numberOfPieces={280} />}
+        <TimerMusicPlayer
+          ref={timerMusicRef}
+          shouldPlay={isGiftHunt && !isMuted && musicEnabled && roomState?.status === 'ACTIVE'}
+          soundEnabled={!isMuted && musicEnabled}
+          soundVolume={0.52}
+        />
 
         <GameBackground>
           {/* Clean Top Header: Mode + Title | Live Timer | Pause / Mute / End Icons */}
@@ -2112,6 +3359,20 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
                   {isPaused ? <Play className="w-5 h-5 fill-current" /> : <Pause className="w-5 h-5 fill-current" />}
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={handleToggleMusic}
+                className={`p-2.5 rounded-2xl border-2 text-white cursor-pointer transition ${
+                  musicEnabled && !isMuted
+                    ? 'bg-emerald-500/85 hover:bg-emerald-500 border-white/80'
+                    : 'bg-[#0c2d57]/75 hover:bg-[#0c2d57] border-white/70 opacity-75'
+                }`}
+                title={musicEnabled ? 'Mute Music' : 'Play Music'}
+                aria-label={musicEnabled ? 'Mute Music' : 'Play Music'}
+              >
+                <Music className="w-5 h-5" />
+              </button>
 
               <button
                 type="button"

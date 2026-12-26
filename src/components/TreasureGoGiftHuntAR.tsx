@@ -26,6 +26,7 @@ import {
   MovementSafetyMode,
   SharedGiftPresent,
   SharedGiftThrowEvent,
+  splitStudioEmbeddedMedia,
   TreasureQuestion,
   TreasureRoomPublicState,
 } from '../utils/treasureGoTypes';
@@ -34,6 +35,7 @@ import {
   dispatchTreasureStudentAction,
   fetchTreasureGoApi,
 } from '../utils/treasureGoTransport';
+import { sendFastSameWifiAction } from '../utils/treasureGoLanBoost';
 import {
   GiftHuntVfxCanvas,
   GiftHuntVfxHandle,
@@ -677,7 +679,16 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
   const seenThrowIdsRef = useRef<Set<string>>(new Set());
   const remoteAnimTimersRef = useRef<number[]>([]);
   const prevPresentIdRef = useRef<string | null>(null);
-  const prevPresentStatusRef = useRef<'active' | 'caught' | null>(null);
+  const prevPresentStatusRef = useRef<'active' | 'wrapping' | 'caught' | null>(null);
+  const pendingCatchMetaRef = useRef<{
+    presentId: string;
+    toyName: string;
+    rarityLabel: string;
+    rarity: GiftToyDefinition['rarity'];
+    wrapName: string;
+    coinsEarned: number;
+  } | null>(null);
+  const finalizedCatchIdsRef = useRef<Set<string>>(new Set());
   const swipeStartRef = useRef<{
     x: number;
     y: number;
@@ -821,6 +832,82 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
           return inv;
         });
       }
+    } else if (nextId && sharedGiftPresent) {
+      // Contested STEAL detection: if we were wrapping and another player stole it, unlock immediately so we can steal it back!
+      if (
+        sharedGiftPresent.status === 'wrapping' &&
+        sharedGiftPresent.wrappingByPlayerId &&
+        sharedGiftPresent.wrappingByPlayerId !== playerId &&
+        throwPhase === 'wrapping'
+      ) {
+        throwTimerIdsRef.current.forEach((id) => window.clearTimeout(id));
+        throwTimerIdsRef.current = [];
+        pendingCatchMetaRef.current = null;
+        setThrowPhase('idle');
+        setStageMotion({ x: 0, y: 0, scale: 1 });
+        rollOffsetXRef.current = 0;
+        setRollOffsetX(0);
+        showTemporaryToast(`Stolen by ${sharedGiftPresent.wrappingByPlayerName || 'a player'}!`, 1800);
+      }
+
+      // Authoritative catch finalization -> open reward celebration cleanly ONCE when WE win the wrap/steal!
+      if (
+        sharedGiftPresent.status === 'caught' &&
+        sharedGiftPresent.caughtByPlayerId === playerId &&
+        !finalizedCatchIdsRef.current.has(sharedGiftPresent.id)
+      ) {
+        finalizedCatchIdsRef.current.add(sharedGiftPresent.id);
+        throwTimerIdsRef.current.forEach((id) => window.clearTimeout(id));
+        throwTimerIdsRef.current = [];
+        const toyDef =
+          GIFT_TOY_CATALOG.find((t) => t.id === sharedGiftPresent.toyId) || GIFT_TOY_CATALOG[0];
+        const wrapDef =
+          GIFT_WRAP_DEFS.find((w) => w.id === sharedGiftPresent.caughtWithWrapId) ||
+          GIFT_WRAP_DEFS.find((w) => w.id === selectedWrapId) ||
+          GIFT_WRAP_DEFS[2];
+        const meta =
+          pendingCatchMetaRef.current?.presentId === sharedGiftPresent.id
+            ? pendingCatchMetaRef.current
+            : null;
+        pendingCatchMetaRef.current = null;
+
+        setLastCatchReward({
+          toyName: meta?.toyName || toyDef.name,
+          coinsEarned: meta?.coinsEarned ?? sharedGiftPresent.coinValue,
+          wrapName: meta?.wrapName || wrapDef.name,
+          rarityLabel: meta?.rarityLabel || toyDef.rarityLabel,
+        });
+        setThrowPhase('wrapped-reward');
+        setStageMotion({ x: 0, y: 0, scale: 1 });
+        rollOffsetXRef.current = 0;
+        setRollOffsetX(0);
+        treasureAudio.playGiftCatchCelebration(toyDef.rarity);
+        triggerGiftHaptic(
+          toyDef.rarity === 'legendary' || toyDef.rarity === 'epic'
+            ? [28, 45, 38, 45, 50]
+            : [25, 45, 35]
+        );
+        const stageRect = stageRef.current?.getBoundingClientRect();
+        const cx = (stageRect?.width || 390) * 0.5;
+        const cy = (stageRect?.height || 700) * 0.42;
+        vfxRef.current?.emitCatchConfetti(cx, cy, toyDef.rarity);
+        if (toyDef.rarity === 'epic' || toyDef.rarity === 'legendary') {
+          const tWave2 = window.setTimeout(() => {
+            vfxRef.current?.emitCatchConfetti(cx, cy - 28, toyDef.rarity);
+          }, 340);
+          throwTimerIdsRef.current.push(tWave2);
+        }
+      } else if (
+        sharedGiftPresent.status === 'caught' &&
+        sharedGiftPresent.caughtByPlayerId !== playerId &&
+        throwPhase === 'wrapping'
+      ) {
+        throwTimerIdsRef.current.forEach((id) => window.clearTimeout(id));
+        throwTimerIdsRef.current = [];
+        pendingCatchMetaRef.current = null;
+        setThrowPhase('idle');
+        setStageMotion({ x: 0, y: 0, scale: 1 });
+      }
     } else if (!nextId) {
       anchorRef.current = null;
       anchoredPresentIdRef.current = null;
@@ -832,18 +919,18 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       setOffScreenCue({ side: null, cue: '' });
       setLocalWrapHits(0);
       setPresentHitPulse(false);
-      if (prevId && prevStatus === 'active' && throwPhase !== 'wrapped-reward') {
+      if (prevId && (prevStatus === 'active' || prevStatus === 'wrapping') && throwPhase !== 'wrapped-reward') {
         setThrowPhase('idle');
       }
     }
 
     prevPresentIdRef.current = nextId;
     prevPresentStatusRef.current = sharedGiftPresent?.status || null;
-  }, [createFloorAnchorForPresent, sharedGiftPresent, throwPhase]);
+  }, [createFloorAnchorForPresent, playerId, selectedWrapId, sharedGiftPresent, showTemporaryToast, throwPhase]);
 
   // Floor sparkle bloom on first sight + gentle ambient glints while toy waits on the floor
   useEffect(() => {
-    if (!sharedGiftPresent || !activeToyDef || sharedGiftPresent.status !== 'active') return;
+    if (!sharedGiftPresent || !activeToyDef || sharedGiftPresent.status === 'caught') return;
     if (!presentInView || throwPhase !== 'idle') return;
 
     if (bloomedPresentIdRef.current !== sharedGiftPresent.id) {
@@ -906,7 +993,17 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       const tImpact = window.setTimeout(() => {
         setRemoteThrowAnim({ event: ev, phase: 'impact', fromSide });
         const coords = getPresentStageCoords();
-        if (ev.outcome === 'wrapping') {
+        if (ev.outcome === 'stolen') {
+          treasureAudio.playGiftSteal();
+          setPresentHitPulse(true);
+          if (coords.inView) {
+            vfxRef.current?.emitImpactBurst(coords.x, coords.y, wDef.accentHex, coords.scale, true);
+            vfxRef.current?.emitWrapSwirl(coords.x, coords.y, wDef.accentHex, coords.scale);
+          }
+          triggerGiftHaptic([22, 35, 28]);
+          const tEndPulse = window.setTimeout(() => setPresentHitPulse(false), 480);
+          remoteAnimTimersRef.current.push(tEndPulse);
+        } else if (ev.outcome === 'wrapping') {
           treasureAudio.playGiftHitImpact(isRare);
           treasureAudio.playGiftWrappingSwirl(isRare);
           if (coords.inView) {
@@ -930,22 +1027,13 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
             vfxRef.current?.emitBounceSparks(coords.x, coords.y);
           }
         }
-      }, 420);
+      }, 360);
 
-      if (ev.outcome === 'wrapping') {
-        const tWrapped = window.setTimeout(() => {
-          setRemoteThrowAnim({ event: ev, phase: 'wrapped', fromSide });
-          const coords = getPresentStageCoords();
-          const toyDef = GIFT_TOY_CATALOG.find((t) => t.id === sharedGiftPresent?.toyId);
-          treasureAudio.playGiftCatchCelebration(toyDef?.rarity || 'rare');
-          if (coords.inView) {
-            vfxRef.current?.emitCatchConfetti(coords.x, coords.y, toyDef?.rarity || 'rare');
-          }
-        }, 1350);
+      if (ev.outcome === 'wrapping' || ev.outcome === 'stolen') {
         const tClear = window.setTimeout(() => {
           setRemoteThrowAnim(null);
-        }, 2600);
-        remoteAnimTimersRef.current.push(tImpact, tWrapped, tClear);
+        }, 2200);
+        remoteAnimTimersRef.current.push(tImpact, tClear);
       } else {
         const tClear = window.setTimeout(() => {
           setRemoteThrowAnim(null);
@@ -953,7 +1041,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
         remoteAnimTimersRef.current.push(tImpact, tClear);
       }
     },
-    [getPresentStageCoords, playerId, sharedGiftPresent?.toyId]
+    [getPresentStageCoords, playerId]
   );
 
   // Trigger from instant WebSocket push
@@ -1459,6 +1547,19 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       anchorPitchDeg: virtualPitchRef.current,
     };
     try {
+      // 1. Same-WiFi Direct WebRTC LAN / Direct WS fast-path (<15ms!)
+      const fastRes = await sendFastSameWifiAction<{ ok?: boolean; state?: TreasureRoomPublicState }>(
+        roomCode,
+        'gift-spawn',
+        spawnPayload,
+        1200
+      );
+      if (fastRes?.ok) {
+        if (fastRes.state) onRoomStateUpdate(fastRes.state);
+        return;
+      }
+
+      // 2. Express HTTP API
       const apiRes = await fetchTreasureGoApi(
         roomCode,
         `/api/treasure-go/room/${roomCode}/gift-spawn`,
@@ -1467,11 +1568,12 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(spawnPayload),
         },
-        3500
+        1800
       );
       if (apiRes.ok && apiRes.isJson && apiRes.data) {
         if (apiRes.data.state) onRoomStateUpdate(apiRes.data.state);
       } else {
+        // 3. Firestore live relay fallback
         await dispatchTreasureStudentAction(roomCode, 'gift-spawn', playerId, spawnPayload, 0);
       }
     } catch {} finally {
@@ -1657,27 +1759,38 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     };
     try {
       let data: GiftQuestionServerResult | null = null;
-      const apiRes = await fetchTreasureGoApi<GiftQuestionServerResult>(
+      // 1. Same-WiFi Direct LAN / WS fast-path (<15ms!)
+      const fastRes = await sendFastSameWifiAction<GiftQuestionServerResult>(
         roomCode,
-        `/api/treasure-go/room/${roomCode}/gift-question`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(questionPayload),
-        },
-        3500
+        'gift-question',
+        questionPayload,
+        1400
       );
-      if (apiRes.ok && apiRes.isJson && apiRes.data) {
-        data = apiRes.data;
+      if (fastRes) {
+        data = fastRes;
       } else {
-        const relayed = await dispatchTreasureStudentAction<GiftQuestionServerResult>(
+        const apiRes = await fetchTreasureGoApi<GiftQuestionServerResult>(
           roomCode,
-          'gift-question',
-          playerId,
-          questionPayload,
-          4500
+          `/api/treasure-go/room/${roomCode}/gift-question`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(questionPayload),
+          },
+          2000
         );
-        data = relayed.result;
+        if (apiRes.ok && apiRes.isJson && apiRes.data) {
+          data = apiRes.data;
+        } else {
+          const relayed = await dispatchTreasureStudentAction<GiftQuestionServerResult>(
+            roomCode,
+            'gift-question',
+            playerId,
+            questionPayload,
+            3200
+          );
+          data = relayed.result;
+        }
       }
 
       if (!data) {
@@ -1779,6 +1892,12 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     async (swipeDx: number, swipeDy: number, durationMs: number) => {
       if (!sharedGiftPresent || !activeToyDef || throwPhase !== 'idle') return;
       if (sharedGiftPresent.status === 'caught') return;
+      if (
+        sharedGiftPresent.status === 'wrapping' &&
+        sharedGiftPresent.wrappingByPlayerId === playerId
+      ) {
+        return;
+      }
 
       const currentCount = wrapInventory[selectedWrapId] || 0;
       if (currentCount <= 0) {
@@ -1936,13 +2055,22 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
         440
       );
 
-      // Broadcast hit throw to Express or Firestore host so ALL other players see it live!
+      // Broadcast hit/steal throw over Same-WiFi LAN / WS first (<15ms!), then Express HTTP or Firestore!
       const throwPayload = {
         playerId,
         presentId,
         wrapId: wrapUsed,
       };
-      const serverPromise: Promise<GiftThrowServerResult> = (async () => {
+      const serverPromise: Promise<GiftThrowServerResult & { _offlineFallback?: boolean }> = (async () => {
+        const fastRes = await sendFastSameWifiAction<GiftThrowServerResult>(
+          roomCode,
+          'gift-throw',
+          throwPayload,
+          1400
+        );
+        if (fastRes) {
+          return fastRes;
+        }
         const apiRes = await fetchTreasureGoApi<GiftThrowServerResult>(
           roomCode,
           `/api/treasure-go/room/${roomCode}/gift-throw`,
@@ -1951,7 +2079,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(throwPayload),
           },
-          3200
+          2000
         );
         if (apiRes.ok && apiRes.isJson && apiRes.data) {
           return apiRes.data;
@@ -1961,7 +2089,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
           'gift-throw',
           playerId,
           throwPayload,
-          3500
+          2800
         );
         if (relayed.result) {
           return relayed.result;
@@ -1977,6 +2105,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
           wrapHits: nextHits,
           requiredWraps,
           coinsEarned: sharedGiftPresent.coinValue,
+          _offlineFallback: true,
         };
       })();
 
@@ -2058,54 +2187,67 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
           return;
         }
 
-        // Valid catch confirmed! Deduct wrap & play swirling wrapping animation + impact burst
+        // Valid wrap OR live STEAL! Enter contested wrapping state; reward opens once server/host finalizes!
+        const isSteal = serverData.outcome === 'stolen';
         deductWrapAndAutoSelectNext(wrapUsed);
-        setStageMotion({ x: 0, y: 0, scale: 1.05 });
+        pendingCatchMetaRef.current = {
+          presentId,
+          toyName: serverData.toyName || toy.name,
+          rarityLabel: toy.rarityLabel,
+          rarity: toy.rarity,
+          wrapName: wrapNameUsed,
+          coinsEarned: serverData.coinsEarned ?? sharedGiftPresent.coinValue,
+        };
+        setStageMotion({ x: 0, y: 0, scale: isSteal ? 1.07 : 1.05 });
         const tSettleCatch = window.setTimeout(() => {
           setStageMotion({ x: 0, y: 0, scale: 1 });
         }, 220);
         setThrowPhase('wrapping');
-        treasureAudio.playGiftHitImpact(isExpensiveWrap);
-        treasureAudio.playGiftWrappingSwirl(isExpensiveWrap);
+
+        if (isSteal) {
+          treasureAudio.playGiftSteal();
+          showTemporaryToast(
+            `Stole from ${serverData.stolenFromPlayerName || 'another player'}!`,
+            1800
+          );
+        } else {
+          treasureAudio.playGiftHitImpact(isExpensiveWrap);
+          treasureAudio.playGiftWrappingSwirl(isExpensiveWrap);
+        }
         vfxRef.current?.emitImpactBurst(
           ix,
           iy,
           selectedWrapDef.accentHex,
           impactCoords.scale,
-          isExpensiveWrap
+          isExpensiveWrap || isSteal
         );
         vfxRef.current?.emitWrapSwirl(ix, iy, selectedWrapDef.accentHex, impactCoords.scale);
-        triggerGiftHaptic(24);
+        triggerGiftHaptic(isSteal ? [24, 35, 32] : 24);
 
-        const tDone = window.setTimeout(() => {
-          setLastCatchReward({
-            toyName: serverData.toyName || toy.name,
-            coinsEarned: serverData.coinsEarned ?? sharedGiftPresent.coinValue,
-            wrapName: wrapNameUsed,
-            rarityLabel: toy.rarityLabel,
-          });
-          setThrowPhase('wrapped-reward');
-          rollOffsetXRef.current = 0;
-          setRollOffsetX(0);
-          treasureAudio.playGiftCatchCelebration(toy.rarity);
-          triggerGiftHaptic(
-            toy.rarity === 'legendary' || toy.rarity === 'epic'
-              ? [28, 45, 38, 45, 50]
-              : [25, 45, 35]
-          );
-          const stageRect = stageRef.current?.getBoundingClientRect();
-          const cx = (stageRect?.width || stageW) * 0.5;
-          const cy = (stageRect?.height || stageH) * 0.42;
-          vfxRef.current?.emitCatchConfetti(cx, cy, toy.rarity);
-          if (toy.rarity === 'epic' || toy.rarity === 'legendary') {
-            const tWave2 = window.setTimeout(() => {
-              vfxRef.current?.emitCatchConfetti(cx, cy - 28, toy.rarity);
-            }, 340);
-            throwTimerIdsRef.current.push(tWave2);
-          }
-        }, 1000);
-        throwTimerIdsRef.current.push(tSettleCatch, tDone);
-      }, 450);
+        // Safety fallback ONLY when running completely offline without live server/host finalization
+        if (serverData._offlineFallback) {
+          const tOfflineDone = window.setTimeout(() => {
+            if (finalizedCatchIdsRef.current.has(presentId)) return;
+            finalizedCatchIdsRef.current.add(presentId);
+            setLastCatchReward({
+              toyName: serverData.toyName || toy.name,
+              coinsEarned: serverData.coinsEarned ?? sharedGiftPresent.coinValue,
+              wrapName: wrapNameUsed,
+              rarityLabel: toy.rarityLabel,
+            });
+            setThrowPhase('wrapped-reward');
+            rollOffsetXRef.current = 0;
+            setRollOffsetX(0);
+            treasureAudio.playGiftCatchCelebration(toy.rarity);
+            const stageRect = stageRef.current?.getBoundingClientRect();
+            const cx = (stageRect?.width || stageW) * 0.5;
+            const cy = (stageRect?.height || stageH) * 0.42;
+            vfxRef.current?.emitCatchConfetti(cx, cy, toy.rarity);
+          }, 1100);
+          throwTimerIdsRef.current.push(tOfflineDone);
+        }
+        throwTimerIdsRef.current.push(tSettleCatch);
+      }, 430);
 
       throwTimerIdsRef.current.push(tImpact);
     },
@@ -2143,6 +2285,12 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       void requestMotionPermissionsIfNeeded();
     }
     if (throwPhase !== 'idle' || !sharedGiftPresent || sharedGiftPresent.status === 'caught') return;
+    if (
+      sharedGiftPresent.status === 'wrapping' &&
+      sharedGiftPresent.wrappingByPlayerId === playerId
+    ) {
+      return;
+    }
     if ((wrapInventory[selectedWrapId] || 0) <= 0) {
       const nextAvail = GIFT_WRAP_DEFS.find((w) => (wrapInventory[w.id] || 0) > 0);
       if (nextAvail) {
@@ -2244,14 +2392,26 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
   const remoteWrapDef = remoteThrowAnim
     ? GIFT_WRAP_DEFS.find((w) => w.id === remoteThrowAnim.event.wrapId) || GIFT_WRAP_DEFS[2]
     : null;
+  const isAnotherPlayerWrapping = Boolean(
+    sharedGiftPresent &&
+      sharedGiftPresent.status === 'wrapping' &&
+      sharedGiftPresent.wrappingByPlayerId &&
+      sharedGiftPresent.wrappingByPlayerId !== playerId
+  );
   const isPresentBeingWrapped =
     throwPhase === 'wrapping' ||
-    (remoteThrowAnim?.phase === 'impact' && remoteThrowAnim.event.outcome === 'wrapping');
+    sharedGiftPresent?.status === 'wrapping' ||
+    (remoteThrowAnim?.phase === 'impact' &&
+      (remoteThrowAnim.event.outcome === 'wrapping' || remoteThrowAnim.event.outcome === 'stolen'));
   const isPresentBouncing =
     throwPhase === 'bounced' ||
     (remoteThrowAnim?.phase === 'impact' && remoteThrowAnim.event.outcome === 'bounced');
   const activeWrappingWrapDef =
-    throwPhase === 'wrapping' ? selectedWrapDef : remoteWrapDef || selectedWrapDef;
+    throwPhase === 'wrapping'
+      ? selectedWrapDef
+      : GIFT_WRAP_DEFS.find((w) => w.id === sharedGiftPresent?.wrappingWithWrapId) ||
+        remoteWrapDef ||
+        selectedWrapDef;
 
   return (
     <div
@@ -2494,7 +2654,17 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
             </div>
           )}
 
-        {/* Live Synced Remote Player Catch Notification */}
+        {/* Live Synced Remote Player Steal / Catch Notification */}
+        {remoteThrowAnim &&
+          remoteWrapDef &&
+          remoteThrowAnim.event.outcome === 'stolen' && (
+            <div className="mx-auto max-w-xs px-3.5 py-1.5 rounded-full bg-gradient-to-r from-amber-500 to-rose-500 border-2 border-white text-white text-xs font-black shadow-xl inline-flex items-center justify-center gap-1.5 animate-pulse">
+              <span>
+                {remoteThrowAnim.event.playerAvatarEmoji} {remoteThrowAnim.event.playerName} STOLE IT!
+              </span>
+            </div>
+          )}
+
         {remoteThrowAnim && remoteWrapDef && remoteThrowAnim.phase === 'wrapped' && (
           <div className="mx-auto max-w-xs px-3.5 py-1.5 rounded-full bg-[#0284c7]/95 border-2 border-amber-300 text-white text-xs font-black shadow-xl inline-flex items-center justify-center gap-1.5 backdrop-blur-md">
             <Users className="w-3.5 h-3.5 text-amber-300 shrink-0" />
@@ -2599,11 +2769,15 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
                     animation: 'giftRibbonBurst 0.85s ease-in-out infinite',
                   }}
                 />
-                <div className="absolute px-4 py-1.5 rounded-full bg-amber-400 text-[#0c2d57] font-black text-xs uppercase tracking-widest shadow-xl border-2 border-white whitespace-nowrap">
-                  {remoteThrowAnim?.phase === 'impact'
-                    ? `${remoteThrowAnim.event.playerName} Wrapping...`
-                    : 'Wrapping...'}
-                </div>
+                {isAnotherPlayerWrapping ? (
+                  <div className="absolute -top-6 px-3.5 py-1 rounded-full bg-gradient-to-r from-rose-500 to-amber-500 text-white font-black text-xs uppercase tracking-wider shadow-xl border-2 border-white whitespace-nowrap animate-bounce">
+                    STEAL · {sharedGiftPresent?.wrappingByPlayerName || 'Player'}
+                  </div>
+                ) : (
+                  <div className="absolute px-4 py-1.5 rounded-full bg-amber-400 text-[#0c2d57] font-black text-xs uppercase tracking-widest shadow-xl border-2 border-white whitespace-nowrap">
+                    Wrapping...
+                  </div>
+                )}
               </div>
             )}
 
@@ -2721,7 +2895,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
 
         {/* OFF-SCREEN DIRECTIONAL EDGE ARROW (Guides player back to fixed world-space anchor) */}
         {sharedGiftPresent &&
-          sharedGiftPresent.status === 'active' &&
+          sharedGiftPresent.status !== 'caught' &&
           !presentInView &&
           throwPhase !== 'wrapped-reward' && (
             <div
@@ -3160,6 +3334,17 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
                   </div>
                 )}
 
+                {currentQuestion.imageUrl && (
+                  <div className="w-full rounded-2xl overflow-hidden bg-white border-2 border-[#bae6fd] p-2 flex items-center justify-center">
+                    <img
+                      src={currentQuestion.imageUrl}
+                      alt="Question visual"
+                      referrerPolicy="no-referrer"
+                      className="max-h-44 w-auto max-w-full rounded-xl object-contain"
+                    />
+                  </div>
+                )}
+
                 <div className="text-xl sm:text-2xl font-black text-[#0c2d57] leading-snug">
                   {currentQuestion.prompt}
                 </div>
@@ -3171,17 +3356,30 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
                 Array.isArray(currentQuestion.options) &&
                 currentQuestion.options.length > 0 ? (
                   <div className="grid grid-cols-1 gap-3">
-                    {currentQuestion.options.map((opt, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        disabled={isCheckingAnswer}
-                        onClick={() => handleSubmitWrapQuestion(opt)}
-                        className="w-full text-left px-5 py-4 rounded-2xl bg-white hover:bg-sky-50 border-2 border-[#7dd3fc] hover:border-[#0284c7] text-base font-extrabold text-[#0c2d57] shadow-sm active:scale-[0.99] transition cursor-pointer"
-                      >
-                        {opt}
-                      </button>
-                    ))}
+                    {currentQuestion.options.map((opt, idx) => {
+                      const parsedOpt = splitStudioEmbeddedMedia(opt);
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          disabled={isCheckingAnswer}
+                          onClick={() => handleSubmitWrapQuestion(opt)}
+                          className="w-full text-left px-5 py-3.5 rounded-2xl bg-white hover:bg-sky-50 border-2 border-[#7dd3fc] hover:border-[#0284c7] text-base font-extrabold text-[#0c2d57] shadow-sm active:scale-[0.99] transition cursor-pointer flex items-center gap-3"
+                        >
+                          {parsedOpt.media && (
+                            <img
+                              src={parsedOpt.media}
+                              alt={parsedOpt.text || `Option ${idx + 1}`}
+                              referrerPolicy="no-referrer"
+                              className="w-12 h-12 rounded-xl object-cover shrink-0 border border-sky-200 bg-sky-50"
+                            />
+                          )}
+                          <span className="flex-1 break-words">
+                            {parsedOpt.text || (parsedOpt.media ? `Option ${idx + 1}` : opt)}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 ) : currentQuestion.type === 'sentence-order' &&
                   Array.isArray(currentQuestion.words) ? (
