@@ -6,16 +6,22 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  CheckCircle2,
   Copy,
   Crown,
   Edit3,
   Eye,
+  FileQuestion,
+  FolderOpen,
+  Library,
   Monitor,
   Pause,
   Play,
   Plus,
   QrCode,
   RotateCcw,
+  Save,
+  Search,
   Shuffle,
   Smartphone,
   Sparkles,
@@ -27,8 +33,10 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import { db, safeFirestoreWrite } from '../lib/firebase';
+import { useAuth } from '../contexts/AuthContext';
 import {
   DEFAULT_MAGIC_BALL_SETTINGS,
   MAGIC_BALL_TEAMS,
@@ -40,7 +48,14 @@ import {
   MagicBallSettings,
   adaptStudioGameToMagicBallCards,
   hasCustomLoadedDeck,
+  isMagicBallQuizDeck,
+  isStudioGameMultipleChoice,
+  magicBallCardsToStudioQuestions,
 } from '../utils/magicBallTypes';
+import {
+  getAllLocalUserGames,
+  persistUserGameToCloudAndCache,
+} from '../utils/platformCache';
 import {
   BaamboozleBlueButton,
   GameBackground,
@@ -48,6 +63,7 @@ import {
 } from './MysteryBox3DLobby';
 import { FullscreenButton } from './FullscreenButton';
 import { MagicBallGame } from './flashcardGames/MagicBallGame';
+import { MagicBallQuizSingleDevice } from './MagicBallQuizSingleDevice';
 import {
   ClassroomPodiumModal,
   ClassroomTeam,
@@ -90,11 +106,56 @@ function magicCardsToNormalizedFlashcards(cards: MagicBallCard[]): NormalizedFla
   }));
 }
 
+interface DraftQuizQuestion {
+  id: string;
+  questionText: string;
+  questionImage: string;
+  options: string[];
+  correctOptionIndex: number;
+}
+
+function cardsToDraftQuestions(cards: MagicBallCard[]): DraftQuizQuestion[] {
+  const quizCards = cards.filter((c) => c.isQuestionCard || (c.customOptions && c.customOptions.length >= 2));
+  if (quizCards.length === 0) {
+    return [
+      {
+        id: `mb_q_${Date.now()}_1`,
+        questionText: '',
+        questionImage: '',
+        options: ['', '', '', ''],
+        correctOptionIndex: 0,
+      },
+    ];
+  }
+  return quizCards.map((c, idx) => {
+    const opts =
+      Array.isArray(c.customOptions) && c.customOptions.length >= 2
+        ? [...c.customOptions]
+        : [c.word || '', '', '', ''];
+    while (opts.length < 2) opts.push('');
+    let ansIdx =
+      typeof c.correctOptionIndex === 'number' &&
+      c.correctOptionIndex >= 0 &&
+      c.correctOptionIndex < opts.length
+        ? c.correctOptionIndex
+        : opts.findIndex((o) => o.trim().toLowerCase() === (c.word || '').trim().toLowerCase());
+    if (ansIdx < 0) ansIdx = 0;
+    return {
+      id: c.id || `mb_q_${Date.now()}_${idx + 1}`,
+      questionText: c.questionText || c.clueText || '',
+      questionImage: c.questionImage || '',
+      options: opts,
+      correctOptionIndex: ansIdx,
+    };
+  });
+}
+
 export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   initialGame,
   onSwitchToStudentJoin,
   onExit,
 }) => {
+  const { user } = useAuth();
   const hasLoadedCustom = useMemo(() => hasCustomLoadedDeck(initialGame), [initialGame]);
   const loadedDeckCards = useMemo(
     () => (hasLoadedCustom ? adaptStudioGameToMagicBallCards(initialGame) : []),
@@ -114,6 +175,11 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
       ? String(initialGame?.title || 'Custom Magic Ball')
       : MAGIC_BALL_TOPIC_PRESETS[0].title
   );
+  const [activeSavedGameRef, setActiveSavedGameRef] = useState<any>(
+    hasLoadedCustom ? initialGame : null
+  );
+
+  const isQuizDeck = useMemo(() => isMagicBallQuizDeck(cards), [cards]);
 
   const [singleTeamCount, setSingleTeamCount] = useState<number>(2);
   const [classroomTeams, setClassroomTeams] = useState<ClassroomTeam[]>(() =>
@@ -126,12 +192,30 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   const [confettiPieces, setConfettiPieces] = useState<number>(0);
   const [viewport, setViewport] = useState({ width: 1280, height: 800 });
 
+  // Single Preloaded Topics Folder + Connected Games Library + Question Setup modals
+  const [showTopicsFolder, setShowTopicsFolder] = useState<boolean>(false);
+  const [showGamesPicker, setShowGamesPicker] = useState<boolean>(false);
+  const [gamesPickerTab, setGamesPickerTab] = useState<'my' | 'all'>('my');
+  const [gamesSearch, setGamesSearch] = useState<string>('');
+  const [availableStudioGames, setAvailableStudioGames] = useState<any[]>([]);
+  const [loadingStudioGames, setLoadingStudioGames] = useState<boolean>(false);
+
+  const [showQuestionSetup, setShowQuestionSetup] = useState<boolean>(false);
+  const [draftQuizTitle, setDraftQuizTitle] = useState<string>('');
+  const [draftQuestions, setDraftQuestions] = useState<DraftQuizQuestion[]>([]);
+  const [questionBuilderError, setQuestionBuilderError] = useState<string>('');
+  const [savingToMyGames, setSavingToMyGames] = useState<boolean>(false);
+  const [saveToast, setSaveToast] = useState<string>('');
+
   const [showCardEditor, setShowCardEditor] = useState<boolean>(false);
   const [newWord, setNewWord] = useState('');
   const [newMedia, setNewMedia] = useState('✨');
   const [newClue, setNewClue] = useState('');
 
-  const [settings, setSettings] = useState<MagicBallSettings>({ ...DEFAULT_MAGIC_BALL_SETTINGS });
+  const [settings, setSettings] = useState<MagicBallSettings>(() => ({
+    ...DEFAULT_MAGIC_BALL_SETTINGS,
+    gameMode: hasLoadedCustom && isMagicBallQuizDeck(loadedDeckCards) ? 'quiz' : 'guess',
+  }));
   const [roomCode, setRoomCode] = useState<string>('');
   const [roomState, setRoomState] = useState<MagicBallRoomPublicState | null>(null);
   const [isHosting, setIsHosting] = useState<boolean>(false);
@@ -240,11 +324,207 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
     window.setTimeout(() => setConfettiPieces(0), mode === 'win' ? 4200 : 2200);
   }, []);
 
+  // Keep settings.gameMode automatically aligned with whether the deck is structured Quiz Questions or Preloaded Guessing Topic
+  useEffect(() => {
+    setSettings((prev) => {
+      const targetMode = isQuizDeck ? 'quiz' : 'guess';
+      return prev.gameMode === targetMode ? prev : { ...prev, gameMode: targetMode };
+    });
+  }, [isQuizDeck]);
+
+  const loadStudioGamesForPicker = useCallback(async () => {
+    setLoadingStudioGames(true);
+    try {
+      const localGames = getAllLocalUserGames(user) || [];
+      const mergedMap = new Map<string, any>();
+
+      const addIfPlayable = (g: any, isMineFallback = false) => {
+        if (!g || typeof g !== 'object') return;
+        const hasQs = isStudioGameMultipleChoice(g);
+        const hasCards = Array.isArray(g.cards) && g.cards.length >= 2;
+        if (!hasQs && !hasCards) return;
+        const id = String(g.id || `${g.title || 'game'}_${mergedMap.size}`);
+        const prev = mergedMap.get(id) || {};
+        mergedMap.set(id, {
+          ...prev,
+          ...g,
+          id,
+          __isMine:
+            Boolean(prev.__isMine) ||
+            isMineFallback ||
+            Boolean(user?.uid && g.userId === user.uid) ||
+            g.userId === 'local-user' ||
+            g.userId === 'teacher-studio-user',
+          __isMultipleChoice: hasQs,
+        });
+      };
+
+      localGames.forEach((g) => addIfPlayable(g, true));
+
+      try {
+        const res = await fetch('/api/platform-cache');
+        if (res.ok) {
+          const data = await res.json();
+          const serverGames = Array.isArray(data?.games)
+            ? data.games
+            : Array.isArray(data?.publicGames)
+            ? data.publicGames
+            : [];
+          serverGames.forEach((g: any) => addIfPlayable(g, false));
+          if (Array.isArray(data?.userGames)) {
+            data.userGames.forEach((g: any) => addIfPlayable(g, false));
+          }
+        }
+      } catch {}
+
+      const list = Array.from(mergedMap.values()).sort((a, b) => {
+        const aTime = new Date(a.updatedAt || a.createdAt || 0).getTime() || 0;
+        const bTime = new Date(b.updatedAt || b.createdAt || 0).getTime() || 0;
+        return bTime - aTime;
+      });
+      setAvailableStudioGames(list);
+    } finally {
+      setLoadingStudioGames(false);
+    }
+  }, [user]);
+
+  const openGamesPickerModal = () => {
+    setShowGamesPicker(true);
+    void loadStudioGamesForPicker();
+  };
+
+  const handleSelectStudioGame = (game: any) => {
+    const adapted = adaptStudioGameToMagicBallCards(game);
+    setSelectedTopicId(`game_${game.id || Date.now()}`);
+    setCards(adapted);
+    setDeckTitle(String(game.title || game.name || game.topic || 'Loaded Quiz'));
+    setActiveSavedGameRef(game);
+    setShowGamesPicker(false);
+    setHostError('');
+    playSfx('deal');
+  };
+
+  const openQuestionSetupModal = () => {
+    setQuestionBuilderError('');
+    setSaveToast('');
+    if (isQuizDeck) {
+      setDraftQuizTitle(deckTitle || 'My Magic Ball Quiz');
+      setDraftQuestions(cardsToDraftQuestions(cards));
+    } else {
+      setDraftQuizTitle('My Magic Ball Quiz');
+      setDraftQuestions([
+        {
+          id: `mb_q_${Date.now()}_1`,
+          questionText: '',
+          questionImage: '',
+          options: ['', '', '', ''],
+          correctOptionIndex: 0,
+        },
+      ]);
+    }
+    setShowQuestionSetup(true);
+  };
+
+  const buildCardsFromDraft = (): MagicBallCard[] | null => {
+    const built: MagicBallCard[] = [];
+    for (let i = 0; i < draftQuestions.length; i++) {
+      const q = draftQuestions[i];
+      const qText = q.questionText.trim();
+      const nonEmptyPairs = q.options
+        .map((opt, idx) => ({ text: opt.trim(), origIdx: idx }))
+        .filter((p) => p.text.length > 0);
+      if (!qText && nonEmptyPairs.length === 0) continue;
+      if (!qText) {
+        setQuestionBuilderError(`Question #${i + 1} needs a question prompt.`);
+        return null;
+      }
+      if (nonEmptyPairs.length < 2) {
+        setQuestionBuilderError(`Question #${i + 1} needs at least 2 answer choices.`);
+        return null;
+      }
+      const mappedCorrectIdx = nonEmptyPairs.findIndex((p) => p.origIdx === q.correctOptionIndex);
+      const safeCorrectIdx = mappedCorrectIdx >= 0 ? mappedCorrectIdx : 0;
+      const cleanOpts = nonEmptyPairs.map((p) => p.text);
+      const correctWord = cleanOpts[safeCorrectIdx];
+      built.push({
+        id: q.id || `mb_custom_q_${Date.now()}_${i + 1}`,
+        word: correctWord,
+        media: q.questionImage.trim() || '',
+        clueText: qText,
+        questionText: qText,
+        questionImage: q.questionImage.trim() || '',
+        speakText: qText,
+        customOptions: cleanOpts,
+        correctOptionIndex: safeCorrectIdx,
+        isQuestionCard: true,
+      });
+    }
+    if (built.length === 0) {
+      setQuestionBuilderError('Add at least 1 complete multiple-choice question with a correct answer.');
+      return null;
+    }
+    setQuestionBuilderError('');
+    return built;
+  };
+
+  const handleApplyDraftQuestions = () => {
+    const built = buildCardsFromDraft();
+    if (!built) return;
+    const finalTitle = draftQuizTitle.trim() || 'My Magic Ball Quiz';
+    setCards(built);
+    setDeckTitle(finalTitle);
+    setSelectedTopicId('custom-quiz');
+    setShowQuestionSetup(false);
+    setHostError('');
+    playSfx('match');
+  };
+
+  const handleSaveDraftToMyGames = async () => {
+    const built = buildCardsFromDraft();
+    if (!built) return;
+    const finalTitle = draftQuizTitle.trim() || 'My Magic Ball Quiz';
+    setSavingToMyGames(true);
+    setSaveToast('');
+    try {
+      const studioQuestions = magicBallCardsToStudioQuestions(built);
+      const result = await persistUserGameToCloudAndCache(
+        db,
+        user,
+        {
+          title: finalTitle,
+          topic: finalTitle,
+          gameType: 'magic-ball',
+          originalGameType: 'magic-ball',
+          customQuestions: studioQuestions,
+          questions: studioQuestions,
+          questionCount: studioQuestions.length,
+          isPublic: false,
+        },
+        {
+          existingGame: activeSavedGameRef,
+          candidateId: activeSavedGameRef?.id || null,
+        }
+      );
+      setActiveSavedGameRef(result.savedGame);
+      setCards(built);
+      setDeckTitle(finalTitle);
+      setSelectedTopicId(`game_${result.id}`);
+      setSaveToast('Saved to My Games! You can also play this in any multiple-choice game.');
+      playSfx('match');
+    } catch (err: any) {
+      setQuestionBuilderError(err?.message || 'Could not save to My Games.');
+    } finally {
+      setSavingToMyGames(false);
+    }
+  };
+
   const handleSelectTopic = (topicId: string) => {
     if (topicId === 'loaded-deck' && hasLoadedCustom) {
       setSelectedTopicId('loaded-deck');
       setCards(loadedDeckCards);
       setDeckTitle(String(initialGame?.title || 'Custom Magic Ball'));
+      setActiveSavedGameRef(initialGame);
+      setShowTopicsFolder(false);
       return;
     }
     const preset = MAGIC_BALL_TOPIC_PRESETS.find((t) => t.id === topicId);
@@ -252,6 +532,9 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
     setSelectedTopicId(preset.id);
     setCards(preset.cards);
     setDeckTitle(preset.title);
+    setActiveSavedGameRef(null);
+    setShowTopicsFolder(false);
+    setHostError('');
   };
 
   const handleChangeClassroomTeamCount = (count: number) => {
@@ -322,21 +605,30 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   );
 
   const handleHostMultiplayer = async () => {
-    if (cards.length < 2) {
-      setHostError('Add at least 2 cards before hosting Magic Ball!');
+    const minRequired = isQuizDeck ? 1 : 2;
+    if (cards.length < minRequired) {
+      setHostError(
+        isQuizDeck
+          ? 'Add at least 1 question before hosting Magic Ball!'
+          : 'Add at least 2 cards before hosting Magic Ball!'
+      );
       return;
     }
     setHostError('');
     setIsHosting(true);
     const code = generateRoomPin();
     try {
+      const payloadSettings: MagicBallSettings = {
+        ...settings,
+        gameMode: isQuizDeck ? 'quiz' : 'guess',
+      };
       const res = await fetch(`/api/magic-ball/room/${code}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: deckTitle || 'Magic Ball',
           cards,
-          settings,
+          settings: payloadSettings,
         }),
       });
       if (!res.ok) {
@@ -520,8 +812,73 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
 
   const normalizedSingleCards = useMemo(() => magicCardsToNormalizedFlashcards(cards), [cards]);
 
-  // STAGE 1: SINGLE DEVICE MODE (EXACT FLASHCARD MAGIC BALL!)
+  // STAGE 1: SINGLE DEVICE MODE
+  // - If structured Multiple-Choice Questions -> strict correct answers + Magic Ball Mystery Score (+100, -50, +200, etc.)
+  // - If Preloaded Topic -> classic Magic Ball guessing game
   if (hostStage === 'SINGLE_DEVICE') {
+    if (isQuizDeck) {
+      return (
+        <>
+          {confettiPieces > 0 && (
+            <Confetti
+              width={viewport.width}
+              height={viewport.height}
+              numberOfPieces={confettiPieces}
+              recycle={false}
+              style={{ position: 'fixed', inset: 0, zIndex: 200, pointerEvents: 'none' }}
+            />
+          )}
+          <MagicBallQuizSingleDevice
+            cards={cards}
+            deckTitle={deckTitle}
+            teams={classroomTeams}
+            activeTeamIndex={activeTeamIndex}
+            autoRotateTurn={autoRotateTurn}
+            onSelectActiveTeam={(idx) => setActiveTeamIndex(idx)}
+            onAdjustTeamScore={(idx, delta) =>
+              setClassroomTeams((prev) =>
+                prev.map((t, i) =>
+                  i === idx
+                    ? {
+                        ...t,
+                        score: t.score + delta,
+                        streak: delta > 0 ? t.streak + 1 : 0,
+                      }
+                    : t
+                )
+              )
+            }
+            onRenameTeam={(idx, name) =>
+              setClassroomTeams((prev) => prev.map((t, i) => (i === idx ? { ...t, name } : t)))
+            }
+            onChangeTeamCount={handleChangeClassroomTeamCount}
+            onToggleAutoRotate={() => setAutoRotateTurn((prev) => !prev)}
+            onResetScores={() =>
+              setClassroomTeams((prev) => prev.map((t) => ({ ...t, score: 0, streak: 0 })))
+            }
+            onOpenPodium={() => setShowPodiumModal(true)}
+            onAdvanceTurn={() =>
+              setActiveTeamIndex((prev) => (prev + 1) % Math.max(1, classroomTeams.length))
+            }
+            onBackToSetup={() => setHostStage('SETUP')}
+            onPlaySfx={playSfx}
+            onSpeakText={speakText}
+            onTriggerConfetti={triggerConfetti}
+          />
+          {showPodiumModal && (
+            <ClassroomPodiumModal
+              teams={classroomTeams}
+              topic={deckTitle}
+              onClose={() => setShowPodiumModal(false)}
+              onResetScores={() =>
+                setClassroomTeams((prev) => prev.map((t) => ({ ...t, score: 0, streak: 0 })))
+              }
+            />
+          )}
+        </>
+      );
+    }
+
     return (
       <div className="min-h-screen w-full flex flex-col bg-gradient-to-br from-[#070d20] via-[#0d193d] to-[#11153a] text-white overflow-x-hidden">
         {confettiPieces > 0 && (
@@ -953,9 +1310,10 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
     );
   }
 
-  // STAGE 3: MULTIPLAYER LIVE ARENA (HOST SHOWS MAGIC BALL + LIVE SCOREBOARD)
+  // STAGE 3: MULTIPLAYER LIVE ARENA (HOST SHOWS MAGIC BALL + LIVE SCOREBOARD ON EVERY QUESTION)
   if (hostStage === 'LIVE' && roomState) {
     const isTeams = roomState.settings.matchFormat === 'teams';
+    const isQuizLive = roomState.gameMode === 'quiz';
     const isOpened = roomState.phase === 'REVEAL';
     const isCountdown = roomState.phase === 'COUNTDOWN';
     const isQuestion = roomState.phase === 'QUESTION';
@@ -966,6 +1324,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
       ? [...roomState.teams].sort((a, b) => b.score - a.score)
       : [...roomState.players].sort((a, b) => b.score - a.score || b.correctCount - a.correctCount);
     const maxScore = Math.max(1, rankedUnits[0]?.score || 1);
+    const optLetters = ['A', 'B', 'C', 'D', 'E', 'F'];
 
     return (
       <div className="min-h-screen w-full flex flex-col bg-gradient-to-br from-[#060b1c] via-[#0f1d45] to-[#1a113b] text-white overflow-x-hidden select-none">
@@ -1003,15 +1362,21 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           }
         `}</style>
 
-        <header className="w-full max-w-[1620px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 shrink-0">
-          <div className="flex items-center gap-3">
+        <header className="w-full max-w-[1620px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 shrink-0">
+          <div className="flex items-center gap-2.5">
             <span className="font-mono text-sm sm:text-base font-black tracking-widest px-3 py-1 rounded-xl bg-amber-400 text-slate-950 shadow">
               PIN {roomCode}
             </span>
             <span className="font-mono tabular-nums font-black text-amber-300 text-base sm:text-lg">
-              Ball {Math.min(roomState.roundIndex + 1, roomState.totalRounds)} /{' '}
+              {isQuizLive ? 'Q' : 'Ball'} {Math.min(roomState.roundIndex + 1, roomState.totalRounds)} /{' '}
               {roomState.totalRounds}
             </span>
+            {isQuizLive && (
+              <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-black uppercase hidden md:inline-flex items-center gap-1">
+                <Zap size={12} />
+                <span>Fastest Correct +100</span>
+              </span>
+            )}
             <span className="text-white/30 hidden sm:inline">·</span>
             <span className="text-sm font-extrabold text-slate-200 hidden sm:inline truncate max-w-[220px]">
               {roomState.title}
@@ -1026,7 +1391,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                 className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-sky-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
               >
                 <Volume2 size={14} className="text-amber-300" />
-                <span>Word Hint</span>
+                <span>{isQuizLive ? 'Read Question' : 'Word Hint'}</span>
               </button>
             )}
             <button
@@ -1055,304 +1420,397 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
         </header>
 
         {(isQuestion || isCountdown || isOpened) && (
-          <main className="flex-1 w-full max-w-[1520px] mx-auto px-4 sm:px-6 py-4 flex flex-col items-center justify-between gap-4">
-            <div className="text-center space-y-1">
+          <main className="flex-1 w-full max-w-[1540px] mx-auto px-4 sm:px-6 py-3 flex flex-col items-center justify-between gap-3">
+            {/* ALWAYS-VISIBLE LIVE SCORES BAR EVERY TIME A QUESTION APPEARS */}
+            <div className="w-full rounded-2xl bg-slate-950/75 border border-amber-400/25 px-3.5 py-2 flex items-center gap-2.5 overflow-x-auto shadow-lg">
+              <div className="flex items-center gap-1.5 text-amber-300 font-black text-xs uppercase tracking-wider shrink-0 pr-1 border-r border-white/15">
+                <Trophy size={14} />
+                <span>Live Scores</span>
+              </div>
+              <div className="flex items-center gap-2 flex-nowrap">
+                {rankedUnits.length === 0 ? (
+                  <span className="text-xs font-bold text-slate-400">Waiting for players...</span>
+                ) : (
+                  rankedUnits.slice(0, 12).map((unit: any, idx: number) => {
+                    const won = isOpened && Boolean(unit.wonLastRound);
+                    const earned =
+                      unit.lastRoundPoints || (won ? (isQuizLive ? 100 : 1) : 0);
+                    const answeredNow =
+                      isQuestion &&
+                      (isTeams ? Boolean(unit.isTeamReady) : Boolean(unit.hasAnsweredCurrentRound));
+                    return (
+                      <div
+                        key={unit.id}
+                        className={`px-3 py-1.5 rounded-xl border-2 flex items-center gap-2 transition-all shrink-0 ${
+                          won
+                            ? 'bg-emerald-500/25 border-emerald-300 shadow-[0_0_18px_rgba(16,185,129,0.5)] scale-105'
+                            : answeredNow
+                            ? 'bg-sky-500/20 border-sky-300/75'
+                            : idx === 0 && unit.score > 0
+                            ? 'bg-amber-400/15 border-amber-300/55'
+                            : 'bg-slate-900/80 border-white/15'
+                        }`}
+                      >
+                        <span className="font-mono text-[11px] font-black text-amber-300">
+                          #{idx + 1}
+                        </span>
+                        <span className="text-base leading-none">
+                          {unit.emoji || unit.avatar}
+                        </span>
+                        <span className="font-black text-xs max-w-[100px] truncate">
+                          {unit.name}
+                        </span>
+                        <span className="font-mono font-black text-xs sm:text-sm text-amber-300">
+                          {unit.score}
+                        </span>
+                        {won && earned > 0 ? (
+                          <span className="px-1.5 py-0.5 rounded-md bg-emerald-400 text-slate-950 text-[10px] font-black">
+                            {isQuizLive ? `⚡ +${earned}` : `+${earned}`}
+                          </span>
+                        ) : answeredNow ? (
+                          <Check size={13} className="text-emerald-400" />
+                        ) : null}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Question Heading / Prompt */}
+            <div className="text-center space-y-1.5 max-w-4xl mx-auto">
               <p className="text-xs sm:text-sm font-black uppercase tracking-[0.2em] text-amber-300">
                 {isOpened
-                  ? 'Magic Ball Opened!'
+                  ? isQuizLive
+                    ? 'Correct Answer Revealed!'
+                    : 'Magic Ball Opened!'
                   : isCountdown
                   ? `Opening Magic Ball... ${Math.max(1, roomState.countdownSecondsLeft)}!`
+                  : isQuizLive
+                  ? 'Fastest Correct Answer Earns +100 · Wrong Gets 0'
                   : 'Options Sent to All Student Devices'}
               </p>
-              <h2 className="text-2xl sm:text-4xl font-black tracking-tight">
-                {isOpened
-                  ? roomState.revealedCard?.word || 'Revealed!'
-                  : 'What is inside the Magic Ball?'}
-              </h2>
-              {isQuestion && roomState.roundClueText && (
+              <div className="flex items-center justify-center gap-3 flex-wrap">
+                {isQuizLive && roomState.roundQuestionImage && !isOpened && (
+                  <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white border-2 border-sky-200 p-1 flex items-center justify-center shrink-0 overflow-hidden shadow-md">
+                    <FlashcardMediaThumb
+                      media={roomState.roundQuestionImage}
+                      alt={roomState.roundQuestionText || 'Question'}
+                      className="w-full h-full object-contain"
+                      emojiStyle={{ fontSize: '2.5rem' }}
+                    />
+                  </div>
+                )}
+                <h2 className="text-xl sm:text-3xl lg:text-4xl font-black tracking-tight leading-snug">
+                  {isQuizLive
+                    ? isOpened
+                      ? `Answer: ${roomState.revealedCard?.word || 'Revealed!'}`
+                      : roomState.roundQuestionText || 'Choose the correct answer!'
+                    : isOpened
+                    ? roomState.revealedCard?.word || 'Revealed!'
+                    : 'What is inside the Magic Ball?'}
+                </h2>
+              </div>
+              {!isQuizLive && isQuestion && roomState.roundClueText && (
                 <p className="text-sm sm:text-base font-bold text-sky-200/90 max-w-2xl mx-auto">
                   Hint: {roomState.roundClueText}
                 </p>
               )}
             </div>
 
-            <div className="relative flex flex-col items-center justify-center my-auto py-2">
-              {isOpened && (
-                <div
-                  className="pointer-events-none absolute w-[360px] h-[360px] sm:w-[460px] sm:h-[460px] rounded-full"
-                  style={{
-                    background:
-                      'conic-gradient(from 0deg, transparent 0deg 22deg, rgba(250,204,21,0.38) 22deg 45deg, transparent 45deg 68deg, rgba(56,189,248,0.3) 68deg 90deg, transparent 90deg 112deg, rgba(250,204,21,0.38) 112deg 135deg, transparent 135deg 158deg, rgba(56,189,248,0.3) 158deg 180deg, transparent 180deg 202deg, rgba(250,204,21,0.38) 202deg 225deg, transparent 225deg 248deg, rgba(56,189,248,0.3) 248deg 270deg, transparent 270deg 292deg, rgba(250,204,21,0.38) 292deg 315deg, transparent 315deg 338deg, rgba(56,189,248,0.3) 338deg 360deg)',
-                    filter: 'blur(3px)',
-                    animation: 'mbHostBurst 9s linear infinite',
-                  }}
-                />
-              )}
-
-              {isCountdown && (
-                <div className="pointer-events-none absolute -top-12 z-40">
-                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 border-4 border-white shadow-[0_0_40px_rgba(250,204,21,0.95)] flex items-center justify-center font-mono tabular-nums text-5xl sm:text-6xl font-black text-slate-950 animate-bounce">
-                    {Math.max(1, roomState.countdownSecondsLeft)}
-                  </div>
-                </div>
-              )}
-
-              <div
-                onClick={() => {
-                  if (isQuestion) sendControlAction('show_ball');
-                }}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if ((e.key === 'Enter' || e.key === ' ') && isQuestion) {
-                    e.preventDefault();
-                    sendControlAction('show_ball');
-                  }
-                }}
-                className="relative w-64 h-64 sm:w-80 sm:h-80 lg:w-[340px] lg:h-[340px] flex items-center justify-center cursor-pointer"
-                style={{
-                  animation: isCountdown
-                    ? 'mbHostRock 0.85s ease-in-out infinite'
-                    : isQuestion
-                    ? 'mbHostFloat 3.1s ease-in-out infinite'
-                    : undefined,
-                }}
-              >
-                <div
-                  className="absolute inset-0 rounded-full transition-all duration-500 ease-out"
-                  style={{
-                    clipPath: 'inset(50% 0 0 0)',
-                    transform: isOpened
-                      ? 'translate3d(0, 26%, 0) scale(0.94)'
-                      : 'translate3d(0, 0, 0)',
-                    background:
-                      'radial-gradient(circle at 38% 66%, #ffffff 0%, #f1f5f9 55%, #cbd5e1 100%)',
-                    boxShadow:
-                      'inset 0 -18px 28px rgba(15, 23, 42, 0.28), 0 18px 36px rgba(0, 0, 0, 0.5)',
-                    border: '8px solid #0f172a',
-                  }}
-                >
-                  <div className="absolute inset-x-0 top-1/2 h-4 -translate-y-1/2 bg-slate-900" />
-                </div>
-
-                <div
-                  className="absolute inset-0 rounded-full transition-all duration-500 ease-out pointer-events-none"
-                  style={{
-                    clipPath: 'inset(0 0 49.5% 0)',
-                    transformOrigin: '50% 50%',
-                    transform: isOpened
-                      ? 'translate3d(-12%, -54%, 0) rotate(-26deg) scale(0.9)'
-                      : 'translate3d(0, 0, 0) rotate(0deg)',
-                    background:
-                      'radial-gradient(circle at 32% 24%, #ff6b6b 0%, #ef4444 42%, #b91c1c 86%, #7f1d1d 100%)',
-                    border: '8px solid #0f172a',
-                    boxShadow:
-                      'inset 0 16px 26px rgba(255,255,255,0.34), inset 0 -10px 18px rgba(127,29,29,0.45)',
-                  }}
-                >
-                  <div
-                    className="absolute top-[11%] left-[15%] w-[34%] h-[18%] rounded-full"
-                    style={{
-                      background:
-                        'linear-gradient(135deg, rgba(255,255,255,0.85) 0%, rgba(255,255,255,0.08) 100%)',
-                      transform: 'rotate(-26deg)',
-                    }}
-                  />
-                  <div className="absolute top-[25%] left-[11%] w-[9%] h-[8%] rounded-full bg-white/75" />
-                </div>
-
-                <div
-                  className={`absolute inset-x-1 top-1/2 -translate-y-1/2 flex items-center justify-center transition-all duration-400 pointer-events-none ${
-                    isOpened ? 'opacity-0 scale-75' : 'opacity-100 scale-100'
-                  }`}
-                >
-                  <div className="w-full h-6 sm:h-7 bg-slate-950 rounded-full shadow-[0_4px_12px_rgba(0,0,0,0.55)]" />
-                  <div className="absolute w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-slate-950 flex items-center justify-center shadow-[0_6px_18px_rgba(0,0,0,0.65)]">
-                    <div
-                      className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full border-[3px] flex items-center justify-center transition-all duration-200 ${
-                        isCountdown
-                          ? 'bg-amber-300 border-white shadow-[0_0_32px_rgba(250,204,21,1)] scale-110'
-                          : roomState.allUnitsAnswered
-                          ? 'bg-emerald-300 border-white shadow-[0_0_28px_rgba(16,185,129,0.95)] animate-pulse'
-                          : 'bg-gradient-to-b from-white via-slate-100 to-slate-200 border-slate-400 shadow-[0_0_18px_rgba(56,189,248,0.55)]'
-                      }`}
-                    >
-                      <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full border-2 bg-white border-slate-300" />
-                    </div>
-                  </div>
-                </div>
-
-                {isOpened && roomState.revealedCard && (
-                  <div
-                    className="relative z-30 flex flex-col items-center justify-center"
-                    style={{
-                      animation: 'mbHostCardPop 0.54s cubic-bezier(0.22, 1, 0.36, 1) forwards',
-                    }}
-                  >
-                    <div className="w-56 h-56 sm:w-72 sm:h-72 rounded-[2rem] bg-white border-[5px] border-amber-300 shadow-[0_0_52px_rgba(250,204,21,0.8),0_20px_42px_rgba(0,0,0,0.58)] p-4 flex flex-col items-center justify-center gap-2">
-                      {roomState.revealedCard.media ? (
-                        <div className="flex-1 w-full min-h-0 flex items-center justify-center">
-                          <FlashcardMediaThumb
-                            media={roomState.revealedCard.media}
-                            alt={roomState.revealedCard.word}
-                            className="w-full h-full object-contain"
-                            emojiStyle={{ fontSize: '6.5rem' }}
-                          />
-                        </div>
-                      ) : (
-                        <Sparkles size={48} className="text-amber-500" />
-                      )}
-                      <div className="w-full text-center pt-1.5 border-t border-slate-100">
-                        <p className="text-xl sm:text-2xl font-black text-slate-900 leading-tight truncate">
-                          {roomState.revealedCard.word}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div
-                className={`mt-4 w-52 sm:w-64 h-6 rounded-full transition-all duration-300 ${
-                  isOpened
-                    ? 'bg-amber-400/35 shadow-[0_0_38px_rgba(250,204,21,0.75)] scale-110'
-                    : roomState.allUnitsAnswered
-                    ? 'bg-emerald-400/35 shadow-[0_0_34px_rgba(16,185,129,0.75)]'
-                    : 'bg-sky-400/25 shadow-[0_0_28px_rgba(56,189,248,0.45)]'
-                }`}
-              />
-
-              <div className="mt-5 flex flex-col items-center gap-2">
-                {isQuestion && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => sendControlAction('show_ball')}
-                      className={`px-9 sm:px-12 py-4 rounded-2xl font-black text-xl sm:text-2xl border-2 border-b-[6px] flex items-center gap-3 shadow-2xl cursor-pointer transition active:translate-y-0.5 ${
-                        roomState.allUnitsAnswered
-                          ? 'bg-gradient-to-b from-emerald-300 via-emerald-400 to-teal-500 text-slate-950 border-white border-b-emerald-800 shadow-[0_0_40px_rgba(16,185,129,0.65)] animate-pulse'
-                          : 'bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 hover:brightness-105 text-slate-950 border-yellow-100 border-b-orange-800 shadow-[0_12px_32px_rgba(251,191,36,0.45)]'
-                      }`}
-                    >
-                      <Eye size={26} strokeWidth={2.8} />
-                      <span>
-                        {roomState.allUnitsAnswered
-                          ? 'All Answered! Show Magic Ball'
-                          : 'Show Magic Ball'}
-                      </span>
-                    </button>
-                    <p className="text-xs sm:text-sm font-bold text-slate-300">
-                      <span className="font-mono text-amber-300 font-black">
-                        {roomState.answeredUnitsCount} / {roomState.totalActiveUnitsCount}
-                      </span>{' '}
-                      {isTeams ? 'teams' : 'players'} locked in · Click{' '}
-                      <span className="text-white font-black">Show</span> anytime to open the ball
-                    </p>
-                  </>
-                )}
-
-                {isCountdown && (
-                  <div className="px-6 py-3 rounded-2xl bg-amber-400/15 border border-amber-300/40 text-amber-200 font-black text-lg flex items-center gap-2">
-                    <Sparkles size={18} className="animate-spin text-amber-300" />
-                    <span>Opening Magic Ball...</span>
-                  </div>
-                )}
-
-                {isOpened && (
-                  <div className="flex flex-wrap items-center justify-center gap-3">
-                    <div className="px-5 py-2.5 rounded-2xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-black text-base flex items-center gap-2">
-                      <Star size={18} className="fill-amber-300 text-amber-300" />
-                      <span>
-                        {isTeams
-                          ? roomState.roundTeamWinnerIds.length > 0
-                            ? `${roomState.roundTeamWinnerIds.length} Winning ${
-                                roomState.roundTeamWinnerIds.length === 1 ? 'Team' : 'Teams'
-                              } Earned +1 PT!`
-                            : 'No team caught it this round!'
-                          : roomState.roundWinnerIds.length > 0
-                          ? `${roomState.roundWinnerIds.length} ${
-                              roomState.roundWinnerIds.length === 1 ? 'Player' : 'Players'
-                            } Earned +1 PT!`
-                          : 'No one caught it this round!'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => sendControlAction('show_scoreboard')}
-                      className="px-5 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm flex items-center gap-1.5 cursor-pointer transition shadow"
-                    >
-                      <span>Live Scoreboard</span>
-                      <ArrowRight size={16} />
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="w-full flex flex-wrap items-center justify-center gap-2.5 pb-1">
-              {isTeams
-                ? roomState.teams.map((team) => {
-                    const won = isOpened && team.wonLastRound;
+            {/* Center Stage: Quiz Choices (left) + Magic Ball (center/right) */}
+            <div
+              className={`w-full flex-1 flex flex-col ${
+                isQuizLive ? 'lg:grid lg:grid-cols-12 items-center gap-5' : 'items-center justify-center'
+              }`}
+            >
+              {isQuizLive && (
+                <div className="lg:col-span-6 w-full grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
+                  {roomState.roundOptions.map((opt, idx) => {
+                    const isCorrectOpt = isOpened && roomState.correctOptionId === opt.id;
+                    const optColors = [
+                      'from-rose-500/90 to-red-600/90 border-rose-300/60',
+                      'from-sky-500/90 to-blue-600/90 border-sky-300/60',
+                      'from-amber-400/95 to-orange-500/95 border-amber-200/70 text-slate-950',
+                      'from-emerald-500/90 to-teal-600/90 border-emerald-300/60',
+                      'from-fuchsia-500/90 to-purple-600/90 border-fuchsia-300/60',
+                      'from-indigo-500/90 to-violet-600/90 border-indigo-300/60',
+                    ];
                     return (
                       <div
-                        key={team.id}
-                        className={`px-4 py-2.5 rounded-2xl border-2 flex items-center gap-3 transition-all ${
-                          won
-                            ? 'bg-emerald-500/25 border-emerald-300 shadow-[0_0_24px_rgba(16,185,129,0.5)] scale-105'
-                            : team.isTeamReady && isQuestion
-                            ? 'bg-sky-500/20 border-sky-300/80'
-                            : 'bg-slate-900/80 border-white/15'
+                        key={opt.id}
+                        className={`rounded-2xl border-2 px-4 py-3.5 flex items-center gap-3 shadow-lg transition-all ${
+                          isOpened
+                            ? isCorrectOpt
+                              ? 'bg-gradient-to-b from-emerald-400 to-emerald-600 border-white text-slate-950 ring-4 ring-emerald-300/80 scale-[1.02]'
+                              : 'bg-slate-900/60 border-white/10 text-slate-400 opacity-50'
+                            : `bg-gradient-to-b ${optColors[idx % optColors.length]}`
                         }`}
                       >
-                        <span className="text-xl">{team.emoji}</span>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-black text-sm">{team.name}</span>
-                            <span className="font-mono font-black text-amber-300 text-sm">
-                              {team.score} pt{team.score === 1 ? '' : 's'}
-                            </span>
+                        <span className="w-9 h-9 rounded-xl bg-black/25 text-white font-mono font-black text-base flex items-center justify-center shrink-0">
+                          {optLetters[idx] || idx + 1}
+                        </span>
+                        {opt.image && (
+                          <div className="w-10 h-10 rounded-lg bg-white p-0.5 shrink-0 flex items-center justify-center overflow-hidden">
+                            <FlashcardMediaThumb
+                              media={opt.image}
+                              alt={opt.label}
+                              className="w-full h-full object-contain"
+                              emojiStyle={{ fontSize: '1.5rem' }}
+                            />
                           </div>
-                          <p className="text-[11px] font-bold text-slate-300">
-                            {won
-                              ? 'WINNER! +1 PT'
-                              : team.memberCount === 0
-                              ? 'No players'
-                              : team.isTeamReady
-                              ? `Locked In (${team.answeredMemberCount}/${team.memberCount})`
-                              : `Answering (${team.answeredMemberCount}/${team.memberCount})`}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })
-                : roomState.players.slice(0, 12).map((player) => {
-                    const won = isOpened && player.wonLastRound;
-                    return (
-                      <div
-                        key={player.id}
-                        className={`px-3.5 py-2 rounded-2xl border-2 flex items-center gap-2 transition-all ${
-                          won
-                            ? 'bg-emerald-500/25 border-emerald-300 scale-105'
-                            : player.hasAnsweredCurrentRound && isQuestion
-                            ? 'bg-sky-500/20 border-sky-300/80'
-                            : 'bg-slate-900/80 border-white/15'
-                        }`}
-                      >
-                        <span>{player.avatar}</span>
-                        <span className="font-extrabold text-xs max-w-[90px] truncate">
-                          {player.name}
+                        )}
+                        <span className="font-black text-base sm:text-lg leading-tight flex-1 break-words">
+                          {opt.label}
                         </span>
-                        <span className="font-mono font-black text-xs text-amber-300">
-                          {player.score}
-                        </span>
-                        {won ? (
-                          <span className="text-[10px] font-black text-emerald-300">+1</span>
-                        ) : player.hasAnsweredCurrentRound && isQuestion ? (
-                          <Check size={13} className="text-emerald-400" />
-                        ) : null}
+                        {isCorrectOpt && (
+                          <span className="w-7 h-7 rounded-full bg-white text-emerald-700 flex items-center justify-center shrink-0">
+                            <Check size={16} strokeWidth={3} />
+                          </span>
+                        )}
                       </div>
                     );
                   })}
+                </div>
+              )}
+
+              <div
+                className={`${
+                  isQuizLive ? 'lg:col-span-6' : ''
+                } relative flex flex-col items-center justify-center py-2`}
+              >
+                {isOpened && (
+                  <div
+                    className="pointer-events-none absolute w-[340px] h-[340px] sm:w-[420px] sm:h-[420px] rounded-full"
+                    style={{
+                      background:
+                        'conic-gradient(from 0deg, transparent 0deg 22deg, rgba(250,204,21,0.38) 22deg 45deg, transparent 45deg 68deg, rgba(56,189,248,0.3) 68deg 90deg, transparent 90deg 112deg, rgba(250,204,21,0.38) 112deg 135deg, transparent 135deg 158deg, rgba(56,189,248,0.3) 158deg 180deg, transparent 180deg 202deg, rgba(250,204,21,0.38) 202deg 225deg, transparent 225deg 248deg, rgba(56,189,248,0.3) 248deg 270deg, transparent 270deg 292deg, rgba(250,204,21,0.38) 292deg 315deg, transparent 315deg 338deg, rgba(56,189,248,0.3) 338deg 360deg)',
+                      filter: 'blur(3px)',
+                      animation: 'mbHostBurst 9s linear infinite',
+                    }}
+                  />
+                )}
+
+                {isCountdown && (
+                  <div className="pointer-events-none absolute -top-10 z-40">
+                    <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 border-4 border-white shadow-[0_0_40px_rgba(250,204,21,0.95)] flex items-center justify-center font-mono tabular-nums text-5xl sm:text-6xl font-black text-slate-950 animate-bounce">
+                      {Math.max(1, roomState.countdownSecondsLeft)}
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  onClick={() => {
+                    if (isQuestion) sendControlAction('show_ball');
+                  }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if ((e.key === 'Enter' || e.key === ' ') && isQuestion) {
+                      e.preventDefault();
+                      sendControlAction('show_ball');
+                    }
+                  }}
+                  className={`relative ${
+                    isQuizLive
+                      ? 'w-56 h-56 sm:w-64 sm:h-64 lg:w-72 lg:h-72'
+                      : 'w-64 h-64 sm:w-80 sm:h-80 lg:w-[320px] lg:h-[320px]'
+                  } flex items-center justify-center cursor-pointer`}
+                  style={{
+                    animation: isCountdown
+                      ? 'mbHostRock 0.85s ease-in-out infinite'
+                      : isQuestion
+                      ? 'mbHostFloat 3.1s ease-in-out infinite'
+                      : undefined,
+                  }}
+                >
+                  <div
+                    className="absolute inset-0 rounded-full transition-all duration-500 ease-out"
+                    style={{
+                      clipPath: 'inset(50% 0 0 0)',
+                      transform: isOpened
+                        ? 'translate3d(0, 26%, 0) scale(0.94)'
+                        : 'translate3d(0, 0, 0)',
+                      background:
+                        'radial-gradient(circle at 38% 66%, #ffffff 0%, #f1f5f9 55%, #cbd5e1 100%)',
+                      boxShadow:
+                        'inset 0 -18px 28px rgba(15, 23, 42, 0.28), 0 18px 36px rgba(0, 0, 0, 0.5)',
+                      border: '8px solid #0f172a',
+                    }}
+                  >
+                    <div className="absolute inset-x-0 top-1/2 h-4 -translate-y-1/2 bg-slate-900" />
+                  </div>
+
+                  <div
+                    className="absolute inset-0 rounded-full transition-all duration-500 ease-out pointer-events-none"
+                    style={{
+                      clipPath: 'inset(0 0 49.5% 0)',
+                      transformOrigin: '50% 50%',
+                      transform: isOpened
+                        ? 'translate3d(-12%, -54%, 0) rotate(-26deg) scale(0.9)'
+                        : 'translate3d(0, 0, 0) rotate(0deg)',
+                      background:
+                        'radial-gradient(circle at 32% 24%, #ff6b6b 0%, #ef4444 42%, #b91c1c 86%, #7f1d1d 100%)',
+                      border: '8px solid #0f172a',
+                      boxShadow:
+                        'inset 0 16px 26px rgba(255,255,255,0.34), inset 0 -10px 18px rgba(127,29,29,0.45)',
+                    }}
+                  >
+                    <div
+                      className="absolute top-[11%] left-[15%] w-[34%] h-[18%] rounded-full"
+                      style={{
+                        background:
+                          'linear-gradient(135deg, rgba(255,255,255,0.85) 0%, rgba(255,255,255,0.08) 100%)',
+                        transform: 'rotate(-26deg)',
+                      }}
+                    />
+                    <div className="absolute top-[25%] left-[11%] w-[9%] h-[8%] rounded-full bg-white/75" />
+                  </div>
+
+                  <div
+                    className={`absolute inset-x-1 top-1/2 -translate-y-1/2 flex items-center justify-center transition-all duration-400 pointer-events-none ${
+                      isOpened ? 'opacity-0 scale-75' : 'opacity-100 scale-100'
+                    }`}
+                  >
+                    <div className="w-full h-6 sm:h-7 bg-slate-950 rounded-full shadow-[0_4px_12px_rgba(0,0,0,0.55)]" />
+                    <div className="absolute w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-slate-950 flex items-center justify-center shadow-[0_6px_18px_rgba(0,0,0,0.65)]">
+                      <div
+                        className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full border-[3px] flex items-center justify-center transition-all duration-200 ${
+                          isCountdown
+                            ? 'bg-amber-300 border-white shadow-[0_0_32px_rgba(250,204,21,1)] scale-110'
+                            : roomState.allUnitsAnswered
+                            ? 'bg-emerald-300 border-white shadow-[0_0_28px_rgba(16,185,129,0.95)] animate-pulse'
+                            : 'bg-gradient-to-b from-white via-slate-100 to-slate-200 border-slate-400 shadow-[0_0_18px_rgba(56,189,248,0.55)]'
+                        }`}
+                      >
+                        <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full border-2 bg-white border-slate-300" />
+                      </div>
+                    </div>
+                  </div>
+
+                  {isOpened && roomState.revealedCard && (
+                    <div
+                      className="relative z-30 flex flex-col items-center justify-center"
+                      style={{
+                        animation: 'mbHostCardPop 0.54s cubic-bezier(0.22, 1, 0.36, 1) forwards',
+                      }}
+                    >
+                      <div className="w-52 h-52 sm:w-64 sm:h-64 rounded-[2rem] bg-white border-[5px] border-amber-300 shadow-[0_0_52px_rgba(250,204,21,0.8),0_20px_42px_rgba(0,0,0,0.58)] p-4 flex flex-col items-center justify-center gap-2 text-center">
+                        {roomState.revealedCard.media ? (
+                          <div className="flex-1 w-full min-h-0 flex items-center justify-center">
+                            <FlashcardMediaThumb
+                              media={roomState.revealedCard.media}
+                              alt={roomState.revealedCard.word}
+                              className="w-full h-full object-contain"
+                              emojiStyle={{ fontSize: '5.5rem' }}
+                            />
+                          </div>
+                        ) : (
+                          <Sparkles size={44} className="text-amber-500" />
+                        )}
+                        <div className="w-full text-center pt-1.5 border-t border-slate-100">
+                          {isQuizLive && (
+                            <p className="text-[10px] font-black uppercase tracking-wider text-emerald-700">
+                              Correct Answer
+                            </p>
+                          )}
+                          <p className="text-lg sm:text-xl font-black text-slate-900 leading-tight break-words">
+                            {roomState.revealedCard.word}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  className={`mt-3 w-48 sm:w-60 h-5 rounded-full transition-all duration-300 ${
+                    isOpened
+                      ? 'bg-amber-400/35 shadow-[0_0_38px_rgba(250,204,21,0.75)] scale-110'
+                      : roomState.allUnitsAnswered
+                      ? 'bg-emerald-400/35 shadow-[0_0_34px_rgba(16,185,129,0.75)]'
+                      : 'bg-sky-400/25 shadow-[0_0_28px_rgba(56,189,248,0.45)]'
+                  }`}
+                />
+
+                <div className="mt-4 flex flex-col items-center gap-2">
+                  {isQuestion && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => sendControlAction('show_ball')}
+                        className={`px-8 sm:px-10 py-3.5 rounded-2xl font-black text-lg sm:text-xl border-2 border-b-[6px] flex items-center gap-3 shadow-2xl cursor-pointer transition active:translate-y-0.5 ${
+                          roomState.allUnitsAnswered
+                            ? 'bg-gradient-to-b from-emerald-300 via-emerald-400 to-teal-500 text-slate-950 border-white border-b-emerald-800 shadow-[0_0_40px_rgba(16,185,129,0.65)] animate-pulse'
+                            : 'bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 hover:brightness-105 text-slate-950 border-yellow-100 border-b-orange-800 shadow-[0_12px_32px_rgba(251,191,36,0.45)]'
+                        }`}
+                      >
+                        <Eye size={24} strokeWidth={2.8} />
+                        <span>
+                          {roomState.allUnitsAnswered
+                            ? 'All Answered! Show Magic Ball'
+                            : 'Show Magic Ball'}
+                        </span>
+                      </button>
+                      <p className="text-xs sm:text-sm font-bold text-slate-300">
+                        <span className="font-mono text-amber-300 font-black">
+                          {roomState.answeredUnitsCount} / {roomState.totalActiveUnitsCount}
+                        </span>{' '}
+                        {isTeams ? 'teams' : 'players'} locked in · Click{' '}
+                        <span className="text-white font-black">Show</span> anytime to reveal
+                      </p>
+                    </>
+                  )}
+
+                  {isCountdown && (
+                    <div className="px-6 py-3 rounded-2xl bg-amber-400/15 border border-amber-300/40 text-amber-200 font-black text-lg flex items-center gap-2">
+                      <Sparkles size={18} className="animate-spin text-amber-300" />
+                      <span>Opening Magic Ball...</span>
+                    </div>
+                  )}
+
+                  {isOpened && (
+                    <div className="flex flex-wrap items-center justify-center gap-3">
+                      <div className="px-5 py-2.5 rounded-2xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-200 font-black text-sm sm:text-base flex items-center gap-2">
+                        {isQuizLive ? (
+                          <Zap size={18} className="fill-amber-300 text-amber-300" />
+                        ) : (
+                          <Star size={18} className="fill-amber-300 text-amber-300" />
+                        )}
+                        <span>
+                          {isQuizLive
+                            ? roomState.fastestWinnerName
+                              ? `Fastest Correct: ${roomState.fastestWinnerName} (+100 PTS${
+                                  roomState.fastestAnswerMs != null
+                                    ? ` · ${(roomState.fastestAnswerMs / 1000).toFixed(1)}s`
+                                    : ''
+                                })`
+                              : 'No correct answer this round (0 pts)'
+                            : isTeams
+                            ? roomState.roundTeamWinnerIds.length > 0
+                              ? `${roomState.roundTeamWinnerIds.length} Winning ${
+                                  roomState.roundTeamWinnerIds.length === 1 ? 'Team' : 'Teams'
+                                } Earned +1 PT!`
+                              : 'No team caught it this round!'
+                            : roomState.roundWinnerIds.length > 0
+                            ? `${roomState.roundWinnerIds.length} ${
+                                roomState.roundWinnerIds.length === 1 ? 'Player' : 'Players'
+                              } Earned +1 PT!`
+                            : 'No one caught it this round!'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => sendControlAction('show_scoreboard')}
+                        className="px-5 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm flex items-center gap-1.5 cursor-pointer transition shadow"
+                      >
+                        <span>Live Scoreboard</span>
+                        <ArrowRight size={16} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </main>
         )}
@@ -1361,7 +1819,8 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-6 flex flex-col justify-center gap-6">
             <div className="text-center space-y-1.5">
               <p className="text-xs sm:text-sm font-black uppercase tracking-[0.2em] text-amber-300">
-                Live Scoring · After Ball {roomState.roundIndex + 1} of {roomState.totalRounds}
+                Live Scoring · After {isQuizLive ? 'Question' : 'Ball'} {roomState.roundIndex + 1} of{' '}
+                {roomState.totalRounds}
               </p>
               <h2 className="text-3xl sm:text-5xl font-black tracking-tight flex items-center justify-center gap-3">
                 <Trophy size={36} className="text-amber-300" />
@@ -1373,6 +1832,8 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
               {rankedUnits.map((unit: any, idx: number) => {
                 const pct = Math.max(8, Math.round((unit.score / maxScore) * 100));
                 const wonRound = Boolean(unit.wonLastRound);
+                const earned =
+                  unit.lastRoundPoints || (wonRound ? (isQuizLive ? 100 : 1) : 0);
                 return (
                   <div
                     key={unit.id}
@@ -1404,9 +1865,9 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                         {idx === 0 && unit.score > 0 && (
                           <Crown size={18} className="text-amber-300 shrink-0" />
                         )}
-                        {wonRound && (
+                        {earned > 0 && (
                           <span className="px-2.5 py-0.5 rounded-lg bg-emerald-400 text-slate-950 font-black text-xs shrink-0">
-                            +1 PT
+                            {isQuizLive ? `⚡ FASTEST +${earned} PTS` : `+${earned} PT`}
                           </span>
                         )}
                       </div>
@@ -1633,60 +2094,166 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
               </button>
             </div>
 
-            <div className="space-y-2">
+            {/* DECK SOURCE FOLDERS: Single Preloaded Topics Folder + My Games Library + Question Setup */}
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <Sparkles size={15} className="text-rose-600" />
                   <h2 className="text-xs sm:text-sm font-black uppercase tracking-wide text-[#172554]">
-                    Choose Topic
+                    Game Deck &amp; Questions
                   </h2>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setShowCardEditor(true)}
+                  onClick={() => (isQuizDeck ? openQuestionSetupModal() : setShowCardEditor(true))}
                   className="px-3 py-1 rounded-xl bg-white hover:bg-sky-50 border-2 border-sky-300 text-[#1e3a8a] font-black text-xs flex items-center gap-1.5 cursor-pointer transition"
                 >
                   <Edit3 size={12} />
-                  <span>Edit Cards ({cards.length})</span>
+                  <span>
+                    {isQuizDeck ? `Edit Questions (${cards.length})` : `Edit Cards (${cards.length})`}
+                  </span>
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-                {hasLoadedCustom && (
-                  <button
-                    type="button"
-                    onClick={() => handleSelectTopic('loaded-deck')}
-                    className={`px-3 py-2 rounded-xl border-2 text-left transition cursor-pointer flex items-center gap-2 ${
-                      selectedTopicId === 'loaded-deck'
-                        ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
-                        : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-400'
+              {/* 3 Compact Source Folder Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {/* 1. SINGLE FOLDER FOR ALL 12 PRELOADED TOPICS */}
+                <button
+                  type="button"
+                  onClick={() => setShowTopicsFolder(true)}
+                  className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
+                    !isQuizDeck && MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
+                      ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
+                      : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-400'
+                  }`}
+                >
+                  <div
+                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                      !isQuizDeck && MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-amber-100 text-amber-700'
                     }`}
                   >
-                    <span className="text-xl shrink-0 leading-none">📚</span>
-                    <span className="font-black text-xs sm:text-sm truncate">
-                      {initialGame?.title || 'Loaded Deck'}
-                    </span>
-                  </button>
-                )}
-
-                {MAGIC_BALL_TOPIC_PRESETS.map((topic) => {
-                  const active = selectedTopicId === topic.id;
-                  return (
-                    <button
-                      key={topic.id}
-                      type="button"
-                      onClick={() => handleSelectTopic(topic.id)}
-                      className={`px-3 py-2 rounded-xl border-2 text-left transition cursor-pointer flex items-center gap-2 ${
-                        active
-                          ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
-                          : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-400'
+                    <FolderOpen size={22} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-black text-sm leading-tight truncate">
+                      Preloaded Topics ({MAGIC_BALL_TOPIC_PRESETS.length})
+                    </p>
+                    <p
+                      className={`text-[11px] font-bold truncate mt-0.5 ${
+                        !isQuizDeck &&
+                        MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
+                          ? 'text-amber-300'
+                          : 'text-slate-500'
                       }`}
                     >
-                      <span className="text-xl shrink-0 leading-none">{topic.emoji}</span>
-                      <span className="font-black text-xs sm:text-sm truncate">{topic.title}</span>
-                    </button>
-                  );
-                })}
+                      {!isQuizDeck &&
+                      MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
+                        ? `Selected: ${deckTitle} (Guess)`
+                        : '1 folder · Guessing topics'}
+                    </p>
+                  </div>
+                </button>
+
+                {/* 2. CONNECTED GAMES LIBRARY (MY GAMES + MULTIPLE-CHOICE QUIZZES) */}
+                <button
+                  type="button"
+                  onClick={openGamesPickerModal}
+                  className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
+                    selectedTopicId.startsWith('game_') || selectedTopicId === 'loaded-deck'
+                      ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
+                      : 'bg-white/95 text-[#172554] border-sky-200 hover:border-indigo-400'
+                  }`}
+                >
+                  <div
+                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                      selectedTopicId.startsWith('game_') || selectedTopicId === 'loaded-deck'
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'bg-indigo-100 text-indigo-700'
+                    }`}
+                  >
+                    <Library size={22} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-black text-sm leading-tight truncate">
+                      My Games &amp; Quizzes
+                    </p>
+                    <p
+                      className={`text-[11px] font-bold truncate mt-0.5 ${
+                        selectedTopicId.startsWith('game_') || selectedTopicId === 'loaded-deck'
+                          ? 'text-sky-300'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      Play any multiple-choice game
+                    </p>
+                  </div>
+                </button>
+
+                {/* 3. QUESTION SETUP / BUILDER */}
+                <button
+                  type="button"
+                  onClick={openQuestionSetupModal}
+                  className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
+                    selectedTopicId === 'custom-quiz'
+                      ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
+                      : 'bg-white/95 text-[#172554] border-sky-200 hover:border-emerald-400'
+                  }`}
+                >
+                  <div
+                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                      selectedTopicId === 'custom-quiz'
+                        ? 'bg-emerald-400 text-slate-950'
+                        : 'bg-emerald-100 text-emerald-700'
+                    }`}
+                  >
+                    <FileQuestion size={22} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-black text-sm leading-tight truncate">
+                      Question Setup
+                    </p>
+                    <p
+                      className={`text-[11px] font-bold truncate mt-0.5 ${
+                        selectedTopicId === 'custom-quiz' ? 'text-emerald-300' : 'text-slate-500'
+                      }`}
+                    >
+                      Make questions with answers
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              {/* Active Deck Summary Bar */}
+              <div className="rounded-xl bg-white/90 border-2 border-sky-200 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-lg shrink-0">
+                    {isQuizDeck
+                      ? '📝'
+                      : MAGIC_BALL_TOPIC_PRESETS.find((t) => t.id === selectedTopicId)?.emoji ||
+                        '🔮'}
+                  </span>
+                  <span className="font-black text-xs sm:text-sm text-[#172554] truncate">
+                    {deckTitle}
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-500 shrink-0">
+                    ({cards.length} {isQuizDeck ? 'questions' : 'items'})
+                  </span>
+                </div>
+                <span
+                  className={`px-2.5 py-0.5 rounded-lg text-[11px] font-black shrink-0 ${
+                    isQuizDeck
+                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                      : 'bg-amber-100 text-amber-900 border border-amber-300'
+                  }`}
+                >
+                  {isQuizDeck
+                    ? playMode === 'single'
+                      ? 'Strict Answer · Magic Ball +/- Mystery Score'
+                      : 'Strict Answer · Fastest Correct +100 / Wrong 0'
+                    : 'Preloaded Topic · Guessing Mode'}
+                </span>
               </div>
             </div>
 
@@ -1897,6 +2464,507 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           </div>
         </MainGamePanel>
       </div>
+
+      {/* MODAL 1: SINGLE PRELOADED TOPICS FOLDER */}
+      {showTopicsFolder && (
+        <div
+          className="fixed inset-0 z-[150] bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setShowTopicsFolder(false)}
+        >
+          <div
+            className="w-full max-w-3xl max-h-[85vh] bg-white text-slate-900 rounded-3xl shadow-2xl border-2 border-amber-300 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 bg-[#172554] text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center">
+                  <FolderOpen size={20} />
+                </div>
+                <div>
+                  <h3 className="text-lg sm:text-xl font-black">
+                    Preloaded Topics Folder ({MAGIC_BALL_TOPIC_PRESETS.length})
+                  </h3>
+                  <p className="text-xs font-bold text-amber-300">
+                    Students guess what is hidden inside the Magic Ball
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTopicsFolder(false)}
+                className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              {MAGIC_BALL_TOPIC_PRESETS.map((topic) => {
+                const active = selectedTopicId === topic.id;
+                return (
+                  <button
+                    key={topic.id}
+                    type="button"
+                    onClick={() => handleSelectTopic(topic.id)}
+                    className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
+                      active
+                        ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
+                        : 'bg-sky-50/70 hover:bg-sky-100/80 text-[#172554] border-sky-200'
+                    }`}
+                  >
+                    <span className="text-2xl shrink-0 leading-none">{topic.emoji}</span>
+                    <div className="min-w-0">
+                      <p className="font-black text-sm truncate">{topic.title}</p>
+                      <p
+                        className={`text-[11px] font-bold ${
+                          active ? 'text-amber-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {topic.cards.length} items
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 2: CONNECTED MY GAMES & MULTIPLE-CHOICE GAMES PICKER */}
+      {showGamesPicker && (
+        <div
+          className="fixed inset-0 z-[150] bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => setShowGamesPicker(false)}
+        >
+          <div
+            className="w-full max-w-3xl max-h-[85vh] bg-white text-slate-900 rounded-3xl shadow-2xl border-2 border-indigo-300 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 bg-[#172554] text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-sky-400 text-slate-950 flex items-center justify-center">
+                  <Library size={20} />
+                </div>
+                <div>
+                  <h3 className="text-lg sm:text-xl font-black">
+                    Load Game Into Magic Ball
+                  </h3>
+                  <p className="text-xs font-bold text-sky-300">
+                    Any multiple-choice game from your library plays here with strict correct answers
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGamesPicker(false)}
+                className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-4 bg-sky-50 border-b border-sky-200 flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setGamesPickerTab('my')}
+                  className={`px-3.5 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer transition ${
+                    gamesPickerTab === 'my'
+                      ? 'bg-[#172554] text-white border-[#172554]'
+                      : 'bg-white text-[#1e3a8a] border-sky-300'
+                  }`}
+                >
+                  My Games
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGamesPickerTab('all')}
+                  className={`px-3.5 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer transition ${
+                    gamesPickerTab === 'all'
+                      ? 'bg-[#172554] text-white border-[#172554]'
+                      : 'bg-white text-[#1e3a8a] border-sky-300'
+                  }`}
+                >
+                  All Studio Quizzes
+                </button>
+              </div>
+              <div className="relative flex-1 min-w-[180px]">
+                <Search
+                  size={15}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  type="text"
+                  value={gamesSearch}
+                  onChange={(e) => setGamesSearch(e.target.value)}
+                  placeholder="Search games or topics..."
+                  className="w-full pl-9 pr-3 py-1.5 rounded-xl border-2 border-sky-200 bg-white font-bold text-sm outline-none focus:border-sky-500"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowGamesPicker(false);
+                  openQuestionSetupModal();
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center gap-1 cursor-pointer"
+              >
+                <Plus size={14} />
+                <span>Create New</span>
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto flex-1">
+              {loadingStudioGames ? (
+                <p className="text-center py-10 font-bold text-slate-500">Loading games...</p>
+              ) : (
+                (() => {
+                  const q = gamesSearch.trim().toLowerCase();
+                  const filtered = availableStudioGames.filter((g) => {
+                    if (gamesPickerTab === 'my' && !g.__isMine) return false;
+                    if (!q) return true;
+                    const titleStr = String(g.title || g.name || g.topic || '').toLowerCase();
+                    return titleStr.includes(q);
+                  });
+
+                  if (filtered.length === 0) {
+                    return (
+                      <div className="text-center py-10 space-y-3">
+                        <p className="font-black text-slate-600">
+                          {gamesPickerTab === 'my'
+                            ? 'No saved multiple-choice games found yet.'
+                            : 'No matching games found.'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowGamesPicker(false);
+                            openQuestionSetupModal();
+                          }}
+                          className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm cursor-pointer"
+                        >
+                          + Create Your First Magic Ball Question Set
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {filtered.slice(0, 60).map((game) => {
+                        const qCount = Array.isArray(game.customQuestions)
+                          ? game.customQuestions.length
+                          : Array.isArray(game.questions)
+                          ? game.questions.length
+                          : Array.isArray(game.cards)
+                          ? game.cards.length
+                          : 0;
+                        return (
+                          <button
+                            key={game.id}
+                            type="button"
+                            onClick={() => handleSelectStudioGame(game)}
+                            className="p-3.5 rounded-2xl border-2 border-slate-200 hover:border-sky-500 hover:bg-sky-50/70 bg-white text-left transition cursor-pointer flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-black text-sm text-[#172554] truncate">
+                                {game.title || game.name || game.topic || 'Untitled Game'}
+                              </p>
+                              <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                                    game.__isMultipleChoice
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {game.__isMultipleChoice ? 'Multiple Choice' : 'Flashcards'}
+                                </span>
+                                <span className="text-[11px] font-bold text-slate-500">
+                                  {qCount} {game.__isMultipleChoice ? 'questions' : 'cards'}
+                                </span>
+                              </div>
+                            </div>
+                            <span className="px-3 py-1.5 rounded-xl bg-[#172554] text-amber-300 font-black text-xs shrink-0">
+                              Select
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 3: QUESTION SETUP / MULTIPLE-CHOICE BUILDER */}
+      {showQuestionSetup && (
+        <div
+          className="fixed inset-0 z-[150] bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setShowQuestionSetup(false)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[90vh] bg-white text-slate-900 rounded-3xl shadow-2xl border-2 border-emerald-300 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-[#172554] text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-emerald-400 text-slate-950 flex items-center justify-center shrink-0">
+                  <FileQuestion size={20} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-lg sm:text-xl font-black truncate">
+                    Magic Ball Question Setup
+                  </h3>
+                  <p className="text-xs font-bold text-emerald-300 truncate">
+                    Mark the correct answer for each question · Single Device: Magic Ball +/- Score · Multiplayer: Fastest +100
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowQuestionSetup(false)}
+                className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="px-5 py-3 bg-sky-50 border-b border-sky-200 flex flex-wrap items-center gap-3">
+              <label className="text-xs font-black uppercase text-[#172554] shrink-0">
+                Game Title
+              </label>
+              <input
+                type="text"
+                value={draftQuizTitle}
+                onChange={(e) => setDraftQuizTitle(e.target.value)}
+                placeholder="e.g. Unit 4 Vocabulary Quiz"
+                className="flex-1 min-w-[200px] px-3.5 py-2 rounded-xl border-2 border-sky-300 bg-white font-black text-sm text-[#172554] outline-none focus:border-sky-500"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  setDraftQuestions((prev) => [
+                    ...prev,
+                    {
+                      id: `mb_q_${Date.now()}_${prev.length + 1}`,
+                      questionText: '',
+                      questionImage: '',
+                      options: ['', '', '', ''],
+                      correctOptionIndex: 0,
+                    },
+                  ])
+                }
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Plus size={15} />
+                <span>Add Question</span>
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4">
+              {draftQuestions.map((q, qIdx) => (
+                <div
+                  key={q.id}
+                  className="p-4 rounded-2xl border-2 border-slate-200 bg-slate-50/80 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="px-2.5 py-1 rounded-lg bg-[#172554] text-amber-300 font-black text-xs">
+                      Question #{qIdx + 1}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={draftQuestions.length <= 1}
+                      onClick={() =>
+                        setDraftQuestions((prev) => prev.filter((_, idx) => idx !== qIdx))
+                      }
+                      className="px-2.5 py-1 rounded-lg text-xs font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-30 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 size={13} />
+                      <span>Remove</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={q.questionText}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraftQuestions((prev) =>
+                          prev.map((item, idx) =>
+                            idx === qIdx ? { ...item, questionText: val } : item
+                          )
+                        );
+                      }}
+                      placeholder="Enter your question prompt..."
+                      className="md:col-span-2 px-3.5 py-2.5 rounded-xl border-2 border-sky-200 bg-white font-bold text-sm outline-none focus:border-sky-500"
+                    />
+                    <input
+                      type="text"
+                      value={q.questionImage}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraftQuestions((prev) =>
+                          prev.map((item, idx) =>
+                            idx === qIdx ? { ...item, questionImage: val } : item
+                          )
+                        );
+                      }}
+                      placeholder="Optional Emoji or Image URL"
+                      className="px-3.5 py-2.5 rounded-xl border-2 border-sky-200 bg-white font-bold text-sm outline-none focus:border-sky-500"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[11px] font-black uppercase text-slate-500">
+                        Choices (click the circle to mark the correct answer)
+                      </p>
+                      {q.options.length < 6 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftQuestions((prev) =>
+                              prev.map((item, idx) =>
+                                idx === qIdx
+                                  ? { ...item, options: [...item.options, ''] }
+                                  : item
+                              )
+                            )
+                          }
+                          className="text-xs font-black text-sky-700 hover:text-sky-900 cursor-pointer"
+                        >
+                          + Add Choice
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {q.options.map((opt, oIdx) => {
+                        const isCorrect = q.correctOptionIndex === oIdx;
+                        return (
+                          <div
+                            key={`${q.id}_o_${oIdx}`}
+                            className={`flex items-center gap-2 p-2 rounded-xl border-2 transition ${
+                              isCorrect
+                                ? 'bg-emerald-50 border-emerald-500'
+                                : 'bg-white border-slate-200'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              title="Mark as correct answer"
+                              onClick={() =>
+                                setDraftQuestions((prev) =>
+                                  prev.map((item, idx) =>
+                                    idx === qIdx ? { ...item, correctOptionIndex: oIdx } : item
+                                  )
+                                )
+                              }
+                              className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition ${
+                                isCorrect
+                                  ? 'bg-emerald-600 text-white shadow'
+                                  : 'bg-slate-200 text-slate-500 hover:bg-emerald-200'
+                              }`}
+                            >
+                              <CheckCircle2 size={16} />
+                            </button>
+                            <input
+                              type="text"
+                              value={opt}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setDraftQuestions((prev) =>
+                                  prev.map((item, idx) =>
+                                    idx === qIdx
+                                      ? {
+                                          ...item,
+                                          options: item.options.map((o, i) =>
+                                            i === oIdx ? val : o
+                                          ),
+                                        }
+                                      : item
+                                  )
+                                );
+                              }}
+                              placeholder={`Option ${String.fromCharCode(65 + oIdx)}${
+                                isCorrect ? ' (Correct Answer)' : ''
+                              }`}
+                              className="flex-1 min-w-0 bg-transparent font-bold text-sm outline-none"
+                            />
+                            {q.options.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDraftQuestions((prev) =>
+                                    prev.map((item, idx) => {
+                                      if (idx !== qIdx) return item;
+                                      const nextOpts = item.options.filter((_, i) => i !== oIdx);
+                                      const nextAns =
+                                        item.correctOptionIndex >= nextOpts.length
+                                          ? 0
+                                          : item.correctOptionIndex > oIdx
+                                          ? item.correctOptionIndex - 1
+                                          : item.correctOptionIndex;
+                                      return {
+                                        ...item,
+                                        options: nextOpts,
+                                        correctOptionIndex: nextAns,
+                                      };
+                                    })
+                                  )
+                                }
+                                className="text-slate-400 hover:text-rose-600 cursor-pointer p-1"
+                              >
+                                <X size={14} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
+                {questionBuilderError && (
+                  <p className="text-xs font-black text-rose-600">{questionBuilderError}</p>
+                )}
+                {saveToast && (
+                  <p className="text-xs font-black text-emerald-700">{saveToast}</p>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={savingToMyGames}
+                  onClick={() => void handleSaveDraftToMyGames()}
+                  className="px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <Save size={15} />
+                  <span>{savingToMyGames ? 'Saving...' : 'Save to My Games'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplyDraftQuestions}
+                  className="px-5 py-2.5 rounded-xl bg-[#172554] hover:bg-slate-800 text-amber-300 font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Check size={15} />
+                  <span>Use Questions Now</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showCardEditor && (
         <div

@@ -1568,17 +1568,24 @@ export default function App() {
           )}
         </main>
       </div>
-      {!isLockedHomeworkLink && !isLockedGameTab && (
-        <HammyAssistant
-          currentView={currentView}
-          selectedGame={selectedGame}
-          isAdmin={isAdmin}
-          publishedGames={publishedGames}
-          isFullscreenGame={isAutoFullscreenView}
-          onViewChange={handleViewChange}
-          openAuthModal={() => setIsAuthModalOpen(true)}
-        />
-      )}
+      {currentView === "home" &&
+        !isLockedHomeworkLink &&
+        !isLockedGameTab &&
+        !isTabLaunchPending &&
+        !newTabPickerGame &&
+        !isAutoFullscreenView &&
+        !isAuthModalOpen &&
+        !isGoogleAuthModalOpen && (
+          <HammyAssistant
+            currentView={currentView}
+            selectedGame={selectedGame}
+            isAdmin={isAdmin}
+            publishedGames={publishedGames}
+            isFullscreenGame={false}
+            onViewChange={handleViewChange}
+            openAuthModal={() => setIsAuthModalOpen(true)}
+          />
+        )}
     </div>
   );
 }

@@ -10,14 +10,20 @@ export type MagicBallPhase =
 
 export type MagicBallFormat = 'teams' | 'solo';
 export type MagicBallOrder = 'random' | 'ordered';
+export type MagicBallGameMode = 'guess' | 'quiz';
 
 export interface MagicBallCard {
   id: string;
   word: string;
   media: string;
   clueText?: string;
+  questionText?: string;
+  questionImage?: string;
   speakText?: string;
   customOptions?: string[];
+  optionImages?: string[];
+  correctOptionIndex?: number;
+  isQuestionCard?: boolean;
 }
 
 export interface MagicBallTopicPreset {
@@ -32,6 +38,7 @@ export interface MagicBallTopicPreset {
 export interface MagicBallOption {
   id: string;
   label: string;
+  image?: string;
 }
 
 export interface MagicBallTeamConfig {
@@ -53,6 +60,7 @@ export interface MagicBallSettings {
   autoAdvanceScoreboard: boolean;
   scoreboardPauseSec: number;
   autoRevealWhenAllAnswered: boolean; // default false so Host clicks "Show"
+  gameMode: MagicBallGameMode; // 'guess' for preloaded topics, 'quiz' for structured questions with strict answers
 }
 
 export interface MagicBallPlayerPublic {
@@ -68,6 +76,10 @@ export interface MagicBallPlayerPublic {
   hasAnsweredCurrentRound: boolean;
   currentChoiceId?: string | null;
   wonLastRound?: boolean;
+  lastRoundPoints?: number;
+  isFastestLastRound?: boolean;
+  lastAnswerCorrect?: boolean;
+  lastAnswerMs?: number | null;
   joinedAt: number;
 }
 
@@ -81,6 +93,8 @@ export interface MagicBallTeamStanding {
   answeredMemberCount: number;
   isTeamReady: boolean;
   wonLastRound: boolean;
+  lastRoundPoints?: number;
+  isFastestLastRound?: boolean;
   chosenOptionId?: string | null;
 }
 
@@ -88,6 +102,7 @@ export interface MagicBallRoomPublicState {
   roomCode: string;
   title: string;
   phase: MagicBallPhase;
+  gameMode: MagicBallGameMode;
   settings: MagicBallSettings;
   roundIndex: number;
   totalRounds: number;
@@ -101,8 +116,13 @@ export interface MagicBallRoomPublicState {
   allUnitsAnswered: boolean;
   roundOptions: MagicBallOption[];
   roundClueText: string;
+  roundQuestionText: string;
+  roundQuestionImage: string;
   revealedCard: MagicBallCard | null;
   correctOptionId: string | null;
+  fastestWinnerId: string | null;
+  fastestWinnerName: string | null;
+  fastestAnswerMs: number | null;
   hostSpeakText?: string;
   players: MagicBallPlayerPublic[];
   teams: MagicBallTeamStanding[];
@@ -191,7 +211,35 @@ export const DEFAULT_MAGIC_BALL_SETTINGS: MagicBallSettings = {
   autoAdvanceScoreboard: true,
   scoreboardPauseSec: 5,
   autoRevealWhenAllAnswered: false,
+  gameMode: 'guess',
 };
+
+export interface MagicBallMysteryOutcome {
+  id: string;
+  delta: number;
+  label: string;
+  emoji: string;
+  badge: string;
+  tone: 'positive' | 'jackpot' | 'negative';
+}
+
+export const MAGIC_BALL_MYSTERY_SCORE_OUTCOMES: MagicBallMysteryOutcome[] = [
+  { id: 'plus_100_a', delta: 100, label: '+100', emoji: '⭐', badge: 'Magic Star!', tone: 'positive' },
+  { id: 'plus_100_b', delta: 100, label: '+100', emoji: '✨', badge: 'Lucky Ball!', tone: 'positive' },
+  { id: 'plus_150', delta: 150, label: '+150', emoji: '🌟', badge: 'Super Spark!', tone: 'positive' },
+  { id: 'plus_200', delta: 200, label: '+200', emoji: '💎', badge: 'Crystal Bonus!', tone: 'jackpot' },
+  { id: 'plus_50', delta: 50, label: '+50', emoji: '🍀', badge: 'Nice Catch!', tone: 'positive' },
+  { id: 'plus_250', delta: 250, label: '+250', emoji: '🏆', badge: 'Mega Bonus!', tone: 'jackpot' },
+  { id: 'plus_300', delta: 300, label: '+300', emoji: '👑', badge: 'JACKPOT!', tone: 'jackpot' },
+  { id: 'minus_50_a', delta: -50, label: '-50', emoji: '💣', badge: 'Sneaky Bomb!', tone: 'negative' },
+  { id: 'minus_50_b', delta: -50, label: '-50', emoji: '👻', badge: 'Trickster Ball!', tone: 'negative' },
+  { id: 'minus_100', delta: -100, label: '-100', emoji: '💥', badge: 'Oh No! Trap!', tone: 'negative' },
+];
+
+export function rollMagicBallMysteryOutcome(): MagicBallMysteryOutcome {
+  const pool = MAGIC_BALL_MYSTERY_SCORE_OUTCOMES;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
 
 function makeCard(
   prefix: string,
@@ -516,10 +564,72 @@ function splitEmbeddedMedia(raw: unknown): { text: string; media: string } {
 export function hasCustomLoadedDeck(initialGame: any): boolean {
   if (!initialGame || typeof initialGame !== 'object') return false;
   return Boolean(
-    (Array.isArray(initialGame.cards) && initialGame.cards.length >= 2) ||
-      (Array.isArray(initialGame.customQuestions) && initialGame.customQuestions.length >= 2) ||
-      (Array.isArray(initialGame.questions) && initialGame.questions.length >= 2)
+    (Array.isArray(initialGame.customQuestions) && initialGame.customQuestions.length >= 1) ||
+      (Array.isArray(initialGame.questions) && initialGame.questions.length >= 1) ||
+      (Array.isArray(initialGame.cards) && initialGame.cards.length >= 2)
   );
+}
+
+export function isMagicBallQuizDeck(cards: MagicBallCard[]): boolean {
+  if (!Array.isArray(cards) || cards.length === 0) return false;
+  return cards.some((c) => Boolean(c?.isQuestionCard));
+}
+
+export function isStudioGameMultipleChoice(game: any): boolean {
+  if (!game || typeof game !== 'object') return false;
+  const rawQs =
+    Array.isArray(game.customQuestions) && game.customQuestions.length > 0
+      ? game.customQuestions
+      : Array.isArray(game.questions) && game.questions.length > 0
+      ? game.questions
+      : [];
+  if (rawQs.length === 0) return false;
+  return rawQs.some(
+    (q: any) =>
+      q &&
+      ((Array.isArray(q.options) && q.options.length >= 2) ||
+        (Array.isArray(q.answers) && q.answers.length >= 2))
+  );
+}
+
+export function magicBallCardsToStudioQuestions(cards: MagicBallCard[]): Array<{
+  id: string;
+  text: string;
+  question: string;
+  image: string;
+  options: string[];
+  optionImages: string[];
+  answerIndex: number;
+  correctAnswerText: string;
+}> {
+  return (Array.isArray(cards) ? cards : []).map((c, idx) => {
+    const cleanOptions =
+      Array.isArray(c.customOptions) && c.customOptions.length >= 2
+        ? c.customOptions.map((o) => String(o || '').trim()).filter(Boolean)
+        : [c.word || `Answer ${idx + 1}`, 'Option B', 'Option C', 'Option D'];
+    let ansIdx =
+      typeof c.correctOptionIndex === 'number' &&
+      c.correctOptionIndex >= 0 &&
+      c.correctOptionIndex < cleanOptions.length
+        ? c.correctOptionIndex
+        : cleanOptions.findIndex(
+            (o) => o.toLowerCase() === String(c.word || '').trim().toLowerCase()
+          );
+    if (ansIdx < 0) ansIdx = 0;
+    const correctWord = cleanOptions[ansIdx] || c.word || `Answer ${idx + 1}`;
+    const qText = (c.questionText || c.clueText || `Question ${idx + 1}`).trim();
+    const qImage = (c.questionImage || c.media || '').trim();
+    return {
+      id: c.id || `mb_q_${idx + 1}`,
+      text: qText,
+      question: qText,
+      image: qImage,
+      options: cleanOptions,
+      optionImages: Array.isArray(c.optionImages) ? c.optionImages : [],
+      answerIndex: ansIdx,
+      correctAnswerText: correctWord,
+    };
+  });
 }
 
 export function adaptStudioGameToMagicBallCards(initialGame: any): MagicBallCard[] {
@@ -529,7 +639,128 @@ export function adaptStudioGameToMagicBallCards(initialGame: any): MagicBallCard
 
   const out: MagicBallCard[] = [];
 
-  if (Array.isArray(initialGame.cards) && initialGame.cards.length > 0) {
+  const rawQs =
+    Array.isArray(initialGame.customQuestions) && initialGame.customQuestions.length > 0
+      ? initialGame.customQuestions
+      : Array.isArray(initialGame.questions) && initialGame.questions.length > 0
+      ? initialGame.questions
+      : [];
+
+  const hasMultipleChoiceQs = rawQs.some(
+    (q: any) =>
+      q &&
+      ((Array.isArray(q.options) && q.options.length >= 2) ||
+        (Array.isArray(q.answers) && q.answers.length >= 2))
+  );
+
+  // Prefer structured multiple-choice questions first so ANY multiple-choice game
+  // from My Games / Community runs in strict Question Mode ('quiz').
+  if (rawQs.length > 0 && hasMultipleChoiceQs) {
+    rawQs.forEach((q: any, idx: number) => {
+      if (!q || typeof q !== 'object') return;
+      const promptParsed = splitEmbeddedMedia(q.text || q.question || q.frontText || '');
+      const rawOptionList: any[] = Array.isArray(q.options) && q.options.length > 0
+        ? q.options
+        : Array.isArray(q.answers)
+        ? q.answers
+        : [];
+
+      const rawOptions: string[] = [];
+      const extractedOptImages: string[] = [];
+      let objCorrectIdx = -1;
+
+      rawOptionList.forEach((o: any, oIdx: number) => {
+        if (typeof o === 'object' && o && o.isCorrect && objCorrectIdx < 0) {
+          objCorrectIdx = rawOptions.length;
+        }
+        const rawStr = typeof o === 'string' ? o : o?.text || o?.label || o?.image || o?.imageUrl || '';
+        const parsed = splitEmbeddedMedia(rawStr);
+        const optText = (parsed.text || rawStr || '').trim();
+        const optImg =
+          (typeof o === 'object' && o ? o.image || o.imageUrl || '' : '') ||
+          (Array.isArray(q.optionImages) ? q.optionImages[oIdx] || '' : '') ||
+          parsed.media ||
+          '';
+        if (optText || optImg) {
+          rawOptions.push(optText || `Choice ${rawOptions.length + 1}`);
+          extractedOptImages.push(String(optImg || '').trim());
+        }
+      });
+
+      let ansIdx =
+        typeof q.answerIndex === 'number'
+          ? q.answerIndex
+          : typeof q.correctIndex === 'number'
+          ? q.correctIndex
+          : typeof q.correct === 'number'
+          ? q.correct
+          : objCorrectIdx >= 0
+          ? objCorrectIdx
+          : 0;
+
+      if (
+        (typeof q.answerIndex !== 'number' &&
+          typeof q.correctIndex !== 'number' &&
+          typeof q.correct !== 'number' &&
+          objCorrectIdx < 0) &&
+        (q.correctAnswerText || q.correctAnswer || q.answer)
+      ) {
+        const expected = String(q.correctAnswerText || q.correctAnswer || q.answer)
+          .trim()
+          .toLowerCase();
+        const found = rawOptions.findIndex((o) => o.toLowerCase() === expected);
+        if (found >= 0) ansIdx = found;
+      }
+
+      const safeAnsIdx = ansIdx >= 0 && ansIdx < rawOptions.length ? ansIdx : 0;
+      const correctWord = (
+        rawOptions[safeAnsIdx] ||
+        q.correctAnswerText ||
+        q.correctAnswer ||
+        q.answer ||
+        q.word ||
+        promptParsed.text ||
+        `Answer ${idx + 1}`
+      ).trim();
+
+      const questionImage = String(
+        q.image ||
+          q.imageUrl ||
+          q.mediaUrl ||
+          q.gifUrl ||
+          q.frontMedia ||
+          promptParsed.media ||
+          ''
+      ).trim();
+
+      const revealMedia = (
+        extractedOptImages[safeAnsIdx] ||
+        questionImage ||
+        (correctWord ? getInstantCartoonPng(correctWord.toLowerCase()) || '' : '')
+      ).trim();
+
+      const questionText = (
+        promptParsed.text ||
+        (questionImage ? 'Choose the correct answer!' : `Question ${idx + 1}`)
+      ).trim();
+
+      out.push({
+        id: String(q.id || `mb_q_${idx + 1}`),
+        word: correctWord,
+        media: revealMedia,
+        clueText: questionText,
+        questionText,
+        questionImage,
+        speakText: questionText,
+        customOptions: rawOptions.length >= 2 ? rawOptions : undefined,
+        optionImages: extractedOptImages.some(Boolean) ? extractedOptImages : undefined,
+        correctOptionIndex: rawOptions.length >= 2 ? safeAnsIdx : undefined,
+        isQuestionCard: rawOptions.length >= 2,
+      });
+    });
+  }
+
+  if (out.length === 0 && Array.isArray(initialGame.cards) && initialGame.cards.length > 0) {
     initialGame.cards.forEach((c: any, idx: number) => {
       if (!c) return;
       const front = splitEmbeddedMedia(c.frontText ?? c.front ?? c.text ?? '');
@@ -547,79 +778,41 @@ export function adaptStudioGameToMagicBallCards(initialGame: any): MagicBallCard
           media: existingMedia || autoCartoon,
           clueText,
           speakText: word,
+          isQuestionCard: false,
         });
       }
     });
   }
 
-  if (out.length === 0) {
-    const rawQs =
-      Array.isArray(initialGame.customQuestions) && initialGame.customQuestions.length > 0
-        ? initialGame.customQuestions
-        : Array.isArray(initialGame.questions) && initialGame.questions.length > 0
-        ? initialGame.questions
-        : [];
-
+  if (out.length === 0 && rawQs.length > 0) {
     rawQs.forEach((q: any, idx: number) => {
       if (!q || typeof q !== 'object') return;
       const promptParsed = splitEmbeddedMedia(q.text || q.question || q.frontText || '');
-      const rawOptions: string[] = Array.isArray(q.options)
-        ? q.options
-            .map((o: any) => {
-              const str = typeof o === 'string' ? o : o?.text || o?.image || o?.imageUrl || '';
-              return splitEmbeddedMedia(str).text || str;
-            })
-            .map((s: string) => s.trim())
-            .filter(Boolean)
-        : [];
-
-      const ansIdx =
-        typeof q.answerIndex === 'number'
-          ? q.answerIndex
-          : typeof q.correctIndex === 'number'
-          ? q.correctIndex
-          : typeof q.correct === 'number'
-          ? q.correct
-          : 0;
-      const safeAnsIdx = ansIdx >= 0 && ansIdx < rawOptions.length ? ansIdx : 0;
-      const correctWord = (
-        rawOptions[safeAnsIdx] ||
-        q.correctAnswerText ||
-        q.answer ||
-        q.word ||
-        promptParsed.text ||
-        `Card ${idx + 1}`
+      const correctWord = String(
+        q.correctAnswerText || q.correctAnswer || q.answer || q.backText || promptParsed.text || `Card ${idx + 1}`
       ).trim();
-
-      const optImages: string[] = Array.isArray(q.optionImages) ? q.optionImages : [];
-      const existingMedia = (
-        q.image ||
-        q.imageUrl ||
-        q.frontMedia ||
-        q.backMedia ||
-        optImages[safeAnsIdx] ||
-        promptParsed.media ||
-        ''
+      const existingMedia = String(
+        q.image || q.imageUrl || q.frontMedia || q.backMedia || promptParsed.media || ''
       ).trim();
-
       const autoCartoon =
         !existingMedia && correctWord ? getInstantCartoonPng(correctWord.toLowerCase()) || '' : '';
-
       const clueText =
         promptParsed.text && promptParsed.text.toLowerCase() !== correctWord.toLowerCase()
           ? promptParsed.text
           : '';
-
       out.push({
         id: String(q.id || `mb_q_${idx + 1}`),
         word: correctWord,
         media: existingMedia || autoCartoon,
         clueText,
         speakText: correctWord,
-        customOptions: rawOptions.length >= 2 ? rawOptions : undefined,
+        isQuestionCard: false,
       });
     });
   }
 
+  if (out.length >= 1 && out.some((c) => c.isQuestionCard)) {
+    return out;
+  }
   return out.length >= 2 ? out : STARTER_MAGIC_BALL_CARDS;
 }

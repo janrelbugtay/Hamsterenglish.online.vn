@@ -23,6 +23,12 @@ interface Particle {
   swirlTarget?: { x: number; y: number; pull: number };
 }
 
+interface ArcTrailPoint {
+  x: number;
+  y: number;
+  ts: number;
+}
+
 interface ArcTrailJob {
   startX: number;
   startY: number;
@@ -33,6 +39,7 @@ interface ArcTrailJob {
   startTime: number;
   durationMs: number;
   lastSpawnAt: number;
+  points: ArcTrailPoint[];
 }
 
 export interface GiftHuntVfxHandle {
@@ -48,6 +55,7 @@ export interface GiftHuntVfxHandle {
     durationMs?: number
   ) => void;
   emitMissPuff: (x: number, y: number) => void;
+  emitPartialWrapHit: (x: number, y: number, accentHex: string, scale?: number) => void;
   emitImpactBurst: (
     x: number,
     y: number,
@@ -197,46 +205,106 @@ export const GiftHuntVfxCanvas = forwardRef<GiftHuntVfxHandle, GiftHuntVfxCanvas
         const { w, h } = sizeRef.current;
         ctx.clearRect(0, 0, w, h);
 
-        // Process active parabolic throw sparkle trails
+        // Process active parabolic throw comet ribbons & directional sparkle trails
         const trails = trailJobsRef.current;
+        const trailFadeMs = 210;
         for (let i = trails.length - 1; i >= 0; i--) {
           const job = trails[i];
-          const progress = (ts - job.startTime) / job.durationMs;
-          if (progress >= 1) {
-            trails.splice(i, 1);
-            continue;
-          }
-          if (ts - job.lastSpawnAt >= (reducedMotionRef.current ? 46 : 22)) {
-            job.lastSpawnAt = ts;
-            // Quadratic Bezier arc matching giftParabolicThrow / giftMissedArc
-            const inv = 1 - progress;
+          const elapsed = ts - job.startTime;
+          const progress = elapsed / job.durationMs;
+
+          if (progress <= 1.02) {
+            const u = Math.max(0, Math.min(1, progress));
+            const inv = 1 - u;
             const ctrlX = job.startX + (job.endX - job.startX) * 0.54;
             const ctrlY = job.startY + (job.endY - job.startY) * 0.65 + job.peakLift;
-            const px = inv * inv * job.startX + 2 * inv * progress * ctrlX + progress * progress * job.endX;
-            const py = inv * inv * job.startY + 2 * inv * progress * ctrlY + progress * progress * job.endY;
+            const px = inv * inv * job.startX + 2 * inv * u * ctrlX + u * u * job.endX;
+            const py = inv * inv * job.startY + 2 * inv * u * ctrlY + u * u * job.endY;
 
-            const count = reducedMotionRef.current ? 1 : 2;
-            const spawned: Particle[] = [];
-            for (let k = 0; k < count; k++) {
-              spawned.push({
-                x: px + (Math.random() - 0.5) * 14,
-                y: py + (Math.random() - 0.5) * 14,
-                vx: (Math.random() - 0.5) * 38,
-                vy: (Math.random() - 0.5) * 28 + 18,
-                gravity: 65,
-                drag: 0.94,
-                size: 4.5 + Math.random() * 4.5,
-                rotation: Math.random() * Math.PI * 2,
-                vRot: (Math.random() - 0.5) * 6,
-                tilt: 0,
-                vTilt: 0,
-                life: 0,
-                maxLife: 0.36 + Math.random() * 0.22,
-                color: k === 0 ? job.color : '#fef08a',
-                shape: 'sparkle',
-              });
+            // Derivative tangent along the Bezier arc for motion-following streaks
+            const tx = 2 * inv * (ctrlX - job.startX) + 2 * u * (job.endX - ctrlX);
+            const ty = 2 * inv * (ctrlY - job.startY) + 2 * u * (job.endY - ctrlY);
+            const tLen = Math.hypot(tx, ty) || 1;
+            const dirX = tx / tLen;
+            const dirY = ty / tLen;
+
+            job.points.push({ x: px, y: py, ts });
+
+            if (ts - job.lastSpawnAt >= (reducedMotionRef.current ? 42 : 16)) {
+              job.lastSpawnAt = ts;
+              const count = reducedMotionRef.current ? 1 : 2;
+              const spawned: Particle[] = [];
+              for (let k = 0; k < count; k++) {
+                const spread = (Math.random() - 0.5) * 24;
+                const perpX = -dirY;
+                const perpY = dirX;
+                spawned.push({
+                  x: px + perpX * spread * 0.45,
+                  y: py + perpY * spread * 0.45,
+                  vx: -dirX * (55 + Math.random() * 55) + perpX * spread,
+                  vy: -dirY * (55 + Math.random() * 55) + perpY * spread,
+                  gravity: 48,
+                  drag: 0.92,
+                  size: k === 0 ? 5.2 + Math.random() * 4.2 : 4 + Math.random() * 3.5,
+                  rotation: Math.random() * Math.PI * 2,
+                  vRot: (Math.random() - 0.5) * 7,
+                  tilt: 0,
+                  vTilt: 0,
+                  life: 0,
+                  maxLife: 0.3 + Math.random() * 0.2,
+                  color: k === 0 ? job.color : '#fef08a',
+                  secondaryColor: '#ffffff',
+                  shape: k === 0 ? 'sparkle' : 'shard',
+                });
+              }
+              pushParticles(spawned);
             }
-            pushParticles(spawned);
+          }
+
+          // Prune aged trail tail points
+          while (job.points.length > 0 && ts - job.points[0].ts > trailFadeMs) {
+            job.points.shift();
+          }
+
+          // Render smooth tapered glowing ribbon comet following the thrown wrap
+          if (job.points.length >= 2) {
+            ctx.save();
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            for (let j = 1; j < job.points.length; j++) {
+              const p0 = job.points[j - 1];
+              const p1 = job.points[j];
+              const ageRatio = 1 - Math.min(1, (ts - p1.ts) / trailFadeMs);
+              const segRatio = j / (job.points.length - 1);
+              const alpha = ageRatio * segRatio;
+              if (alpha <= 0.02) continue;
+
+              // Outer colored motion ribbon glow
+              ctx.beginPath();
+              ctx.moveTo(p0.x, p0.y);
+              ctx.lineTo(p1.x, p1.y);
+              ctx.strokeStyle = job.color;
+              ctx.globalAlpha = alpha * 0.62;
+              ctx.lineWidth = Math.max(2, 16 * segRatio * ageRatio);
+              ctx.shadowColor = job.color;
+              ctx.shadowBlur = 14;
+              ctx.stroke();
+
+              // Crisp bright inner core streak
+              ctx.beginPath();
+              ctx.moveTo(p0.x, p0.y);
+              ctx.lineTo(p1.x, p1.y);
+              ctx.strokeStyle = '#ffffff';
+              ctx.globalAlpha = alpha * 0.85;
+              ctx.lineWidth = Math.max(1, 6.5 * segRatio * ageRatio);
+              ctx.shadowBlur = 0;
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+
+          if (progress >= 1 && job.points.length === 0) {
+            trails.splice(i, 1);
           }
         }
 
@@ -412,6 +480,7 @@ export const GiftHuntVfxCanvas = forwardRef<GiftHuntVfxHandle, GiftHuntVfxCanvas
       },
 
       emitThrowArcTrail(startX, startY, endX, endY, peakLift, color, durationMs = 440) {
+        const now = performance.now();
         trailJobsRef.current.push({
           startX,
           startY,
@@ -419,9 +488,10 @@ export const GiftHuntVfxCanvas = forwardRef<GiftHuntVfxHandle, GiftHuntVfxCanvas
           endY,
           peakLift,
           color,
-          startTime: performance.now(),
+          startTime: now,
           durationMs,
           lastSpawnAt: 0,
+          points: [{ x: startX, y: startY, ts: now }],
         });
         wakeLoop();
       },
@@ -473,6 +543,102 @@ export const GiftHuntVfxCanvas = forwardRef<GiftHuntVfxHandle, GiftHuntVfxCanvas
             maxLife: 0.42 + Math.random() * 0.18,
             color: '#cbd5e1',
             shape: 'shard',
+          });
+        }
+
+        pushParticles(items);
+        wakeLoop();
+      },
+
+      emitPartialWrapHit(x, y, accentHex, scale = 1) {
+        const s = Math.max(0.55, Math.min(1.5, scale));
+        const density = reducedMotionRef.current ? 0.5 : 1;
+        const sparkleCount = Math.round(16 * density);
+        const swirlCount = Math.round(12 * density);
+
+        const items: Particle[] = [
+          {
+            x,
+            y,
+            vx: 0,
+            vy: 0,
+            gravity: 0,
+            drag: 1,
+            size: 14 * s,
+            endSize: 88 * s,
+            rotation: 0,
+            vRot: 0,
+            tilt: 0,
+            vTilt: 0,
+            life: 0,
+            maxLife: 0.36,
+            color: '#ffffff',
+            shape: 'ring',
+          },
+          {
+            x,
+            y,
+            vx: 0,
+            vy: 0,
+            gravity: 0,
+            drag: 1,
+            size: 18 * s,
+            endSize: 108 * s,
+            rotation: 0,
+            vRot: 0,
+            tilt: 0,
+            vTilt: 0,
+            life: 0,
+            maxLife: 0.48,
+            color: accentHex,
+            shape: 'ring',
+          },
+        ];
+
+        for (let i = 0; i < sparkleCount; i++) {
+          const angle = (Math.PI * 2 * i) / sparkleCount + (Math.random() - 0.5) * 0.25;
+          const speed = (85 + Math.random() * 115) * s;
+          items.push({
+            x,
+            y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed - 18,
+            gravity: 110,
+            drag: 0.93,
+            size: (4.8 + Math.random() * 4.2) * s,
+            rotation: Math.random() * Math.PI,
+            vRot: (Math.random() - 0.5) * 8,
+            tilt: 0,
+            vTilt: 0,
+            life: 0,
+            maxLife: 0.44 + Math.random() * 0.24,
+            color: i % 2 === 0 ? '#fde047' : accentHex,
+            secondaryColor: '#ffffff',
+            shape: 'sparkle',
+          });
+        }
+
+        for (let i = 0; i < swirlCount; i++) {
+          const angle = (Math.PI * 2 * i) / swirlCount;
+          const radius = (54 + Math.random() * 24) * s;
+          items.push({
+            x: x + Math.cos(angle) * radius,
+            y: y + Math.sin(angle) * radius,
+            vx: -Math.sin(angle) * 115 * s,
+            vy: Math.cos(angle) * 115 * s,
+            gravity: 0,
+            drag: 0.95,
+            size: (4.5 + Math.random() * 3.5) * s,
+            rotation: Math.random() * Math.PI,
+            vRot: 6,
+            tilt: 0,
+            vTilt: 0,
+            life: 0,
+            maxLife: 0.56 + Math.random() * 0.16,
+            color: i % 2 === 0 ? '#ffffff' : accentHex,
+            secondaryColor: accentHex,
+            shape: 'sparkle',
+            swirlTarget: { x, y, pull: 360 * s },
           });
         }
 

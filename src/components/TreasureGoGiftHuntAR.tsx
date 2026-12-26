@@ -4,15 +4,12 @@ import {
   Camera,
   CameraOff,
   CheckCircle2,
-  ChevronUp,
   Coins,
-  Compass,
   Crosshair,
   Gift,
   HelpCircle,
   Play,
   Scan,
-  ShieldAlert,
   ShoppingBag,
   Sparkles,
   Users,
@@ -143,25 +140,29 @@ interface SpriteRegionSpec {
   rows: number;
   insetX?: number;
   insetY?: number;
+  /** Removes enclosed pure-white studio holes (e.g., bicycle wheels/frame, train windows, scooter gaps) */
+  clearInteriorWhite?: boolean;
+  /** Keeps tighter border threshold for white-shelled toys (e.g., gaming console) */
+  strictWhite?: boolean;
 }
 
 const TOY_SPRITE_MAP: Record<string, SpriteRegionSpec> = {
   'teddy-bear': { src: toyTeddyBearImg, col: 0, row: 0, cols: 1, rows: 1 },
-  robot: { src: toyRobotImg, col: 0, row: 0, cols: 1, rows: 1 },
-  'rc-car': { src: toyRcCarImg, col: 0, row: 0, cols: 1, rows: 1 },
-  'gaming-console': { src: toyGamingConsoleImg, col: 0, row: 0, cols: 1, rows: 1 },
+  robot: { src: toyRobotImg, col: 0, row: 0, cols: 1, rows: 1, clearInteriorWhite: true },
+  'rc-car': { src: toyRcCarImg, col: 0, row: 0, cols: 1, rows: 1, clearInteriorWhite: true },
+  'gaming-console': { src: toyGamingConsoleImg, col: 0, row: 0, cols: 1, rows: 1, strictWhite: true },
   'golden-teddy': { src: toyGoldenBearImg, col: 0, row: 0, cols: 1, rows: 1 },
   'magical-christmas-treasure': { src: toyChristmasBoxImg, col: 0, row: 0, cols: 1, rows: 1 },
 
   'toy-ball': { src: toysCommonSheetImg, col: 0, row: 0, cols: 2, rows: 2, insetX: 0.032, insetY: 0.032 },
   'toy-car': { src: toysCommonSheetImg, col: 1, row: 0, cols: 2, rows: 2, insetX: 0.032, insetY: 0.032 },
-  dolls: { src: toysCommonSheetImg, col: 0, row: 1, cols: 2, rows: 2, insetX: 0.032, insetY: 0.032 },
-  'train-set': { src: toysCommonSheetImg, col: 1, row: 1, cols: 2, rows: 2, insetX: 0.032, insetY: 0.032 },
+  dolls: { src: toysCommonSheetImg, col: 0, row: 1, cols: 2, rows: 2, insetX: 0.032, insetY: 0.032, clearInteriorWhite: true },
+  'train-set': { src: toysCommonSheetImg, col: 1, row: 1, cols: 2, rows: 2, insetX: 0.032, insetY: 0.032, clearInteriorWhite: true },
 
-  dollhouse: { src: toysRareEpicSheetImg, col: 0, row: 0, cols: 2, rows: 2, insetX: 0.015, insetY: 0.015 },
-  bicycle: { src: toysRareEpicSheetImg, col: 1, row: 0, cols: 2, rows: 2, insetX: 0.015, insetY: 0.015 },
-  'electric-scooter': { src: toysRareEpicSheetImg, col: 0, row: 1, cols: 2, rows: 2, insetX: 0.015, insetY: 0.015 },
-  'premium-lego': { src: toysRareEpicSheetImg, col: 1, row: 1, cols: 2, rows: 2, insetX: 0.015, insetY: 0.015 },
+  dollhouse: { src: toysRareEpicSheetImg, col: 0, row: 0, cols: 2, rows: 2, insetX: 0.015, insetY: 0.015, clearInteriorWhite: true },
+  bicycle: { src: toysRareEpicSheetImg, col: 1, row: 0, cols: 2, rows: 2, insetX: 0.015, insetY: 0.015, clearInteriorWhite: true },
+  'electric-scooter': { src: toysRareEpicSheetImg, col: 0, row: 1, cols: 2, rows: 2, insetX: 0.015, insetY: 0.015, clearInteriorWhite: true },
+  'premium-lego': { src: toysRareEpicSheetImg, col: 1, row: 1, cols: 2, rows: 2, insetX: 0.015, insetY: 0.015, clearInteriorWhite: true },
 
   'luxury-gaming-pc': { src: toysLegendarySheetImg, col: 0, row: 0, cols: 2, rows: 1, insetX: 0.032, insetY: 0.015 },
   'giant-mystery-box': { src: toysLegendarySheetImg, col: 1, row: 0, cols: 2, rows: 1, insetX: 0.032, insetY: 0.015 },
@@ -193,7 +194,7 @@ function loadImageCached(src: string): Promise<HTMLImageElement> {
 }
 
 function getSpecCacheKey(spec: SpriteRegionSpec): string {
-  return `${spec.src}|${spec.col},${spec.row}/${spec.cols}x${spec.rows}|${spec.insetX || 0},${spec.insetY || 0}`;
+  return `${spec.src}|${spec.col},${spec.row}/${spec.cols}x${spec.rows}|${spec.insetX || 0},${spec.insetY || 0}|${spec.clearInteriorWhite ? 'ih' : 'nh'}|${spec.strictWhite ? 'sw' : 'nw'}`;
 }
 
 function useTransparentSpriteRegion(spec: SpriteRegionSpec): string | null {
@@ -243,21 +244,23 @@ function useTransparentSpriteRegion(spec: SpriteRegionSpec): string | null {
         let head = 0;
         let tail = 0;
 
-        // Strict pure studio white threshold so white shells (e.g., Gaming Console) stay 100% solid
-        const isPureStudioWhite = (idx: number) => {
+        // Border flood-fill removes studio white + soft floor shadows cleanly
+        const bgMinThreshold = spec.strictWhite ? 242 : 232;
+        const bgChromaThreshold = spec.strictWhite ? 10 : 18;
+        const isStudioBg = (idx: number) => {
           const r = d[idx];
           const g = d[idx + 1];
           const b = d[idx + 2];
           const minC = Math.min(r, g, b);
           const maxC = Math.max(r, g, b);
-          return minC >= 243 && maxC - minC <= 10;
+          return minC >= bgMinThreshold && maxC - minC <= bgChromaThreshold;
         };
 
         const enqueue = (x: number, y: number) => {
           if (x < 0 || y < 0 || x >= w || y >= h) return;
           const pos = y * w + x;
           if (visited[pos]) return;
-          if (!isPureStudioWhite(pos * 4)) return;
+          if (!isStudioBg(pos * 4)) return;
           visited[pos] = 1;
           queue[tail++] = pos;
         };
@@ -277,15 +280,138 @@ function useTransparentSpriteRegion(spec: SpriteRegionSpec): string | null {
           const py = (pos - px) / w;
           const idx = pos * 4;
           const minC = Math.min(d[idx], d[idx + 1], d[idx + 2]);
-          if (minC >= 248) {
+          if (minC >= 246) {
             d[idx + 3] = 0;
           } else {
-            d[idx + 3] = Math.min(d[idx + 3], Math.round(((248 - minC) / 6) * 90));
+            const span = Math.max(1, 246 - bgMinThreshold);
+            d[idx + 3] = Math.min(d[idx + 3], Math.round(((246 - minC) / span) * 95));
           }
           enqueue(px + 1, py);
           enqueue(px - 1, py);
           enqueue(px, py + 1);
           enqueue(px, py - 1);
+        }
+
+        // Interior studio-white hole cutout (e.g., inside bicycle wheels, frame gaps, scooter & train windows)
+        // Preserves tiny (< 10px) metallic specular glints so shiny parts stay crisp!
+        if (spec.clearInteriorWhite) {
+          const holeVisited = new Uint8Array(w * h);
+          const holeQueue = new Int32Array(w * h);
+          const isPureInteriorWhite = (idx: number) => {
+            const r = d[idx];
+            const g = d[idx + 1];
+            const b = d[idx + 2];
+            const minC = Math.min(r, g, b);
+            const maxC = Math.max(r, g, b);
+            return minC >= 242 && maxC - minC <= 11;
+          };
+
+          for (let startPos = 0; startPos < w * h; startPos++) {
+            if (visited[startPos] || holeVisited[startPos]) continue;
+            if (!isPureInteriorWhite(startPos * 4)) continue;
+
+            let qHead = 0;
+            let qTail = 0;
+            holeVisited[startPos] = 1;
+            holeQueue[qTail++] = startPos;
+
+            while (qHead < qTail) {
+              const cur = holeQueue[qHead++];
+              const cx = cur % w;
+              const cy = (cur - cx) / w;
+              const neighbors = [
+                cx > 0 ? cur - 1 : -1,
+                cx < w - 1 ? cur + 1 : -1,
+                cy > 0 ? cur - w : -1,
+                cy < h - 1 ? cur + w : -1,
+              ];
+              for (let n = 0; n < 4; n++) {
+                const nb = neighbors[n];
+                if (nb < 0 || visited[nb] || holeVisited[nb]) continue;
+                if (!isPureInteriorWhite(nb * 4)) continue;
+                holeVisited[nb] = 1;
+                holeQueue[qTail++] = nb;
+              }
+            }
+
+            if (qTail >= 10) {
+              for (let k = 0; k < qTail; k++) {
+                const pos = holeQueue[k];
+                const idx = pos * 4;
+                const minC = Math.min(d[idx], d[idx + 1], d[idx + 2]);
+                d[idx + 3] = minC >= 247 ? 0 : Math.min(d[idx + 3], Math.round(((247 - minC) / 6) * 70));
+              }
+            }
+          }
+        }
+
+        // 2-Pass Anti-Halo Edge Defringe (strips harsh white JPEG fringe around tires, spokes & outlines)
+        if (!spec.strictWhite) {
+          for (let pass = 0; pass < 2; pass++) {
+            const alphaSnap = new Uint8Array(w * h);
+            for (let p = 0; p < w * h; p++) alphaSnap[p] = d[p * 4 + 3];
+            const minEdgeLum = pass === 0 ? 182 : 212;
+            const maxEdgeChroma = pass === 0 ? 28 : 20;
+
+            for (let py = 1; py < h - 1; py++) {
+              const row = py * w;
+              for (let px = 1; px < w - 1; px++) {
+                const pos = row + px;
+                const curA = alphaSnap[pos];
+                if (curA < 10) continue;
+
+                // Check if adjacent to a transparent pixel
+                let hasTransparentNeighbor = false;
+                let opaqueR = 0;
+                let opaqueG = 0;
+                let opaqueB = 0;
+                let opaqueCount = 0;
+
+                for (let oy = -1; oy <= 1; oy++) {
+                  const nRow = (py + oy) * w;
+                  for (let ox = -1; ox <= 1; ox++) {
+                    if (ox === 0 && oy === 0) continue;
+                    const nPos = nRow + px + ox;
+                    const nA = alphaSnap[nPos];
+                    if (nA < 48) {
+                      hasTransparentNeighbor = true;
+                    } else if (nA >= 235) {
+                      const nIdx = nPos * 4;
+                      const nMin = Math.min(d[nIdx], d[nIdx + 1], d[nIdx + 2]);
+                      if (nMin < 215) {
+                        opaqueR += d[nIdx];
+                        opaqueG += d[nIdx + 1];
+                        opaqueB += d[nIdx + 2];
+                        opaqueCount++;
+                      }
+                    }
+                  }
+                }
+
+                if (!hasTransparentNeighbor) continue;
+                const idx = pos * 4;
+                const r = d[idx];
+                const g = d[idx + 1];
+                const b = d[idx + 2];
+                const minC = Math.min(r, g, b);
+                const maxC = Math.max(r, g, b);
+
+                if (minC >= minEdgeLum && maxC - minC <= maxEdgeChroma) {
+                  const fade = clamp((246 - minC) / Math.max(1, 246 - minEdgeLum), 0, 1);
+                  d[idx + 3] = Math.round(curA * fade * (pass === 0 ? 0.62 : 0.72));
+                  // Decontaminate white background bleed toward adjacent solid toy color
+                  if (opaqueCount > 0) {
+                    const avgR = opaqueR / opaqueCount;
+                    const avgG = opaqueG / opaqueCount;
+                    const avgB = opaqueB / opaqueCount;
+                    d[idx] = Math.round(r * 0.35 + avgR * 0.65);
+                    d[idx + 1] = Math.round(g * 0.35 + avgG * 0.65);
+                    d[idx + 2] = Math.round(b * 0.35 + avgB * 0.65);
+                  }
+                }
+              }
+            }
+          }
         }
 
         ctx.putImageData(imageData, 0, 0);
@@ -337,17 +463,26 @@ function useTransparentSpriteRegion(spec: SpriteRegionSpec): string | null {
 // ============================================================================
 // PHOTOREALISTIC 3D TOY & GIFT WRAP ROLL COMPONENTS
 // ============================================================================
-const ToySpriteVisual: React.FC<{ toy: GiftToyDefinition; sizeClass?: string }> = ({
-  toy,
-  sizeClass = 'w-48 h-48',
-}) => {
+const ToySpriteVisual: React.FC<{
+  toy: GiftToyDefinition;
+  sizeClass?: string;
+  animatePop?: boolean;
+}> = ({ toy, sizeClass = 'w-48 h-48', animatePop = false }) => {
   const spec = TOY_SPRITE_MAP[toy.id] || TOY_SPRITE_MAP['teddy-bear'];
   const cutout = useTransparentSpriteRegion(spec);
 
   if (!cutout) {
     return (
       <div className={`${sizeClass} flex items-center justify-center`}>
-        <Sparkles className="w-10 h-10 text-amber-300 animate-spin" />
+        <div
+          className="w-20 h-20 rounded-full flex items-center justify-center border-2 border-white/70 backdrop-blur-xs animate-pulse"
+          style={{
+            background: `radial-gradient(circle, ${toy.ringHex}66 0%, rgba(12,45,87,0.22) 75%)`,
+            boxShadow: `0 0 28px ${toy.ringHex}88`,
+          }}
+        >
+          <Sparkles className="w-9 h-9 text-amber-200 animate-spin" />
+        </div>
       </div>
     );
   }
@@ -358,7 +493,12 @@ const ToySpriteVisual: React.FC<{ toy: GiftToyDefinition; sizeClass?: string }> 
       alt={toy.name}
       draggable={false}
       referrerPolicy="no-referrer"
-      className={`${sizeClass} object-contain select-none pointer-events-none drop-shadow-[0_16px_20px_rgba(12,45,87,0.52)]`}
+      style={
+        animatePop
+          ? { animation: 'giftFloorPopIn 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards' }
+          : undefined
+      }
+      className={`${sizeClass} object-contain select-none pointer-events-none drop-shadow-[0_14px_18px_rgba(0,0,0,0.44)]`}
     />
   );
 };
@@ -437,7 +577,6 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
 
   // Direct 60fps compositor DOM refs (eliminates per-frame React re-render lag)
   const presentDomRef = useRef<HTMLDivElement | null>(null);
-  const shadowDomRef = useRef<HTMLDivElement | null>(null);
   const edgeArrowDomRef = useRef<HTMLDivElement | null>(null);
   const edgeChevronDomRef = useRef<HTMLDivElement | null>(null);
 
@@ -445,12 +584,12 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
   const sharedGiftPresentRef = useRef<SharedGiftPresent | null>(sharedGiftPresent);
   sharedGiftPresentRef.current = sharedGiftPresent;
 
-  const [needsMotionUnlock, setNeedsMotionUnlock] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    const orientEvt = (window as unknown as { DeviceOrientationEvent?: { requestPermission?: unknown } })
-      .DeviceOrientationEvent;
-    return typeof orientEvt?.requestPermission === 'function';
-  });
+  // Automatic silent motion permission tracking (no manual Enable Motion button)
+  const needsMotionUnlockRef = useRef<boolean>(
+    typeof window !== 'undefined' &&
+      typeof (window as unknown as { DeviceOrientationEvent?: { requestPermission?: unknown } })
+        .DeviceOrientationEvent?.requestPermission === 'function'
+  );
   const anchorProjectionRef = useRef<ARAnchorProjection>(INITIAL_AR_PROJECTION);
   const [presentInView, setPresentInView] = useState<boolean>(false);
   const [offScreenCue, setOffScreenCue] = useState<{
@@ -495,11 +634,21 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     wasGuaranteedRare?: boolean;
   } | null>(null);
 
-  // LOCAL SKILL-BASED THROW ANIMATION STATE
+  // LOCAL SKILL-BASED THROW ANIMATION & HORIZONTAL-ONLY AIM STATE
   const [throwPhase, setThrowPhase] = useState<ThrowPhase>('idle');
-  const [swipeDragY, setSwipeDragY] = useState<number>(0);
-  const [swipeDragX, setSwipeDragX] = useState<number>(0);
+  const [isSwipeAiming, setIsSwipeAiming] = useState<boolean>(false);
+  const [rollOffsetX, setRollOffsetX] = useState<number>(0);
+  const rollOffsetXRef = useRef<number>(0);
+  const [rollAimTiltDeg, setRollAimTiltDeg] = useState<number>(0);
+  const [presentHitPulse, setPresentHitPulse] = useState<boolean>(false);
+  const [localWrapHits, setLocalWrapHits] = useState<number>(0);
+  const [stageMotion, setStageMotion] = useState<{ x: number; y: number; scale: number }>({
+    x: 0,
+    y: 0,
+    scale: 1,
+  });
   const [throwArcVars, setThrowArcVars] = useState<{
+    startX: number;
     dx: number;
     dy: number;
     peakLift: number;
@@ -507,6 +656,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     spinDeg: number;
     missDriftX: number;
   }>({
+    startX: 0,
     dx: 0,
     dy: -250,
     peakLift: -92,
@@ -514,7 +664,6 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     spinDeg: -680,
     missDriftX: 48,
   });
-  const [throwNotice, setThrowNotice] = useState<string | null>(null);
   const [hudToast, setHudToast] = useState<string | null>(null);
   const [lastCatchReward, setLastCatchReward] = useState<{
     toyName: string;
@@ -529,7 +678,14 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
   const remoteAnimTimersRef = useRef<number[]>([]);
   const prevPresentIdRef = useRef<string | null>(null);
   const prevPresentStatusRef = useRef<'active' | 'caught' | null>(null);
-  const swipeStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
+  const swipeStartRef = useRef<{
+    x: number;
+    y: number;
+    startOffsetX: number;
+    t: number;
+  } | null>(null);
+  const pointerSamplesRef = useRef<Array<{ x: number; y: number; t: number }>>([]);
+  const didSwipeThrowRef = useRef<boolean>(false);
   const throwTimerIdsRef = useRef<number[]>([]);
   const revealTimersRef = useRef<number[]>([]);
   const toastTimerRef = useRef<number | null>(null);
@@ -611,8 +767,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     const active = sharedGiftPresentRef.current;
     if (!active) return;
     createFloorAnchorForPresent(active);
-    showTemporaryToast('Present anchored on the floor ahead!', 1700);
-  }, [createFloorAnchorForPresent, showTemporaryToast]);
+  }, [createFloorAnchorForPresent]);
 
   // ============================================================================
   // REACT TO SHARED PRESENT SPAWN / DISAPPEARANCE FROM SERVER
@@ -622,6 +777,10 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     const prevId = prevPresentIdRef.current;
     const prevStatus = prevPresentStatusRef.current;
 
+    if (sharedGiftPresent && typeof sharedGiftPresent.wrapHits === 'number') {
+      setLocalWrapHits(sharedGiftPresent.wrapHits);
+    }
+
     if (nextId && nextId !== prevId && sharedGiftPresent) {
       const toyDef = GIFT_TOY_CATALOG.find((t) => t.id === sharedGiftPresent.toyId);
       treasureAudio.playGiftSpawn(toyDef?.rarity || 'common');
@@ -629,19 +788,29 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       hasSeenActivePresentRef.current = false;
       setHasSeenActivePresent(false);
       bloomedPresentIdRef.current = null;
+      setLocalWrapHits(sharedGiftPresent.wrapHits || 0);
+      setPresentHitPulse(false);
+      rollOffsetXRef.current = 0;
+      setRollOffsetX(0);
       createFloorAnchorForPresent(sharedGiftPresent);
 
       if (throwPhase !== 'wrapped-reward') {
         setThrowPhase('idle');
-        setThrowNotice(null);
       }
 
-      // Auto-select appropriate wrap for the newly spawned shared present
+      // Auto-select best available wrap seamlessly (Golden/Magic preferred for Epic/Legendary, otherwise any available basic wrap)
       if (toyDef) {
         setWrapInventory((inv) => {
           if (toyDef.requiresExpensiveWrap) {
             if (inv.golden > 0) setSelectedWrapId('golden');
             else if (inv.magic > 0) setSelectedWrapId('magic');
+            else {
+              setSelectedWrapId((curr) => {
+                if (inv[curr] > 0) return curr;
+                const avail = GIFT_WRAP_DEFS.find((w) => inv[w.id] > 0);
+                return avail ? avail.id : curr;
+              });
+            }
           } else {
             setSelectedWrapId((curr) => {
               if (inv[curr] > 0) return curr;
@@ -661,17 +830,16 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       setHasSeenActivePresent(false);
       setPresentInView(false);
       setOffScreenCue({ side: null, cue: '' });
+      setLocalWrapHits(0);
+      setPresentHitPulse(false);
       if (prevId && prevStatus === 'active' && throwPhase !== 'wrapped-reward') {
-        // 1-minute catch window elapsed on server without anyone catching it!
         setThrowPhase('idle');
-        setThrowNotice(null);
-        showTemporaryToast('The present disappeared!', 2400);
       }
     }
 
     prevPresentIdRef.current = nextId;
     prevPresentStatusRef.current = sharedGiftPresent?.status || null;
-  }, [createFloorAnchorForPresent, sharedGiftPresent, showTemporaryToast, throwPhase]);
+  }, [createFloorAnchorForPresent, sharedGiftPresent, throwPhase]);
 
   // Floor sparkle bloom on first sight + gentle ambient glints while toy waits on the floor
   useEffect(() => {
@@ -745,6 +913,17 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
             vfxRef.current?.emitImpactBurst(coords.x, coords.y, wDef.accentHex, coords.scale, isRare);
             vfxRef.current?.emitWrapSwirl(coords.x, coords.y, wDef.accentHex, coords.scale);
           }
+        } else if (ev.outcome === 'hit') {
+          treasureAudio.playGiftHitImpact(false);
+          setPresentHitPulse(true);
+          if (typeof ev.wrapHits === 'number') {
+            setLocalWrapHits(ev.wrapHits);
+          }
+          if (coords.inView) {
+            vfxRef.current?.emitPartialWrapHit(coords.x, coords.y, wDef.accentHex, coords.scale);
+          }
+          const tEndPulse = window.setTimeout(() => setPresentHitPulse(false), 460);
+          remoteAnimTimersRef.current.push(tEndPulse);
         } else {
           treasureAudio.playGiftShieldBounce();
           if (coords.inView) {
@@ -770,7 +949,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       } else {
         const tClear = window.setTimeout(() => {
           setRemoteThrowAnim(null);
-        }, 1500);
+        }, ev.outcome === 'hit' ? 1100 : 1500);
         remoteAnimTimersRef.current.push(tImpact, tClear);
       }
     },
@@ -891,15 +1070,13 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     if (started) {
       webXrActiveRef.current = true;
       setWebXrActive(true);
-      showTemporaryToast('6DoF World Tracking active!', 2000);
       if (sharedGiftPresentRef.current) {
         createFloorAnchorForPresent(sharedGiftPresentRef.current);
       }
     } else {
-      showTemporaryToast('Using 6DoF hybrid camera tracking.', 2000);
       void startCamera();
     }
-  }, [createFloorAnchorForPresent, showTemporaryToast, startCamera, stopCamera]);
+  }, [createFloorAnchorForPresent, startCamera, stopCamera]);
 
   // ============================================================================
   // PERSISTENT 1x MOUNTED GIMBAL-LOCK-FREE GYROSCOPE & ZUPT 6DoF SENSOR ENGINE
@@ -915,10 +1092,10 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
         const res = await orientEvt.requestPermission().catch(() => 'denied');
         if (res === 'granted') {
           grantedAny = true;
-          setNeedsMotionUnlock(false);
+          needsMotionUnlockRef.current = false;
         }
       } else {
-        setNeedsMotionUnlock(false);
+        needsMotionUnlockRef.current = false;
       }
     } catch {}
     try {
@@ -978,7 +1155,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       );
 
       sensorActiveRef.current = true;
-      setNeedsMotionUnlock(false);
+      needsMotionUnlockRef.current = false;
 
       if (!sensorInitRef.current) {
         sensorInitRef.current = true;
@@ -1208,10 +1385,6 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
             2
           )}deg) scale(${nextProj.perspectiveScale.toFixed(3)})`;
         }
-        const sEl = shadowDomRef.current;
-        if (sEl) {
-          sEl.style.transform = `scaleY(${nextProj.shadowSquashY.toFixed(3)})`;
-        }
 
         // Direct GPU-composited transform write on the off-screen directional edge arrow
         const eEl = edgeArrowDomRef.current;
@@ -1373,8 +1546,8 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
   // Desktop / fallback drag-to-pan (and mouse wheel near/far zoom) when camera is OFF
   const onStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     treasureAudio.unlockAudio();
-    if (needsMotionUnlock) {
-      requestMotionPermissionsIfNeeded();
+    if (needsMotionUnlockRef.current) {
+      void requestMotionPermissionsIfNeeded();
     }
     if (cameraActive || webXrActiveRef.current) return;
     if ((e.target as HTMLElement).closest('button, [data-wrap-launcher="true"]')) return;
@@ -1588,54 +1761,70 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     throwTimerIdsRef.current = [];
   };
 
+  const deductWrapAndAutoSelectNext = useCallback((wrapUsed: GiftWrapId) => {
+    setWrapInventory((prev) => {
+      const nextCount = Math.max(0, (prev[wrapUsed] || 0) - 1);
+      const nextInv = { ...prev, [wrapUsed]: nextCount };
+      if (nextCount <= 0) {
+        const nextAvail = GIFT_WRAP_DEFS.find((w) => (nextInv[w.id] || 0) > 0);
+        if (nextAvail) {
+          setSelectedWrapId(nextAvail.id);
+        }
+      }
+      return nextInv;
+    });
+  }, []);
+
   const executeSkillThrowWrap = useCallback(
     async (swipeDx: number, swipeDy: number, durationMs: number) => {
       if (!sharedGiftPresent || !activeToyDef || throwPhase !== 'idle') return;
-      if (sharedGiftPresent.status === 'caught') {
-        setThrowNotice(
-          `${sharedGiftPresent.caughtByPlayerName || 'Another player'} already caught it!`
-        );
-        window.setTimeout(() => setThrowNotice(null), 2000);
-        return;
-      }
+      if (sharedGiftPresent.status === 'caught') return;
 
       const currentCount = wrapInventory[selectedWrapId] || 0;
       if (currentCount <= 0) {
-        setThrowNotice(`No ${selectedWrapDef.name} left! Tap Quiz or open Bag.`);
-        treasureAudio.playIncorrectAnswer();
-        window.setTimeout(() => setThrowNotice(null), 2400);
+        const fallbackWrap = GIFT_WRAP_DEFS.find((w) => (wrapInventory[w.id] || 0) > 0);
+        if (fallbackWrap) {
+          setSelectedWrapId(fallbackWrap.id);
+        } else {
+          treasureAudio.playIncorrectAnswer();
+          setShowWrapBagModal(true);
+        }
         return;
       }
 
       const rect = stageRef.current?.getBoundingClientRect();
       const stageW = rect?.width || 390;
       const stageH = rect?.height || 700;
-      const launchX = stageW * 0.5;
-      const launchY = stageH - 76;
+      const startOffsetX = rollOffsetXRef.current;
+      const launchX = stageW * 0.5 + startOffsetX;
+      const launchY = stageH - 72;
 
-      // Compute realistic swipe physics from user's swipe vector & speed
-      const clampedDuration = clamp(durationMs, 55, 650);
-      const upwardPx = Math.abs(swipeDy);
+      // Compute swipe speed for smooth parabolic feel, and evaluate HORIZONTAL ALIGNMENT ONLY
+      // Throws only miss when thrown off to the left/right side (not aligned with the present) or off-screen!
+      const clampedDuration = clamp(durationMs, 50, 620);
+      const upwardPx = Math.max(28, Math.abs(swipeDy));
       const upwardSpeed = upwardPx / (clampedDuration / 1000); // px/sec
-      const power = clamp((upwardPx / 155) * 0.55 + (upwardSpeed / 1150) * 0.45, 0.28, 1.48);
-
-      const aimSlopeX = swipeDx / Math.max(48, upwardPx);
-      const flightDistY = power * stageH * 0.56;
-      const landX = launchX + clamp(aimSlopeX * flightDistY * 0.85 + swipeDx * 0.4, -stageW * 0.46, stageW * 0.46);
-      const landY = launchY - flightDistY;
+      const power = clamp((upwardPx / 150) * 0.55 + (upwardSpeed / 1100) * 0.45, 0.48, 1.38);
 
       const proj = anchorProjectionRef.current;
+      const scaleFactor = clamp(proj.perspectiveScale, 0.55, 1.45);
       const targetX = (proj.leftPct / 100) * stageW;
-      const targetY = (proj.topPct / 100) * stageH;
+      // Visual center of the grounded toy sprite sits above its floor contact anchor
+      const visualCenterY = clamp(
+        (proj.topPct / 100) * stageH - 66 * scaleFactor,
+        96,
+        stageH - 165
+      );
 
-      // Hitbox scales dynamically with present's camera distance (smaller when far, bigger when close!)
-      const scaleFactor = clamp(proj.perspectiveScale, 0.5, 1.45);
-      const hitRadiusX = 64 * scaleFactor;
-      const hitRadiusY = 70 * scaleFactor;
-      const errX = landX - targetX;
-      const errY = landY - targetY;
-      const normalizedHitDist = Math.hypot(errX / hitRadiusX, errY / hitRadiusY);
-      const isDirectHit = proj.inView && normalizedHitDist <= 1.0;
+      // Project the player's upward throw direction ray from the wrap's current horizontal position
+      const aimSlopeX = clamp(swipeDx / upwardPx, -1.65, 1.65);
+      const deltaYToTarget = Math.max(110, launchY - visualCenterY);
+      const projectedXAtTarget = launchX + aimSlopeX * deltaYToTarget;
+      const horizontalErrorPx = projectedXAtTarget - targetX;
+
+      // Generous horizontal alignment corridor matched to the present's visual width
+      const alignHalfWidth = clamp(76 * scaleFactor, 58, 120);
+      const isDirectHit = proj.inView && Math.abs(horizontalErrorPx) <= alignHalfWidth;
 
       const wrapUsed = selectedWrapId;
       const wrapNameUsed = selectedWrapDef.name;
@@ -1644,33 +1833,46 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       const presentId = sharedGiftPresent.id;
 
       clearThrowTimers();
-      setSwipeDragX(0);
-      setSwipeDragY(0);
-      setThrowNotice(null);
+      setIsSwipeAiming(false);
+      setRollAimTiltDeg(0);
 
       // ======================================================================
-      // MISS PATH: Wrap flies along user's actual off-target arc, tumbles away!
+      // SIDE-MISS PATH: Only triggers when thrown off to the side / off-screen
       // ======================================================================
       if (!isDirectHit) {
+        const landX = clamp(projectedXAtTarget, 22, stageW - 22);
+        const landY = proj.inView
+          ? visualCenterY
+          : clamp(launchY - stageH * 0.46, 110, stageH - 220);
         const missDx = Math.round(landX - launchX);
         const missDy = Math.round(landY - launchY);
-        const missPeakLift = Math.round(-72 - power * 42);
-        const missDriftX = missDx >= 0 ? 54 : -54;
+        const missPeakLift = Math.round(-82 - power * 36);
+        const missSideSign = proj.inView
+          ? horizontalErrorPx >= 0
+            ? 1
+            : -1
+          : swipeDx >= 0
+          ? 1
+          : -1;
+        const missDriftX = missSideSign * 56;
         setThrowArcVars({
+          startX: Math.round(startOffsetX),
           dx: missDx,
           dy: missDy,
           peakLift: missPeakLift,
-          endScale: Number(clamp(0.32 + (1 - power * 0.35) * 0.28, 0.26, 0.58).toFixed(2)),
-          spinDeg: swipeDx >= 0 ? 720 : -720,
+          endScale: Number(clamp(0.42 * scaleFactor, 0.3, 0.62).toFixed(2)),
+          spinDeg: missSideSign >= 0 ? 720 : -720,
           missDriftX,
         });
 
-        // Deduct the missed wrap roll
-        setWrapInventory((prev) => ({
-          ...prev,
-          [wrapUsed]: Math.max(0, (prev[wrapUsed] || 0) - 1),
-        }));
+        deductWrapAndAutoSelectNext(wrapUsed);
 
+        // Subtle kinetic follow-through motion tracking the thrown wrap
+        setStageMotion({
+          x: clamp(-missDx * 0.045, -16, 16),
+          y: clamp(-missDy * 0.03, -12, 12),
+          scale: 1.028,
+        });
         setThrowPhase('missed');
         treasureAudio.playGiftThrowWhoosh(power);
         vfxRef.current?.emitThrowArcTrail(
@@ -1683,58 +1885,52 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
           490
         );
 
-        let missHint = 'Missed! Aim at the present and swipe again!';
-        if (!proj.inView) {
-          missHint = 'Missed! Point your camera at the present first!';
-        } else if (errX < -hitRadiusX * 0.8) {
-          missHint = 'Missed left! Swipe toward the present!';
-        } else if (errX > hitRadiusX * 0.8) {
-          missHint = 'Missed right! Swipe toward the present!';
-        } else if (errY > hitRadiusY * 0.72) {
-          missHint = 'Too short! Swipe a bit stronger!';
-        } else {
-          missHint = 'Overshot! Swipe a bit softer!';
-        }
-
         const tMissSound = window.setTimeout(() => {
           treasureAudio.playGiftMiss();
           vfxRef.current?.emitMissPuff(landX, landY);
           triggerGiftHaptic(14);
-          setThrowNotice(missHint);
+          setStageMotion({ x: 0, y: 0, scale: 1 });
         }, 420);
 
         const tReset = window.setTimeout(() => {
           setThrowPhase('idle');
-        }, 780);
+          rollOffsetXRef.current = 0;
+          setRollOffsetX(0);
+        }, 760);
 
-        const tClearNotice = window.setTimeout(() => {
-          setThrowNotice(null);
-        }, 2100);
-
-        throwTimerIdsRef.current.push(tMissSound, tReset, tClearNotice);
+        throwTimerIdsRef.current.push(tMissSound, tReset);
         return;
       }
 
       // ======================================================================
       // HIT PATH: Parabolic throw straight onto the floor-anchored present!
       // ======================================================================
-      const hitPeakLift = Math.round(-84 - (1 / Math.max(0.55, scaleFactor)) * 22);
+      const hitDx = Math.round(targetX - launchX);
+      const hitDy = Math.round(visualCenterY - launchY);
+      const hitPeakLift = Math.round(-88 - (1 / Math.max(0.55, scaleFactor)) * 22);
       setThrowArcVars({
-        dx: Math.round(targetX - launchX),
-        dy: Math.round(targetY - launchY),
+        startX: Math.round(startOffsetX),
+        dx: hitDx,
+        dy: hitDy,
         peakLift: hitPeakLift,
-        endScale: Number(clamp(0.46 * scaleFactor, 0.3, 0.72).toFixed(2)),
+        endScale: Number(clamp(0.46 * scaleFactor, 0.32, 0.72).toFixed(2)),
         spinDeg: swipeDx >= 0 ? 680 : -680,
         missDriftX: 0,
       });
 
+      // Dynamic camera follow-through motion following the arc toward the present
+      setStageMotion({
+        x: clamp(-hitDx * 0.055, -20, 20),
+        y: clamp(-hitDy * 0.038, -14, 14),
+        scale: 1.036,
+      });
       setThrowPhase('throwing');
       treasureAudio.playGiftThrowWhoosh(power);
       vfxRef.current?.emitThrowArcTrail(
         launchX,
         launchY,
         targetX,
-        targetY,
+        visualCenterY,
         hitPeakLift,
         selectedWrapDef.accentHex,
         440
@@ -1770,9 +1966,16 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
         if (relayed.result) {
           return relayed.result;
         }
+        // Offline local fallback: 1 Golden/Magic Wrap = 2 Basic Wraps; Epic/Legendary need 2 hits
+        const requiredWraps =
+          sharedGiftPresent.requiredWraps ?? (toy.requiresExpensiveWrap ? 2 : 1);
+        const wrapPower = isExpensiveWrap ? 2 : 1;
+        const nextHits = Math.max(sharedGiftPresent.wrapHits || 0, localWrapHits) + wrapPower;
         return {
           ok: true,
-          outcome: !toy.requiresExpensiveWrap || isExpensiveWrap ? 'wrapping' : 'bounced',
+          outcome: nextHits >= requiredWraps ? 'wrapping' : 'hit',
+          wrapHits: nextHits,
+          requiredWraps,
           coinsEarned: sharedGiftPresent.coinValue,
         };
       })();
@@ -1788,43 +1991,79 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
 
         const impactCoords = getPresentStageCoords();
         const ix = impactCoords.inView ? impactCoords.x : targetX;
-        const iy = impactCoords.inView ? impactCoords.y : targetY;
+        const iy = impactCoords.inView
+          ? clamp(impactCoords.y - 66 * scaleFactor, 96, stageH - 165)
+          : visualCenterY;
 
         if (!serverData.ok) {
+          setStageMotion({ x: 0, y: 0, scale: 1 });
           setThrowPhase('bounced');
           treasureAudio.playGiftShieldBounce();
           vfxRef.current?.emitBounceSparks(ix, iy);
           triggerGiftHaptic([18, 30, 18]);
-          setThrowNotice(
-            serverData.error ||
-              (serverData.alreadyCaughtBy
-                ? `${serverData.alreadyCaughtBy} caught it first!`
-                : 'Present disappeared!')
-          );
-          const tReset = window.setTimeout(() => setThrowPhase('idle'), 1100);
+          const tReset = window.setTimeout(() => {
+            setThrowPhase('idle');
+            rollOffsetXRef.current = 0;
+            setRollOffsetX(0);
+          }, 900);
           throwTimerIdsRef.current.push(tReset);
+          return;
+        }
+
+        // 1st Basic Wrap hit on Epic/Legendary -> automatic stick & progress (no warning UI!)
+        if (serverData.outcome === 'hit') {
+          deductWrapAndAutoSelectNext(wrapUsed);
+          const updatedHits =
+            serverData.wrapHits ?? Math.max(sharedGiftPresent.wrapHits || 0, localWrapHits) + 1;
+          setLocalWrapHits(updatedHits);
+          setPresentHitPulse(true);
+          // Micro impact recoil pulse then settle smoothly
+          setStageMotion({ x: 0, y: 4, scale: 1.048 });
+          treasureAudio.playGiftHitImpact(false);
+          vfxRef.current?.emitPartialWrapHit(
+            ix,
+            iy,
+            selectedWrapDef.accentHex,
+            impactCoords.scale
+          );
+          triggerGiftHaptic([20, 30]);
+
+          const tSettle = window.setTimeout(() => {
+            setStageMotion({ x: 0, y: 0, scale: 1 });
+          }, 150);
+          const tReady = window.setTimeout(() => {
+            setThrowPhase('idle');
+            rollOffsetXRef.current = 0;
+            setRollOffsetX(0);
+          }, 260);
+          const tEndPulse = window.setTimeout(() => {
+            setPresentHitPulse(false);
+          }, 480);
+          throwTimerIdsRef.current.push(tSettle, tReady, tEndPulse);
           return;
         }
 
         if (serverData.outcome === 'bounced') {
+          setStageMotion({ x: 0, y: 0, scale: 1 });
           setThrowPhase('bounced');
           treasureAudio.playGiftShieldBounce();
           vfxRef.current?.emitBounceSparks(ix, iy);
           triggerGiftHaptic([22, 35, 22]);
-          setThrowNotice(
-            serverData.error ||
-              `Only Golden Wrap or Magic Wrap can catch ${toy.rarityLabel} toys!`
-          );
-          const tReset = window.setTimeout(() => setThrowPhase('idle'), 1200);
+          const tReset = window.setTimeout(() => {
+            setThrowPhase('idle');
+            rollOffsetXRef.current = 0;
+            setRollOffsetX(0);
+          }, 900);
           throwTimerIdsRef.current.push(tReset);
           return;
         }
 
-        // Valid catch confirmed by server! Deduct wrap & play swirling wrapping animation + impact burst
-        setWrapInventory((prev) => ({
-          ...prev,
-          [wrapUsed]: Math.max(0, (prev[wrapUsed] || 0) - 1),
-        }));
+        // Valid catch confirmed! Deduct wrap & play swirling wrapping animation + impact burst
+        deductWrapAndAutoSelectNext(wrapUsed);
+        setStageMotion({ x: 0, y: 0, scale: 1.05 });
+        const tSettleCatch = window.setTimeout(() => {
+          setStageMotion({ x: 0, y: 0, scale: 1 });
+        }, 220);
         setThrowPhase('wrapping');
         treasureAudio.playGiftHitImpact(isExpensiveWrap);
         treasureAudio.playGiftWrappingSwirl(isExpensiveWrap);
@@ -1846,13 +2085,18 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
             rarityLabel: toy.rarityLabel,
           });
           setThrowPhase('wrapped-reward');
+          rollOffsetXRef.current = 0;
+          setRollOffsetX(0);
           treasureAudio.playGiftCatchCelebration(toy.rarity);
-          triggerGiftHaptic(toy.rarity === 'legendary' || toy.rarity === 'epic' ? [28, 45, 38, 45, 50] : [25, 45, 35]);
+          triggerGiftHaptic(
+            toy.rarity === 'legendary' || toy.rarity === 'epic'
+              ? [28, 45, 38, 45, 50]
+              : [25, 45, 35]
+          );
           const stageRect = stageRef.current?.getBoundingClientRect();
           const cx = (stageRect?.width || stageW) * 0.5;
           const cy = (stageRect?.height || stageH) * 0.42;
           vfxRef.current?.emitCatchConfetti(cx, cy, toy.rarity);
-          // Second joyful confetti wave for Epic / Legendary catches!
           if (toy.rarity === 'epic' || toy.rarity === 'legendary') {
             const tWave2 = window.setTimeout(() => {
               vfxRef.current?.emitCatchConfetti(cx, cy - 28, toy.rarity);
@@ -1860,14 +2104,16 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
             throwTimerIdsRef.current.push(tWave2);
           }
         }, 1000);
-        throwTimerIdsRef.current.push(tDone);
+        throwTimerIdsRef.current.push(tSettleCatch, tDone);
       }, 450);
 
       throwTimerIdsRef.current.push(tImpact);
     },
     [
       activeToyDef,
+      deductWrapAndAutoSelectNext,
       getPresentStageCoords,
+      localWrapHits,
       onRoomStateUpdate,
       playerId,
       roomCode,
@@ -1883,41 +2129,105 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     clearThrowTimers();
     setThrowPhase('idle');
     setLastCatchReward(null);
+    setStageMotion({ x: 0, y: 0, scale: 1 });
+    rollOffsetXRef.current = 0;
+    setRollOffsetX(0);
     walkedMetersRef.current = 0;
   };
 
-  // Swipe-Up Pointer Gestures for Center Equipped Wrap Roll
+  // Horizontal-Only Aiming & Upward-Throw Pointer Gestures for Center Equipped Wrap Roll
+  // Roll moves ONLY left/right along the bottom track while held, and ONLY moves upward when thrown!
   const onRollPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     treasureAudio.unlockAudio();
-    if (needsMotionUnlock) {
-      requestMotionPermissionsIfNeeded();
+    if (needsMotionUnlockRef.current) {
+      void requestMotionPermissionsIfNeeded();
     }
     if (throwPhase !== 'idle' || !sharedGiftPresent || sharedGiftPresent.status === 'caught') return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    swipeStartRef.current = { x: e.clientX, y: e.clientY, t: performance.now() };
+    if ((wrapInventory[selectedWrapId] || 0) <= 0) {
+      const nextAvail = GIFT_WRAP_DEFS.find((w) => (wrapInventory[w.id] || 0) > 0);
+      if (nextAvail) {
+        setSelectedWrapId(nextAvail.id);
+      } else {
+        treasureAudio.playIncorrectAnswer();
+        setShowWrapBagModal(true);
+        return;
+      }
+    }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+    const now = performance.now();
+    swipeStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      startOffsetX: rollOffsetXRef.current,
+      t: now,
+    };
+    pointerSamplesRef.current = [{ x: e.clientX, y: e.clientY, t: now }];
+    setIsSwipeAiming(true);
   };
 
   const onRollPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!swipeStartRef.current || throwPhase !== 'idle') return;
-    const dx = clamp(e.clientX - swipeStartRef.current.x, -95, 95);
-    const dy = clamp(e.clientY - swipeStartRef.current.y, -195, 35);
-    setSwipeDragX(dx);
-    setSwipeDragY(dy);
+    const now = performance.now();
+    const rect = stageRef.current?.getBoundingClientRect();
+    const stageW = rect?.width || 390;
+    const maxOffset = clamp(stageW * 0.28, 72, 128);
+
+    // Strictly horizontal-only movement along the bottom rail (Y stays locked at 0 until thrown!)
+    const dxFromStart = e.clientX - swipeStartRef.current.x;
+    const nextOffsetX = clamp(swipeStartRef.current.startOffsetX + dxFromStart, -maxOffset, maxOffset);
+    rollOffsetXRef.current = nextOffsetX;
+    setRollOffsetX(nextOffsetX);
+
+    // Subtle kinetic tilt responding to horizontal aim velocity
+    const samples = pointerSamplesRef.current;
+    const prev = samples[samples.length - 1];
+    const instantDx = prev ? e.clientX - prev.x : 0;
+    setRollAimTiltDeg(clamp(instantDx * 0.85, -14, 14));
+
+    samples.push({ x: e.clientX, y: e.clientY, t: now });
+    // Keep last ~160ms of gesture samples so sliding sideways then flicking straight up throws cleanly straight up
+    while (samples.length > 2 && now - samples[0].t > 160) {
+      samples.shift();
+    }
   };
 
   const onRollPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!swipeStartRef.current || throwPhase !== 'idle') return;
-    const start = swipeStartRef.current;
-    const dx = e.clientX - start.x;
-    const dy = e.clientY - start.y;
-    const elapsed = performance.now() - start.t;
-    swipeStartRef.current = null;
-    if (dy < -28) {
-      executeSkillThrowWrap(dx, dy, elapsed);
-    } else {
-      setSwipeDragX(0);
-      setSwipeDragY(0);
+    setIsSwipeAiming(false);
+    setRollAimTiltDeg(0);
+    if (!swipeStartRef.current || throwPhase !== 'idle') {
+      swipeStartRef.current = null;
+      pointerSamplesRef.current = [];
+      return;
     }
+    const now = performance.now();
+    const start = swipeStartRef.current;
+    const totalDy = e.clientY - start.y;
+    const samples = pointerSamplesRef.current;
+    const flickOrigin = samples.length > 0 ? samples[0] : start;
+    const flickDx = e.clientX - flickOrigin.x;
+    const flickDy = e.clientY - flickOrigin.y;
+    const flickElapsed = Math.max(40, now - flickOrigin.t);
+
+    swipeStartRef.current = null;
+    pointerSamplesRef.current = [];
+
+    // Trigger throw only on an intentional upward swipe release
+    const effectiveDy = Math.min(totalDy, flickDy);
+    if (effectiveDy < -24) {
+      didSwipeThrowRef.current = true;
+      executeSkillThrowWrap(flickDx, effectiveDy, flickElapsed);
+    } else {
+      didSwipeThrowRef.current = false;
+    }
+  };
+
+  const onRollPointerCancel = () => {
+    swipeStartRef.current = null;
+    pointerSamplesRef.current = [];
+    setIsSwipeAiming(false);
+    setRollAimTiltDeg(0);
   };
 
   const rarityBadgeClass = (rarity: GiftToyDefinition['rarity']) => {
@@ -1988,53 +2298,60 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
           45% { transform: scale(1.18) rotate(180deg); opacity: 1; }
           100% { transform: scale(0.45) rotate(360deg); opacity: 0.9; }
         }
+        @keyframes giftPresentHitShake {
+          0% { transform: translate3d(0, 0, 0) scale(1); }
+          20% { transform: translate3d(-10px, -6px, 0) scale(1.08, 0.92) rotate(-6deg); }
+          45% { transform: translate3d(10px, -4px, 0) scale(0.95, 1.07) rotate(6deg); }
+          70% { transform: translate3d(-5px, 0, 0) scale(1.03, 0.98) rotate(-3deg); }
+          100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+        }
         @keyframes giftParabolicThrow {
           0% {
-            transform: translate3d(0px, 0px, 0) scale(1.1) rotate(0deg);
+            transform: translate3d(var(--throw-start-x), 0px, 0) scale(1.16, 0.92) rotate(0deg);
             opacity: 1;
           }
           48% {
-            transform: translate3d(calc(var(--throw-dx) * 0.54), calc(var(--throw-dy) * 0.65 + var(--throw-peak)), 0) scale(0.84) rotate(calc(var(--throw-spin) * 0.5));
+            transform: translate3d(calc(var(--throw-start-x) + var(--throw-dx) * 0.54), calc(var(--throw-dy) * 0.65 + var(--throw-peak)), 0) scale(0.84, 0.96) rotate(calc(var(--throw-spin) * 0.5));
             opacity: 1;
           }
           100% {
-            transform: translate3d(var(--throw-dx), var(--throw-dy), 0) scale(var(--throw-end-scale)) rotate(var(--throw-spin));
+            transform: translate3d(calc(var(--throw-start-x) + var(--throw-dx)), var(--throw-dy), 0) scale(var(--throw-end-scale)) rotate(var(--throw-spin));
             opacity: 0.95;
           }
         }
         @keyframes giftMissedArc {
           0% {
-            transform: translate3d(0px, 0px, 0) scale(1.08) rotate(0deg);
+            transform: translate3d(var(--throw-start-x), 0px, 0) scale(1.12, 0.94) rotate(0deg);
             opacity: 1;
           }
           45% {
-            transform: translate3d(calc(var(--throw-dx) * 0.58), calc(var(--throw-dy) * 0.68 + var(--throw-peak)), 0) scale(0.8) rotate(calc(var(--throw-spin) * 0.45));
+            transform: translate3d(calc(var(--throw-start-x) + var(--throw-dx) * 0.58), calc(var(--throw-dy) * 0.68 + var(--throw-peak)), 0) scale(0.8, 0.9) rotate(calc(var(--throw-spin) * 0.45));
             opacity: 1;
           }
           74% {
-            transform: translate3d(var(--throw-dx), var(--throw-dy), 0) scale(var(--throw-end-scale)) rotate(var(--throw-spin));
+            transform: translate3d(calc(var(--throw-start-x) + var(--throw-dx)), var(--throw-dy), 0) scale(var(--throw-end-scale)) rotate(var(--throw-spin));
             opacity: 0.92;
           }
           86% {
-            transform: translate3d(calc(var(--throw-dx) + var(--throw-miss-x) * 0.45), calc(var(--throw-dy) - 24px), 0) scale(calc(var(--throw-end-scale) * 0.86)) rotate(calc(var(--throw-spin) * 1.25));
+            transform: translate3d(calc(var(--throw-start-x) + var(--throw-dx) + var(--throw-miss-x) * 0.45), calc(var(--throw-dy) - 24px), 0) scale(calc(var(--throw-end-scale) * 0.86)) rotate(calc(var(--throw-spin) * 1.25));
             opacity: 0.72;
           }
           100% {
-            transform: translate3d(calc(var(--throw-dx) + var(--throw-miss-x)), calc(var(--throw-dy) + 56px), 0) scale(calc(var(--throw-end-scale) * 0.55)) rotate(calc(var(--throw-spin) * 1.55));
+            transform: translate3d(calc(var(--throw-start-x) + var(--throw-dx) + var(--throw-miss-x)), calc(var(--throw-dy) + 56px), 0) scale(calc(var(--throw-end-scale) * 0.55)) rotate(calc(var(--throw-spin) * 1.55));
             opacity: 0;
           }
         }
         @keyframes giftBounceOff {
           0% {
-            transform: translate3d(var(--throw-dx), var(--throw-dy), 0) scale(0.54) rotate(0deg);
+            transform: translate3d(calc(var(--throw-start-x) + var(--throw-dx)), var(--throw-dy), 0) scale(0.54) rotate(0deg);
             opacity: 1;
           }
           45% {
-            transform: translate3d(calc(var(--throw-dx) + 72px), calc(var(--throw-dy) - 42px), 0) scale(0.48) rotate(160deg);
+            transform: translate3d(calc(var(--throw-start-x) + var(--throw-dx) + 72px), calc(var(--throw-dy) - 42px), 0) scale(0.48) rotate(160deg);
             opacity: 0.9;
           }
           100% {
-            transform: translate3d(calc(var(--throw-dx) + 125px), calc(var(--throw-dy) + 95px), 0) scale(0.32) rotate(340deg);
+            transform: translate3d(calc(var(--throw-start-x) + var(--throw-dx) + 125px), calc(var(--throw-dy) + 95px), 0) scale(0.32) rotate(340deg);
             opacity: 0;
           }
         }
@@ -2100,7 +2417,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       <div className="absolute inset-0 bg-gradient-to-b from-[#0c2d57]/30 via-transparent to-[#0c2d57]/55 pointer-events-none" />
 
       {/* ==================================================================== */}
-      {/* TOP BAR: Camera Toggle · Motion/6DoF · Recenter · Gold Coins         */}
+      {/* TOP BAR: Camera Toggle · 6DoF · Recenter · Gold Coins                */}
       {/* ==================================================================== */}
       <div className="relative z-20 px-3.5 pt-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -2124,17 +2441,6 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
             </button>
           )}
 
-          {needsMotionUnlock && !webXrActive && (
-            <button
-              type="button"
-              onClick={() => void requestMotionPermissionsIfNeeded()}
-              className="min-h-[44px] px-3.5 py-2 rounded-2xl bg-amber-400 border-2 border-white text-[#0c2d57] text-xs font-black shadow-md flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition"
-            >
-              <Compass className="w-4 h-4 shrink-0" />
-              <span>Enable Motion</span>
-            </button>
-          )}
-
           {webXrSupported && (
             <button
               type="button"
@@ -2147,7 +2453,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
               title={webXrActive ? 'Exit 6DoF AR' : 'Start 6DoF AR'}
             >
               <Scan className="w-4 h-4 shrink-0" />
-              <span>{webXrActive ? '6DoF AR On' : 'Start 6DoF AR'}</span>
+              <span>{webXrActive ? 'AR On' : 'AR'}</span>
             </button>
           )}
 
@@ -2156,8 +2462,8 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
               type="button"
               onClick={handleRecenterAnchor}
               className="min-w-[44px] min-h-[44px] p-2.5 rounded-2xl bg-[#0c2d57]/85 border-2 border-[#7dd3fc] text-white shadow-md flex items-center justify-center backdrop-blur-md cursor-pointer active:scale-95 transition"
-              title="Recenter present on floor ahead"
-              aria-label="Recenter present on floor ahead"
+              title="Recenter present"
+              aria-label="Recenter present"
             >
               <Crosshair className="w-4 h-4 text-amber-300" />
             </button>
@@ -2174,7 +2480,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       </div>
 
       {/* ==================================================================== */}
-      {/* TOP BANNER: "A present has appeared!" (DISAPPEARS WHEN SEEN!)        */}
+      {/* MINIMAL LIVE CUES (ONLY WHEN NEEDED, ZERO WARNING CLUTTER)           */}
       {/* ==================================================================== */}
       <div className="relative z-20 px-3 pt-1.5 text-center space-y-1.5 pointer-events-none">
         {sharedGiftPresent &&
@@ -2184,62 +2490,22 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
           throwPhase !== 'wrapped-reward' && (
             <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-gradient-to-r from-[#0284c7] to-[#0ea5e9] border-2 border-amber-300 text-white text-xs sm:text-sm font-black shadow-xl animate-bounce">
               <Gift className="w-4 h-4 text-amber-300 shrink-0" />
-              <span>A present has appeared!</span>
+              <span>Present appeared!</span>
             </div>
           )}
 
-        {sharedGiftPresent &&
-          activeToyDef &&
-          presentInView &&
-          throwPhase !== 'wrapped-reward' && (
-            <>
-              <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/92 border-2 border-[#7dd3fc] shadow-md">
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase border ${rarityBadgeClass(
-                    activeToyDef.rarity
-                  )}`}
-                >
-                  {activeToyDef.rarityLabel}
-                </span>
-                <span className="text-sm font-black text-[#0c2d57]">{activeToyDef.name}</span>
-                <span className="text-xs font-black text-amber-600 tabular-nums">
-                  +{sharedGiftPresent.coinValue} Coins
-                </span>
-              </div>
-
-              {activeToyDef.requiresExpensiveWrap && (
-                <div>
-                  <span className="inline-flex items-center gap-1 px-3 py-0.5 rounded-full bg-amber-400 text-[#0c2d57] border border-white text-[10px] font-black shadow">
-                    <Sparkles className="w-3 h-3" />
-                    <span>Only Golden Wrap or Magic Wrap can catch this toy!</span>
-                  </span>
-                </div>
-              )}
-            </>
-          )}
-
-        {/* Live Synced Remote Player Throw Notification */}
-        {remoteThrowAnim && remoteWrapDef && (
+        {/* Live Synced Remote Player Catch Notification */}
+        {remoteThrowAnim && remoteWrapDef && remoteThrowAnim.phase === 'wrapped' && (
           <div className="mx-auto max-w-xs px-3.5 py-1.5 rounded-full bg-[#0284c7]/95 border-2 border-amber-300 text-white text-xs font-black shadow-xl inline-flex items-center justify-center gap-1.5 backdrop-blur-md">
             <Users className="w-3.5 h-3.5 text-amber-300 shrink-0" />
             <span>
-              {remoteThrowAnim.phase === 'wrapped'
-                ? `${remoteThrowAnim.event.playerAvatarEmoji} ${remoteThrowAnim.event.playerName} caught it! (+${remoteThrowAnim.event.coinsEarned || 0})`
-                : remoteThrowAnim.phase === 'impact' && remoteThrowAnim.event.outcome === 'bounced'
-                ? `${remoteThrowAnim.event.playerAvatarEmoji} ${remoteThrowAnim.event.playerName}'s ${remoteWrapDef.name} bounced!`
-                : `${remoteThrowAnim.event.playerAvatarEmoji} ${remoteThrowAnim.event.playerName} threw ${remoteWrapDef.name}!`}
+              {remoteThrowAnim.event.playerAvatarEmoji} {remoteThrowAnim.event.playerName} +
+              {remoteThrowAnim.event.coinsEarned || 0}
             </span>
           </div>
         )}
 
-        {throwNotice && (
-          <div className="mx-auto max-w-xs px-3 py-1.5 rounded-xl bg-rose-600 border-2 border-white text-white text-xs font-black shadow-lg flex items-center justify-center gap-1.5">
-            <ShieldAlert className="w-4 h-4 shrink-0" />
-            <span>{throwNotice}</span>
-          </div>
-        )}
-
-        {hudToast && !throwNotice && !remoteThrowAnim && (
+        {hudToast && !remoteThrowAnim && (
           <div className="mx-auto max-w-xs px-3.5 py-1.5 rounded-full bg-[#0c2d57]/85 border-2 border-sky-300 text-white text-xs font-black shadow-lg backdrop-blur-md">
             {hudToast}
           </div>
@@ -2247,9 +2513,17 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       </div>
 
       {/* ==================================================================== */}
-      {/* WORLD-LOCKED 6DoF AR PRESENT STAGE (GIMBAL ROLL & FLOOR ANCHORED!)   */}
+      {/* WORLD-LOCKED 6DoF AR PRESENT STAGE (KINETIC THROW FOLLOW-THROUGH)    */}
       {/* ==================================================================== */}
-      <div className="absolute inset-0 z-10 pointer-events-none overflow-hidden">
+      <div
+        className="absolute inset-0 z-10 pointer-events-none overflow-hidden transition-transform duration-300 ease-out"
+        style={{
+          transform: `translate3d(${stageMotion.x.toFixed(1)}px, ${stageMotion.y.toFixed(
+            1
+          )}px, 0) scale(${stageMotion.scale.toFixed(3)})`,
+          willChange: 'transform',
+        }}
+      >
         {sharedGiftPresent && activeToyDef && throwPhase !== 'wrapped-reward' && (
           <div
             ref={presentDomRef}
@@ -2354,49 +2628,92 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
               <div
                 key={`popup-${sharedGiftPresent.id}-${anchorRenderKey}`}
                 className="relative flex flex-col items-center"
-                style={{ animation: 'giftFloorPopIn 0.56s cubic-bezier(0.16, 1, 0.3, 1) forwards' }}
               >
+                {/* Soft Rarity Halo Aura Behind Toy so it stands out richly on any real room surface */}
+                <div
+                  className="absolute inset-x-4 top-5 bottom-6 rounded-full blur-2xl opacity-45 pointer-events-none"
+                  style={{
+                    background: `radial-gradient(circle, ${activeToyDef.ringHex}aa 0%, transparent 72%)`,
+                  }}
+                />
+
                 {/* Photorealistic 3D Toy Sprite Grounded Upright via Gravity-Aligned Gimbal */}
                 <div
                   className={`gift-grounded-idle relative z-10 transition-all duration-300 ${
                     isPresentBeingWrapped ? 'scale-50 rotate-180 opacity-40' : 'scale-100'
                   }`}
                   style={
-                    !isPresentBeingWrapped
+                    presentHitPulse
+                      ? { animation: 'giftPresentHitShake 0.44s cubic-bezier(0.22, 1, 0.36, 1) forwards' }
+                      : !isPresentBeingWrapped
                       ? { animation: 'giftGroundedIdle 3s ease-in-out infinite' }
                       : undefined
                   }
                 >
-                  <ToySpriteVisual toy={activeToyDef} sizeClass="w-40 h-40 sm:w-48 sm:h-48" />
+                  {presentHitPulse && (
+                    <div
+                      className="absolute inset-2 rounded-full border-4 border-amber-300/90 pointer-events-none animate-ping"
+                      style={{ boxShadow: `0 0 28px ${selectedWrapDef.glowHex}` }}
+                    />
+                  )}
+                  <ToySpriteVisual
+                    toy={activeToyDef}
+                    sizeClass="w-44 h-44 sm:w-52 sm:h-52"
+                    animatePop={true}
+                  />
                 </div>
 
-                {/* Elevation-Foreshortened Floor Contact Shadow + Expanding World Anchor Ring */}
-                <div
-                  ref={shadowDomRef}
-                  className="relative -mt-4 flex items-center justify-center"
-                  style={{
-                    transform: `scaleY(${anchorProjectionRef.current.shadowSquashY.toFixed(3)})`,
-                    transformOrigin: 'center center',
-                    willChange: 'transform',
-                  }}
-                >
-                  <div
-                    className="absolute w-40 h-16 rounded-full border-2 pointer-events-none"
-                    style={{
-                      borderColor: activeToyDef.ringHex,
-                      boxShadow: `0 0 18px ${activeToyDef.ringHex}`,
-                      animation: 'giftAnchorRingBloom 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards',
-                    }}
-                  />
-                  <div
-                    className="w-36 h-12 rounded-full"
-                    style={{
-                      background:
-                        'radial-gradient(ellipse at center, rgba(12,45,87,0.56) 0%, rgba(12,45,87,0.24) 52%, transparent 76%)',
-                      boxShadow: `0 0 18px ${activeToyDef.ringHex}66`,
-                    }}
-                  />
-                </div>
+                {/* Present Rarity & Coins Value Directly Beneath Present (Replaces Floor Shadow) */}
+                {(() => {
+                  const reqWraps =
+                    sharedGiftPresent.requiredWraps ?? (activeToyDef.requiresExpensiveWrap ? 2 : 1);
+                  const hitsNow = Math.min(
+                    reqWraps,
+                    Math.max(sharedGiftPresent.wrapHits || 0, localWrapHits)
+                  );
+                  return (
+                    <div className="relative z-20 -mt-1 flex flex-col items-center gap-1">
+                      <div
+                        className="inline-flex items-center gap-2 px-3 py-1 rounded-xl bg-[#0c2d57]/85 border-[1.5px] shadow-[0_6px_18px_rgba(12,45,87,0.55)] backdrop-blur-md whitespace-nowrap"
+                        style={{
+                          borderColor: activeToyDef.ringHex,
+                          boxShadow: `0 4px 16px rgba(12,45,87,0.5), 0 0 14px ${activeToyDef.ringHex}66`,
+                        }}
+                      >
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-black uppercase tracking-wide border ${rarityBadgeClass(
+                            activeToyDef.rarity
+                          )}`}
+                        >
+                          {activeToyDef.rarityLabel}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-sm font-black text-amber-300 tabular-nums">
+                          <Coins className="w-3.5 h-3.5 text-amber-300 stroke-[2.8]" />
+                          <span>+{sharedGiftPresent.coinValue}</span>
+                        </span>
+                      </div>
+                      {reqWraps > 1 && hitsNow > 0 && (
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#0c2d57]/85 border border-amber-300/80 text-[11px] font-black text-amber-300 shadow tabular-nums">
+                          <span className="flex items-center gap-1">
+                            {Array.from({ length: reqWraps }).map((_, idx) => (
+                              <span
+                                key={idx}
+                                className={`w-2 h-2 rounded-full ${
+                                  idx < hitsNow
+                                    ? 'bg-amber-300 shadow-[0_0_6px_#fde047]'
+                                    : 'bg-white/30'
+                                }`}
+                              />
+                            ))}
+                          </span>
+                          <span>
+                            {hitsNow}/{reqWraps}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -2501,37 +2818,34 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
             </span>
           </button>
 
-          {/* BOTTOM-CENTER: EQUIPPED GIFT WRAP ROLL ONLY (AIM & SWIPE UP TO THROW!) */}
+          {/* BOTTOM-CENTER: EQUIPPED GIFT WRAP ROLL (MOVES ONLY LEFT/RIGHT UNTIL THROWN!) */}
           <div
             data-wrap-launcher="true"
             className="relative flex-1 flex flex-col items-center justify-end"
           >
-            {sharedGiftPresent &&
-              sharedGiftPresent.status === 'active' &&
-              presentInView &&
-              throwPhase === 'idle' && (
-                <div
-                  className="flex flex-col items-center -mb-2 pointer-events-none"
-                  style={{ animation: 'giftChevronRise 1.15s ease-in-out infinite' }}
-                >
-                  <ChevronUp className="w-7 h-7 text-amber-300 stroke-[3.5] drop-shadow-[0_0_8px_rgba(250,204,21,0.95)] -mb-3.5" />
-                  <ChevronUp className="w-7 h-7 text-amber-400 stroke-[3.5] drop-shadow-[0_0_8px_rgba(250,204,21,0.95)]" />
-                </div>
-              )}
+            {/* Subtle horizontal rail indicator while sliding left/right */}
+            {isSwipeAiming && throwPhase === 'idle' && (
+              <div className="absolute bottom-9 w-48 max-w-[92%] h-1.5 rounded-full bg-white/25 backdrop-blur-xs pointer-events-none" />
+            )}
 
             <div
               onPointerDown={onRollPointerDown}
               onPointerMove={onRollPointerMove}
               onPointerUp={onRollPointerUp}
+              onPointerCancel={onRollPointerCancel}
+              onLostPointerCapture={onRollPointerCancel}
               onClick={() => {
+                if (didSwipeThrowRef.current) {
+                  didSwipeThrowRef.current = false;
+                  return;
+                }
                 if (!sharedGiftPresent || sharedGiftPresent.status === 'caught') {
                   setShowWrapBagModal(true);
-                } else if (throwPhase === 'idle' && Math.abs(swipeDragY) < 6) {
-                  showTemporaryToast('Swipe up toward the present to throw!', 1800);
                 }
               }}
               style={
                 {
+                  '--throw-start-x': `${throwArcVars.startX}px`,
                   '--throw-dx': `${throwArcVars.dx}px`,
                   '--throw-dy': `${throwArcVars.dy}px`,
                   '--throw-peak': `${throwArcVars.peakLift}px`,
@@ -2540,9 +2854,13 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
                   '--throw-miss-x': `${throwArcVars.missDriftX}px`,
                   transform:
                     throwPhase === 'idle'
-                      ? `translate3d(${swipeDragX}px, ${swipeDragY}px, 0) scale(${
-                          1 + Math.abs(swipeDragY) / 360
-                        }) rotate(${swipeDragX * 0.25}deg)`
+                      ? `translate3d(${rollOffsetX.toFixed(1)}px, 0px, 0) rotate(${rollAimTiltDeg.toFixed(
+                          1
+                        )}deg)`
+                      : undefined,
+                  transition:
+                    throwPhase === 'idle' && !isSwipeAiming
+                      ? 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)'
                       : undefined,
                   animation:
                     throwPhase === 'throwing'
@@ -2552,6 +2870,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
                       : throwPhase === 'bounced'
                       ? 'giftBounceOff 0.58s ease-out forwards'
                       : undefined,
+                  willChange: 'transform',
                 } as React.CSSProperties
               }
               className={`relative cursor-grab active:cursor-grabbing rounded-full p-1 transition-opacity ${
@@ -2560,23 +2879,25 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
             >
               {(throwPhase === 'throwing' || throwPhase === 'missed') && (
                 <div
-                  className="absolute inset-0 rounded-full blur-md animate-pulse pointer-events-none"
+                  className="absolute -inset-2 rounded-full blur-lg animate-pulse pointer-events-none"
                   style={{ background: selectedWrapDef.glowHex }}
                 />
               )}
 
               <div
-                className="relative w-24 h-24 rounded-full flex items-center justify-center bg-[#0c2d57]/35 border-2 border-white/75 backdrop-blur-xs"
+                className={`relative w-20 h-20 rounded-full flex items-center justify-center bg-[#0c2d57]/40 border-2 backdrop-blur-xs transition-colors ${
+                  isSwipeAiming ? 'border-amber-300 ring-2 ring-amber-300/70' : 'border-white/80'
+                }`}
                 style={{
                   boxShadow:
                     equippedCount > 0
-                      ? `0 0 28px ${selectedWrapDef.glowHex}`
+                      ? `0 0 ${isSwipeAiming ? 32 : 22}px ${selectedWrapDef.glowHex}`
                       : '0 0 12px rgba(12,45,87,0.45)',
                 }}
               >
                 <GiftWrapRollVisual
                   wrapId={selectedWrapId}
-                  className={`w-20 h-20 ${equippedCount === 0 ? 'opacity-45 grayscale' : ''}`}
+                  className={`w-16 h-16 ${equippedCount === 0 ? 'opacity-45 grayscale' : ''}`}
                 />
 
                 <span
@@ -2591,16 +2912,6 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
                   x{equippedCount}
                 </span>
               </div>
-            </div>
-
-            <div className="mt-1 px-3 py-0.5 rounded-full bg-[#0c2d57]/75 border border-white/40 text-[11px] font-black tracking-wide text-white shadow backdrop-blur-xs text-center">
-              {sharedGiftPresent && sharedGiftPresent.status === 'active' ? (
-                <>
-                  <span className="text-amber-300">SWIPE UP</span> · {selectedWrapDef.name}
-                </>
-              ) : (
-                <span>{selectedWrapDef.name}</span>
-              )}
             </div>
           </div>
 
@@ -2667,7 +2978,6 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
                     type="button"
                     onClick={() => {
                       setSelectedWrapId(w.id);
-                      setThrowNotice(null);
                       setShowWrapBagModal(false);
                     }}
                     className={`w-full px-3.5 py-2.5 rounded-2xl border-2 flex items-center gap-3.5 text-left transition cursor-pointer ${

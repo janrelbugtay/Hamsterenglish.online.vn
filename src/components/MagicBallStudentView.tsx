@@ -366,6 +366,7 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
   }
 
   const isTeams = roomState.settings.matchFormat === 'teams';
+  const isQuizMode = roomState.gameMode === 'quiz';
   const myTeamCfg = myTeam ? MAGIC_BALL_TEAMS.find((t) => t.id === myTeam.id) : null;
   const chosenId = localChoiceId || me?.currentChoiceId || null;
   const hasLockedIn = Boolean(me?.hasAnsweredCurrentRound || chosenId);
@@ -377,6 +378,9 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
   const myUnitId = isTeams ? myTeam?.id : me?.id;
   const myRank = Math.max(1, rankedUnits.findIndex((u) => u.id === myUnitId) + 1);
   const wonRound = isTeams ? Boolean(myTeam?.wonLastRound) : Boolean(me?.wonLastRound);
+  const myEarnedPts = isTeams ? myTeam?.lastRoundPoints ?? 0 : me?.lastRoundPoints ?? 0;
+  const myAnswerWasCorrect = Boolean(me?.lastAnswerCorrect);
+  const myFastestWin = isQuizMode && (Boolean(me?.isFastestLastRound) || (isTeams && Boolean(myTeam?.isFastestLastRound)));
 
   return (
     <div className="min-h-screen w-full bg-gradient-to-br from-[#070d20] via-[#10204d] to-[#1a113b] text-white flex flex-col select-none">
@@ -455,63 +459,131 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
             )}
           </div>
         ) : roomState.phase === 'QUESTION' ? (
-          hasLockedIn ? (
-            <div className="w-full rounded-3xl bg-slate-900/90 border-2 border-emerald-400/60 p-7 text-center space-y-4 shadow-2xl">
-              <div className="w-16 h-16 mx-auto rounded-full bg-emerald-400 text-slate-950 flex items-center justify-center shadow-lg">
-                <Check size={34} strokeWidth={3.5} />
-              </div>
-              <h2 className="text-2xl font-black text-emerald-300">Answer Locked!</h2>
-              {chosenOption && (
-                <div className="px-5 py-3 rounded-2xl bg-white/10 border border-white/20 text-xl font-black">
-                  {chosenOption.label}
+          <div className="w-full space-y-3.5">
+            {/* Live Scores Strip shown every time a question appears */}
+            {rankedUnits.length > 0 && (
+              <div className="w-full rounded-2xl bg-slate-950/75 border border-white/15 px-3 py-2 flex items-center gap-2 overflow-x-auto">
+                <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 shrink-0 flex items-center gap-1">
+                  <Trophy size={12} />
+                  <span>Scores</span>
+                </span>
+                <div className="flex items-center gap-1.5 flex-nowrap">
+                  {rankedUnits.slice(0, 6).map((unit: any, idx: number) => {
+                    const isMine = unit.id === myUnitId;
+                    return (
+                      <div
+                        key={unit.id}
+                        className={`px-2 py-1 rounded-xl border text-[11px] font-black flex items-center gap-1 shrink-0 ${
+                          isMine
+                            ? 'bg-amber-400/25 border-amber-300 text-amber-100'
+                            : 'bg-white/5 border-white/10 text-slate-200'
+                        }`}
+                      >
+                        <span className="text-amber-300 font-mono">#{idx + 1}</span>
+                        <span>{unit.emoji || unit.avatar}</span>
+                        <span className="max-w-[70px] truncate">{unit.name}</span>
+                        <span className="font-mono text-amber-300">{unit.score}</span>
+                      </div>
+                    );
+                  })}
                 </div>
-              )}
-              <p className="text-sm font-bold text-slate-300">
-                Look up at the Host&apos;s Magic Ball! Waiting for the Host to click{' '}
-                <span className="text-amber-300 font-black">Show</span>...
-              </p>
-            </div>
-          ) : (
-            <div className="w-full space-y-4">
-              <div className="text-center space-y-1">
-                <p className="text-xs font-black uppercase tracking-widest text-amber-300">
-                  Ball {roomState.roundIndex + 1} of {roomState.totalRounds}
-                </p>
-                <h2 className="text-2xl sm:text-3xl font-black">
-                  Tap what&apos;s inside the Magic Ball!
-                </h2>
-                {roomState.roundClueText && (
-                  <p className="text-xs sm:text-sm font-bold text-sky-200">
-                    Hint: {roomState.roundClueText}
-                  </p>
-                )}
               </div>
+            )}
 
-              <div
-                className={`grid gap-3 ${
-                  roomState.roundOptions.length <= 3 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
-                }`}
-              >
-                {roomState.roundOptions.map((opt, idx) => {
-                  const style = OPTION_STYLES[idx % OPTION_STYLES.length];
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => handleSelectOption(opt.id)}
-                      className={`min-h-[82px] px-5 py-4 rounded-2xl bg-gradient-to-b ${style.bg} border-2 border-b-[6px] font-black text-xl sm:text-2xl shadow-xl active:translate-y-0.5 transition cursor-pointer flex items-center gap-3.5 text-left`}
-                    >
-                      <span className="w-10 h-10 rounded-xl bg-black/25 text-white font-mono text-lg font-black flex items-center justify-center shrink-0">
-                        {style.letter}
-                      </span>
-                      <span className="flex-1 leading-snug break-words">{opt.label}</span>
-                    </button>
-                  );
-                })}
+            {hasLockedIn ? (
+              <div className="w-full rounded-3xl bg-slate-900/90 border-2 border-emerald-400/60 p-6 text-center space-y-3.5 shadow-2xl">
+                <div className="w-16 h-16 mx-auto rounded-full bg-emerald-400 text-slate-950 flex items-center justify-center shadow-lg">
+                  <Check size={34} strokeWidth={3.5} />
+                </div>
+                <h2 className="text-2xl font-black text-emerald-300">Answer Locked!</h2>
+                {isQuizMode && roomState.roundQuestionText && (
+                  <p className="text-sm font-bold text-sky-200">{roomState.roundQuestionText}</p>
+                )}
+                {chosenOption && (
+                  <div className="px-5 py-3 rounded-2xl bg-white/10 border border-white/20 text-xl font-black">
+                    {chosenOption.label}
+                  </div>
+                )}
+                <p className="text-sm font-bold text-slate-300">
+                  Look up at the Host&apos;s Magic Ball! Waiting for the Host to click{' '}
+                  <span className="text-amber-300 font-black">Show</span>...
+                </p>
               </div>
-            </div>
-          )
+            ) : (
+              <div className="w-full space-y-3.5">
+                <div className="text-center space-y-1.5">
+                  <div className="flex items-center justify-center gap-2">
+                    <p className="text-xs font-black uppercase tracking-widest text-amber-300">
+                      {isQuizMode ? 'Question' : 'Ball'} {roomState.roundIndex + 1} of{' '}
+                      {roomState.totalRounds}
+                    </p>
+                    {isQuizMode && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-black uppercase">
+                        ⚡ Fastest Correct +100
+                      </span>
+                    )}
+                  </div>
+
+                  {isQuizMode && roomState.roundQuestionImage && (
+                    <div className="w-28 h-28 mx-auto rounded-2xl bg-white border-2 border-sky-200 p-1.5 flex items-center justify-center overflow-hidden shadow">
+                      <FlashcardMediaThumb
+                        media={roomState.roundQuestionImage}
+                        alt={roomState.roundQuestionText || 'Question'}
+                        className="w-full h-full object-contain"
+                        emojiStyle={{ fontSize: '3.6rem' }}
+                      />
+                    </div>
+                  )}
+
+                  <h2 className="text-xl sm:text-2xl font-black leading-snug">
+                    {isQuizMode
+                      ? roomState.roundQuestionText || 'Choose the correct answer!'
+                      : "Tap what's inside the Magic Ball!"}
+                  </h2>
+
+                  {!isQuizMode && roomState.roundClueText && (
+                    <p className="text-xs sm:text-sm font-bold text-sky-200">
+                      Hint: {roomState.roundClueText}
+                    </p>
+                  )}
+                </div>
+
+                <div
+                  className={`grid gap-3 ${
+                    roomState.roundOptions.length <= 3 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
+                  }`}
+                >
+                  {roomState.roundOptions.map((opt, idx) => {
+                    const style = OPTION_STYLES[idx % OPTION_STYLES.length];
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => handleSelectOption(opt.id)}
+                        className={`min-h-[78px] px-4 py-3.5 rounded-2xl bg-gradient-to-b ${style.bg} border-2 border-b-[6px] font-black text-lg sm:text-xl shadow-xl active:translate-y-0.5 transition cursor-pointer flex items-center gap-3 text-left`}
+                      >
+                        <span className="w-9 h-9 rounded-xl bg-black/25 text-white font-mono text-base font-black flex items-center justify-center shrink-0">
+                          {style.letter}
+                        </span>
+                        {opt.image && (
+                          <div className="w-10 h-10 rounded-lg bg-white p-0.5 shrink-0 flex items-center justify-center overflow-hidden">
+                            <FlashcardMediaThumb
+                              media={opt.image}
+                              alt={opt.label}
+                              className="w-full h-full object-contain"
+                              emojiStyle={{ fontSize: '1.4rem' }}
+                            />
+                          </div>
+                        )}
+                        <span className="flex-1 leading-snug break-words">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
         ) : roomState.phase === 'COUNTDOWN' ? (
           <div className="w-full rounded-3xl bg-slate-900/90 border-2 border-amber-400/70 p-8 text-center space-y-4 shadow-2xl">
             <p className="text-sm font-black uppercase tracking-widest text-amber-300">
@@ -527,29 +599,62 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
             className={`w-full rounded-3xl border-2 p-6 text-center space-y-4 shadow-2xl ${
               wonRound
                 ? 'bg-emerald-950/85 border-emerald-400'
+                : isQuizMode && myAnswerWasCorrect
+                ? 'bg-sky-950/85 border-sky-400'
                 : 'bg-slate-900/90 border-white/20'
             }`}
           >
             <div
               className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full font-black text-sm ${
-                wonRound ? 'bg-emerald-400 text-slate-950' : 'bg-rose-500/25 text-rose-200'
+                wonRound
+                  ? 'bg-emerald-400 text-slate-950'
+                  : isQuizMode && myAnswerWasCorrect
+                  ? 'bg-sky-400 text-slate-950'
+                  : 'bg-rose-500/25 text-rose-200'
               }`}
             >
-              {wonRound ? <Sparkles size={16} /> : <X size={16} />}
-              <span>{wonRound ? 'YOU GOT IT! +1 POINT!' : 'Not This Time!'}</span>
+              {wonRound ? <Sparkles size={16} /> : myAnswerWasCorrect ? <Check size={16} /> : <X size={16} />}
+              <span>
+                {isQuizMode
+                  ? myFastestWin
+                    ? `⚡ FASTEST CORRECT! +${myEarnedPts || 100} PTS!`
+                    : myAnswerWasCorrect
+                    ? 'Correct! (Slower than fastest · 0 pts)'
+                    : 'Incorrect · 0 pts'
+                  : wonRound
+                  ? 'YOU GOT IT! +1 POINT!'
+                  : 'Not This Time!'}
+              </span>
             </div>
 
+            {isQuizMode && roomState.fastestWinnerName && !myFastestWin && (
+              <p className="text-xs font-black text-amber-300">
+                ⚡ Fastest Winner: {roomState.fastestWinnerName} (+100 pts)
+              </p>
+            )}
+
             {roomState.revealedCard && (
-              <div className="w-48 h-48 mx-auto rounded-3xl bg-white text-slate-950 border-4 border-amber-300 p-3 flex flex-col items-center justify-center gap-2 shadow-xl">
-                <div className="flex-1 w-full min-h-0 flex items-center justify-center">
-                  <FlashcardMediaThumb
-                    media={roomState.revealedCard.media}
-                    alt={roomState.revealedCard.word}
-                    className="w-full h-full object-contain"
-                    emojiStyle={{ fontSize: '4.5rem' }}
-                  />
-                </div>
-                <p className="font-black text-lg truncate w-full">{roomState.revealedCard.word}</p>
+              <div className="w-52 min-h-[12rem] mx-auto rounded-3xl bg-white text-slate-950 border-4 border-amber-300 p-3 flex flex-col items-center justify-center gap-2 shadow-xl">
+                {roomState.revealedCard.media ? (
+                  <div className="flex-1 w-full min-h-0 flex items-center justify-center">
+                    <FlashcardMediaThumb
+                      media={roomState.revealedCard.media}
+                      alt={roomState.revealedCard.word}
+                      className="w-full h-full object-contain max-h-28"
+                      emojiStyle={{ fontSize: '4.2rem' }}
+                    />
+                  </div>
+                ) : (
+                  <Sparkles size={38} className="text-amber-500" />
+                )}
+                {isQuizMode && (
+                  <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700">
+                    Correct Answer
+                  </span>
+                )}
+                <p className="font-black text-lg leading-tight break-words w-full">
+                  {roomState.revealedCard.word}
+                </p>
               </div>
             )}
 
@@ -569,6 +674,7 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
             <div className="space-y-2">
               {rankedUnits.slice(0, 6).map((unit: any, idx: number) => {
                 const isMine = unit.id === myUnitId;
+                const earned = unit.lastRoundPoints || (unit.wonLastRound ? (isQuizMode ? 100 : 1) : 0);
                 return (
                   <div
                     key={unit.id}
@@ -582,9 +688,9 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
                       <span className="font-mono text-sm text-amber-300 w-6">#{idx + 1}</span>
                       <span>{unit.emoji || unit.avatar}</span>
                       <span className="truncate text-sm">{unit.name}</span>
-                      {unit.wonLastRound && (
+                      {earned > 0 && (
                         <span className="px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px] font-black">
-                          +1
+                          {isQuizMode ? `⚡ +${earned}` : `+${earned}`}
                         </span>
                       )}
                     </div>

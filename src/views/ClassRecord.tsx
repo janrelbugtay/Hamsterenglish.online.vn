@@ -1126,9 +1126,38 @@ export function ClassRecord({
       }
     );
 
+    // Real-time BroadcastChannel listener for instant two-way sync with HamScan
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel('hamster_classes_sync');
+        bc.onmessage = (ev) => {
+          if (cancelled || !ev?.data || ev.data.source === 'class-rewards') return;
+          const incoming = Array.isArray(ev.data.classes) ? (ev.data.classes as DojoClass[]) : null;
+          if (!incoming) return;
+          const incomingTime = Number(ev.data.updatedAt) || Date.now();
+          if (incomingTime + 500 < lastLocalSaveTimeRef.current) return;
+          lastLocalSaveTimeRef.current = Math.max(lastLocalSaveTimeRef.current, incomingTime);
+          const normalizedIncoming = normalizeClassRoster(incoming);
+          setClasses(normalizedIncoming);
+          if (Array.isArray(ev.data.deletedClasses)) {
+            setDeletedClasses(ev.data.deletedClasses);
+          }
+          if (normalizedIncoming.length > 0) {
+            setActiveClassId((prev) =>
+              prev && normalizedIncoming.some((c) => c.id === prev) ? prev : normalizedIncoming[0].id
+            );
+          }
+        };
+      } catch {}
+    }
+
     return () => {
       cancelled = true;
       unsubscribe();
+      try {
+        bc?.close();
+      } catch {}
     };
   }, [user]);
 
@@ -1147,6 +1176,18 @@ export function ClassRecord({
     setClasses(normalized);
 
     saveClassesToLocalStorage(normalized, user?.uid, now, isIntentionalEmpty);
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        const bc = new BroadcastChannel('hamster_classes_sync');
+        bc.postMessage({
+          source: 'class-rewards',
+          classes: normalized,
+          updatedAt: now,
+          intentionalEmptyReset: isIntentionalEmpty,
+        });
+        bc.close();
+      } catch {}
+    }
     writeClassSnapshotToIDB(user?.uid, {
       userId: user?.uid,
       email: user?.email || undefined,

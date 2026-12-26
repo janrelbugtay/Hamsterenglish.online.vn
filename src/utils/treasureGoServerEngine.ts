@@ -471,6 +471,8 @@ function spawnSharedGiftPresentInternal(
     spawnedAt: now,
     expiresAt: now + GIFT_MAX_CATCH_WINDOW_MS,
     status: 'active',
+    wrapHits: 0,
+    requiredWraps: picked.requiresExpensiveWrap ? 2 : 1,
   };
   room.sharedGiftPresent = fresh;
   room.nextGiftSpawnAt = 0;
@@ -1795,13 +1797,6 @@ export function recordGiftHuntCatchAuthoritative(
   const wrapDef =
     GIFT_WRAP_DEFS.find((w) => w.id === payload.wrapId) || GIFT_WRAP_DEFS[2];
 
-  if (toyDef.requiresExpensiveWrap && wrapDef.tier !== 'expensive') {
-    return {
-      ok: false,
-      error: 'Only Golden Wrap or Magic Wrap can catch Epic and Legendary toys!',
-    };
-  }
-
   const requestedCoins = Number(payload.coins);
   const baseCoins = Number.isFinite(requestedCoins)
     ? Math.max(toyDef.minCoins, Math.min(toyDef.maxCoins, Math.round(requestedCoins)))
@@ -1965,30 +1960,40 @@ export function recordSharedGiftThrowAuthoritative(
   const avatarEmoji =
     EXPLORER_AVATARS.find((a) => a.id === player.avatarId)?.emoji || '🧭';
 
-  // Basic wrap vs Epic/Legendary -> broadcast live BOUNCED throw to ALL players!
-  if (toyDef.requiresExpensiveWrap && wrapDef.tier !== 'expensive') {
-    const bounceEvent: SharedGiftThrowEvent = {
+  // Automatic wrap power: 1 Golden/Magic Wrap = 2 Basic Wraps; Epic/Legendary require 2 wrap hits
+  const requiredWraps = present.requiredWraps ?? (toyDef.requiresExpensiveWrap ? 2 : 1);
+  const wrapPower = wrapDef.tier === 'expensive' ? 2 : 1;
+  const nextHits = (present.wrapHits || 0) + wrapPower;
+  present.wrapHits = nextHits;
+  present.requiredWraps = requiredWraps;
+
+  if (nextHits < requiredWraps) {
+    const hitEvent: SharedGiftThrowEvent = {
       throwId: `throw-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       presentId: present.id,
       playerId: player.id,
       playerName: player.displayName,
       playerAvatarEmoji: avatarEmoji,
       wrapId: wrapDef.id,
-      outcome: 'bounced',
+      outcome: 'hit',
+      wrapHits: nextHits,
+      requiredWraps,
       createdAt: now,
     };
-    room.recentGiftThrows = [...(room.recentGiftThrows || []).slice(-12), bounceEvent];
+    room.recentGiftThrows = [...(room.recentGiftThrows || []).slice(-12), hitEvent];
     room.updatedAt = now;
     player.lastSeenAt = now;
+    persistActiveRoomsSoon();
 
     const snap = serializeTreasureRoom(code, false);
     return {
       ok: true,
-      outcome: 'bounced',
+      outcome: 'hit',
+      wrapHits: nextHits,
+      requiredWraps,
       toyName: toyDef.name,
       wrapId: wrapDef.id,
-      throwEvent: bounceEvent,
-      error: `Only Golden Wrap or Magic Wrap can catch ${toyDef.rarityLabel} toys!`,
+      throwEvent: hitEvent,
       state: snap.state,
     };
   }

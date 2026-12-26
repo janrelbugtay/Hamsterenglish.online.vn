@@ -749,6 +749,8 @@ export class TreasureGoLocalHostEngine {
       spawnedAt: now,
       expiresAt: now + GIFT_MAX_CATCH_WINDOW_MS,
       status: 'active',
+      wrapHits: 0,
+      requiredWraps: toy.requiresExpensiveWrap ? 2 : 1,
     };
     this.addActivity({
       kind: 'discovery',
@@ -1046,26 +1048,35 @@ export class TreasureGoLocalHostEngine {
     const wrapDef = GIFT_WRAP_DEFS.find((w) => w.id === payload.wrapId) || GIFT_WRAP_DEFS[2];
     const avatarEmoji = EXPLORER_AVATARS.find((a) => a.id === player.avatarId)?.emoji || '🧭';
 
-    if (toyDef.requiresExpensiveWrap && wrapDef.tier !== 'expensive') {
-      const bounceEvent: SharedGiftThrowEvent = {
+    const requiredWraps = present.requiredWraps ?? (toyDef.requiresExpensiveWrap ? 2 : 1);
+    const wrapPower = wrapDef.tier === 'expensive' ? 2 : 1;
+    const nextHits = (present.wrapHits || 0) + wrapPower;
+    present.wrapHits = nextHits;
+    present.requiredWraps = requiredWraps;
+
+    if (nextHits < requiredWraps) {
+      const hitEvent: SharedGiftThrowEvent = {
         throwId: `throw-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         presentId: present.id,
         playerId: player.id,
         playerName: player.displayName,
         playerAvatarEmoji: avatarEmoji,
         wrapId: wrapDef.id,
-        outcome: 'bounced',
+        outcome: 'hit',
+        wrapHits: nextHits,
+        requiredWraps,
         createdAt: now,
       };
-      this.recentGiftThrows = [...this.recentGiftThrows.slice(-11), bounceEvent];
+      this.recentGiftThrows = [...this.recentGiftThrows.slice(-11), hitEvent];
       player.lastSeenAt = now;
       return {
         ok: true,
-        outcome: 'bounced',
+        outcome: 'hit',
+        wrapHits: nextHits,
+        requiredWraps,
         toyName: toyDef.name,
         wrapId: wrapDef.id,
-        throwEvent: bounceEvent,
-        error: `Only Golden Wrap or Magic Wrap can catch ${toyDef.rarityLabel} toys!`,
+        throwEvent: hitEvent,
         state: this.getPublicState(),
       };
     }

@@ -683,6 +683,8 @@ export interface SharedGiftPresent {
   spawnedAt: number;
   expiresAt: number;
   status: 'active' | 'caught';
+  wrapHits?: number;
+  requiredWraps?: number;
   caughtByPlayerId?: string;
   caughtByPlayerName?: string;
   caughtWithWrapId?: GiftWrapId;
@@ -696,14 +698,18 @@ export interface SharedGiftThrowEvent {
   playerName: string;
   playerAvatarEmoji: string;
   wrapId: GiftWrapId;
-  outcome: 'wrapping' | 'bounced';
+  outcome: 'wrapping' | 'hit' | 'bounced';
+  wrapHits?: number;
+  requiredWraps?: number;
   coinsEarned?: number;
   createdAt: number;
 }
 
 export interface GiftThrowServerResult {
   ok: boolean;
-  outcome?: 'wrapping' | 'bounced';
+  outcome?: 'wrapping' | 'hit' | 'bounced';
+  wrapHits?: number;
+  requiredWraps?: number;
   alreadyCaughtBy?: string;
   coinsEarned?: number;
   toyName?: string;

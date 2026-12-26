@@ -11,7 +11,6 @@ import {
   Minimize2,
   Play,
   Plus,
-  Printer,
   QrCode,
   RefreshCw,
   RotateCcw,
@@ -22,9 +21,15 @@ import {
   VolumeX,
   Wifi,
   Edit3,
+  Folder,
+  FolderInput,
+  FolderOpen,
+  FolderPlus,
+  GripVertical,
+  MoreVertical,
+  Search,
   BookOpen,
   Check,
-  GraduationCap,
   X,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
@@ -42,8 +47,11 @@ import {
   pushClassSnapshotToServerReliable,
   syncClassSnapshotToFirestore,
   pickBestClassSnapshot,
+  getLocalClassUpdatedAt,
+  getLocalIntentionalEmpty,
 } from "../lib/classPersistence";
 import {
+  BIN_STORAGE_KEY,
   DojoClass,
   getBestSavedClasses,
   isDefaultMockClasses,
@@ -75,6 +83,69 @@ interface HamScanProps {
 const STORAGE_KEYS = {
   selectedClassId: "hamscan_selected_class_id_v2",
   questions: "hamscan_questions_v1",
+  classFolders: "hamscan_class_folders_v1",
+};
+
+type ClassFolderColor = "blue" | "emerald" | "violet" | "amber" | "rose" | "slate";
+
+interface ClassFolder {
+  id: string;
+  name: string;
+  color: ClassFolderColor;
+  createdAt: number;
+}
+
+interface ClassFolderStore {
+  folders: ClassFolder[];
+  assignments: Record<string, string>; // classId -> folderId
+}
+
+const FOLDER_COLOR_STYLES: Record<
+  ClassFolderColor,
+  { label: string; tab: string; iconBg: string; swatch: string; dropRing: string }
+> = {
+  blue: {
+    label: "Blue",
+    tab: "bg-blue-500",
+    iconBg: "bg-blue-500 text-white",
+    swatch: "bg-blue-500",
+    dropRing: "border-blue-500 bg-blue-50/70 ring-2 ring-blue-500/25",
+  },
+  emerald: {
+    label: "Emerald",
+    tab: "bg-emerald-500",
+    iconBg: "bg-emerald-500 text-white",
+    swatch: "bg-emerald-500",
+    dropRing: "border-emerald-500 bg-emerald-50/70 ring-2 ring-emerald-500/25",
+  },
+  violet: {
+    label: "Violet",
+    tab: "bg-violet-500",
+    iconBg: "bg-violet-500 text-white",
+    swatch: "bg-violet-500",
+    dropRing: "border-violet-500 bg-violet-50/70 ring-2 ring-violet-500/25",
+  },
+  amber: {
+    label: "Amber",
+    tab: "bg-amber-500",
+    iconBg: "bg-amber-500 text-white",
+    swatch: "bg-amber-500",
+    dropRing: "border-amber-500 bg-amber-50/70 ring-2 ring-amber-500/25",
+  },
+  rose: {
+    label: "Rose",
+    tab: "bg-rose-500",
+    iconBg: "bg-rose-500 text-white",
+    swatch: "bg-rose-500",
+    dropRing: "border-rose-500 bg-rose-50/70 ring-2 ring-rose-500/25",
+  },
+  slate: {
+    label: "Slate",
+    tab: "bg-slate-600",
+    iconBg: "bg-slate-600 text-white",
+    swatch: "bg-slate-600",
+    dropRing: "border-slate-500 bg-slate-100 ring-2 ring-slate-500/20",
+  },
 };
 
 const PREMADE_QUESTION_IDS = new Set([
@@ -365,6 +436,61 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const [copiedLobbyCode, setCopiedLobbyCode] = useState<boolean>(false);
   const [copiedLobbyLink, setCopiedLobbyLink] = useState<boolean>(false);
   const [newClassStudentsText, setNewClassStudentsText] = useState<string>("");
+  const [showAddClassModal, setShowAddClassModal] = useState<boolean>(false);
+  const [addClassAutoOpenRoster, setAddClassAutoOpenRoster] = useState<boolean>(true);
+  const [folderStore, setFolderStore] = useState<ClassFolderStore>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.classFolders);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.folders) && parsed.assignments && typeof parsed.assignments === "object") {
+          return {
+            folders: parsed.folders,
+            assignments: parsed.assignments,
+          };
+        }
+      }
+    } catch {}
+    return { folders: [], assignments: {} };
+  });
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
+  const [classSearchQuery, setClassSearchQuery] = useState<string>("");
+  const [showFolderModal, setShowFolderModal] = useState<boolean>(false);
+  const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
+  const [folderNameInput, setFolderNameInput] = useState<string>("");
+  const [folderColorInput, setFolderColorInput] = useState<ClassFolderColor>("blue");
+  const [folderSelectedClassIds, setFolderSelectedClassIds] = useState<string[]>([]);
+  const [draggedClassId, setDraggedClassId] = useState<string | null>(null);
+  const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
+  const [openMoveMenuClassId, setOpenMoveMenuClassId] = useState<string | null>(null);
+  const [openFolderMenuId, setOpenFolderMenuId] = useState<string | null>(null);
+  const [folderToast, setFolderToast] = useState<{
+    message: string;
+    prevStore: ClassFolderStore;
+    restoreClass?: DojoClass;
+    restoreBinEntryId?: string;
+    restoreStudent?: { classId: string; student: any };
+    prevSelectedClassId?: string;
+  } | null>(null);
+  const [classToDelete, setClassToDelete] = useState<HamScanClass | null>(null);
+  const folderToastTimerRef = useRef<number | null>(null);
+  const lastLocalSaveTimeRef = useRef<number>(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.classFolders, JSON.stringify(folderStore));
+    } catch {}
+  }, [folderStore]);
+
+  useEffect(() => {
+    if (!openMoveMenuClassId && !openFolderMenuId) return;
+    const handleGlobalClick = () => {
+      setOpenMoveMenuClassId(null);
+      setOpenFolderMenuId(null);
+    };
+    window.addEventListener("click", handleGlobalClick);
+    return () => window.removeEventListener("click", handleGlobalClick);
+  }, [openMoveMenuClassId, openFolderMenuId]);
 
   // If initialUrlRoom updates dynamically (e.g. entering Room Code from top bar), enter phone scanner mode immediately
   useEffect(() => {
@@ -404,7 +530,31 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     return initialConverted.classes[0]?.id || "";
   });
 
-  // Synchronize with Class Rewards across LocalStorage, IndexedDB, Server, and Firestore
+  // Helper to apply authoritative DojoClass updates into HamScan state
+  const applyDojoClassesToState = useCallback((rawList: DojoClass[]) => {
+    const resolvedDojo = sortClassesByName<DojoClass>(
+      rawList.filter((c) => c && !c.deletedAt && !isDefaultMockClasses([c]))
+    );
+    dojoClassesRef.current = resolvedDojo;
+    setDojoClassesList(resolvedDojo);
+    const converted = convertDojoClassesToHamScan(resolvedDojo);
+    setClasses(converted.classes);
+    setStudents(converted.students);
+    setSelectedClassId((prev) => {
+      if (prev && converted.classes.some((c) => c.id === prev)) {
+        return prev;
+      }
+      try {
+        const savedId = localStorage.getItem(STORAGE_KEYS.selectedClassId);
+        if (savedId && converted.classes.some((c) => c.id === savedId)) {
+          return savedId;
+        }
+      } catch {}
+      return converted.classes[0]?.id || "";
+    });
+  }, []);
+
+  // Synchronize with Class Rewards across LocalStorage, IndexedDB, Server, Firestore (real-time), and BroadcastChannel
   useEffect(() => {
     let cancelled = false;
 
@@ -413,14 +563,27 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       const email = user?.email;
 
       const localScan = scanAllLocalClassBackups<DojoClass>(uid, isDefaultMockClasses);
+      const localIntentionalEmpty = getLocalIntentionalEmpty(uid);
+      const localUpdatedAt = Math.max(
+        localScan?.updatedAt || 0,
+        getLocalClassUpdatedAt(uid)
+      );
       const localSnapshot =
         localScan && Array.isArray(localScan.classes) && localScan.classes.length > 0
           ? {
               userId: uid || undefined,
               email: email || undefined,
               classes: localScan.classes,
-              updatedAt: localScan.updatedAt || 0,
+              updatedAt: localUpdatedAt,
               intentionalEmptyReset: false,
+            }
+          : localIntentionalEmpty
+          ? {
+              userId: uid || undefined,
+              email: email || undefined,
+              classes: [],
+              updatedAt: localUpdatedAt,
+              intentionalEmptyReset: true,
             }
           : null;
 
@@ -442,42 +605,95 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         isDefaultMockClasses
       );
 
-      const savedFallback = getBestSavedClasses(uid);
-      const rawResolved: DojoClass[] =
-        winner && Array.isArray(winner.snapshot.classes) && winner.snapshot.classes.length > 0
-          ? sortClassesByName<DojoClass>(winner.snapshot.classes)
-          : savedFallback;
-
-      const resolvedDojo = rawResolved.filter(
-        (c) => c && !c.deletedAt && !isDefaultMockClasses([c])
-      );
-
-      dojoClassesRef.current = resolvedDojo;
-      setDojoClassesList(resolvedDojo);
-      const converted = convertDojoClassesToHamScan(resolvedDojo);
-
-      setClasses(converted.classes);
-      setStudents(converted.students);
-      setSelectedClassId((prev) => {
-        if (prev && converted.classes.some((c) => c.id === prev)) {
-          return prev;
+      if (winner) {
+        const winningTime = Number(winner.snapshot.updatedAt) || 0;
+        if (winningTime > 0 && winningTime < lastLocalSaveTimeRef.current - 500) {
+          return;
         }
-        try {
-          const savedId = localStorage.getItem(STORAGE_KEYS.selectedClassId);
-          if (savedId && converted.classes.some((c) => c.id === savedId)) {
-            return savedId;
-          }
-        } catch {}
-        return converted.classes[0]?.id || "";
-      });
+        lastLocalSaveTimeRef.current = Math.max(lastLocalSaveTimeRef.current, winningTime);
+        if (
+          winner.snapshot.classes.length === 0 &&
+          winner.snapshot.intentionalEmptyReset
+        ) {
+          applyDojoClassesToState([]);
+        } else {
+          applyDojoClassesToState(winner.snapshot.classes);
+        }
+      } else {
+        const savedFallback = getBestSavedClasses(uid);
+        applyDojoClassesToState(savedFallback);
+      }
     };
 
     syncFromClassRewards();
 
+    // Real-time BroadcastChannel listener for instant two-way sync with Class Rewards
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        bc = new BroadcastChannel("hamster_classes_sync");
+        bc.onmessage = (ev) => {
+          if (cancelled || !ev?.data || ev.data.source === "hamscan") return;
+          const incoming = Array.isArray(ev.data.classes) ? (ev.data.classes as DojoClass[]) : null;
+          if (!incoming) return;
+          const incomingTime = Number(ev.data.updatedAt) || Date.now();
+          if (incomingTime + 500 < lastLocalSaveTimeRef.current) return;
+          lastLocalSaveTimeRef.current = Math.max(lastLocalSaveTimeRef.current, incomingTime);
+          applyDojoClassesToState(incoming);
+        };
+      } catch {}
+    }
+
+    // Real-time Firestore listener so additions/edits/deletions in Class Rewards reflect immediately
+    let unsubFirestore: (() => void) | null = null;
+    if (user?.uid) {
+      const userDocRef = doc(db, "userClassData", user.uid);
+      unsubFirestore = onSnapshot(
+        userDocRef,
+        (snap) => {
+          if (cancelled || !snap.exists()) return;
+          const data = snap.data();
+          if (!data || !Array.isArray(data.classes)) return;
+
+          const remoteUpdatedAt = Number(data.updatedAt) || 0;
+          const remoteIntentionalEmpty = Boolean(data.intentionalEmptyReset);
+          const remoteClasses = data.classes as DojoClass[];
+
+          if (remoteClasses.length === 0 && !remoteIntentionalEmpty) return;
+          if (
+            remoteClasses.length > 0 &&
+            isDefaultMockClasses(remoteClasses) &&
+            dojoClassesRef.current.length > 0 &&
+            !isDefaultMockClasses(dojoClassesRef.current)
+          ) {
+            return;
+          }
+          if (
+            dojoClassesRef.current.length > 0 &&
+            remoteUpdatedAt > 0 &&
+            remoteUpdatedAt + 500 < lastLocalSaveTimeRef.current
+          ) {
+            return;
+          }
+
+          lastLocalSaveTimeRef.current = Math.max(
+            lastLocalSaveTimeRef.current,
+            remoteUpdatedAt || Date.now()
+          );
+          applyDojoClassesToState(remoteClasses);
+        },
+        () => {}
+      );
+    }
+
     return () => {
       cancelled = true;
+      unsubFirestore?.();
+      try {
+        bc?.close();
+      } catch {}
     };
-  }, [user?.uid, user?.email]);
+  }, [user?.uid, user?.email, applyDojoClassesToState]);
 
   useEffect(() => {
     if (!selectedClassId) return;
@@ -488,36 +704,78 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
   // Persist any class/student additions or deletions made inside HamScan back to Class Rewards
   const persistUpdatedDojoClasses = useCallback(
-    (nextDojoList: DojoClass[]) => {
+    (
+      nextDojoList: DojoClass[],
+      options?: { intentionalEmptyReset?: boolean; deletedClass?: DojoClass }
+    ) => {
       const sorted = sortClassesByName<DojoClass>(nextDojoList);
+      const isIntentionalEmpty = Boolean(
+        sorted.length === 0 && options?.intentionalEmptyReset
+      );
+      const now = Date.now();
+      lastLocalSaveTimeRef.current = now;
+
       dojoClassesRef.current = sorted;
       setDojoClassesList(sorted);
       const converted = convertDojoClassesToHamScan(sorted);
       setClasses(converted.classes);
       setStudents(converted.students);
 
-      const now = Date.now();
+      // Keep Class Rewards Bin in sync when a class is deleted from HamScan
+      let nextDeletedClasses: any[] | undefined;
+      if (options?.deletedClass) {
+        try {
+          const rawBin = localStorage.getItem(BIN_STORAGE_KEY);
+          const parsedBin = rawBin ? JSON.parse(rawBin) : [];
+          const existingBin = Array.isArray(parsedBin) ? parsedBin : [];
+          nextDeletedClasses = [
+            { ...options.deletedClass, deletedAt: now },
+            ...existingBin.filter((c: any) => c && c.id !== options.deletedClass!.id),
+          ];
+          localStorage.setItem(BIN_STORAGE_KEY, JSON.stringify(nextDeletedClasses));
+        } catch {}
+      }
+
       const uid = user?.uid;
       const email = user?.email;
-      saveClassesToLocalStorage(sorted, uid, now, false);
+      saveClassesToLocalStorage(sorted, uid, now, isIntentionalEmpty);
       writeClassSnapshotToIDB(uid, {
         userId: uid || undefined,
         email: email || undefined,
         classes: sorted,
+        ...(nextDeletedClasses ? { deletedClasses: nextDeletedClasses } : {}),
         updatedAt: now,
-        intentionalEmptyReset: false,
+        intentionalEmptyReset: isIntentionalEmpty,
       }).catch(() => {});
+
+      // Notify Class Rewards immediately in same browser/other tabs
+      if (typeof BroadcastChannel !== "undefined") {
+        try {
+          const bc = new BroadcastChannel("hamster_classes_sync");
+          bc.postMessage({
+            source: "hamscan",
+            classes: sorted,
+            updatedAt: now,
+            intentionalEmptyReset: isIntentionalEmpty,
+            ...(nextDeletedClasses ? { deletedClasses: nextDeletedClasses } : {}),
+          });
+          bc.close();
+        } catch {}
+      }
+
       if (uid && !user?.isAnonymous) {
         pushClassSnapshotToServerReliable(uid, {
           email,
           classes: sorted,
+          ...(nextDeletedClasses ? { deletedClasses: nextDeletedClasses } : {}),
           updatedAt: now,
-          intentionalEmptyReset: false,
+          intentionalEmptyReset: isIntentionalEmpty,
         }).catch(() => {});
         syncClassSnapshotToFirestore(uid, {
           classes: sorted,
+          ...(nextDeletedClasses ? { deletedClasses: nextDeletedClasses } : {}),
           updatedAt: now,
-          intentionalEmptyReset: false,
+          intentionalEmptyReset: isIntentionalEmpty,
         }).catch(() => {});
       }
     },
@@ -1117,13 +1375,232 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     };
     const nextDojo = [...dojoClassesRef.current, createdDojo];
     persistUpdatedDojoClasses(nextDojo);
+    if (activeFolderId && autoOpenRoster) {
+      setFolderStore((prev) => ({
+        ...prev,
+        assignments: { ...prev.assignments, [newId]: activeFolderId },
+      }));
+    }
     setSelectedClassId(newId);
     setNewClassName("");
     setNewClassStudentsText("");
+    setShowAddClassModal(false);
     if (autoOpenRoster) {
       setHostStage("class-roster");
     }
   };
+
+  const showFolderUndoToast = useCallback((message: string, prevStore: ClassFolderStore) => {
+    setFolderToast({ message, prevStore });
+    if (folderToastTimerRef.current) {
+      window.clearTimeout(folderToastTimerRef.current);
+    }
+    folderToastTimerRef.current = window.setTimeout(() => {
+      setFolderToast(null);
+      folderToastTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  const handleSaveFolder = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = folderNameInput.trim();
+    if (!trimmed) return;
+    if (editingFolderId) {
+      setFolderStore((prev) => ({
+        ...prev,
+        folders: prev.folders.map((f) =>
+          f.id === editingFolderId ? { ...f, name: trimmed, color: folderColorInput } : f
+        ),
+      }));
+    } else {
+      const newFolderId = `folder_${Date.now()}`;
+      const newFolder: ClassFolder = {
+        id: newFolderId,
+        name: trimmed,
+        color: folderColorInput,
+        createdAt: Date.now(),
+      };
+      setFolderStore((prev) => {
+        const nextAssignments = { ...prev.assignments };
+        folderSelectedClassIds.forEach((cid) => {
+          nextAssignments[cid] = newFolderId;
+        });
+        return {
+          folders: [...prev.folders, newFolder],
+          assignments: nextAssignments,
+        };
+      });
+    }
+    setShowFolderModal(false);
+    setEditingFolderId(null);
+    setFolderNameInput("");
+    setFolderSelectedClassIds([]);
+  };
+
+  const handleMoveClassToFolder = useCallback(
+    (classId: string, targetFolderId: string | null) => {
+      const cls = classes.find((c) => c.id === classId);
+      const targetFolder = targetFolderId
+        ? folderStore.folders.find((f) => f.id === targetFolderId)
+        : null;
+      const currentFolderId = folderStore.assignments[classId] || null;
+      if (currentFolderId === targetFolderId) {
+        setOpenMoveMenuClassId(null);
+        return;
+      }
+      const prevSnapshot: ClassFolderStore = {
+        folders: [...folderStore.folders],
+        assignments: { ...folderStore.assignments },
+      };
+      setFolderStore((prev) => {
+        const nextAssignments = { ...prev.assignments };
+        if (targetFolderId) {
+          nextAssignments[classId] = targetFolderId;
+        } else {
+          delete nextAssignments[classId];
+        }
+        return { ...prev, assignments: nextAssignments };
+      });
+      setOpenMoveMenuClassId(null);
+      if (cls) {
+        showFolderUndoToast(
+          targetFolder
+            ? `Moved ${cls.name} to ${targetFolder.name}`
+            : `Moved ${cls.name} to Classes`,
+          prevSnapshot
+        );
+      }
+    },
+    [classes, folderStore, showFolderUndoToast]
+  );
+
+  const handleDeleteFolder = useCallback(
+    (folderId: string) => {
+      const target = folderStore.folders.find((f) => f.id === folderId);
+      if (!target) return;
+      const prevSnapshot: ClassFolderStore = {
+        folders: [...folderStore.folders],
+        assignments: { ...folderStore.assignments },
+      };
+      setFolderStore((prev) => {
+        const nextAssignments: Record<string, string> = {};
+        Object.entries(prev.assignments).forEach(([cid, fid]) => {
+          if (fid !== folderId) nextAssignments[cid] = fid;
+        });
+        return {
+          folders: prev.folders.filter((f) => f.id !== folderId),
+          assignments: nextAssignments,
+        };
+      });
+      if (activeFolderId === folderId) {
+        setActiveFolderId(null);
+      }
+      setOpenFolderMenuId(null);
+      showFolderUndoToast(`Deleted ${target.name} · classes kept`, prevSnapshot);
+    },
+    [folderStore, activeFolderId, showFolderUndoToast]
+  );
+
+  const handleConfirmDeleteClass = useCallback(() => {
+    if (!classToDelete) return;
+    const targetDojo = dojoClassesRef.current.find(
+      (c) => String(c.id) === classToDelete.id
+    );
+    const nextDojo = dojoClassesRef.current.filter(
+      (c) => String(c.id) !== classToDelete.id
+    );
+    const prevStoreSnapshot: ClassFolderStore = {
+      folders: [...folderStore.folders],
+      assignments: { ...folderStore.assignments },
+    };
+    const prevSelected = selectedClassId;
+
+    persistUpdatedDojoClasses(nextDojo, {
+      intentionalEmptyReset: nextDojo.length === 0,
+      deletedClass: targetDojo,
+    });
+
+    setFolderStore((prev) => {
+      if (!prev.assignments[classToDelete.id]) return prev;
+      const nextAssignments = { ...prev.assignments };
+      delete nextAssignments[classToDelete.id];
+      return { ...prev, assignments: nextAssignments };
+    });
+
+    if (selectedClassId === classToDelete.id) {
+      setSelectedClassId(nextDojo[0] ? String(nextDojo[0].id) : "");
+      if (hostStage === "class-roster") {
+        setIsRosterFullscreenOverlay(false);
+        setHostStage("pick-class");
+      }
+    }
+
+    setOpenMoveMenuClassId(null);
+    setClassToDelete(null);
+
+    if (folderToastTimerRef.current) {
+      window.clearTimeout(folderToastTimerRef.current);
+    }
+    setFolderToast({
+      message: `Moved ${classToDelete.name} to Recycle Bin`,
+      prevStore: prevStoreSnapshot,
+      restoreClass: targetDojo,
+      restoreBinEntryId: classToDelete.id,
+      prevSelectedClassId: prevSelected,
+    });
+    folderToastTimerRef.current = window.setTimeout(() => {
+      setFolderToast(null);
+      folderToastTimerRef.current = null;
+    }, 5500);
+  }, [classToDelete, folderStore, selectedClassId, hostStage, persistUpdatedDojoClasses]);
+
+  const handleUndoFolderAction = useCallback(() => {
+    if (!folderToast) return;
+    setFolderStore(folderToast.prevStore);
+    if (folderToast.restoreClass) {
+      const restored = folderToast.restoreClass;
+      if (folderToast.restoreBinEntryId) {
+        try {
+          const rawBin = localStorage.getItem(BIN_STORAGE_KEY);
+          const parsedBin = rawBin ? JSON.parse(rawBin) : [];
+          if (Array.isArray(parsedBin)) {
+            const nextBin = parsedBin.filter(
+              (c: any) => c && c.id !== folderToast.restoreBinEntryId
+            );
+            localStorage.setItem(BIN_STORAGE_KEY, JSON.stringify(nextBin));
+          }
+        } catch {}
+      }
+      const nextDojo = [
+        ...dojoClassesRef.current.filter((c) => String(c.id) !== String(restored.id)),
+        restored,
+      ];
+      persistUpdatedDojoClasses(nextDojo);
+      if (folderToast.prevSelectedClassId) {
+        setSelectedClassId(folderToast.prevSelectedClassId);
+      }
+    }
+    if (folderToast.restoreStudent) {
+      const { classId, student } = folderToast.restoreStudent;
+      const nextDojo = dojoClassesRef.current.map((cls) => {
+        if (String(cls.id) !== classId) return cls;
+        const list = Array.isArray(cls.students) ? cls.students : [];
+        if (list.some((s) => String(s.id) === String(student.id))) return cls;
+        return {
+          ...cls,
+          students: [...list, student].sort(
+            (a, b) => (Number(a.number) || 999) - (Number(b.number) || 999)
+          ),
+        };
+      });
+      persistUpdatedDojoClasses(nextDojo);
+    }
+    setFolderToast(null);
+    if (folderToastTimerRef.current) {
+      window.clearTimeout(folderToastTimerRef.current);
+      folderToastTimerRef.current = null;
+    }
+  }, [folderToast, persistUpdatedDojoClasses]);
 
   const handleOpenQrLobby = useCallback(() => {
     const freshCode = generateHamScanRoomCode();
@@ -1218,6 +1695,12 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
   const handleDeleteStudent = (studentId: string) => {
     if (!activeClass) return;
+    const currentClass = dojoClassesRef.current.find(
+      (cls) => String(cls.id) === activeClass.id
+    );
+    const removedStu = (currentClass?.students || []).find(
+      (s) => String(s.id) === studentId
+    );
     const nextDojo = dojoClassesRef.current.map((cls) => {
       if (String(cls.id) !== activeClass.id) return cls;
       return {
@@ -1226,6 +1709,23 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       };
     });
     persistUpdatedDojoClasses(nextDojo);
+    if (removedStu) {
+      if (folderToastTimerRef.current) {
+        window.clearTimeout(folderToastTimerRef.current);
+      }
+      setFolderToast({
+        message: `Removed ${removedStu.name}`,
+        prevStore: {
+          folders: [...folderStore.folders],
+          assignments: { ...folderStore.assignments },
+        },
+        restoreStudent: { classId: activeClass.id, student: removedStu },
+      });
+      folderToastTimerRef.current = window.setTimeout(() => {
+        setFolderToast(null);
+        folderToastTimerRef.current = null;
+      }, 4500);
+    }
   };
 
   const handleSaveQuestion = (e: React.FormEvent) => {
@@ -1408,20 +1908,305 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         </div>
       )}
 
+      {/* ADD CLASS MODAL (opened from inside Classes) */}
+      {showAddClassModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowAddClassModal(false)}
+        >
+          <div
+            className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                  <FolderPlus size={18} />
+                </span>
+                <h2 className="text-lg font-extrabold text-slate-900 tracking-tight">
+                  Add Class
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddClassModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => handleAddClass(e, addClassAutoOpenRoster)}
+              className="space-y-4"
+            >
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-slate-700">
+                  Class Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={newClassName}
+                  onChange={(e) => setNewClassName(e.target.value)}
+                  placeholder="e.g. Grade 5A"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-slate-700">
+                  Students <span className="font-normal text-slate-400">(optional)</span>
+                </label>
+                <textarea
+                  rows={4}
+                  value={newClassStudentsText}
+                  onChange={(e) => setNewClassStudentsText(e.target.value)}
+                  placeholder={"One name per line\nAlice Johnson\nBenjamin Lee"}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowAddClassModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer whitespace-nowrap"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Plus size={15} />
+                  <span>Create Class</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* CREATE / RENAME FOLDER MODAL */}
+      {showFolderModal && (() => {
+        const selectableClasses = editingFolderId
+          ? []
+          : classes.filter((c) => !folderStore.assignments[c.id]);
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => {
+              setShowFolderModal(false);
+              setEditingFolderId(null);
+            }}
+          >
+            <div
+              className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                    <FolderPlus size={18} />
+                  </span>
+                  <h2 className="text-lg font-extrabold text-slate-900 tracking-tight">
+                    {editingFolderId ? "Rename Folder" : "New Folder"}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowFolderModal(false);
+                    setEditingFolderId(null);
+                  }}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  aria-label="Close"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveFolder} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-700">
+                    Folder Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    value={folderNameInput}
+                    onChange={(e) => setFolderNameInput(e.target.value)}
+                    placeholder="e.g. Grade 6"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-700">
+                    Color
+                  </label>
+                  <div className="flex items-center gap-2">
+                    {(Object.keys(FOLDER_COLOR_STYLES) as ClassFolderColor[]).map((colorKey) => {
+                      const style = FOLDER_COLOR_STYLES[colorKey];
+                      const active = folderColorInput === colorKey;
+                      return (
+                        <button
+                          key={colorKey}
+                          type="button"
+                          onClick={() => setFolderColorInput(colorKey)}
+                          title={style.label}
+                          className={`w-8 h-8 rounded-full ${style.swatch} flex items-center justify-center cursor-pointer transition-transform ${
+                            active ? "ring-2 ring-offset-2 ring-slate-900 scale-105" : "hover:scale-105"
+                          }`}
+                        >
+                          {active && <Check size={14} className="text-white" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {!editingFolderId && selectableClasses.length > 0 && (
+                  <div className="space-y-2">
+                    <label className="block text-xs font-bold text-slate-700">
+                      Add Classes <span className="font-normal text-slate-400">(optional)</span>
+                    </label>
+                    <div className="max-h-44 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 gap-1.5 p-2 rounded-xl border border-slate-200 bg-slate-50/60">
+                      {selectableClasses.map((cls) => {
+                        const checked = folderSelectedClassIds.includes(cls.id);
+                        return (
+                          <button
+                            key={cls.id}
+                            type="button"
+                            onClick={() =>
+                              setFolderSelectedClassIds((prev) =>
+                                prev.includes(cls.id)
+                                  ? prev.filter((id) => id !== cls.id)
+                                  : [...prev, cls.id]
+                              )
+                            }
+                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition text-left ${
+                              checked
+                                ? "bg-blue-600 border-blue-600 text-white"
+                                : "bg-white border-slate-200 text-slate-700 hover:border-blue-300"
+                            }`}
+                          >
+                            <span className="truncate flex-1">{cls.name}</span>
+                            {checked && <Check size={12} className="shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowFolderModal(false);
+                      setEditingFolderId(null);
+                    }}
+                    className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    {editingFolderId ? <Check size={15} /> : <Plus size={15} />}
+                    <span>{editingFolderId ? "Save" : "Create Folder"}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* DELETE CLASS CONFIRMATION MODAL */}
+      {classToDelete && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setClassToDelete(null)}
+        >
+          <div
+            className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3">
+              <span className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                <Trash2 size={18} />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-base font-extrabold text-slate-900 truncate">
+                  Move {classToDelete.name} to Recycle Bin?
+                </h2>
+                <p className="text-xs text-slate-500">
+                  You can restore it anytime from Class Rewards.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setClassToDelete(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteClass}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+              >
+                Move to Recycle Bin
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* UNDO TOAST */}
+      {folderToast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-xl flex items-center gap-4 text-xs font-semibold">
+          <span>{folderToast.message}</span>
+          <button
+            type="button"
+            onClick={handleUndoFolderAction}
+            className="text-blue-400 hover:text-blue-300 font-bold cursor-pointer whitespace-nowrap"
+          >
+            Undo
+          </button>
+        </div>
+      )}
+
       {/* FULL-WIDTH 3-ZONE TOP BAR */}
       <header className="bg-white border-b border-slate-200 px-5 sm:px-8 py-3 flex items-center justify-between gap-4 print:hidden shrink-0">
         {/* Zone 1: Brand Title */}
         <div className="flex items-center gap-3 shrink-0">
+          {!(activeNav === "live-session" && hostStage === "class-roster") && (
+            <button
+              onClick={() => onViewChange("home")}
+              title="Back to Home"
+              className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer"
+            >
+              <ArrowLeft size={18} />
+            </button>
+          )}
           <button
+            type="button"
             onClick={() => onViewChange("home")}
-            title="Back to Home"
-            className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer"
+            className="text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <ArrowLeft size={18} />
-          </button>
-          <span className="text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
             HamScan
-          </span>
+          </button>
         </div>
 
         {/* Zone 2: 3 Essential Single-Line Navigation Links */}
@@ -1499,145 +2284,537 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       {/* FULL-SCREEN MAIN WORKSPACE */}
       <main className="flex-1 w-full px-4 sm:px-6 py-4 flex flex-col">
         {/* ====================================================================
-            STAGE 1: CHOOSE A CLASS OR ADD A CLASS (hostStage === "pick-class")
+            STAGE 1: CLASSES WORKSPACE — Direct Classes + Custom Folders (Drag & Drop + Move)
            ==================================================================== */}
-        {activeNav === "live-session" && hostStage === "pick-class" && (
-          <div className="flex-1 max-w-6xl w-full mx-auto py-4 sm:py-6 flex flex-col gap-6">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <div className="space-y-1">
-                <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                  Choose a Class for HamScan
-                </h1>
-                <p className="text-sm text-slate-600">
-                  Select a class to display student full names with their card numbers, or create a new class below.
-                </p>
-              </div>
-              <div className="text-xs font-medium text-slate-500">
-                {questions.length > 0
-                  ? `${questions.length} quiz ${questions.length === 1 ? "question" : "questions"} ready`
-                  : "Live A / B / C / D scanner ready"}
-              </div>
-            </div>
+        {activeNav === "live-session" && hostStage === "pick-class" && (() => {
+          const validFolderIds = new Set(folderStore.folders.map((f) => f.id));
+          const activeFolder = activeFolderId
+            ? folderStore.folders.find((f) => f.id === activeFolderId) || null
+            : null;
+          const query = classSearchQuery.trim().toLowerCase();
 
-            {classes.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {classes.map((cls, idx) => {
-                  const theme = getHamScanClassTheme(idx);
-                  const stuList = students.filter((s) => s.classId === cls.id);
-                  return (
-                    <button
-                      key={cls.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedClassId(cls.id);
-                        setHostStage("class-roster");
-                      }}
-                      className="group text-left bg-white border border-slate-200 hover:border-blue-400 rounded-2xl overflow-hidden shadow-2xs hover:shadow-md transition-all cursor-pointer flex flex-col justify-between"
-                    >
-                      <div>
-                        <div className={`px-5 py-4 ${theme.barBg} text-white flex items-center justify-between gap-3`}>
-                          <div className="flex items-center gap-3 min-w-0">
-                            <span className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center text-lg shrink-0">
-                              <GraduationCap size={20} className="text-white" />
-                            </span>
-                            <h2 className="text-lg font-extrabold tracking-tight truncate">
-                              {cls.name}
-                            </h2>
-                          </div>
-                          <ChevronRight
-                            size={18}
-                            className="text-white/80 group-hover:translate-x-0.5 transition-transform shrink-0"
-                          />
-                        </div>
-                        <div className="px-5 py-4 space-y-2">
-                          <div className="text-sm font-semibold text-slate-800 tabular-nums">
-                            {stuList.length} {stuList.length === 1 ? "Student" : "Students"}
-                            {stuList.length > 0 && (
-                              <span className="text-slate-400 font-normal">
-                                {" "}· Cards #01–#{String(Math.max(...stuList.map((s) => s.cardNumber))).padStart(2, "0")}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-500">
-                            Click to view full student names & card numbers
-                          </p>
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-2">
-                <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
-                  <Users size={24} />
-                </div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  No Classes Added Yet
-                </h2>
-                <p className="text-sm text-slate-600 max-w-md mx-auto">
-                  Add your first class below to assign card numbers (#01–#60) to each student&apos;s full name.
-                </p>
-              </div>
-            )}
+          const getFolderIdForClass = (classId: string): string | null => {
+            const fid = folderStore.assignments[classId];
+            return fid && validFolderIds.has(fid) ? fid : null;
+          };
 
-            {/* Inline Add a Class Card */}
-            <form
-              onSubmit={(e) => handleAddClass(e, true)}
-              className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xs"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Add a New Class
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Enter a class name and optionally paste student full names (one per line) to assign card numbers automatically.
-                  </p>
-                </div>
-              </div>
+          const rootClasses = classes.filter((c) => !getFolderIdForClass(c.id));
+          const visibleClasses = (activeFolder
+            ? classes.filter((c) => getFolderIdForClass(c.id) === activeFolder.id)
+            : query
+            ? classes
+            : rootClasses
+          ).filter((c) => !query || c.name.toLowerCase().includes(query));
 
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-                <div className="md:col-span-5 space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Class Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newClassName}
-                    onChange={(e) => setNewClassName(e.target.value)}
-                    placeholder="e.g. Grade 5A or Morning ESL"
-                    className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/60 focus:bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-600"
-                  />
-                </div>
+          const visibleFolders = activeFolder
+            ? []
+            : folderStore.folders.filter(
+                (f) => !query || f.name.toLowerCase().includes(query)
+              );
 
-                <div className="md:col-span-5 space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Student Full Names (Optional — one per line)
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={newClassStudentsText}
-                    onChange={(e) => setNewClassStudentsText(e.target.value)}
-                    placeholder={"Alice Johnson\nBenjamin Lee\nChloe Martinez"}
-                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50/60 focus:bg-white text-xs text-slate-900 focus:outline-none focus:border-blue-600"
-                  />
-                </div>
+          const scopeClassesCount = activeFolder ? visibleClasses.length : classes.length;
+          const scopeStudentsCount = activeFolder
+            ? students.filter((s) =>
+                visibleClasses.some((c) => c.id === s.classId)
+              ).length
+            : students.length;
+          const metaLabel =
+            scopeClassesCount === 0
+              ? "Empty"
+              : `${scopeClassesCount} ${scopeClassesCount === 1 ? "class" : "classes"} · ${scopeStudentsCount} ${scopeStudentsCount === 1 ? "student" : "students"}`;
 
-                <div className="md:col-span-2 md:pt-6">
-                  <button
-                    type="submit"
-                    className="w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+          const openAddClass = () => {
+            setNewClassName("");
+            setNewClassStudentsText("");
+            setAddClassAutoOpenRoster(true);
+            setShowAddClassModal(true);
+          };
+
+          const openNewFolderModal = (preselectClassIds: string[] = []) => {
+            setEditingFolderId(null);
+            setFolderNameInput("");
+            setFolderColorInput("blue");
+            setFolderSelectedClassIds(preselectClassIds);
+            setShowFolderModal(true);
+          };
+
+          const openRenameFolderModal = (folder: ClassFolder) => {
+            setEditingFolderId(folder.id);
+            setFolderNameInput(folder.name);
+            setFolderColorInput(folder.color);
+            setFolderSelectedClassIds([]);
+            setOpenFolderMenuId(null);
+            setShowFolderModal(true);
+          };
+
+          const renderClassCard = (cls: HamScanClass) => {
+            const themeIdx = Math.max(0, classes.findIndex((c) => c.id === cls.id));
+            const theme = getHamScanClassTheme(themeIdx);
+            const stuList = students.filter((s) => s.classId === cls.id);
+            const maxCard =
+              stuList.length > 0 ? Math.max(...stuList.map((s) => s.cardNumber)) : 0;
+            const currentFid = getFolderIdForClass(cls.id);
+            const currentFolderObj = currentFid
+              ? folderStore.folders.find((f) => f.id === currentFid)
+              : null;
+            const isDragging = draggedClassId === cls.id;
+            const isMenuOpen = openMoveMenuClassId === cls.id;
+
+            return (
+              <div
+                key={cls.id}
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData("text/plain", cls.id);
+                  e.dataTransfer.effectAllowed = "move";
+                  setDraggedClassId(cls.id);
+                  setOpenMoveMenuClassId(null);
+                }}
+                onDragEnd={() => {
+                  setDraggedClassId(null);
+                  setDragOverTarget(null);
+                }}
+                className={`group relative bg-white border rounded-2xl transition-all flex items-center gap-2 pr-2 pl-2.5 py-3.5 ${
+                  isDragging
+                    ? "opacity-45 scale-[0.98] border-blue-400"
+                    : "border-slate-200 hover:border-blue-400 hover:shadow-xs"
+                }`}
+              >
+                {/* Subtle Drag Grip */}
+                <span
+                  className="text-slate-300 group-hover:text-slate-400 cursor-grab active:cursor-grabbing shrink-0 -ml-0.5"
+                  title="Drag into a folder"
+                >
+                  <GripVertical size={15} />
+                </span>
+
+                {/* Main Click Area -> Open Class Roster */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedClassId(cls.id);
+                    setHostStage("class-roster");
+                  }}
+                  className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer focus:outline-none"
+                >
+                  <span
+                    className={`w-10 h-10 rounded-xl ${theme.barBg} text-white flex items-center justify-center shrink-0`}
                   >
-                    <Plus size={16} />
+                    <Users size={18} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-base font-extrabold text-slate-900 tracking-tight truncate">
+                      {cls.name}
+                    </h2>
+                    <div className="text-xs text-slate-500 font-medium tabular-nums truncate">
+                      {stuList.length} {stuList.length === 1 ? "student" : "students"}
+                      {stuList.length > 0 && (
+                        <> · #01–#{String(maxCard).padStart(2, "0")}</>
+                      )}
+                      {query && currentFolderObj && !activeFolder && (
+                        <> · {currentFolderObj.name}</>
+                      )}
+                    </div>
+                  </div>
+                </button>
+
+                {/* Move to Folder Button */}
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setOpenFolderMenuId(null);
+                      setOpenMoveMenuClassId(isMenuOpen ? null : cls.id);
+                    }}
+                    title="Move to folder"
+                    className={`p-2 rounded-xl transition cursor-pointer ${
+                      isMenuOpen
+                        ? "bg-blue-50 text-blue-600"
+                        : "text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    <FolderInput size={16} />
+                  </button>
+
+                  {isMenuOpen && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute right-0 top-full mt-1.5 w-52 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-30"
+                    >
+                      <div className="px-3 py-1 text-[11px] font-bold text-slate-400">
+                        Move to folder
+                      </div>
+
+                      {folderStore.folders.map((folder) => {
+                        const isHere = currentFid === folder.id;
+                        const style = FOLDER_COLOR_STYLES[folder.color];
+                        return (
+                          <button
+                            key={folder.id}
+                            type="button"
+                            onClick={() => handleMoveClassToFolder(cls.id, folder.id)}
+                            className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                          >
+                            <span className={`w-2.5 h-2.5 rounded-full ${style.swatch} shrink-0`} />
+                            <span className="truncate flex-1">{folder.name}</span>
+                            {isHere && <Check size={14} className="text-blue-600 shrink-0" />}
+                          </button>
+                        );
+                      })}
+
+                      {currentFid && (
+                        <button
+                          type="button"
+                          onClick={() => handleMoveClassToFolder(cls.id, null)}
+                          className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-600 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer border-t border-slate-100 mt-1 pt-2"
+                        >
+                          <ChevronLeft size={14} className="text-slate-400 shrink-0" />
+                          <span>Move to Classes</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenMoveMenuClassId(null);
+                          openNewFolderModal([cls.id]);
+                        }}
+                        className="w-full px-3 py-2 text-left text-xs font-bold text-blue-600 hover:bg-blue-50/70 flex items-center gap-2 cursor-pointer border-t border-slate-100 mt-1 pt-2"
+                      >
+                        <FolderPlus size={14} className="shrink-0" />
+                        <span>New folder &amp; move</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenMoveMenuClassId(null);
+                          setClassToDelete(cls);
+                        }}
+                        className="w-full px-3 py-2 text-left text-xs font-bold text-rose-600 hover:bg-rose-50 flex items-center gap-2 cursor-pointer border-t border-slate-100 mt-1 pt-2"
+                      >
+                        <Trash2 size={14} className="shrink-0" />
+                        <span>Delete class</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          };
+
+          const handleRootDrop = (e: React.DragEvent) => {
+            e.preventDefault();
+            const cid = e.dataTransfer.getData("text/plain") || draggedClassId;
+            setDragOverTarget(null);
+            setDraggedClassId(null);
+            if (cid) handleMoveClassToFolder(cid, null);
+          };
+
+          const handleFolderDrop = (e: React.DragEvent, folderId: string) => {
+            e.preventDefault();
+            const cid = e.dataTransfer.getData("text/plain") || draggedClassId;
+            setDragOverTarget(null);
+            setDraggedClassId(null);
+            if (cid) handleMoveClassToFolder(cid, folderId);
+          };
+
+          return (
+            <div className="flex-1 max-w-6xl w-full mx-auto py-3 sm:py-5 flex flex-col gap-5">
+              {/* Top Workspace Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                {/* Left: Title or Breadcrumb (Classes is also a drop target when inside a folder) */}
+                <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+                  {activeFolder ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setActiveFolderId(null)}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          setDragOverTarget("root");
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverTarget === "root") setDragOverTarget(null);
+                        }}
+                        onDrop={handleRootDrop}
+                        className={`px-3 py-1.5 rounded-xl border text-sm font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
+                          dragOverTarget === "root"
+                            ? "border-blue-500 bg-blue-50 text-blue-700 ring-2 ring-blue-500/25"
+                            : "border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                        }`}
+                      >
+                        <ChevronLeft size={15} />
+                        <span>{dragOverTarget === "root" ? "Drop to remove" : "Classes"}</span>
+                      </button>
+                      <ChevronRight size={15} className="text-slate-300 shrink-0" />
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`w-8 h-8 rounded-xl ${FOLDER_COLOR_STYLES[activeFolder.color].iconBg} flex items-center justify-center shrink-0`}
+                        >
+                          <FolderOpen size={16} />
+                        </span>
+                        <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight truncate">
+                          {activeFolder.name}
+                        </h1>
+                      </div>
+                    </>
+                  ) : (
+                    <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
+                      Classes
+                    </h1>
+                  )}
+                  <span className="text-xs font-medium text-slate-500 tabular-nums pl-1">
+                    {metaLabel}
+                  </span>
+                </div>
+
+                {/* Right: Search + Actions */}
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {classes.length >= 8 && !activeFolder && (
+                    <div className="relative">
+                      <Search
+                        size={14}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                      />
+                      <input
+                        type="text"
+                        value={classSearchQuery}
+                        onChange={(e) => setClassSearchQuery(e.target.value)}
+                        placeholder="Search..."
+                        className="w-40 sm:w-48 pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-900 focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  )}
+
+                  {activeFolder ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openRenameFolderModal(activeFolder)}
+                        className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Edit3 size={14} />
+                        <span>Rename</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteFolder(activeFolder.id)}
+                        className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-slate-600 text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        title="Delete folder (classes are kept)"
+                      >
+                        <Trash2 size={14} />
+                        <span>Delete Folder</span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openNewFolderModal([])}
+                      className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition"
+                    >
+                      <FolderPlus size={15} className="text-blue-600" />
+                      <span>New Folder</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={openAddClass}
+                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Plus size={15} />
                     <span>Add Class</span>
                   </button>
                 </div>
               </div>
-            </form>
-          </div>
-        )}
+
+              {/* CUSTOM FOLDERS SECTION (only shown when folders exist at root) */}
+              {visibleFolders.length > 0 && (
+                <section className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-bold text-slate-500">
+                      Folders
+                    </h2>
+                    {draggedClassId && (
+                      <span className="text-xs font-semibold text-blue-600">
+                        Drop class on a folder
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    {visibleFolders.map((folder) => {
+                      const style = FOLDER_COLOR_STYLES[folder.color];
+                      const memberClasses = classes.filter(
+                        (c) => getFolderIdForClass(c.id) === folder.id
+                      );
+                      const memberStudentsCount = students.filter((s) =>
+                        memberClasses.some((c) => c.id === s.classId)
+                      ).length;
+                      const isOver = dragOverTarget === folder.id;
+                      const isMenuOpen = openFolderMenuId === folder.id;
+
+                      return (
+                        <div
+                          key={folder.id}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = "move";
+                            if (dragOverTarget !== folder.id) {
+                              setDragOverTarget(folder.id);
+                            }
+                          }}
+                          onDragLeave={(e) => {
+                            if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                              setDragOverTarget(null);
+                            }
+                          }}
+                          onDrop={(e) => handleFolderDrop(e, folder.id)}
+                          className="relative flex flex-col"
+                        >
+                          {/* Folder Tab */}
+                          <div
+                            className={`w-16 h-2.5 rounded-t-lg ${style.tab} translate-y-[1px] ml-0.5 transition-opacity ${
+                              isOver ? "opacity-100" : "opacity-85"
+                            }`}
+                          />
+                          <div
+                            className={`border rounded-2xl rounded-tl-none px-4 py-3.5 transition-all flex items-center justify-between gap-2 ${
+                              isOver
+                                ? `${style.dropRing} scale-[1.01] shadow-md`
+                                : "bg-white border-slate-200 hover:border-blue-400 hover:shadow-xs"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setActiveFolderId(folder.id)}
+                              className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer focus:outline-none"
+                            >
+                              <span
+                                className={`w-10 h-10 rounded-xl ${style.iconBg} flex items-center justify-center shrink-0`}
+                              >
+                                {isOver ? <FolderOpen size={18} /> : <Folder size={18} />}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="text-sm font-extrabold text-slate-900 truncate">
+                                  {folder.name}
+                                </div>
+                                <div className="text-xs font-medium text-slate-500 tabular-nums truncate">
+                                  {isOver
+                                    ? "Drop here"
+                                    : memberClasses.length === 0
+                                    ? "Empty"
+                                    : `${memberClasses.length} ${memberClasses.length === 1 ? "class" : "classes"} · ${memberStudentsCount}`}
+                                </div>
+                              </div>
+                            </button>
+
+                            <div className="relative shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenMoveMenuClassId(null);
+                                  setOpenFolderMenuId(isMenuOpen ? null : folder.id);
+                                }}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                aria-label="Folder options"
+                              >
+                                <MoreVertical size={15} />
+                              </button>
+
+                              {isMenuOpen && (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute right-0 top-full mt-1.5 w-40 bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-30"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => openRenameFolderModal(folder)}
+                                    className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                                  >
+                                    <Edit3 size={13} />
+                                    <span>Rename</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteFolder(folder.id)}
+                                    className="w-full px-3 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 cursor-pointer"
+                                  >
+                                    <Trash2 size={13} />
+                                    <span>Delete</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* CLASSES GRID */}
+              <section className="space-y-2.5">
+                {visibleFolders.length > 0 && !activeFolder && (
+                  <h2 className="text-xs font-bold text-slate-500">
+                    {query ? "Matching Classes" : "Unfiled"}
+                  </h2>
+                )}
+
+                {visibleClasses.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    {visibleClasses.map((cls) => renderClassCard(cls))}
+                  </div>
+                ) : activeFolder ? (
+                  <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-10 text-center flex flex-col items-center gap-3">
+                    <FolderOpen size={28} className="text-slate-300" />
+                    <div className="text-sm font-bold text-slate-700">
+                      Empty folder
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveFolderId(null)}
+                        className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
+                      >
+                        Back to Classes
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openAddClass}
+                        className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white cursor-pointer"
+                      >
+                        Add Class
+                      </button>
+                    </div>
+                  </div>
+                ) : classes.length === 0 ? (
+                  <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-10 text-center flex flex-col items-center gap-3">
+                    <Users size={28} className="text-slate-300" />
+                    <div className="text-sm font-bold text-slate-700">
+                      No classes yet
+                    </div>
+                    <button
+                      type="button"
+                      onClick={openAddClass}
+                      className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus size={15} />
+                      <span>Add Class</span>
+                    </button>
+                  </div>
+                ) : query ? (
+                  <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center text-sm font-semibold text-slate-500">
+                    No matching classes
+                  </div>
+                ) : null}
+              </section>
+            </div>
+          );
+        })()}
 
         {/* ====================================================================
             STAGE 2: CLASS ROSTER — FULL-SCREEN STUDENT FULL NAMES & CARD NUMBERS + START
@@ -1657,20 +2834,6 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
               : stuCount <= 32
               ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
               : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5";
-
-          const handleToggleRosterFullScreen = () => {
-            if (!isFullscreen && !isRosterFullscreenOverlay) {
-              setIsRosterFullscreenOverlay(true);
-              document.documentElement.requestFullscreen?.().catch(() => {});
-            } else {
-              setIsRosterFullscreenOverlay(false);
-              if (document.fullscreenElement) {
-                document.exitFullscreen?.().catch(() => {});
-              }
-            }
-          };
-
-          const isExpandedFull = isFullscreen || isRosterFullscreenOverlay;
 
           return (
             <div
@@ -1692,7 +2855,11 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <ChevronLeft size={15} />
-                    <span>Classes</span>
+                    <span>
+                      {activeFolderId
+                        ? folderStore.folders.find((f) => f.id === activeFolderId)?.name || "Classes"
+                        : "Classes"}
+                    </span>
                   </button>
 
                   <div className="flex items-center gap-3 min-w-0">
@@ -1701,10 +2868,10 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     </span>
                     <div className="min-w-0">
                       <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight truncate">
-                        {activeClass?.name || "Selected Class"}
+                        {activeClass?.name || "Class"}
                       </h2>
                       <p className="text-xs text-slate-500 tabular-nums">
-                        {classStudents.length} {classStudents.length === 1 ? "student" : "students"} · Distribute matching HamTag card numbers below
+                        {classStudents.length} {classStudents.length === 1 ? "student" : "students"}
                       </p>
                     </div>
                   </div>
@@ -1720,23 +2887,16 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     <span>Add Students</span>
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setActiveNav("answer-cards")}
-                    className="px-3.5 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Printer size={15} />
-                    <span>Print Cards</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleToggleRosterFullScreen}
-                    className="px-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-900 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    {isExpandedFull ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-                    <span>{isExpandedFull ? "Exit Full Screen" : "Full Screen"}</span>
-                  </button>
+                  {activeClass && (
+                    <button
+                      type="button"
+                      onClick={() => setClassToDelete(activeClass)}
+                      title="Move class to Recycle Bin"
+                      className="p-2.5 rounded-xl border border-slate-200 hover:border-rose-200 hover:bg-rose-50 text-slate-500 hover:text-rose-600 transition cursor-pointer shrink-0"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -1803,14 +2963,9 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     <div className="w-14 h-14 rounded-2xl bg-slate-100 text-slate-600 flex items-center justify-center">
                       <Users size={26} />
                     </div>
-                    <div className="space-y-1 max-w-md">
-                      <h3 className="text-lg font-bold text-slate-900">
-                        No Students in {activeClass?.name || "This Class"} Yet
-                      </h3>
-                      <p className="text-sm text-slate-600">
-                        Add student full names so each student sees their assigned HamTag card number (#01–#60), or click Start to scan universal card numbers right away.
-                      </p>
-                    </div>
+                    <h3 className="text-lg font-bold text-slate-900">
+                      No students yet
+                    </h3>
                     <form onSubmit={handleAddStudent} className="w-full max-w-md flex items-center gap-2">
                       <input
                         type="text"
@@ -1832,32 +2987,29 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     {classStudents.map((stu) => (
                       <div
                         key={stu.id}
-                        className="px-4 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3"
+                        className="group px-4 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-white hover:border-slate-300 flex items-center justify-between gap-2.5 transition"
                       >
                         <div className="text-base sm:text-lg font-bold text-slate-900 break-words leading-snug flex-1 min-w-0">
                           {stu.name}
                         </div>
-                        <div className="px-3 py-1.5 rounded-xl bg-blue-600 text-white font-mono text-sm sm:text-base font-black tabular-nums shrink-0">
-                          #{String(stu.cardNumber).padStart(2, "0")}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="px-3 py-1.5 rounded-xl bg-blue-600 text-white font-mono text-sm sm:text-base font-black tabular-nums shrink-0">
+                            #{String(stu.cardNumber).padStart(2, "0")}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteStudent(stu.id)}
+                            title={`Remove ${stu.name}`}
+                            aria-label={`Remove ${stu.name}`}
+                            className="p-1.5 rounded-lg text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer shrink-0"
+                          >
+                            <Trash2 size={15} />
+                          </button>
                         </div>
                       </div>
                     ))}
                   </div>
                 )}
-
-                <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-xs text-slate-500">
-                    Make sure each student holds the printed HamTag card matching their number above.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleOpenQrLobby}
-                    className="px-8 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
-                  >
-                    <Play size={16} />
-                    <span>Start HamScan</span>
-                  </button>
-                </div>
               </div>
             </div>
           );
@@ -1900,18 +3052,18 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
                   {/* Right: 6-Character Letters & Numbers Room Code + Auto-Start Notice */}
                   <div className="md:col-span-7 space-y-5 text-center md:text-left">
-                    <div className="space-y-1.5">
+                    <div className="space-y-1">
                       <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                        Scan QR or Enter Room Code
+                        Connect Scanner
                       </h2>
-                      <p className="text-sm text-slate-600 leading-relaxed">
-                        Scan the QR code with your phone camera or enter the 6-character Room Code. HamScan will start automatically as soon as your scanner connects.
+                      <p className="text-sm text-slate-500">
+                        Scan QR or enter room code.
                       </p>
                     </div>
 
                     <div className="p-5 rounded-2xl bg-slate-900 text-white space-y-2">
                       <div className="text-xs font-semibold text-slate-400">
-                        6-Character Room Code (Letters & Numbers)
+                        Room Code
                       </div>
                       <div className="flex flex-wrap items-center justify-center md:justify-between gap-3">
                         <span className="font-mono text-4xl sm:text-5xl font-black tracking-[0.22em] text-amber-400 tabular-nums">
@@ -1955,7 +3107,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                         className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
                       >
                         <Camera size={14} />
-                        <span>Use Computer Camera Instead</span>
+                        <span>Use Webcam</span>
                       </button>
                     </div>
                   </div>
@@ -2546,19 +3698,39 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full">
             {/* Left 5 Cols: Class & Student Roster */}
             <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-5 h-fit">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                    <Users size={18} className="text-blue-600" />
-                    <span>Class Rewards Roster & Card Numbers</span>
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Synced with your classes in Class Rewards. Universal cards #01–#60 automatically connect to student numbers when scanning.
-                  </p>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <Folder size={18} className="text-blue-600" />
+                  <span>Classes</span>
+                </h2>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {activeClass && (
+                    <button
+                      type="button"
+                      onClick={() => setClassToDelete(activeClass)}
+                      title="Delete selected class"
+                      className="p-2 rounded-xl border border-slate-200 hover:border-rose-200 hover:bg-rose-50 text-slate-500 hover:text-rose-600 cursor-pointer shrink-0"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewClassName("");
+                      setNewClassStudentsText("");
+                      setAddClassAutoOpenRoster(false);
+                      setShowAddClassModal(true);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Plus size={14} />
+                    <span>Add Class</span>
+                  </button>
                 </div>
               </div>
 
-              {/* Compact & Colorful Choose Class Bar + Quick Add Class */}
+              {/* Folder-grouped Class Selector */}
               {(() => {
                 const activeClassIdx = Math.max(
                   0,
@@ -2571,8 +3743,8 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                       className={`px-3 py-2 rounded-xl ${theme.barBg} text-white flex flex-wrap items-center justify-between gap-2 shadow-xs`}
                     >
                       <label className="text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5">
-                        <Users size={14} />
-                        <span>Choose Class</span>
+                        <FolderOpen size={14} />
+                        <span>Class</span>
                       </label>
                       <select
                         value={activeClass?.id || ""}
@@ -2580,13 +3752,13 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                         className="flex-1 max-w-[240px] px-2.5 py-1 rounded-lg bg-white text-slate-900 text-xs sm:text-sm font-extrabold border border-white/40 focus:outline-none cursor-pointer shadow-2xs"
                       >
                         {classes.length === 0 ? (
-                          <option value="">No classes available</option>
+                          <option value="">No classes</option>
                         ) : (
                           classes.map((c) => {
                             const count = students.filter((s) => s.classId === c.id).length;
                             return (
                               <option key={c.id} value={c.id}>
-                                {c.name} ({count} students)
+                                {c.name} ({count})
                               </option>
                             );
                           })
@@ -2605,18 +3777,13 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                               key={c.id}
                               type="button"
                               onClick={() => setSelectedClassId(c.id)}
-                              className={`px-2.5 py-1 rounded-lg border text-xs font-extrabold transition cursor-pointer flex items-center gap-1 ${
+                              className={`px-2.5 py-1 rounded-lg border text-xs font-extrabold transition cursor-pointer flex items-center gap-1.5 ${
                                 isSel ? cTheme.chipActive : cTheme.chipIdle
                               }`}
                             >
-                              <span
-                                className="w-1.5 h-1.5 rounded-full shrink-0"
-                                style={{
-                                  backgroundColor: isSel ? "#FFFFFF" : cTheme.dot,
-                                }}
-                              />
+                              <Folder size={12} className="shrink-0" />
                               <span>{c.name}</span>
-                              <span className="opacity-75 font-mono text-[10px]">
+                              <span className="opacity-75 font-mono text-[10px] tabular-nums">
                                 ({count})
                               </span>
                             </button>
@@ -2624,22 +3791,6 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                         })}
                       </div>
                     )}
-
-                    <form onSubmit={handleAddClass} className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={newClassName}
-                        onChange={(e) => setNewClassName(e.target.value)}
-                        placeholder="New class name (e.g. 6A1)"
-                        className="flex-1 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs"
-                      />
-                      <button
-                        type="submit"
-                        className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        + Add Class
-                      </button>
-                    </form>
                   </div>
                 );
               })()}
@@ -2731,11 +3882,8 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
               <div>
                 <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                   <BookOpen size={18} className="text-blue-600" />
-                  <span>Quiz Questions ({questions.length})</span>
+                  <span>Questions ({questions.length})</span>
                 </h2>
-                <p className="text-xs text-slate-500">
-                  Create or edit multiple-choice questions for your live HamScan session.
-                </p>
               </div>
 
               {/* Clean Add / Edit Question Form */}
@@ -2820,9 +3968,8 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                 </div>
 
                 <div className="flex items-center justify-between pt-1">
-                  <span className="text-[11px] text-slate-500">
-                    Click A, B, C, or D next to an option to set the correct answer (currently{" "}
-                    <strong className="text-emerald-700">{correctAns}</strong>).
+                  <span className="text-xs text-slate-500">
+                    Correct: <strong className="text-emerald-700">{correctAns}</strong>
                   </span>
                   <button
                     type="submit"
@@ -2835,12 +3982,9 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
               {/* Questions List with Clean Photo / GIF Previews */}
               {questions.length === 0 ? (
-                <div className="p-8 rounded-2xl border border-dashed border-slate-200 text-center space-y-3">
-                  <p className="text-sm font-bold text-slate-700">
-                    No custom questions added yet.
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    Use the form above to add multiple-choice questions, or launch any multiple-choice game from your Games Library in HamScan.
+                <div className="p-8 rounded-2xl border border-dashed border-slate-200 text-center">
+                  <p className="text-sm font-semibold text-slate-600">
+                    No questions yet.
                   </p>
                 </div>
               ) : (

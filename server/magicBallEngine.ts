@@ -24,6 +24,10 @@ interface InternalPlayer {
   isBot: boolean;
   joinedAt: number;
   wonLastRound: boolean;
+  lastRoundPoints: number;
+  isFastestLastRound: boolean;
+  lastAnswerCorrect: boolean;
+  lastAnswerMs: number | null;
 }
 
 interface InternalTeam {
@@ -33,6 +37,8 @@ interface InternalTeam {
   emoji: string;
   score: number;
   wonLastRound: boolean;
+  lastRoundPoints: number;
+  isFastestLastRound: boolean;
   chosenOptionId: string | null;
 }
 
@@ -56,6 +62,9 @@ interface InternalMagicBallRoom {
   autoPaused: boolean;
   roundOptions: MagicBallOption[];
   correctOptionId: string | null;
+  fastestWinnerId: string | null;
+  fastestWinnerName: string | null;
+  fastestAnswerMs: number | null;
   answers: Map<string, InternalAnswer>;
   players: Map<string, InternalPlayer>;
   teams: InternalTeam[];
@@ -114,29 +123,63 @@ function sanitizeSettings(raw?: Partial<MagicBallSettings>): MagicBallSettings {
     autoAdvanceScoreboard: merged.autoAdvanceScoreboard !== false,
     scoreboardPauseSec: Math.max(2, Math.min(20, Number(merged.scoreboardPauseSec) || 5)),
     autoRevealWhenAllAnswered: Boolean(merged.autoRevealWhenAllAnswered),
+    gameMode: merged.gameMode === 'quiz' ? 'quiz' : 'guess',
   };
 }
 
 function sanitizeCards(raw?: unknown): MagicBallCard[] {
-  if (!Array.isArray(raw) || raw.length < 2) {
+  if (!Array.isArray(raw) || raw.length === 0) {
     return STARTER_MAGIC_BALL_CARDS;
   }
   const clean: MagicBallCard[] = [];
   raw.forEach((item: any, idx: number) => {
     if (!item || typeof item !== 'object') return;
-    const word = String(item.word || '').trim();
+    const customOptions = Array.isArray(item.customOptions)
+      ? item.customOptions.map((o: any) => String(o || '').trim()).filter(Boolean).slice(0, 6)
+      : undefined;
+    const optionImages = Array.isArray(item.optionImages)
+      ? item.optionImages.map((o: any) => String(o || '').trim()).slice(0, 6)
+      : undefined;
+    let correctOptionIndex =
+      typeof item.correctOptionIndex === 'number' &&
+      customOptions &&
+      item.correctOptionIndex >= 0 &&
+      item.correctOptionIndex < customOptions.length
+        ? item.correctOptionIndex
+        : undefined;
+    const rawWord = String(item.word || '').trim();
+    const word =
+      rawWord ||
+      (customOptions && typeof correctOptionIndex === 'number'
+        ? customOptions[correctOptionIndex]
+        : customOptions?.[0] || '');
     if (!word) return;
+    if (customOptions && typeof correctOptionIndex !== 'number') {
+      const idxMatch = customOptions.findIndex(
+        (opt) => opt.toLowerCase() === word.toLowerCase()
+      );
+      if (idxMatch >= 0) correctOptionIndex = idxMatch;
+    }
+    const questionText = item.questionText ? String(item.questionText).trim() : '';
+    const questionImage = item.questionImage ? String(item.questionImage).trim() : '';
+    const isQuestionCard = Boolean(item.isQuestionCard && customOptions && customOptions.length >= 2);
     clean.push({
       id: String(item.id || `card_${idx + 1}`),
       word,
       media: String(item.media || '').trim(),
-      clueText: item.clueText ? String(item.clueText).trim() : '',
-      speakText: String(item.speakText || word).trim(),
-      customOptions: Array.isArray(item.customOptions)
-        ? item.customOptions.map((o: any) => String(o || '').trim()).filter(Boolean)
-        : undefined,
+      clueText: item.clueText ? String(item.clueText).trim() : questionText,
+      questionText: questionText || undefined,
+      questionImage: questionImage || undefined,
+      speakText: String(item.speakText || questionText || word).trim(),
+      customOptions: customOptions && customOptions.length >= 2 ? customOptions : undefined,
+      optionImages: optionImages && optionImages.some(Boolean) ? optionImages : undefined,
+      correctOptionIndex,
+      isQuestionCard,
     });
   });
+  if (clean.length >= 1 && clean.some((c) => c.isQuestionCard)) {
+    return clean;
+  }
   return clean.length >= 2 ? clean : STARTER_MAGIC_BALL_CARDS;
 }
 
@@ -148,6 +191,8 @@ function buildTeams(teamCount: number): InternalTeam[] {
     emoji: cfg.emoji,
     score: 0,
     wonLastRound: false,
+    lastRoundPoints: 0,
+    isFastestLastRound: false,
     chosenOptionId: null,
   }));
 }
@@ -163,8 +208,41 @@ function buildDeck(cards: MagicBallCard[], settings: MagicBallSettings): MagicBa
 function buildRoundOptions(
   target: MagicBallCard,
   pool: MagicBallCard[],
-  optionCount: 4 | 6
+  optionCount: 4 | 6,
+  gameMode: 'guess' | 'quiz'
 ): { options: MagicBallOption[]; correctOptionId: string } {
+  // Strict Question Mode: preserve the teacher's exact choices and exact correct answer
+  if (
+    (gameMode === 'quiz' || target.isQuestionCard) &&
+    Array.isArray(target.customOptions) &&
+    target.customOptions.length >= 2
+  ) {
+    const rawOpts = target.customOptions.slice(0, 6);
+    const optImgs = Array.isArray(target.optionImages) ? target.optionImages : [];
+
+    let safeCorrectIdx =
+      typeof target.correctOptionIndex === 'number' &&
+      target.correctOptionIndex >= 0 &&
+      target.correctOptionIndex < rawOpts.length
+        ? target.correctOptionIndex
+        : rawOpts.findIndex((label) => label.toLowerCase() === target.word.toLowerCase());
+
+    if (safeCorrectIdx < 0) {
+      safeCorrectIdx = 0;
+    }
+
+    const options: MagicBallOption[] = rawOpts.map((label, idx) => ({
+      id: `opt_${idx}`,
+      label,
+      ...(optImgs[idx] ? { image: optImgs[idx] } : {}),
+    }));
+
+    return {
+      options,
+      correctOptionId: `opt_${safeCorrectIdx}`,
+    };
+  }
+
   if (Array.isArray(target.customOptions) && target.customOptions.length >= 2) {
     const uniqueLabels: string[] = [];
     const seen = new Set<string>();
@@ -262,12 +340,21 @@ function beginQuestionRound(room: InternalMagicBallRoom, roundIdx: number, now: 
   room.answers.clear();
   room.roundWinnerIds = [];
   room.roundTeamWinnerIds = [];
+  room.fastestWinnerId = null;
+  room.fastestWinnerName = null;
+  room.fastestAnswerMs = null;
   room.teams.forEach((t) => {
     t.wonLastRound = false;
+    t.lastRoundPoints = 0;
+    t.isFastestLastRound = false;
     t.chosenOptionId = null;
   });
   room.players.forEach((p) => {
     p.wonLastRound = false;
+    p.lastRoundPoints = 0;
+    p.isFastestLastRound = false;
+    p.lastAnswerCorrect = false;
+    p.lastAnswerMs = null;
   });
 
   const target = room.deck[roundIdx];
@@ -277,7 +364,12 @@ function beginQuestionRound(room: InternalMagicBallRoom, roundIdx: number, now: 
     return;
   }
 
-  const built = buildRoundOptions(target, room.allCards, room.settings.optionCount);
+  const built = buildRoundOptions(
+    target,
+    room.allCards,
+    room.settings.optionCount,
+    room.settings.gameMode
+  );
   room.roundOptions = built.options;
   room.correctOptionId = built.correctOptionId;
 
@@ -317,13 +409,100 @@ function resolveRevealPhase(room: InternalMagicBallRoom, now: number) {
   room.phaseEndsAt = now + REVEAL_DURATION_MS;
   room.roundWinnerIds = [];
   room.roundTeamWinnerIds = [];
+  room.fastestWinnerId = null;
+  room.fastestWinnerName = null;
+  room.fastestAnswerMs = null;
 
   const correctId = room.correctOptionId;
 
+  // Reset per-round flags
+  room.teams.forEach((team) => {
+    team.wonLastRound = false;
+    team.lastRoundPoints = 0;
+    team.isFastestLastRound = false;
+    team.chosenOptionId = null;
+  });
+  room.players.forEach((player) => {
+    player.wonLastRound = false;
+    player.lastRoundPoints = 0;
+    player.isFastestLastRound = false;
+    player.lastAnswerCorrect = false;
+    player.lastAnswerMs = null;
+  });
+
+  // QUIZ MODE (Questions Made With Answer):
+  // Strict correct answer grading; FASTEST correct player gets +100, incorrect gets 0 (nothing).
+  if (room.settings.gameMode === 'quiz') {
+    const correctEntries: Array<{
+      player: InternalPlayer;
+      answeredAt: number;
+      elapsedMs: number;
+    }> = [];
+
+    room.players.forEach((player) => {
+      const ans = room.answers.get(player.id);
+      if (!ans) return;
+      player.answeredCount += 1;
+      const elapsedMs = Math.max(0, ans.answeredAt - room.roundStartedAt);
+      player.lastAnswerMs = elapsedMs;
+      if (correctId && ans.optionId === correctId) {
+        player.correctCount += 1;
+        player.lastAnswerCorrect = true;
+        correctEntries.push({ player, answeredAt: ans.answeredAt, elapsedMs });
+      } else {
+        player.lastAnswerCorrect = false;
+        player.lastRoundPoints = 0;
+      }
+    });
+
+    correctEntries.sort((a, b) => a.answeredAt - b.answeredAt);
+
+    const fastest = correctEntries[0];
+    if (fastest) {
+      fastest.player.score += 100;
+      fastest.player.wonLastRound = true;
+      fastest.player.isFastestLastRound = true;
+      fastest.player.lastRoundPoints = 100;
+      room.roundWinnerIds = [fastest.player.id];
+      room.fastestWinnerId = fastest.player.id;
+      room.fastestWinnerName = fastest.player.name;
+      room.fastestAnswerMs = fastest.elapsedMs;
+
+      if (room.settings.matchFormat === 'teams' && fastest.player.teamId) {
+        const winningTeam = room.teams.find((t) => t.id === fastest.player.teamId);
+        if (winningTeam) {
+          winningTeam.score += 100;
+          winningTeam.wonLastRound = true;
+          winningTeam.isFastestLastRound = true;
+          winningTeam.lastRoundPoints = 100;
+          winningTeam.chosenOptionId = correctId;
+          room.roundTeamWinnerIds = [winningTeam.id];
+        }
+      }
+    }
+
+    // Record each team's most-common or earliest choice for display clarity in teams mode
+    if (room.settings.matchFormat === 'teams') {
+      for (const team of room.teams) {
+        if (team.chosenOptionId) continue;
+        const members = Array.from(room.players.values()).filter((p) => p.teamId === team.id);
+        const firstAns = members
+          .map((m) => room.answers.get(m.id))
+          .filter((a): a is InternalAnswer => Boolean(a))
+          .sort((a, b) => a.answeredAt - b.answeredAt)[0];
+        if (firstAns) {
+          team.chosenOptionId = firstAns.optionId;
+        }
+      }
+    }
+
+    room.updatedAt = now;
+    return;
+  }
+
+  // GUESS MODE (Preloaded Topics): keep original guessing mechanic (+1 pt per correct guess)
   if (room.settings.matchFormat === 'teams') {
     for (const team of room.teams) {
-      team.wonLastRound = false;
-      team.chosenOptionId = null;
       const members = Array.from(room.players.values()).filter((p) => p.teamId === team.id);
       const teamAnswers = members
         .map((m) => room.answers.get(m.id))
@@ -362,6 +541,7 @@ function resolveRevealPhase(room: InternalMagicBallRoom, now: number) {
       if (winningOptionId && winningOptionId === correctId) {
         team.score += 1;
         team.wonLastRound = true;
+        team.lastRoundPoints = 1;
         room.roundTeamWinnerIds.push(team.id);
       }
 
@@ -369,13 +549,18 @@ function resolveRevealPhase(room: InternalMagicBallRoom, now: number) {
         const ans = room.answers.get(m.id);
         if (ans) {
           m.answeredCount += 1;
+          m.lastAnswerMs = Math.max(0, ans.answeredAt - room.roundStartedAt);
           if (ans.optionId === correctId) {
             m.correctCount += 1;
             m.score += 1;
             m.wonLastRound = true;
+            m.lastAnswerCorrect = true;
+            m.lastRoundPoints = 1;
             room.roundWinnerIds.push(m.id);
           } else {
             m.wonLastRound = false;
+            m.lastAnswerCorrect = false;
+            m.lastRoundPoints = 0;
           }
         }
       });
@@ -383,13 +568,15 @@ function resolveRevealPhase(room: InternalMagicBallRoom, now: number) {
   } else {
     room.players.forEach((player) => {
       const ans = room.answers.get(player.id);
-      player.wonLastRound = false;
       if (ans) {
         player.answeredCount += 1;
+        player.lastAnswerMs = Math.max(0, ans.answeredAt - room.roundStartedAt);
         if (ans.optionId === correctId) {
           player.score += 1;
           player.correctCount += 1;
           player.wonLastRound = true;
+          player.lastAnswerCorrect = true;
+          player.lastRoundPoints = 1;
           room.roundWinnerIds.push(player.id);
         }
       }
@@ -430,8 +617,11 @@ export function createOrResetMagicBallRoom(
 ): MagicBallRoomPublicState {
   const code = normalizeMagicBallCode(rawCode);
   const now = Date.now();
-  const settings = sanitizeSettings(payload?.settings);
   const cards = sanitizeCards(payload?.cards);
+  const settings = sanitizeSettings(payload?.settings);
+  if (cards.some((c) => c.isQuestionCard) && payload?.settings?.gameMode !== 'guess') {
+    settings.gameMode = 'quiz';
+  }
   const deck = buildDeck(cards, settings);
 
   const room: InternalMagicBallRoom = {
@@ -448,6 +638,9 @@ export function createOrResetMagicBallRoom(
     autoPaused: false,
     roundOptions: [],
     correctOptionId: null,
+    fastestWinnerId: null,
+    fastestWinnerName: null,
+    fastestAnswerMs: null,
     answers: new Map(),
     players: new Map(),
     teams: buildTeams(settings.teamCount),
@@ -541,6 +734,10 @@ export function joinMagicBallPlayer(
     isBot: Boolean(payload.isBot ?? existing?.isBot),
     joinedAt: existing?.joinedAt ?? now,
     wonLastRound: existing?.wonLastRound ?? false,
+    lastRoundPoints: existing?.lastRoundPoints ?? 0,
+    isFastestLastRound: existing?.isFastestLastRound ?? false,
+    lastAnswerCorrect: existing?.lastAnswerCorrect ?? false,
+    lastAnswerMs: existing?.lastAnswerMs ?? null,
   });
 
   room.updatedAt = now;
@@ -624,6 +821,8 @@ export function controlMagicBallRoom(
       room.teams.forEach((t) => {
         t.score = 0;
         t.wonLastRound = false;
+        t.lastRoundPoints = 0;
+        t.isFastestLastRound = false;
         t.chosenOptionId = null;
       });
       room.players.forEach((p) => {
@@ -631,6 +830,10 @@ export function controlMagicBallRoom(
         p.correctCount = 0;
         p.answeredCount = 0;
         p.wonLastRound = false;
+        p.lastRoundPoints = 0;
+        p.isFastestLastRound = false;
+        p.lastAnswerCorrect = false;
+        p.lastAnswerMs = null;
       });
       room.deck = buildDeck(room.allCards, room.settings);
       beginQuestionRound(room, 0, now);
@@ -708,6 +911,8 @@ export function controlMagicBallRoom(
       room.teams.forEach((t) => {
         t.score = 0;
         t.wonLastRound = false;
+        t.lastRoundPoints = 0;
+        t.isFastestLastRound = false;
         t.chosenOptionId = null;
       });
       room.players.forEach((p) => {
@@ -715,6 +920,10 @@ export function controlMagicBallRoom(
         p.correctCount = 0;
         p.answeredCount = 0;
         p.wonLastRound = false;
+        p.lastRoundPoints = 0;
+        p.isFastestLastRound = false;
+        p.lastAnswerCorrect = false;
+        p.lastAnswerMs = null;
       });
       room.deck = buildDeck(room.allCards, room.settings);
       beginQuestionRound(room, 0, now);
@@ -860,6 +1069,10 @@ export function serializeMagicBallRoom(
       hasAnsweredCurrentRound: Boolean(ans),
       currentChoiceId: canSeeChoice ? ans?.optionId || null : null,
       wonLastRound: isRevealed ? p.wonLastRound : false,
+      lastRoundPoints: isRevealed ? p.lastRoundPoints : 0,
+      isFastestLastRound: isRevealed ? p.isFastestLastRound : false,
+      lastAnswerCorrect: isRevealed ? p.lastAnswerCorrect : false,
+      lastAnswerMs: isRevealed ? p.lastAnswerMs : null,
       joinedAt: p.joinedAt,
     };
   });
@@ -877,14 +1090,24 @@ export function serializeMagicBallRoom(
       answeredMemberCount: answeredMembers,
       isTeamReady: members.length > 0 && answeredMembers === members.length,
       wonLastRound: isRevealed ? t.wonLastRound : false,
+      lastRoundPoints: isRevealed ? t.lastRoundPoints : 0,
+      isFastestLastRound: isRevealed ? t.isFastestLastRound : false,
       chosenOptionId: isRevealed ? t.chosenOptionId : null,
     };
   });
+
+  const roundQuestionText =
+    room.settings.gameMode === 'quiz'
+      ? currentCard?.questionText || currentCard?.clueText || 'Choose the correct answer!'
+      : '';
+  const roundQuestionImage =
+    room.settings.gameMode === 'quiz' ? currentCard?.questionImage || '' : '';
 
   return {
     roomCode: room.roomCode,
     title: room.title,
     phase: room.phase,
+    gameMode: room.settings.gameMode,
     settings: room.settings,
     roundIndex: room.roundIndex,
     totalRounds: room.deck.length,
@@ -907,9 +1130,18 @@ export function serializeMagicBallRoom(
     allUnitsAnswered: units.allUnitsAnswered,
     roundOptions: room.roundOptions,
     roundClueText: currentCard?.clueText || '',
+    roundQuestionText,
+    roundQuestionImage,
     revealedCard: isRevealed ? currentCard : null,
     correctOptionId: isRevealed ? room.correctOptionId : null,
-    hostSpeakText: isHost ? currentCard?.speakText || currentCard?.word || '' : undefined,
+    fastestWinnerId: isRevealed ? room.fastestWinnerId : null,
+    fastestWinnerName: isRevealed ? room.fastestWinnerName : null,
+    fastestAnswerMs: isRevealed ? room.fastestAnswerMs : null,
+    hostSpeakText: isHost
+      ? room.settings.gameMode === 'quiz'
+        ? roundQuestionText
+        : currentCard?.speakText || currentCard?.word || ''
+      : undefined,
     players,
     teams,
     answeredUnitsCount: units.answeredUnitsCount,

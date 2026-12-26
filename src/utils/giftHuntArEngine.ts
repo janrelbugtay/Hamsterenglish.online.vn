@@ -6,7 +6,7 @@
 
 export const DEG2RAD = Math.PI / 180;
 export const RAD2DEG = 180 / Math.PI;
-export const DEFAULT_FLOOR_HEIGHT_M = -1.25;
+export const DEFAULT_FLOOR_HEIGHT_M = -0.92;
 
 export interface Vec3 {
   x: number;
@@ -407,15 +407,15 @@ export function createFloorWorldAnchor(
   const rx = -fz;
   const rz = fx;
 
-  // Small natural spread (-11° to +11°) so newly spawned presents appear naturally ahead on the floor
-  const hSpreadRad = (hashStringToUnit(presentId, 17) * 22 - 11) * DEG2RAD;
+  // Natural gentle spread (-9° to +9°) so newly generated presents appear cleanly ahead on the floor
+  const hSpreadRad = (hashStringToUnit(presentId, 17) * 18 - 9) * DEG2RAD;
   const cosH = Math.cos(hSpreadRad);
   const sinH = Math.sin(hSpreadRad);
   const dirX = fx * cosH + rx * sinH;
   const dirZ = fz * cosH + rz * sinH;
 
-  // Grounded floor distance (2.0m - 3.1m)
-  const spawnDistMeters = 2.0 + hashStringToUnit(presentId, 53) * 1.1;
+  // Grounded floor distance (2.25m - 2.95m) so the present frames cleanly above the bottom HUD
+  const spawnDistMeters = 2.25 + hashStringToUnit(presentId, 53) * 0.7;
 
   return {
     id: `anchor_${presentId}_${Date.now()}`,
