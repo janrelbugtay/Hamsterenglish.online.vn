@@ -34,6 +34,7 @@ export type ViewState =
   | "hamscan"
   | "treasure-go"
   | "magic-ball"
+  | "listen-up"
   | "my-slides"
   | "tutorials"
   | "ai-3d-character-studio"

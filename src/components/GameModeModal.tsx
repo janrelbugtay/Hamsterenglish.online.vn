@@ -55,6 +55,7 @@ import {
   familyFeudCardImg,
   ticTacToeCardImg,
   magicBallCardImg,
+  listenUpCardImg,
 } from '../data/gameCardArt';
 import {
   FLASHCARD_GAME_MODES,
@@ -78,7 +79,8 @@ export type PlayableGameMode =
   | 'flashcards-match'
   | 'hamster-pop-quiz'
   | 'family-feud'
-  | 'magic-ball';
+  | 'magic-ball'
+  | 'listen-up';
 
 export interface GameModeSelectionModalProps {
   isOpen: boolean;
@@ -394,6 +396,24 @@ export const PLAYABLE_GAME_OPTIONS: GameOptionConfig[] = [
 
   // 4. Multiplayer Games
   {
+    id: 'listen-up',
+    title: 'ListenUp!',
+    shortAction: 'Play ListenUp!',
+    tagline: 'Single Device & Live Multiplayer Cambridge IELTS Listening',
+    description: 'Host plays Cambridge IELTS audio clips while students type what they hear — +1 pt per correct word with live student leaderboards!',
+    players: 'Single Device & Multiplayer · QR & PIN',
+    category: 'multiplayer-games',
+    emoji: '🎧',
+    image: listenUpCardImg,
+    fallbackImage: listenUpCardImg,
+    gradient: 'from-sky-500 via-blue-600 to-pink-500',
+    cardBg: 'bg-sky-50/70 dark:bg-sky-950/25 hover:bg-sky-100/80 dark:hover:bg-sky-900/35',
+    cardBorder: 'border-sky-300 dark:border-sky-700/70',
+    btnBg: 'bg-sky-600 hover:bg-sky-700',
+    btnShadow: 'shadow-[0_4px_0_#0369a1]',
+    accentText: 'text-sky-600 dark:text-sky-400',
+  },
+  {
     id: 'magic-ball',
     title: 'Magic Ball',
     shortAction: 'Play Magic Ball',
@@ -606,6 +626,7 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
     if (normalized === 'hamscan') return 'hamscan';
     if (normalized === 'treasurego' || normalized === 'treasureverse') return 'treasure-go';
     if (normalized === 'magicball') return 'magic-ball';
+    if (normalized === 'listenup') return 'listen-up';
     if (normalized === 'bubblepop') return 'bubble-pop';
     if (normalized === 'rollercoasterquiz' || normalized === 'coasterquiz') return 'roller-coaster-quiz';
     if (normalized === 'hamsterpaintball' || normalized === 'paintball') return 'hamster-paintball';
@@ -633,6 +654,7 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
   if (title.includes('hamscan')) return 'hamscan';
   if (title.includes('treasurego') || title.includes('treasure go') || title.includes('treasureverse')) return 'treasure-go';
   if (title.includes('magic ball') || title.includes('magicball')) return 'magic-ball';
+  if (title.includes('listen up') || title.includes('listenup') || title.includes('ielts')) return 'listen-up';
   if (title.includes('bubble pop')) return 'bubble-pop';
   if (title.includes('roller coaster') || title.includes('coaster')) return 'roller-coaster-quiz';
   if (title.includes('paintball') || title.includes('speedball')) return 'hamster-paintball';
@@ -660,6 +682,9 @@ export function isGameModePublished(
     return false;
   }
   if (modeId === 'magic-ball' && publishedMap['magicball'] === false) {
+    return false;
+  }
+  if (modeId === 'listen-up' && publishedMap['listenup'] === false) {
     return false;
   }
   if (modeId === 'sumo' && (publishedMap['sumo-tags'] === false || publishedMap['sumo-showdown'] === false)) {

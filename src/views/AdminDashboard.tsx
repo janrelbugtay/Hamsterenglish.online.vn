@@ -48,6 +48,7 @@ import {
   hamsterPaintballCardImg,
   ticTacToeCardImg,
   magicBallCardImg,
+  listenUpCardImg,
 } from '../data/gameCardArt';
 
 // Helper to safely parse timestamps into epoch milliseconds
@@ -353,6 +354,7 @@ const APP_GAMES = [
   { id: "shark-attack", title: "Shark Attack", category: "Board Trivia & Team Games", imageUrl: sharkAttackCardImg, icon: "🦈" },
   { id: "family-feud", title: "Family Feud", category: "Board Trivia & Team Games", imageUrl: familyFeudCardImg, icon: "👨‍👩‍👧‍👦" },
   // Multiplayer Games
+  { id: "listen-up", title: "ListenUp!", category: "Multiplayer Games", imageUrl: listenUpCardImg, icon: "🎧" },
   { id: "magic-ball", title: "Magic Ball", category: "Multiplayer Games", imageUrl: magicBallCardImg, icon: "🔴" },
   { id: "hamster-paintball", title: "Hamster Paintball", category: "Multiplayer Games", imageUrl: hamsterPaintballCardImg, icon: "🎯" },
   { id: "tic-tac-toe", title: "Tic Tac Toe Battle", category: "Multiplayer Games", imageUrl: ticTacToeCardImg, icon: "❌" },
@@ -2570,6 +2572,8 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
         updated['sumotags'] = nextState;
       } else if (gameId === 'push-wars') {
         updated['pushwars'] = nextState;
+      } else if (gameId === 'listen-up') {
+        updated['listenup'] = nextState;
       } else if (gameId === 'bubble-sentence-pro') {
         updated['bubble-island'] = nextState;
         updated['bubblesentencepro'] = nextState;

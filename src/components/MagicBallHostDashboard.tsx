@@ -84,8 +84,10 @@ import {
   createInitialClassroomTeams,
 } from './flashcardGames/flashcardGameUtils';
 import magicBallCardArt from '../assets/images/flashcard_magic_ball_1798021015446.jpg';
+import listenUpCardArt from '../assets/images/cards/listen-up-card.jpg';
 
 export interface MagicBallHostDashboardProps {
+  gameVariant?: 'magic-ball' | 'listen-up';
   initialGame?: any;
   onSwitchToStudentJoin?: (pin?: string) => void;
   onExit: () => void;
@@ -162,12 +164,19 @@ function cardsToDraftQuestions(cards: MagicBallCard[]): DraftQuizQuestion[] {
 }
 
 export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
+  gameVariant = 'magic-ball',
   initialGame,
   onSwitchToStudentJoin,
   onExit,
 }) => {
+  const isListenUp = gameVariant === 'listen-up';
+  const brandTitle = isListenUp ? 'ListenUp!' : 'Magic Ball';
+  const brandCardArt = isListenUp ? listenUpCardArt : magicBallCardArt;
   const { user } = useAuth();
-  const hasLoadedCustom = useMemo(() => hasCustomLoadedDeck(initialGame), [initialGame]);
+  const hasLoadedCustom = useMemo(
+    () => !isListenUp && hasCustomLoadedDeck(initialGame),
+    [isListenUp, initialGame]
+  );
   const loadedDeckCards = useMemo(
     () => (hasLoadedCustom ? adaptStudioGameToMagicBallCards(initialGame) : []),
     [hasLoadedCustom, initialGame]
@@ -176,13 +185,23 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   const [hostStage, setHostStage] = useState<HostStage>('SETUP');
   const [playMode, setPlayMode] = useState<PlayMode>('multiplayer');
   const [selectedTopicId, setSelectedTopicId] = useState<string>(() =>
-    hasLoadedCustom ? 'loaded-deck' : MAGIC_BALL_TOPIC_PRESETS[0].id
+    isListenUp
+      ? 'ielts_all'
+      : hasLoadedCustom
+      ? 'loaded-deck'
+      : MAGIC_BALL_TOPIC_PRESETS[0].id
   );
   const [cards, setCards] = useState<MagicBallCard[]>(() =>
-    hasLoadedCustom ? loadedDeckCards : MAGIC_BALL_TOPIC_PRESETS[0].cards
+    isListenUp
+      ? ieltsItemsToMagicBallCards(CAMBRIDGE_IELTS_LISTENING_ITEMS)
+      : hasLoadedCustom
+      ? loadedDeckCards
+      : MAGIC_BALL_TOPIC_PRESETS[0].cards
   );
   const [deckTitle, setDeckTitle] = useState<string>(() =>
-    hasLoadedCustom
+    isListenUp
+      ? 'Cambridge IELTS Listening'
+      : hasLoadedCustom
       ? String(initialGame?.title || 'Custom Magic Ball')
       : MAGIC_BALL_TOPIC_PRESETS[0].title
   );
@@ -190,8 +209,11 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
     hasLoadedCustom ? initialGame : null
   );
 
-  const isQuizDeck = useMemo(() => isMagicBallQuizDeck(cards), [cards]);
-  const isListeningDeck = useMemo(() => isMagicBallListeningDeck(cards), [cards]);
+  const isQuizDeck = useMemo(() => !isListenUp && isMagicBallQuizDeck(cards), [isListenUp, cards]);
+  const isListeningDeck = useMemo(
+    () => isListenUp || isMagicBallListeningDeck(cards),
+    [isListenUp, cards]
+  );
 
   const [singleTeamCount, setSingleTeamCount] = useState<number>(2);
   const [classroomTeams, setClassroomTeams] = useState<ClassroomTeam[]>(() =>
@@ -235,10 +257,21 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   const [newMedia, setNewMedia] = useState('✨');
   const [newClue, setNewClue] = useState('');
 
-  const [settings, setSettings] = useState<MagicBallSettings>(() => ({
-    ...DEFAULT_MAGIC_BALL_SETTINGS,
-    gameMode: hasLoadedCustom && isMagicBallQuizDeck(loadedDeckCards) ? 'quiz' : 'guess',
-  }));
+  const [settings, setSettings] = useState<MagicBallSettings>(() =>
+    isListenUp
+      ? {
+          ...DEFAULT_MAGIC_BALL_SETTINGS,
+          gameMode: 'listening',
+          matchFormat: 'solo',
+          maxRounds: 0,
+          autoAdvanceScoreboard: false,
+          autoRevealWhenAllAnswered: false,
+        }
+      : {
+          ...DEFAULT_MAGIC_BALL_SETTINGS,
+          gameMode: hasLoadedCustom && isMagicBallQuizDeck(loadedDeckCards) ? 'quiz' : 'guess',
+        }
+  );
   const [roomCode, setRoomCode] = useState<string>('');
   const [roomState, setRoomState] = useState<MagicBallRoomPublicState | null>(null);
   const [isHosting, setIsHosting] = useState<boolean>(false);
@@ -685,7 +718,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
         doc(db, 'ttt_rooms', `magic_ball_${code}`),
         {
           roomCode: code,
-          gameType: 'magic-ball',
+          gameType: isListenUp ? 'listen-up' : 'magic-ball',
           title,
           active,
           updatedAt: Date.now(),
@@ -693,7 +726,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
         { merge: true }
       )
     );
-  }, []);
+  }, [isListenUp]);
 
   const sendControlAction = useCallback(
     async (action: string, payload?: Record<string, any>) => {
@@ -743,7 +776,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           : {}),
       };
       const reqBody = JSON.stringify({
-        title: deckTitle || 'Magic Ball',
+        title: deckTitle || brandTitle,
         cards,
         settings: payloadSettings,
       });
@@ -771,7 +804,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
             parsedErr ||
             (res.status >= 500
               ? `Server error (${res.status}). Please try again.`
-              : `Could not start Magic Ball room (HTTP ${res.status})`);
+              : `Could not start ${brandTitle} room (HTTP ${res.status})`);
           if (attempt === 0 && (res.status === 502 || res.status === 503 || res.status === 504)) {
             await new Promise((r) => window.setTimeout(r, 450));
             continue;
@@ -787,13 +820,13 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
       }
 
       if (!data?.state) {
-        throw new Error(lastErrMsg || 'Could not start Magic Ball room');
+        throw new Error(lastErrMsg || `Could not start ${brandTitle} room`);
       }
 
       setRoomCode(code);
       setRoomState(data.state);
       setHostStage('LOBBY');
-      syncFirestoreMarker(code, true, deckTitle || 'Magic Ball');
+      syncFirestoreMarker(code, true, deckTitle || brandTitle);
       playSfx('deal');
     } catch (e: any) {
       setHostError(e?.message || 'Failed to create multiplayer room');
@@ -944,7 +977,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
 
   const handleCloseMultiplayerAndBack = async () => {
     if (roomCode) {
-      syncFirestoreMarker(roomCode, false, deckTitle || 'Magic Ball');
+      syncFirestoreMarker(roomCode, false, deckTitle || brandTitle);
       await sendControlAction('close_room');
     }
     setRoomCode('');
@@ -954,8 +987,8 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
 
   const joinUrl = useMemo(() => {
     if (typeof window === 'undefined' || !roomCode) return '';
-    return `${window.location.origin}/?game=magic-ball&room=${roomCode}`;
-  }, [roomCode]);
+    return `${window.location.origin}/?game=${isListenUp ? 'listen-up' : 'magic-ball'}&room=${roomCode}`;
+  }, [roomCode, isListenUp]);
 
   const handleCopyJoinLink = () => {
     if (!joinUrl) return;
@@ -974,7 +1007,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   const normalizedSingleCards = useMemo(() => magicCardsToNormalizedFlashcards(cards), [cards]);
 
   // STAGE 1: SINGLE DEVICE MODE
-  // - If Listening Deck -> Cambridge IELTS dictation mode
+  // - If ListenUp! / Listening Deck -> Cambridge IELTS dictation mode
   // - If structured Multiple-Choice Questions -> strict correct answers + Magic Ball Mystery Score
   // - If Preloaded Topic -> classic Magic Ball guessing game
   if (hostStage === 'SINGLE_DEVICE') {
@@ -982,6 +1015,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
       return (
         <>
           <MagicBallListeningSingleDevice
+            brandName={brandTitle}
             cards={cards}
             deckTitle={deckTitle}
             teams={classroomTeams}
@@ -1356,7 +1390,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
 
                 <div className="text-center">
                   <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-[#0c2d57] uppercase drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
-                    Magic Ball · {roomState.title}
+                    {brandTitle} · {roomState.title}
                   </h1>
                   <div className="text-xs font-extrabold uppercase tracking-widest text-[#0369a1]">
                     {isLobbyListening
@@ -1509,7 +1543,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                 className="bg-white text-[#0c2d57] rounded-[32px] p-8 max-w-md w-full flex flex-col items-center gap-5 shadow-2xl border-4 border-[#38bdf8]"
                 onClick={(e) => e.stopPropagation()}
               >
-                <h3 className="text-2xl font-black uppercase">Scan to Join Magic Ball</h3>
+                <h3 className="text-2xl font-black uppercase">Scan to Join {brandTitle}</h3>
                 <QRCodeSVG value={joinUrl || roomCode} size={300} level="M" />
                 <div className="font-mono text-4xl font-black tracking-[0.22em] text-[#0284c7]">
                   {roomCode}
@@ -2550,7 +2584,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
 
             <div className="space-y-1">
               <p className="text-sm font-black uppercase tracking-[0.22em] text-amber-300">
-                Magic Ball Champions!
+                {brandTitle} Champions!
               </p>
               <h2 className="text-4xl sm:text-5xl font-black tracking-tight">
                 {rankedUnits[0]
@@ -2631,18 +2665,20 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
 
           <div className="flex items-center justify-center gap-2.5 min-w-0">
             <img
-              src={magicBallCardArt}
-              alt="Magic Ball"
+              src={brandCardArt}
+              alt={brandTitle}
               className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl object-cover border-2 border-white shadow-lg -rotate-3 shrink-0"
             />
             <h1
-              className="text-2xl sm:text-4xl font-black tracking-tight text-amber-300 uppercase whitespace-nowrap leading-none"
+              className={`text-2xl sm:text-4xl font-black tracking-tight uppercase whitespace-nowrap leading-none ${
+                isListenUp ? 'text-sky-300' : 'text-amber-300'
+              }`}
               style={{
                 WebkitTextStroke: '1.5px #172554',
                 textShadow: '0 3px 0 #172554',
               }}
             >
-              MAGIC BALL
+              {isListenUp ? 'LISTEN UP!' : 'MAGIC BALL'}
             </h1>
           </div>
 
@@ -2740,172 +2776,186 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                 </button>
               </div>
 
-              {/* 4 Compact Source Folder Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {/* 1. SINGLE FOLDER FOR ALL 12 PRELOADED TOPICS */}
-                <button
-                  type="button"
-                  onClick={() => setShowTopicsFolder(true)}
-                  className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
-                    !isQuizDeck &&
-                    !isListeningDeck &&
-                    MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
-                      ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
-                      : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-400'
-                  }`}
-                >
-                  <div
-                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+              {isListenUp ? (
+                /* LISTENUP! CAMBRIDGE IELTS LISTENING SECTION PICKER */
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                  {IELTS_SECTION_TABS.map((sec) => {
+                    const secItems =
+                      sec.id === 'all'
+                        ? CAMBRIDGE_IELTS_LISTENING_ITEMS
+                        : CAMBRIDGE_IELTS_LISTENING_ITEMS.filter((it) => it.section === sec.id);
+                    const topicKey = `ielts_${sec.id.replace(/\s+/g, '_').toLowerCase()}`;
+                    const isSelected = selectedTopicId === topicKey;
+                    return (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        onClick={() => {
+                          const deckCards = ieltsItemsToMagicBallCards(secItems);
+                          setCards(deckCards);
+                          setDeckTitle(
+                            sec.id === 'all'
+                              ? 'Cambridge IELTS Listening'
+                              : `Cambridge IELTS ${sec.id}`
+                          );
+                          setSelectedTopicId(topicKey);
+                          setIeltsSectionFilter(sec.id);
+                          setActiveSavedGameRef(null);
+                          setSettings((s) => ({
+                            ...s,
+                            gameMode: 'listening',
+                            matchFormat: 'solo',
+                            maxRounds: 0,
+                            autoAdvanceScoreboard: false,
+                            autoRevealWhenAllAnswered: false,
+                          }));
+                          setHostError('');
+                          playSfx('deal');
+                        }}
+                        className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-2.5 ${
+                          isSelected
+                            ? 'bg-[#172554] text-white border-sky-400 shadow-md ring-2 ring-sky-300'
+                            : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-500'
+                        }`}
+                      >
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                            isSelected
+                              ? 'bg-gradient-to-br from-sky-400 to-pink-500 text-white'
+                              : 'bg-sky-100 text-sky-700'
+                          }`}
+                        >
+                          <Headphones size={20} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="font-black text-xs sm:text-sm leading-tight truncate">
+                            {sec.id === 'all' ? 'All Sections' : sec.id}
+                          </p>
+                          <p
+                            className={`text-[11px] font-bold truncate mt-0.5 ${
+                              isSelected ? 'text-sky-300' : 'text-slate-500'
+                            }`}
+                          >
+                            {secItems.length} clips
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                /* 3 Compact Source Folder Cards for Magic Ball (Cambridge IELTS relocated to ListenUp!) */
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {/* 1. SINGLE FOLDER FOR ALL 12 PRELOADED TOPICS */}
+                  <button
+                    type="button"
+                    onClick={() => setShowTopicsFolder(true)}
+                    className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
                       !isQuizDeck &&
-                      !isListeningDeck &&
                       MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
-                        ? 'bg-amber-400 text-slate-950'
-                        : 'bg-amber-100 text-amber-700'
+                        ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
+                        : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-400'
                     }`}
                   >
-                    <FolderOpen size={22} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-black text-sm leading-tight truncate">
-                      Preloaded Topics ({MAGIC_BALL_TOPIC_PRESETS.length})
-                    </p>
-                    <p
-                      className={`text-[11px] font-bold truncate mt-0.5 ${
+                    <div
+                      className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
                         !isQuizDeck &&
-                        !isListeningDeck &&
                         MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
-                          ? 'text-amber-300'
-                          : 'text-slate-500'
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-amber-100 text-amber-700'
                       }`}
                     >
-                      {!isQuizDeck &&
-                      !isListeningDeck &&
-                      MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
-                        ? `Selected: ${deckTitle}`
-                        : 'Guessing topics'}
-                    </p>
-                  </div>
-                </button>
+                      <FolderOpen size={22} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-black text-sm leading-tight truncate">
+                        Preloaded Topics ({MAGIC_BALL_TOPIC_PRESETS.length})
+                      </p>
+                      <p
+                        className={`text-[11px] font-bold truncate mt-0.5 ${
+                          !isQuizDeck &&
+                          MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
+                            ? 'text-amber-300'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        {!isQuizDeck &&
+                        MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
+                          ? `Selected: ${deckTitle}`
+                          : 'Guessing topics'}
+                      </p>
+                    </div>
+                  </button>
 
-                {/* 2. CONNECTED GAMES LIBRARY (MY GAMES + MULTIPLE-CHOICE QUIZZES) */}
-                <button
-                  type="button"
-                  onClick={openGamesPickerModal}
-                  className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
-                    selectedTopicId.startsWith('game_') || selectedTopicId === 'loaded-deck'
-                      ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
-                      : 'bg-white/95 text-[#172554] border-sky-200 hover:border-indigo-400'
-                  }`}
-                >
-                  <div
-                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                  {/* 2. CONNECTED GAMES LIBRARY (MY GAMES + MULTIPLE-CHOICE QUIZZES) */}
+                  <button
+                    type="button"
+                    onClick={openGamesPickerModal}
+                    className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
                       selectedTopicId.startsWith('game_') || selectedTopicId === 'loaded-deck'
-                        ? 'bg-sky-400 text-slate-950'
-                        : 'bg-indigo-100 text-indigo-700'
+                        ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
+                        : 'bg-white/95 text-[#172554] border-sky-200 hover:border-indigo-400'
                     }`}
                   >
-                    <Library size={22} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-black text-sm leading-tight truncate">
-                      My Games &amp; Quizzes
-                    </p>
-                    <p
-                      className={`text-[11px] font-bold truncate mt-0.5 ${
+                    <div
+                      className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
                         selectedTopicId.startsWith('game_') || selectedTopicId === 'loaded-deck'
-                          ? 'text-sky-300'
-                          : 'text-slate-500'
+                          ? 'bg-sky-400 text-slate-950'
+                          : 'bg-indigo-100 text-indigo-700'
                       }`}
                     >
-                      Multiple-choice decks
-                    </p>
-                  </div>
-                </button>
+                      <Library size={22} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-black text-sm leading-tight truncate">
+                        My Games &amp; Quizzes
+                      </p>
+                      <p
+                        className={`text-[11px] font-bold truncate mt-0.5 ${
+                          selectedTopicId.startsWith('game_') || selectedTopicId === 'loaded-deck'
+                            ? 'text-sky-300'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        Multiple-choice decks
+                      </p>
+                    </div>
+                  </button>
 
-                {/* 3. QUESTION SETUP / BUILDER */}
-                <button
-                  type="button"
-                  onClick={openQuestionSetupModal}
-                  className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
-                    selectedTopicId === 'custom-quiz'
-                      ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
-                      : 'bg-white/95 text-[#172554] border-sky-200 hover:border-emerald-400'
-                  }`}
-                >
-                  <div
-                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                  {/* 3. QUESTION SETUP / BUILDER */}
+                  <button
+                    type="button"
+                    onClick={openQuestionSetupModal}
+                    className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
                       selectedTopicId === 'custom-quiz'
-                        ? 'bg-emerald-400 text-slate-950'
-                        : 'bg-emerald-100 text-emerald-700'
+                        ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
+                        : 'bg-white/95 text-[#172554] border-sky-200 hover:border-emerald-400'
                     }`}
                   >
-                    <FileQuestion size={22} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-black text-sm leading-tight truncate">
-                      Question Setup
-                    </p>
-                    <p
-                      className={`text-[11px] font-bold truncate mt-0.5 ${
-                        selectedTopicId === 'custom-quiz' ? 'text-emerald-300' : 'text-slate-500'
+                    <div
+                      className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                        selectedTopicId === 'custom-quiz'
+                          ? 'bg-emerald-400 text-slate-950'
+                          : 'bg-emerald-100 text-emerald-700'
                       }`}
                     >
-                      Make Q&amp;A sets
-                    </p>
-                  </div>
-                </button>
-
-                {/* 4. CAMBRIDGE IELTS LISTENING (70 SHORT DICTATION CLIPS) */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!isListeningDeck) {
-                      const deckCards = ieltsItemsToMagicBallCards(CAMBRIDGE_IELTS_LISTENING_ITEMS);
-                      setCards(deckCards);
-                      setDeckTitle('Cambridge IELTS Listening');
-                      setSelectedTopicId('ielts_all');
-                      setActiveSavedGameRef(null);
-                      setSettings((s) => ({
-                        ...s,
-                        gameMode: 'listening',
-                        matchFormat: 'solo',
-                        maxRounds: 0,
-                        autoAdvanceScoreboard: false,
-                        autoRevealWhenAllAnswered: false,
-                      }));
-                      setHostError('');
-                    }
-                    setShowIeltsPicker(true);
-                  }}
-                  className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
-                    isListeningDeck
-                      ? 'bg-[#172554] text-white border-sky-400 shadow-md ring-2 ring-sky-300'
-                      : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-500'
-                  }`}
-                >
-                  <div
-                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
-                      isListeningDeck
-                        ? 'bg-sky-400 text-slate-950'
-                        : 'bg-sky-100 text-sky-700'
-                    }`}
-                  >
-                    <Headphones size={22} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="font-black text-sm leading-tight truncate">
-                      Cambridge IELTS
-                    </p>
-                    <p
-                      className={`text-[11px] font-bold truncate mt-0.5 ${
-                        isListeningDeck ? 'text-sky-300' : 'text-slate-500'
-                      }`}
-                    >
-                      Listening · {CAMBRIDGE_IELTS_LISTENING_ITEMS.length} clips
-                    </p>
-                  </div>
-                </button>
-              </div>
+                      <FileQuestion size={22} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-black text-sm leading-tight truncate">
+                        Question Setup
+                      </p>
+                      <p
+                        className={`text-[11px] font-bold truncate mt-0.5 ${
+                          selectedTopicId === 'custom-quiz' ? 'text-emerald-300' : 'text-slate-500'
+                        }`}
+                      >
+                        Make Q&amp;A sets
+                      </p>
+                    </div>
+                  </button>
+                </div>
+              )}
 
               {/* Active Deck Summary Bar */}
               <div className="rounded-xl bg-white/90 border-2 border-sky-200 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">

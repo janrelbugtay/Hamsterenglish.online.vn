@@ -67,6 +67,7 @@ import {
   familyFeudCardImg,
   ticTacToeCardImg,
   magicBallCardImg,
+  listenUpCardImg,
 } from '../data/gameCardArt';
 import {
   getSavedGames,
@@ -306,6 +307,7 @@ export const GamesLibrary = ({
     { id: "shark-attack", title: "Shark Attack", icon: sharkAttackCardImg, color: "bg-cyan-100 text-cyan-600", category: "board-trivia" },
     { id: "family-feud", title: "Family Feud", icon: familyFeudCardImg, color: "bg-yellow-100 text-yellow-600", category: "board-trivia" },
     // Multiplayer Games
+    { id: "listen-up", title: "ListenUp!", icon: listenUpCardImg, color: "bg-sky-100 text-sky-700", category: "multiplayer-games" },
     { id: "magic-ball", title: "Magic Ball", icon: magicBallCardImg, color: "bg-rose-100 text-rose-700", category: "multiplayer-games" },
     { id: "hamster-paintball", title: "Hamster Paintball", icon: hamsterPaintballCardImg, color: "bg-lime-100 text-lime-700", category: "multiplayer-games" },
     { id: "tic-tac-toe", title: "Tic Tac Toe Battle", icon: ticTacToeCardImg, color: "bg-gray-100 text-gray-800", category: "multiplayer-games" },
@@ -438,26 +440,51 @@ export const GamesLibrary = ({
       } catch {}
 
       const currentUid = user!.uid;
+      const currentEmail = String(user?.email || "").trim();
+      const currentEmailLower = currentEmail.toLowerCase();
       const qGames = query(
         collection(db, "mysteryBoxGames"),
         where("userId", "==", currentUid),
       );
+      const qGamesByCreatorEmail = currentEmail
+        ? query(collection(db, "mysteryBoxGames"), where("creatorEmail", "==", currentEmail))
+        : null;
+      const qGamesByLowerCreatorEmail =
+        currentEmailLower && currentEmailLower !== currentEmail
+          ? query(collection(db, "mysteryBoxGames"), where("creatorEmail", "==", currentEmailLower))
+          : null;
+      const qGamesByUserEmail = currentEmail
+        ? query(collection(db, "mysteryBoxGames"), where("userEmail", "==", currentEmail))
+        : null;
       const qFolders = query(
         collection(db, "gameFolders"),
         where("userId", "==", currentUid),
       );
 
-      const [serverCacheData, gamesSnap, foldersSnap] = await Promise.all([
+      const [
+        serverCacheData,
+        gamesSnap,
+        gamesByCreatorEmailSnap,
+        gamesByLowerEmailSnap,
+        gamesByUserEmailSnap,
+        foldersSnap,
+      ] = await Promise.all([
         fetch('/api/platform-cache')
           .then((res) => (res.ok ? res.json() : null))
           .catch(() => null),
         withTimeout(getDocs(qGames), 3500, null as any),
+        qGamesByCreatorEmail ? withTimeout(getDocs(qGamesByCreatorEmail), 3500, null as any) : Promise.resolve(null),
+        qGamesByLowerCreatorEmail ? withTimeout(getDocs(qGamesByLowerCreatorEmail), 3500, null as any) : Promise.resolve(null),
+        qGamesByUserEmail ? withTimeout(getDocs(qGamesByUserEmail), 3500, null as any) : Promise.resolve(null),
         withTimeout(getDocs(qFolders), 3500, null as any),
       ]);
 
       const userGames: any[] = [];
-      if (gamesSnap && typeof gamesSnap.forEach === 'function') {
-        gamesSnap.forEach((docSnap: any) => {
+      const seenCloudGameIds = new Set<string>();
+      const collectCloudGames = (snap: any) => {
+        if (!snap || typeof snap.forEach !== 'function') return;
+        snap.forEach((docSnap: any) => {
+          if (seenCloudGameIds.has(docSnap.id)) return;
           const item = { id: docSnap.id, ...docSnap.data() };
           if (isSyntheticOrSampleGame(item) || !isGameOwnedByUser(item, user)) {
             if (isAdmin && isSyntheticOrSampleGame(item)) {
@@ -465,9 +492,14 @@ export const GamesLibrary = ({
             }
             return;
           }
+          seenCloudGameIds.add(docSnap.id);
           userGames.push(item);
         });
-      }
+      };
+      collectCloudGames(gamesSnap);
+      collectCloudGames(gamesByCreatorEmailSnap);
+      collectCloudGames(gamesByLowerEmailSnap);
+      collectCloudGames(gamesByUserEmailSnap);
 
       const userFolders: any[] = [];
       if (foldersSnap && typeof foldersSnap.forEach === 'function') {

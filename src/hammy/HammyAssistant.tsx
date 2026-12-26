@@ -100,6 +100,7 @@ const VIEW_LABELS: Partial<Record<ViewState, string>> = {
   "mystery-box": "Mystery Box",
   "bubble-pop": "Bubble Pop",
   "magic-ball": "Magic Ball",
+  "listen-up": "ListenUp!",
   "flashcards-match": "Flashcards",
   "roller-coaster-quiz": "Roller Coaster Quiz",
   "push-wars": "Push Wars",

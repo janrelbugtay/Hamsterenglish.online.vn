@@ -22,6 +22,7 @@ import { isActiveMatchAuthShieldActive } from '../utils/mobileGraphicsPerf';
 
 interface AuthContextType {
   user: User | null;
+  isAdmin: boolean;
   loading: boolean;
   isAuthenticating: boolean;
   authError: string | null;
@@ -34,6 +35,8 @@ interface AuthContextType {
   logout: () => Promise<void>;
   clearAuthError: () => void;
 }
+
+const ADMIN_EMAIL = 'janrelbugtay03@gmail.com';
 
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 
@@ -217,6 +220,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
             photoURL: currentUser.photoURL || null,
             isAnonymous: isGuest,
             authProvider,
+            lastDomain: typeof window !== 'undefined' ? window.location.hostname : 'www.teacherjanenglish.com',
             lastLoginAt: serverTimestamp(),
             lastActiveAt: nowMs,
           },
@@ -571,7 +575,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       if (error?.code === 'auth/popup-blocked') {
         errorMessage = 'Sign in popup was blocked by your browser. Please allow popups for this site, or open the app in a new tab.';
       } else if (error?.code === 'auth/unauthorized-domain') {
-        errorMessage = 'Sign in failed: Unauthorized domain. Please add this domain to Firebase Authentication Authorized Domains.';
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'www.teacherjanenglish.com';
+        errorMessage = `Sign in failed: "${host}" is not authorized yet. In Firebase Console (plucky-aegis-408915) -> Authentication -> Settings -> Authorized domains, add teacherjanenglish.com and www.teacherjanenglish.com.`;
       }
       
       setAuthError(errorMessage);
@@ -740,9 +745,16 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     }
   };
 
+  const isAdmin = Boolean(
+    user &&
+      !user.isAnonymous &&
+      user.email?.toLowerCase().trim() === ADMIN_EMAIL
+  );
+
   return (
     <AuthContext.Provider value={{ 
       user, 
+      isAdmin,
       loading, 
       isAuthenticating, 
       authError, 

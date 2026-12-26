@@ -186,35 +186,36 @@ async function checkTreasureGoFirestore(code: string): Promise<boolean> {
   }
 }
 
-async function checkMagicBallServer(code: string): Promise<boolean> {
+async function checkMagicBallServer(code: string): Promise<{ exists: boolean; gameMode?: string }> {
   try {
     const res = await fetch(`/api/magic-ball/room/${encodeURIComponent(code)}`, {
       cache: "no-store",
     });
-    if (!res.ok) return false;
+    if (!res.ok) return { exists: false };
     const data = await res.json();
     const roomObj = data?.state || data?.room;
-    return Boolean(data?.exists === true && (!roomObj || !roomObj.closed));
+    const exists = Boolean(data?.exists === true && (!roomObj || !roomObj.closed));
+    return { exists, gameMode: roomObj?.gameMode };
   } catch {
-    return false;
+    return { exists: false };
   }
 }
 
-async function checkMagicBallFirestore(code: string): Promise<boolean> {
-  if (isFirestoreQuotaExhausted()) return false;
+async function checkMagicBallFirestore(code: string): Promise<{ exists: boolean; gameType?: string }> {
+  if (isFirestoreQuotaExhausted()) return { exists: false };
   try {
     const mbSnap = await getDoc(doc(db, "ttt_rooms", `magic_ball_${code}`));
-    if (!mbSnap.exists()) return false;
+    if (!mbSnap.exists()) return { exists: false };
     const mbData = mbSnap.data();
     if (!mbData || mbData.roomCode !== code || mbData.active === false || mbData.closed === true) {
-      return false;
+      return { exists: false };
     }
     if (typeof mbData.updatedAt === "number" && Date.now() - mbData.updatedAt > 3 * 60 * 60 * 1000) {
-      return false;
+      return { exists: false };
     }
-    return true;
+    return { exists: true, gameType: typeof mbData.gameType === "string" ? mbData.gameType : undefined };
   } catch {
-    return false;
+    return { exists: false };
   }
 }
 
@@ -266,10 +267,10 @@ export async function verifyMultiplayerRoomCode(rawCode: string): Promise<RoomCo
     pingSameBrowserHost(`hamscan_net_${cleaned}`, cleaned),
   ]);
 
-  if (mbServer || mbBroadcast) {
+  if (mbServer.exists || mbBroadcast) {
     return {
       valid: true,
-      gameView: "magic-ball",
+      gameView: mbServer.gameMode === "listening" ? "listen-up" : "magic-ball",
       roomCode: cleaned,
     };
   }
@@ -325,10 +326,10 @@ export async function verifyMultiplayerRoomCode(rawCode: string): Promise<RoomCo
       checkTicTacToeFirestore(cleaned),
     ]);
 
-  if (mbFirestore) {
+  if (mbFirestore.exists) {
     return {
       valid: true,
-      gameView: "magic-ball",
+      gameView: mbFirestore.gameType === "listen-up" ? "listen-up" : "magic-ball",
       roomCode: cleaned,
     };
   }

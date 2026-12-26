@@ -55,6 +55,7 @@ export const VALID_PLATFORM_VIEWS = [
   "bubble-sentence-pro",
   "flashcards-match",
   "magic-ball",
+  "listen-up",
   "hamster-paintball",
   "tic-tac-toe",
   "phonemic-master",
@@ -78,6 +79,7 @@ export const VALID_GAME_ENGINE_TYPES = [
   "bubble-sentence-pro",
   "flashcards-match",
   "magic-ball",
+  "listen-up",
   "hamster-paintball",
   "tic-tac-toe",
   "treasure-go",
@@ -104,6 +106,7 @@ export const VALID_APP_VISIBILITY_KEYS = [
   "shark-attack",
   "family-feud",
   "magic-ball",
+  "listen-up",
   "hamster-paintball",
   "tic-tac-toe",
 ] as const;

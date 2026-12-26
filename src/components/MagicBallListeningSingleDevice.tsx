@@ -20,8 +20,10 @@ import {
   ClassroomTeamBar,
 } from './flashcardGames/flashcardGameUtils';
 import { FullscreenButton } from './FullscreenButton';
+import listenUpCardImg from '../assets/images/cards/listen-up-card.jpg';
 
 export interface MagicBallListeningSingleDeviceProps {
+  brandName?: string;
   cards: MagicBallCard[];
   deckTitle: string;
   teams: ClassroomTeam[];
@@ -51,6 +53,7 @@ function formatSec(sec: number): string {
 export const MagicBallListeningSingleDevice: React.FC<
   MagicBallListeningSingleDeviceProps
 > = ({
+  brandName = 'ListenUp!',
   cards,
   deckTitle,
   teams,
@@ -211,12 +214,14 @@ export const MagicBallListeningSingleDevice: React.FC<
             <span>Topics &amp; Mode</span>
           </button>
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-sky-500 flex items-center justify-center border-2 border-amber-300 shadow shrink-0">
-              <Headphones size={18} className="text-slate-950" />
-            </div>
+            <img
+              src={listenUpCardImg}
+              alt={brandName}
+              className="w-9 h-9 rounded-xl object-cover border-2 border-amber-300 shadow shrink-0"
+            />
             <div className="min-w-0">
               <h1 className="text-sm sm:text-lg font-black tracking-tight truncate">
-                Magic Ball · {deckTitle}
+                {brandName} · {deckTitle}
               </h1>
               <p className="text-[11px] font-bold text-sky-300 truncate">
                 Cambridge IELTS Listening · +1 pt per correct word · Continuous

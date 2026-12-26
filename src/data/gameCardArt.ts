@@ -25,6 +25,7 @@ import namePickerCardImg from "../assets/images/cards/name-picker-card-v3.png";
 import flashcardsCardImg from "../assets/images/cards/flashcards-card-v3.jpg";
 import videoQuizCardImg from "../assets/images/cards/video-quiz-card-v3.jpg";
 import phonemicMasterCardImg from "../assets/images/cards/phonemic-master-card-v3.jpg";
+import listenUpCardImg from "../assets/images/cards/listen-up-card.jpg";
 
 export {
   hamsterBrandLogoImg,
@@ -50,6 +51,7 @@ export {
   videoQuizCardImg,
   phonemicMasterCardImg,
   magicBallCardImg,
+  listenUpCardImg,
 };
 
 export const GAME_CARD_IMAGE_BY_ID: Record<string, string> = {
@@ -80,4 +82,6 @@ export const GAME_CARD_IMAGE_BY_ID: Record<string, string> = {
   "tic-tac-toe": ticTacToeCardImg,
   "magic-ball": magicBallCardImg,
   magicball: magicBallCardImg,
+  "listen-up": listenUpCardImg,
+  listenup: listenUpCardImg,
 };

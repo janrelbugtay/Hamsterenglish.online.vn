@@ -19,8 +19,10 @@ import {
 } from '../utils/magicBallTypes';
 import { FlashcardMediaThumb } from './flashcardGames/flashcardGameUtils';
 import magicBallCardArt from '../assets/images/flashcard_magic_ball_1798021015446.jpg';
+import listenUpCardArt from '../assets/images/cards/listen-up-card.jpg';
 
 export interface MagicBallStudentViewProps {
+  gameVariant?: 'magic-ball' | 'listen-up';
   initialRoomCode?: string;
   defaultPlayerName?: string;
   onExit: () => void;
@@ -36,6 +38,7 @@ const OPTION_STYLES = [
 ];
 
 export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
+  gameVariant = 'magic-ball',
   initialRoomCode = '',
   defaultPlayerName = '',
   onExit,
@@ -208,7 +211,10 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data?.error || 'Could not join Magic Ball room.');
+        throw new Error(
+          data?.error ||
+            (gameVariant === 'listen-up' ? 'Could not join ListenUp! room.' : 'Could not join Magic Ball room.')
+        );
       }
       setRoomCode(cleanCode);
       setPlayerId(data.playerId);
@@ -275,8 +281,14 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
   }, [me?.teamId, roomState]);
 
   if (!playerId || !roomState) {
+    const isListenUpBrand =
+      gameVariant === 'listen-up' || previewRoom?.gameMode === 'listening';
+    const brandName = isListenUpBrand ? 'ListenUp!' : 'Magic Ball';
+    const brandArt = isListenUpBrand ? listenUpCardArt : magicBallCardArt;
     const showTeamPicker =
-      previewRoom?.settings.matchFormat === 'teams' && previewRoom?.gameMode !== 'listening';
+      previewRoom?.settings.matchFormat === 'teams' &&
+      previewRoom?.gameMode !== 'listening' &&
+      !isListenUpBrand;
     return (
       <div className="min-h-screen w-full bg-gradient-to-br from-[#070d20] via-[#10204d] to-[#1d1245] text-white flex flex-col items-center justify-center p-4">
         <div className="w-full max-w-md rounded-3xl bg-slate-900/90 border-2 border-sky-400/30 p-6 shadow-2xl space-y-5">
@@ -290,11 +302,11 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
             </button>
             <div className="flex items-center gap-2">
               <img
-                src={magicBallCardArt}
-                alt="Magic Ball"
+                src={brandArt}
+                alt={brandName}
                 className="w-9 h-9 rounded-xl object-cover border-2 border-amber-300"
               />
-              <span className="font-black text-lg tracking-tight">Magic Ball</span>
+              <span className="font-black text-lg tracking-tight">{brandName}</span>
             </div>
             <div className="w-9" />
           </div>
@@ -402,7 +414,9 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
               className="w-full py-4 rounded-2xl bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 hover:brightness-105 text-slate-950 font-black text-lg border-b-[5px] border-orange-800 shadow-xl cursor-pointer transition flex items-center justify-center gap-2"
             >
               {joining ? <Loader2 size={20} className="animate-spin" /> : <Sparkles size={20} />}
-              <span>{joining ? 'Joining...' : 'Join Magic Ball!'}</span>
+              <span>
+                {joining ? 'Joining...' : `Join ${brandName}`}
+              </span>
             </button>
           </form>
         </div>
@@ -489,14 +503,21 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
           </div>
         ) : roomState.phase === 'LOBBY' ? (
           <div className="w-full rounded-3xl bg-slate-900/85 border-2 border-sky-400/30 p-7 text-center space-y-4 shadow-2xl">
-            <div className="w-20 h-20 mx-auto rounded-full bg-gradient-to-b from-red-500 via-red-600 to-white border-4 border-slate-950 flex items-center justify-center relative overflow-hidden shadow-lg animate-bounce">
-              <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-2.5 bg-slate-950" />
-              <div className="relative z-10 w-7 h-7 rounded-full bg-white border-4 border-slate-950" />
-            </div>
+            {isListeningMode || gameVariant === 'listen-up' ? (
+              <div className="w-20 h-20 mx-auto rounded-3xl bg-gradient-to-br from-sky-400 via-blue-600 to-pink-500 border-4 border-white flex items-center justify-center shadow-lg animate-bounce">
+                <Headphones size={38} className="text-white" />
+              </div>
+            ) : (
+              <div className="w-20 h-20 mx-auto rounded-full bg-gradient-to-b from-red-500 via-red-600 to-white border-4 border-slate-950 flex items-center justify-center relative overflow-hidden shadow-lg animate-bounce">
+                <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-2.5 bg-slate-950" />
+                <div className="relative z-10 w-7 h-7 rounded-full bg-white border-4 border-slate-950" />
+              </div>
+            )}
             <h2 className="text-2xl font-black">You&apos;re In!</h2>
             <p className="text-sm font-bold text-slate-300">
-              Watch the Host screen for the Magic Ball. Your answer choices will appear here as soon
-              as the game starts!
+              {isListeningMode || gameVariant === 'listen-up'
+                ? 'Get ready to listen! When the host starts ListenUp!, type the exact words you hear and submit.'
+                : 'Watch the Host screen for the Magic Ball. Your answer choices will appear here as soon as the game starts!'}
             </p>
             {myTeam && isTeams && (
               <div className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-white/10 border border-white/15 font-black text-sm">

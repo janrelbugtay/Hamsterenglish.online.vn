@@ -23,6 +23,7 @@ import {
   familyFeudCardImg,
   ticTacToeCardImg,
   magicBallCardImg,
+  listenUpCardImg,
 } from "./gameCardArt";
 
 export const GAME_CATEGORY_SECTIONS: {
@@ -355,7 +356,25 @@ export const STUDIO_GAMES: Game[] = [
     category: "board-trivia",
   },
 
-  // 4. Multiplayer Games (3)
+  // 4. Multiplayer Games (4)
+  {
+    id: "listen-up",
+    title: "ListenUp!",
+    description:
+      "Cambridge IELTS Listening Dictation! Play Single Device or Live Multiplayer — host plays audio clips, students type what they hear, earn +1 pt per correct word, and climb the live student leaderboard!",
+    difficulty: "Medium",
+    players: "Single Device & Multiplayer · QR & PIN",
+    time: "5-15m",
+    subject: "Cambridge IELTS Listening",
+    grade: "IELTS / B1-C1",
+    imageUrl: listenUpCardImg,
+    isPopular: true,
+    isNew: true,
+    isAI: false,
+    color: "from-sky-500 via-blue-600 to-pink-500",
+    icon: "🎧",
+    category: "multiplayer-games",
+  },
   {
     id: "magic-ball",
     title: "Magic Ball",

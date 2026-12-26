@@ -126,6 +126,8 @@ export function isInterchangeableGame(game: any): boolean {
       'treasureverse',
       'magicball',
       'magic-ball',
+      'listenup',
+      'listen-up',
     ].includes(normalized)
   ) {
     return true;
