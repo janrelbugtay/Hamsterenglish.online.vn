@@ -24,9 +24,12 @@ import {
   GiftToyDefinition,
   GiftWrapId,
   MovementSafetyMode,
+  resolveGiftToyDef,
   SharedGiftPresent,
   SharedGiftThrowEvent,
   splitStudioEmbeddedMedia,
+  TREASURE_BOX_TOY_ID,
+  TreasureBoxSurprise,
   TreasureQuestion,
   TreasureRoomPublicState,
 } from '../utils/treasureGoTypes';
@@ -77,6 +80,8 @@ import toysRareEpicSheetImg from '../assets/images/gift_toys_rare_epic_sheet_179
 import toysLegendarySheetImg from '../assets/images/gift_toys_legendary_sheet_1798010217951.jpg';
 import wrapsBasicSheetImg from '../assets/images/gift_wraps_basic_sheet_1798010221374.jpg';
 import wrapsRareSheetImg from '../assets/images/gift_wraps_rare_sheet_1798010220427.jpg';
+import realTreasureChestClosedImg from '../assets/images/real_treasure_chest_closed_1798002475658.jpg';
+import realTreasureChestOpenImg from '../assets/images/real_treasure_chest_open_1798002477786.jpg';
 
 type PublicQuestion = Omit<TreasureQuestion, 'correctAnswer' | 'acceptedAnswers'>;
 
@@ -168,6 +173,15 @@ const TOY_SPRITE_MAP: Record<string, SpriteRegionSpec> = {
 
   'luxury-gaming-pc': { src: toysLegendarySheetImg, col: 0, row: 0, cols: 2, rows: 1, insetX: 0.032, insetY: 0.015 },
   'giant-mystery-box': { src: toysLegendarySheetImg, col: 1, row: 0, cols: 2, rows: 1, insetX: 0.032, insetY: 0.015 },
+  [TREASURE_BOX_TOY_ID]: { src: realTreasureChestClosedImg, col: 0, row: 0, cols: 1, rows: 1 },
+};
+
+const TREASURE_CHEST_OPEN_SPEC: SpriteRegionSpec = {
+  src: realTreasureChestOpenImg,
+  col: 0,
+  row: 0,
+  cols: 1,
+  rows: 1,
 };
 
 const WRAP_SPRITE_MAP: Record<GiftWrapId, SpriteRegionSpec> = {
@@ -672,6 +686,8 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     coinsEarned: number;
     wrapName: string;
     rarityLabel: string;
+    isTreasureBox?: boolean;
+    surprise?: TreasureBoxSurprise;
   } | null>(null);
 
   // REMOTE PLAYER SYNCED THROW ANIMATION STATE (SEEN BY ALL OTHER PLAYERS!)
@@ -707,11 +723,12 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
   const wrappedGiftBoxCutout = useTransparentSpriteRegion(
     TOY_SPRITE_MAP['magical-christmas-treasure']
   );
+  const openTreasureChestCutout = useTransparentSpriteRegion(TREASURE_CHEST_OPEN_SPEC);
 
   // Resolve active toy definition from authoritative shared server present
   const activeToyDef = useMemo<GiftToyDefinition | null>(() => {
     if (!sharedGiftPresent) return null;
-    return GIFT_TOY_CATALOG.find((t) => t.id === sharedGiftPresent.toyId) || GIFT_TOY_CATALOG[0];
+    return resolveGiftToyDef(sharedGiftPresent.toyId, sharedGiftPresent.isTreasureBox);
   }, [sharedGiftPresent]);
 
   const showTemporaryToast = useCallback((msg: string, durationMs = 2600) => {
@@ -793,8 +810,12 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
     }
 
     if (nextId && nextId !== prevId && sharedGiftPresent) {
-      const toyDef = GIFT_TOY_CATALOG.find((t) => t.id === sharedGiftPresent.toyId);
-      treasureAudio.playGiftSpawn(toyDef?.rarity || 'common');
+      const toyDef = resolveGiftToyDef(sharedGiftPresent.toyId, sharedGiftPresent.isTreasureBox);
+      if (sharedGiftPresent.isTreasureBox) {
+        treasureAudio.playTreasureBoxSpawn();
+      } else {
+        treasureAudio.playGiftSpawn(toyDef.rarity || 'common');
+      }
       walkedMetersRef.current = 0;
       hasSeenActivePresentRef.current = false;
       setHasSeenActivePresent(false);
@@ -859,8 +880,10 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
         finalizedCatchIdsRef.current.add(sharedGiftPresent.id);
         throwTimerIdsRef.current.forEach((id) => window.clearTimeout(id));
         throwTimerIdsRef.current = [];
-        const toyDef =
-          GIFT_TOY_CATALOG.find((t) => t.id === sharedGiftPresent.toyId) || GIFT_TOY_CATALOG[0];
+        const toyDef = resolveGiftToyDef(
+          sharedGiftPresent.toyId,
+          sharedGiftPresent.isTreasureBox
+        );
         const wrapDef =
           GIFT_WRAP_DEFS.find((w) => w.id === sharedGiftPresent.caughtWithWrapId) ||
           GIFT_WRAP_DEFS.find((w) => w.id === selectedWrapId) ||
@@ -870,30 +893,40 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
             ? pendingCatchMetaRef.current
             : null;
         pendingCatchMetaRef.current = null;
+        const isChest = Boolean(sharedGiftPresent.isTreasureBox);
+        const chestSurprise = sharedGiftPresent.treasureBoxSurprise;
 
         setLastCatchReward({
           toyName: meta?.toyName || toyDef.name,
-          coinsEarned: meta?.coinsEarned ?? sharedGiftPresent.coinValue,
+          coinsEarned: isChest
+            ? chestSurprise?.coinsDelta ?? 0
+            : meta?.coinsEarned ?? sharedGiftPresent.coinValue,
           wrapName: meta?.wrapName || wrapDef.name,
           rarityLabel: meta?.rarityLabel || toyDef.rarityLabel,
+          isTreasureBox: isChest,
+          surprise: chestSurprise,
         });
         setThrowPhase('wrapped-reward');
         setStageMotion({ x: 0, y: 0, scale: 1 });
         rollOffsetXRef.current = 0;
         setRollOffsetX(0);
-        treasureAudio.playGiftCatchCelebration(toyDef.rarity);
+        if (isChest) {
+          treasureAudio.playTreasureBoxOpen();
+        } else {
+          treasureAudio.playGiftCatchCelebration(toyDef.rarity);
+        }
         triggerGiftHaptic(
-          toyDef.rarity === 'legendary' || toyDef.rarity === 'epic'
+          isChest || toyDef.rarity === 'legendary' || toyDef.rarity === 'epic'
             ? [28, 45, 38, 45, 50]
             : [25, 45, 35]
         );
         const stageRect = stageRef.current?.getBoundingClientRect();
         const cx = (stageRect?.width || 390) * 0.5;
         const cy = (stageRect?.height || 700) * 0.42;
-        vfxRef.current?.emitCatchConfetti(cx, cy, toyDef.rarity);
-        if (toyDef.rarity === 'epic' || toyDef.rarity === 'legendary') {
+        vfxRef.current?.emitCatchConfetti(cx, cy, isChest ? 'legendary' : toyDef.rarity);
+        if (isChest || toyDef.rarity === 'epic' || toyDef.rarity === 'legendary') {
           const tWave2 = window.setTimeout(() => {
-            vfxRef.current?.emitCatchConfetti(cx, cy - 28, toyDef.rarity);
+            vfxRef.current?.emitCatchConfetti(cx, cy - 28, isChest ? 'legendary' : toyDef.rarity);
           }, 340);
           throwTimerIdsRef.current.push(tWave2);
         }
@@ -2094,9 +2127,11 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
         if (relayed.result) {
           return relayed.result;
         }
-        // Offline local fallback: 1 Golden/Magic Wrap = 2 Basic Wraps; Epic/Legendary need 2 hits
-        const requiredWraps =
-          sharedGiftPresent.requiredWraps ?? (toy.requiresExpensiveWrap ? 2 : 1);
+        // Offline local fallback: 1 Golden/Magic Wrap = 2 Basic Wraps; Epic/Legendary need 2 hits; Treasure Box opens in 1 wrap
+        const isChest = Boolean(sharedGiftPresent.isTreasureBox);
+        const requiredWraps = isChest
+          ? 1
+          : sharedGiftPresent.requiredWraps ?? (toy.requiresExpensiveWrap ? 2 : 1);
         const wrapPower = isExpensiveWrap ? 2 : 1;
         const nextHits = Math.max(sharedGiftPresent.wrapHits || 0, localWrapHits) + wrapPower;
         return {
@@ -2104,6 +2139,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
           outcome: nextHits >= requiredWraps ? 'wrapping' : 'hit',
           wrapHits: nextHits,
           requiredWraps,
+          isTreasureBox: isChest,
           coinsEarned: sharedGiftPresent.coinValue,
           _offlineFallback: true,
         };
@@ -2226,24 +2262,58 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
 
         // Safety fallback ONLY when running completely offline without live server/host finalization
         if (serverData._offlineFallback) {
+          const isChest = Boolean(sharedGiftPresent.isTreasureBox);
           const tOfflineDone = window.setTimeout(() => {
             if (finalizedCatchIdsRef.current.has(presentId)) return;
             finalizedCatchIdsRef.current.add(presentId);
+            const fallbackSurprise: TreasureBoxSurprise | undefined = isChest
+              ? (() => {
+                  const pool: Array<TreasureBoxSurprise['type']> = [
+                    'plus_1000',
+                    'plus_500',
+                    'x2',
+                    'x3',
+                    'swap',
+                  ];
+                  const t = pool[Math.floor(Math.random() * pool.length)];
+                  if (t === 'plus_1000') {
+                    return { type: t, label: '+1,000 Coins', coinsDelta: 1000 };
+                  }
+                  if (t === 'plus_500') {
+                    return { type: t, label: '+500 Coins', coinsDelta: 500 };
+                  }
+                  if (t === 'x2') {
+                    return { type: t, label: '×2 Coins', coinsDelta: Math.max(200, gold) };
+                  }
+                  if (t === 'x3') {
+                    return { type: t, label: '×3 Coins', coinsDelta: Math.max(300, gold * 2) };
+                  }
+                  return { type: t, label: 'Swap Bonus · +750', coinsDelta: 750 };
+                })()
+              : undefined;
             setLastCatchReward({
               toyName: serverData.toyName || toy.name,
-              coinsEarned: serverData.coinsEarned ?? sharedGiftPresent.coinValue,
+              coinsEarned: fallbackSurprise
+                ? fallbackSurprise.coinsDelta
+                : serverData.coinsEarned ?? sharedGiftPresent.coinValue,
               wrapName: wrapNameUsed,
               rarityLabel: toy.rarityLabel,
+              isTreasureBox: isChest,
+              surprise: fallbackSurprise,
             });
             setThrowPhase('wrapped-reward');
             rollOffsetXRef.current = 0;
             setRollOffsetX(0);
-            treasureAudio.playGiftCatchCelebration(toy.rarity);
+            if (isChest) {
+              treasureAudio.playTreasureBoxOpen();
+            } else {
+              treasureAudio.playGiftCatchCelebration(toy.rarity);
+            }
             const stageRect = stageRef.current?.getBoundingClientRect();
             const cx = (stageRect?.width || stageW) * 0.5;
             const cy = (stageRect?.height || stageH) * 0.42;
-            vfxRef.current?.emitCatchConfetti(cx, cy, toy.rarity);
-          }, 1100);
+            vfxRef.current?.emitCatchConfetti(cx, cy, isChest ? 'legendary' : toy.rarity);
+          }, 1050);
           throwTimerIdsRef.current.push(tOfflineDone);
         }
         throwTimerIdsRef.current.push(tSettleCatch);
@@ -2255,6 +2325,7 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       activeToyDef,
       deductWrapAndAutoSelectNext,
       getPresentStageCoords,
+      gold,
       localWrapHits,
       onRoomStateUpdate,
       playerId,
@@ -2650,7 +2721,9 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
           throwPhase !== 'wrapped-reward' && (
             <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-gradient-to-r from-[#0284c7] to-[#0ea5e9] border-2 border-amber-300 text-white text-xs sm:text-sm font-black shadow-xl animate-bounce">
               <Gift className="w-4 h-4 text-amber-300 shrink-0" />
-              <span>Present appeared!</span>
+              <span>
+                {sharedGiftPresent.isTreasureBox ? 'Treasure Box appeared!' : 'Present appeared!'}
+              </span>
             </div>
           )}
 
@@ -2775,27 +2848,41 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
                   </div>
                 ) : (
                   <div className="absolute px-4 py-1.5 rounded-full bg-amber-400 text-[#0c2d57] font-black text-xs uppercase tracking-widest shadow-xl border-2 border-white whitespace-nowrap">
-                    Wrapping...
+                    {sharedGiftPresent.isTreasureBox ? 'Opening...' : 'Wrapping...'}
                   </div>
                 )}
               </div>
             )}
 
-            {/* If Remote Player Just Wrapped It -> Show Bouncing Wrapped Christmas Box In-World! */}
+            {/* If Remote Player Just Wrapped It -> Show Bouncing Wrapped Box (or Open Treasure Chest!) In-World! */}
             {remoteThrowAnim?.phase === 'wrapped' ||
             (sharedGiftPresent.status === 'caught' &&
               sharedGiftPresent.caughtByPlayerId !== playerId &&
               !isPresentBeingWrapped) ? (
               <div className="relative z-20 flex flex-col items-center">
-                {wrappedGiftBoxCutout && (
+                {sharedGiftPresent.isTreasureBox && openTreasureChestCutout ? (
                   <img
-                    src={wrappedGiftBoxCutout}
-                    alt="Wrapped Gift"
-                    className="w-40 h-40 object-contain drop-shadow-[0_0_26px_rgba(250,204,21,0.9)] animate-bounce"
+                    src={openTreasureChestCutout}
+                    alt="Open Treasure Box"
+                    className="w-48 h-48 object-contain drop-shadow-[0_0_34px_rgba(250,204,21,0.95)] animate-bounce"
                   />
+                ) : (
+                  wrappedGiftBoxCutout && (
+                    <img
+                      src={wrappedGiftBoxCutout}
+                      alt="Wrapped Gift"
+                      className="w-40 h-40 object-contain drop-shadow-[0_0_26px_rgba(250,204,21,0.9)] animate-bounce"
+                    />
+                  )
                 )}
                 <div className="mt-1 px-3.5 py-1 rounded-full bg-emerald-500 border-2 border-white text-white text-xs font-black shadow-lg whitespace-nowrap">
-                  Caught by {sharedGiftPresent.caughtByPlayerName || remoteThrowAnim?.event.playerName}!
+                  {sharedGiftPresent.isTreasureBox
+                    ? `${sharedGiftPresent.caughtByPlayerName || remoteThrowAnim?.event.playerName} · ${
+                        sharedGiftPresent.treasureBoxSurprise?.label || 'Treasure!'
+                      }`
+                    : `Caught by ${
+                        sharedGiftPresent.caughtByPlayerName || remoteThrowAnim?.event.playerName
+                      }!`}
                 </div>
               </div>
             ) : (
@@ -2837,8 +2924,22 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
                   />
                 </div>
 
-                {/* Present Rarity & Coins Value Directly Beneath Present (Replaces Floor Shadow) */}
+                {/* Present Rarity & Coins Value Directly Beneath Present (Treasure Box shows clean label only, zero signs!) */}
                 {(() => {
+                  if (sharedGiftPresent.isTreasureBox) {
+                    return (
+                      <div className="relative z-20 -mt-1 flex flex-col items-center">
+                        <div
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#0c2d57]/85 border-[1.5px] border-amber-300 shadow-[0_6px_18px_rgba(12,45,87,0.55),0_0_18px_rgba(250,204,21,0.65)] backdrop-blur-md whitespace-nowrap"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 text-amber-300 stroke-[2.8]" />
+                          <span className="text-xs font-black uppercase tracking-wider text-amber-300">
+                            Treasure Box
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  }
                   const reqWraps =
                     sharedGiftPresent.requiredWraps ?? (activeToyDef.requiresExpensiveWrap ? 2 : 1);
                   const hitsNow = Math.min(
@@ -2941,31 +3042,88 @@ export const TreasureGoGiftHuntAR: React.FC<TreasureGoGiftHuntARProps> = ({
       {throwPhase === 'wrapped-reward' && lastCatchReward && (
         <div className="relative z-30 flex-1 flex flex-col items-center justify-center px-5 text-center">
           <div className="flex flex-col items-center space-y-2">
-            {wrappedGiftBoxCutout && (
-              <img
-                src={wrappedGiftBoxCutout}
-                alt="Wrapped Christmas Gift Box"
-                className="w-44 h-44 object-contain drop-shadow-[0_0_30px_rgba(250,204,21,0.92)] animate-bounce"
-              />
+            {lastCatchReward.isTreasureBox ? (
+              <>
+                <div className="relative flex items-center justify-center">
+                  <div
+                    className="absolute w-52 h-52 rounded-full blur-2xl opacity-75 pointer-events-none"
+                    style={{
+                      background:
+                        'radial-gradient(circle, rgba(250,204,21,0.95) 0%, rgba(245,158,11,0.35) 55%, transparent 78%)',
+                    }}
+                  />
+                  {openTreasureChestCutout && (
+                    <img
+                      src={openTreasureChestCutout}
+                      alt="Open Treasure Box"
+                      className="relative z-10 w-52 h-52 object-contain drop-shadow-[0_0_34px_rgba(250,204,21,0.96)]"
+                      style={{
+                        animation: 'giftRevealPop 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards',
+                      }}
+                    />
+                  )}
+                </div>
+                <div className="px-6 py-4 rounded-3xl bg-gradient-to-b from-amber-50 via-white to-yellow-50 border-[3px] border-amber-400 shadow-[0_14px_38px_rgba(245,158,11,0.45)] space-y-1.5 max-w-xs w-full">
+                  <div className="text-xs font-black uppercase tracking-widest text-amber-600">
+                    Treasure Box Surprise!
+                  </div>
+                  <div className="text-3xl font-black text-[#0c2d57] tabular-nums leading-tight">
+                    {lastCatchReward.surprise?.label || `+${lastCatchReward.coinsEarned} Coins`}
+                  </div>
+                  {lastCatchReward.surprise?.type === 'swap' &&
+                  lastCatchReward.surprise.swappedWithPlayerName ? (
+                    <div className="text-sm font-extrabold text-emerald-600 tabular-nums">
+                      New Total: {(lastCatchReward.surprise.newTotalGold ?? gold).toLocaleString()}{' '}
+                      Coins
+                    </div>
+                  ) : lastCatchReward.surprise?.type === 'x2' ||
+                    lastCatchReward.surprise?.type === 'x3' ? (
+                    <div className="text-sm font-extrabold text-emerald-600 tabular-nums">
+                      {lastCatchReward.surprise.coinsDelta >= 0 ? '+' : ''}
+                      {lastCatchReward.surprise.coinsDelta.toLocaleString()} Coins
+                      {typeof lastCatchReward.surprise.newTotalGold === 'number'
+                        ? ` · Total ${lastCatchReward.surprise.newTotalGold.toLocaleString()}`
+                        : ''}
+                    </div>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={handleCloseWrappedReward}
+                    className="mt-2 w-full px-5 py-2.5 rounded-2xl bg-gradient-to-b from-[#facc15] to-[#d97706] border-2 border-white text-[#0c2d57] font-black text-sm cursor-pointer shadow-[0_4px_0_#92400e]"
+                  >
+                    Keep Exploring!
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                {wrappedGiftBoxCutout && (
+                  <img
+                    src={wrappedGiftBoxCutout}
+                    alt="Wrapped Christmas Gift Box"
+                    className="w-44 h-44 object-contain drop-shadow-[0_0_30px_rgba(250,204,21,0.92)] animate-bounce"
+                  />
+                )}
+                <div className="px-6 py-4 rounded-3xl bg-white/95 border-[3px] border-amber-400 shadow-2xl space-y-1 max-w-xs w-full">
+                  <div className="text-xs font-black uppercase tracking-widest text-emerald-600">
+                    Wrapped with {lastCatchReward.wrapName}!
+                  </div>
+                  <div className="text-xl font-black text-[#0c2d57]">
+                    {lastCatchReward.toyName} Caught!
+                  </div>
+                  <div className="text-2xl font-black text-amber-500 tabular-nums">
+                    +{lastCatchReward.coinsEarned} Coins!
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCloseWrappedReward}
+                    className="mt-2 w-full px-5 py-2.5 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white text-white font-black text-sm cursor-pointer shadow-[0_4px_0_#0369a1]"
+                  >
+                    Keep Exploring!
+                  </button>
+                </div>
+              </>
             )}
-            <div className="px-6 py-4 rounded-3xl bg-white/95 border-[3px] border-amber-400 shadow-2xl space-y-1 max-w-xs w-full">
-              <div className="text-xs font-black uppercase tracking-widest text-emerald-600">
-                Wrapped with {lastCatchReward.wrapName}!
-              </div>
-              <div className="text-xl font-black text-[#0c2d57]">
-                {lastCatchReward.toyName} Caught!
-              </div>
-              <div className="text-2xl font-black text-amber-500 tabular-nums">
-                +{lastCatchReward.coinsEarned} Coins!
-              </div>
-              <button
-                type="button"
-                onClick={handleCloseWrappedReward}
-                className="mt-2 w-full px-5 py-2.5 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white text-white font-black text-sm cursor-pointer shadow-[0_4px_0_#0369a1]"
-              >
-                Keep Exploring!
-              </button>
-            </div>
           </div>
         </div>
       )}

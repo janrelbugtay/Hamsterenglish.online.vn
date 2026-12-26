@@ -18,7 +18,11 @@ import {
   SharedGiftPresent,
   SharedGiftThrowEvent,
   SubmitAnswerServerResult,
+  TREASURE_BOX_EVERY_N_PRESENTS,
+  TREASURE_BOX_TOY_ID,
   TreasureActivityItem,
+  TreasureBoxSurprise,
+  TreasureBoxSurpriseType,
   TreasureChestRarity,
   TreasureNode,
   TreasurePlayerState,
@@ -28,6 +32,7 @@ import {
   TreasureSessionSettings,
   TreasureSpecialEventType,
   TreasureTeamSummary,
+  resolveGiftToyDef,
 } from './treasureGoTypes';
 
 interface AuthoritativeTreasureRoom {
@@ -62,6 +67,8 @@ interface AuthoritativeTreasureRoom {
   nextGiftSpawnAt: number;
   lastGiftCompassYaw: number;
   lastGiftCompassPitch: number;
+  giftPresentsCollectedCount: number;
+  nextGiftIsTreasureBox: boolean;
 }
 
 const ROOM_TTL_MS = 3 * 60 * 60 * 1000;
@@ -133,6 +140,8 @@ function hydrateActiveRoomsFromDisk() {
         nextGiftSpawnAt: Number(item.nextGiftSpawnAt || 0),
         lastGiftCompassYaw: Number(item.lastGiftCompassYaw ?? 180),
         lastGiftCompassPitch: Number(item.lastGiftCompassPitch ?? 78),
+        giftPresentsCollectedCount: Number(item.giftPresentsCollectedCount || 0),
+        nextGiftIsTreasureBox: Boolean(item.nextGiftIsTreasureBox),
       };
       rooms.set(hydrated.roomCode, hydrated);
     });
@@ -432,24 +441,113 @@ const BOT_EXPLORER_NAMES = [
   'Mochi Finder',
 ];
 
+function rollAndApplyTreasureBoxSurprise(
+  room: AuthoritativeTreasureRoom,
+  holder: TreasurePlayerState,
+  now: number
+): TreasureBoxSurprise {
+  const pool: TreasureBoxSurpriseType[] = ['plus_1000', 'plus_500', 'x2', 'x3', 'swap'];
+  const picked = pool[Math.floor(Math.random() * pool.length)];
+  const oldGold = holder.gold;
+
+  if (picked === 'plus_1000') {
+    holder.gold += 1000;
+    return {
+      type: 'plus_1000',
+      label: '+1,000 Coins',
+      coinsDelta: 1000,
+      newTotalGold: holder.gold,
+    };
+  }
+  if (picked === 'plus_500') {
+    holder.gold += 500;
+    return {
+      type: 'plus_500',
+      label: '+500 Coins',
+      coinsDelta: 500,
+      newTotalGold: holder.gold,
+    };
+  }
+  if (picked === 'x2') {
+    const delta = oldGold > 0 ? oldGold : 200;
+    holder.gold = oldGold > 0 ? oldGold * 2 : 200;
+    return {
+      type: 'x2',
+      label: '×2 Coins',
+      coinsDelta: delta,
+      newTotalGold: holder.gold,
+    };
+  }
+  if (picked === 'x3') {
+    const delta = oldGold > 0 ? oldGold * 2 : 300;
+    holder.gold = oldGold > 0 ? oldGold * 3 : 300;
+    return {
+      type: 'x3',
+      label: '×3 Coins',
+      coinsDelta: delta,
+      newTotalGold: holder.gold,
+    };
+  }
+
+  // SWAP: swap coins with the highest-gold rival; if already #1 or solo, grant +750 Coins bonus
+  const rivals = Array.from(room.players.values())
+    .filter((p) => p.id !== holder.id && p.gold > oldGold)
+    .sort((a, b) => b.gold - a.gold);
+
+  if (rivals.length > 0) {
+    const target = rivals[0];
+    const targetGold = target.gold;
+    holder.gold = targetGold;
+    target.gold = oldGold;
+    target.lastSeenAt = now;
+    return {
+      type: 'swap',
+      label: `Swapped with ${target.displayName}!`,
+      coinsDelta: targetGold - oldGold,
+      newTotalGold: holder.gold,
+      swappedWithPlayerName: target.displayName,
+      swappedWithPlayerId: target.id,
+    };
+  }
+
+  holder.gold += 750;
+  return {
+    type: 'swap',
+    label: 'Swap Bonus · +750',
+    coinsDelta: 750,
+    newTotalGold: holder.gold,
+  };
+}
+
 function spawnSharedGiftPresentInternal(
   room: AuthoritativeTreasureRoom,
   now = Date.now(),
   preferredYawDeg?: number,
   preferredPitchDeg?: number
 ): SharedGiftPresent {
-  const totalWeight = GIFT_TOY_CATALOG.reduce((sum, t) => sum + t.spawnWeight, 0);
-  let r = Math.random() * totalWeight;
-  let picked = GIFT_TOY_CATALOG[0];
-  for (const item of GIFT_TOY_CATALOG) {
-    r -= item.spawnWeight;
-    if (r <= 0) {
-      picked = item;
-      break;
+  const spawnAsTreasureBox = Boolean(room.nextGiftIsTreasureBox);
+  let toyId = TREASURE_BOX_TOY_ID;
+  let coinValue = 0;
+  let requiredWraps = 1;
+
+  if (spawnAsTreasureBox) {
+    room.nextGiftIsTreasureBox = false;
+  } else {
+    const totalWeight = GIFT_TOY_CATALOG.reduce((sum, t) => sum + t.spawnWeight, 0);
+    let r = Math.random() * totalWeight;
+    let picked = GIFT_TOY_CATALOG[0];
+    for (const item of GIFT_TOY_CATALOG) {
+      r -= item.spawnWeight;
+      if (r <= 0) {
+        picked = item;
+        break;
+      }
     }
+    toyId = picked.id;
+    coinValue =
+      picked.minCoins + Math.floor(Math.random() * (picked.maxCoins - picked.minCoins + 1));
+    requiredWraps = picked.requiresExpensiveWrap ? 2 : 1;
   }
-  const coinValue =
-    picked.minCoins + Math.floor(Math.random() * (picked.maxCoins - picked.minCoins + 1));
 
   const baseYaw =
     typeof preferredYawDeg === 'number' && Number.isFinite(preferredYawDeg)
@@ -467,15 +565,16 @@ function spawnSharedGiftPresentInternal(
 
   const fresh: SharedGiftPresent = {
     id: `gift-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-    toyId: picked.id,
+    toyId,
     coinValue,
+    ...(spawnAsTreasureBox ? { isTreasureBox: true } : {}),
     anchorYawDeg,
     anchorPitchDeg,
     spawnedAt: now,
     expiresAt: now + GIFT_MAX_CATCH_WINDOW_MS,
     status: 'active',
     wrapHits: 0,
-    requiredWraps: picked.requiresExpensiveWrap ? 2 : 1,
+    requiredWraps,
   };
   room.sharedGiftPresent = fresh;
   room.nextGiftSpawnAt = 0;
@@ -491,21 +590,51 @@ function finalizeWrappedGiftPresent(room: AuthoritativeTreasureRoom, now: number
 
   const holderId = present.wrappingByPlayerId || '';
   const holder = room.players.get(holderId);
-  const toyDef = GIFT_TOY_CATALOG.find((t) => t.id === present.toyId) || GIFT_TOY_CATALOG[0];
+  const toyDef = resolveGiftToyDef(present.toyId, present.isTreasureBox);
   const wrapDef =
     GIFT_WRAP_DEFS.find((w) => w.id === present.wrappingWithWrapId) || GIFT_WRAP_DEFS[2];
-
-  const goldRushMult =
-    room.activeEvent && room.activeEvent.type === 'GOLD_RUSH' ? 2 : 1;
-  const totalCoinsEarned = Math.round(
-    present.coinValue * (room.settings.goldMultiplier || 1) * goldRushMult
-  );
 
   present.status = 'caught';
   present.caughtByPlayerId = holder?.id || holderId;
   present.caughtByPlayerName = holder?.displayName || present.wrappingByPlayerName || 'Explorer';
   present.caughtWithWrapId = wrapDef.id;
   present.caughtAt = now;
+
+  if (present.isTreasureBox) {
+    if (holder) {
+      const surprise = rollAndApplyTreasureBoxSurprise(room, holder, now);
+      present.treasureBoxSurprise = surprise;
+      holder.xp += 120;
+      holder.gems += 12;
+      holder.lastSeenAt = now;
+
+      if (!holder.discoveredRarities.includes('legendary')) {
+        holder.discoveredRarities.push('legendary');
+      }
+      if (!holder.badges.includes('legendary-explorer')) {
+        holder.badges.push('legendary-explorer');
+      }
+
+      addActivity(room, {
+        kind: 'correct',
+        message: `${holder.displayName} opened a Treasure Box: ${surprise.label}!`,
+        teamId: holder.teamId,
+        playerName: holder.displayName,
+        goldDelta: surprise.coinsDelta,
+        rarity: 'legendary',
+      });
+    }
+
+    room.updatedAt = now;
+    persistActiveRoomsSoon();
+    return true;
+  }
+
+  const goldRushMult =
+    room.activeEvent && room.activeEvent.type === 'GOLD_RUSH' ? 2 : 1;
+  const totalCoinsEarned = Math.round(
+    present.coinValue * (room.settings.goldMultiplier || 1) * goldRushMult
+  );
 
   if (holder) {
     holder.gold += totalCoinsEarned;
@@ -550,6 +679,12 @@ function finalizeWrappedGiftPresent(room: AuthoritativeTreasureRoom, now: number
       goldDelta: totalCoinsEarned,
       rarity: mappedRarity,
     });
+  }
+
+  // Count regular presents collected -> spawn a Treasure Box automatically every 10 presents
+  room.giftPresentsCollectedCount = (room.giftPresentsCollectedCount || 0) + 1;
+  if (room.giftPresentsCollectedCount % TREASURE_BOX_EVERY_N_PRESENTS === 0) {
+    room.nextGiftIsTreasureBox = true;
   }
 
   room.updatedAt = now;
@@ -833,6 +968,8 @@ export function createOrUpdateTreasureRoom(
       nextGiftSpawnAt: 0,
       lastGiftCompassYaw: 180,
       lastGiftCompassPitch: 78,
+      giftPresentsCollectedCount: 0,
+      nextGiftIsTreasureBox: false,
     };
     rooms.set(code, room);
     persistActiveRoomsSoon();
@@ -1067,6 +1204,8 @@ export function performHostControl(
     room.recentGiftThrows = [];
     room.nextGiftSpawnAt =
       room.settings.huntMode === 'gift-hunt' ? now + GIFT_FIRST_SPAWN_DELAY_MS : 0;
+    room.giftPresentsCollectedCount = 0;
+    room.nextGiftIsTreasureBox = false;
     let botIdx = 0;
     room.players.forEach((p) => {
       if (p.isBot) {
@@ -1124,6 +1263,8 @@ export function performHostControl(
     room.sharedGiftPresent = null;
     room.recentGiftThrows = [];
     room.nextGiftSpawnAt = 0;
+    room.giftPresentsCollectedCount = 0;
+    room.nextGiftIsTreasureBox = false;
     room.teamBonusGold.clear();
     room.processedAttemptKeys.clear();
     room.playerGrammarCorrect.clear();
@@ -1931,7 +2072,11 @@ export function recordGiftHuntCatchAuthoritative(
     rarity: mappedRarity,
   });
 
-  persistActiveRoomsSoon();
+  room.giftPresentsCollectedCount = (room.giftPresentsCollectedCount || 0) + 1;
+  if (room.giftPresentsCollectedCount % TREASURE_BOX_EVERY_N_PRESENTS === 0) {
+    room.nextGiftIsTreasureBox = true;
+  }
+
   persistActiveRoomsSoon();
   const snap = serializeTreasureRoom(code, false);
   return {
@@ -2037,8 +2182,7 @@ export function recordSharedGiftThrowAuthoritative(
     };
   }
 
-  const toyDef =
-    GIFT_TOY_CATALOG.find((t) => t.id === present.toyId) || GIFT_TOY_CATALOG[0];
+  const toyDef = resolveGiftToyDef(present.toyId, present.isTreasureBox);
   const wrapDef =
     GIFT_WRAP_DEFS.find((w) => w.id === payload.wrapId) || GIFT_WRAP_DEFS[2];
   const avatarEmoji =
@@ -2046,9 +2190,11 @@ export function recordSharedGiftThrowAuthoritative(
 
   const goldRushMult =
     room.activeEvent && room.activeEvent.type === 'GOLD_RUSH' ? 2 : 1;
-  const totalCoinsEarned = Math.round(
-    present.coinValue * (room.settings.goldMultiplier || 1) * goldRushMult
-  );
+  const totalCoinsEarned = present.isTreasureBox
+    ? 0
+    : Math.round(
+        present.coinValue * (room.settings.goldMultiplier || 1) * goldRushMult
+      );
 
   // CONTESTED STEAL PATH: Another player throws a wrap while someone is wrapping -> STEAL IT!
   if (present.status === 'wrapping') {
@@ -2085,6 +2231,7 @@ export function recordSharedGiftThrowAuthoritative(
       outcome: 'stolen',
       stolenFromPlayerName: stolenFromName,
       coinsEarned: totalCoinsEarned,
+      ...(present.isTreasureBox ? { isTreasureBox: true } : {}),
       createdAt: now,
     };
     room.recentGiftThrows = [...(room.recentGiftThrows || []).slice(-12), stealEvent];
@@ -2099,13 +2246,16 @@ export function recordSharedGiftThrowAuthoritative(
       coinsEarned: totalCoinsEarned,
       toyName: toyDef.name,
       wrapId: wrapDef.id,
+      ...(present.isTreasureBox ? { isTreasureBox: true } : {}),
       throwEvent: stealEvent,
       state: snap.state,
     };
   }
 
-  // Automatic wrap power: 1 Golden/Magic Wrap = 2 Basic Wraps; Epic/Legendary require 2 wrap hits
-  const requiredWraps = present.requiredWraps ?? (toyDef.requiresExpensiveWrap ? 2 : 1);
+  // Automatic wrap power: 1 Golden/Magic Wrap = 2 Basic Wraps; Epic/Legendary require 2 wrap hits; Treasure Box opens in 1 wrap!
+  const requiredWraps = present.isTreasureBox
+    ? 1
+    : present.requiredWraps ?? (toyDef.requiresExpensiveWrap ? 2 : 1);
   const wrapPower = wrapDef.tier === 'expensive' ? 2 : 1;
   const nextHits = (present.wrapHits || 0) + wrapPower;
   present.wrapHits = nextHits;
@@ -2144,8 +2294,11 @@ export function recordSharedGiftThrowAuthoritative(
 
   // Enter live contested WRAPPING window so other connected players can throw wraps to STEAL it!
   const activeHumans = Array.from(room.players.values()).filter((p) => !p.isBot).length;
-  const wrapWindowMs =
-    activeHumans > 1 ? GIFT_WRAPPING_STEAL_WINDOW_MS : GIFT_SOLO_WRAPPING_WINDOW_MS;
+  const wrapWindowMs = present.isTreasureBox
+    ? 950
+    : activeHumans > 1
+    ? GIFT_WRAPPING_STEAL_WINDOW_MS
+    : GIFT_SOLO_WRAPPING_WINDOW_MS;
 
   present.status = 'wrapping';
   present.wrappingByPlayerId = player.id;
@@ -2166,6 +2319,7 @@ export function recordSharedGiftThrowAuthoritative(
     wrapId: wrapDef.id,
     outcome: 'wrapping',
     coinsEarned: totalCoinsEarned,
+    ...(present.isTreasureBox ? { isTreasureBox: true } : {}),
     createdAt: now,
   };
   room.recentGiftThrows = [...(room.recentGiftThrows || []).slice(-12), wrapEvent];
@@ -2179,6 +2333,7 @@ export function recordSharedGiftThrowAuthoritative(
     coinsEarned: totalCoinsEarned,
     toyName: toyDef.name,
     wrapId: wrapDef.id,
+    ...(present.isTreasureBox ? { isTreasureBox: true } : {}),
     throwEvent: wrapEvent,
     state: snap.state,
   };

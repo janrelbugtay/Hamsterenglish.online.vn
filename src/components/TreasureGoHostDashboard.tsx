@@ -604,7 +604,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
 
       const now = Date.now();
       const presentKey = snap?.sharedGiftPresent
-        ? `${snap.sharedGiftPresent.id}:${snap.sharedGiftPresent.status}:${snap.sharedGiftPresent.wrapHits || 0}:${snap.sharedGiftPresent.wrappingByPlayerId || ''}:${snap.sharedGiftPresent.stealCount || 0}:${snap.sharedGiftPresent.caughtByPlayerId || ''}`
+        ? `${snap.sharedGiftPresent.id}:${snap.sharedGiftPresent.status}:${snap.sharedGiftPresent.wrapHits || 0}:${snap.sharedGiftPresent.wrappingByPlayerId || ''}:${snap.sharedGiftPresent.stealCount || 0}:${snap.sharedGiftPresent.caughtByPlayerId || ''}:${snap.sharedGiftPresent.isTreasureBox ? 'tb' : 'g'}:${snap.sharedGiftPresent.treasureBoxSurprise?.type || ''}`
         : 'none';
       const criticalPresentChanged = presentKey !== lastPublishedPresentKeyRef.current;
 

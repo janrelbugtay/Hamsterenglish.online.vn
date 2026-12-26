@@ -674,10 +674,49 @@ export const GIFT_TOY_CATALOG: GiftToyDefinition[] = [
   },
 ];
 
+export const TREASURE_BOX_TOY_ID = 'treasure-box';
+export const TREASURE_BOX_EVERY_N_PRESENTS = 10;
+
+export type TreasureBoxSurpriseType = 'plus_1000' | 'plus_500' | 'x2' | 'x3' | 'swap';
+
+export interface TreasureBoxSurprise {
+  type: TreasureBoxSurpriseType;
+  label: string;
+  coinsDelta: number;
+  newTotalGold?: number;
+  swappedWithPlayerName?: string;
+  swappedWithPlayerId?: string;
+}
+
+export const TREASURE_BOX_TOY_DEF: GiftToyDefinition = {
+  id: TREASURE_BOX_TOY_ID,
+  name: 'Treasure Box',
+  rarity: 'legendary',
+  rarityLabel: 'Treasure',
+  minCoins: 500,
+  maxCoins: 1000,
+  requiresExpensiveWrap: false,
+  accentHex: '#F59E0B',
+  ringHex: '#FACC15',
+  spawnWeight: 0,
+};
+
+export function resolveGiftToyDef(
+  toyId?: string,
+  isTreasureBox?: boolean
+): GiftToyDefinition {
+  if (isTreasureBox || toyId === TREASURE_BOX_TOY_ID) {
+    return TREASURE_BOX_TOY_DEF;
+  }
+  return GIFT_TOY_CATALOG.find((t) => t.id === toyId) || GIFT_TOY_CATALOG[0];
+}
+
 export interface SharedGiftPresent {
   id: string;
   toyId: string;
   coinValue: number;
+  isTreasureBox?: boolean;
+  treasureBoxSurprise?: TreasureBoxSurprise;
   anchorYawDeg: number;
   anchorPitchDeg: number;
   spawnedAt: number;
@@ -710,6 +749,8 @@ export interface SharedGiftThrowEvent {
   requiredWraps?: number;
   stolenFromPlayerName?: string;
   coinsEarned?: number;
+  isTreasureBox?: boolean;
+  treasureBoxSurprise?: TreasureBoxSurprise;
   createdAt: number;
 }
 
@@ -724,6 +765,8 @@ export interface GiftThrowServerResult {
   coinsEarned?: number;
   toyName?: string;
   wrapId?: GiftWrapId;
+  isTreasureBox?: boolean;
+  treasureBoxSurprise?: TreasureBoxSurprise;
   throwEvent?: SharedGiftThrowEvent;
   error?: string;
   state?: TreasureRoomPublicState;

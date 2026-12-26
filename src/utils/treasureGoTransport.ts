@@ -22,7 +22,11 @@ import {
   SharedGiftPresent,
   SharedGiftThrowEvent,
   SubmitAnswerServerResult,
+  TREASURE_BOX_EVERY_N_PRESENTS,
+  TREASURE_BOX_TOY_ID,
   TreasureActivityItem,
+  TreasureBoxSurprise,
+  TreasureBoxSurpriseType,
   TreasureChestRarity,
   TreasureNode,
   TreasurePlayerState,
@@ -32,6 +36,7 @@ import {
   TreasureSessionSettings,
   TreasureSpecialEventType,
   TreasureTeamSummary,
+  resolveGiftToyDef,
 } from './treasureGoTypes';
 
 const ROOM_TTL_MS = 3 * 60 * 60 * 1000;
@@ -673,6 +678,8 @@ export class TreasureGoLocalHostEngine {
   nextGiftSpawnAt = 0;
   lastGiftCompassYaw = 180;
   lastGiftCompassPitch = 78;
+  giftPresentsCollectedCount = 0;
+  nextGiftIsTreasureBox = false;
 
   constructor(roomCode: string, hostId: string) {
     this.roomCode = normalizeTreasurePin(roomCode);
@@ -729,16 +736,89 @@ export class TreasureGoLocalHostEngine {
     );
   }
 
+  private rollAndApplyTreasureBoxSurprise(
+    holder: TreasurePlayerState,
+    now: number
+  ): TreasureBoxSurprise {
+    const pool: TreasureBoxSurpriseType[] = ['plus_1000', 'plus_500', 'x2', 'x3', 'swap'];
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    const oldGold = holder.gold;
+
+    if (picked === 'plus_1000') {
+      holder.gold += 1000;
+      return {
+        type: 'plus_1000',
+        label: '+1,000 Coins',
+        coinsDelta: 1000,
+        newTotalGold: holder.gold,
+      };
+    }
+    if (picked === 'plus_500') {
+      holder.gold += 500;
+      return {
+        type: 'plus_500',
+        label: '+500 Coins',
+        coinsDelta: 500,
+        newTotalGold: holder.gold,
+      };
+    }
+    if (picked === 'x2') {
+      const delta = oldGold > 0 ? oldGold : 200;
+      holder.gold = oldGold > 0 ? oldGold * 2 : 200;
+      return {
+        type: 'x2',
+        label: '×2 Coins',
+        coinsDelta: delta,
+        newTotalGold: holder.gold,
+      };
+    }
+    if (picked === 'x3') {
+      const delta = oldGold > 0 ? oldGold * 2 : 300;
+      holder.gold = oldGold > 0 ? oldGold * 3 : 300;
+      return {
+        type: 'x3',
+        label: '×3 Coins',
+        coinsDelta: delta,
+        newTotalGold: holder.gold,
+      };
+    }
+
+    const rivals = Array.from(this.players.values())
+      .filter((p) => p.id !== holder.id && p.gold > oldGold)
+      .sort((a, b) => b.gold - a.gold);
+
+    if (rivals.length > 0) {
+      const target = rivals[0];
+      const targetGold = target.gold;
+      holder.gold = targetGold;
+      target.gold = oldGold;
+      target.lastSeenAt = now;
+      return {
+        type: 'swap',
+        label: `Swapped with ${target.displayName}!`,
+        coinsDelta: targetGold - oldGold,
+        newTotalGold: holder.gold,
+        swappedWithPlayerName: target.displayName,
+        swappedWithPlayerId: target.id,
+      };
+    }
+
+    holder.gold += 750;
+    return {
+      type: 'swap',
+      label: 'Swap Bonus · +750',
+      coinsDelta: 750,
+      newTotalGold: holder.gold,
+    };
+  }
+
   private spawnSharedGift(
     now: number,
     anchorYawDeg?: number,
     anchorPitchDeg?: number,
     spawnedByPlayerId?: string
   ) {
-    const toy = pickWeightedGiftToy();
-    const coinValue = Math.round(
-      toy.minCoins + Math.random() * (toy.maxCoins - toy.minCoins)
-    );
+    const spawnAsTreasureBox = this.nextGiftIsTreasureBox;
     const yaw =
       typeof anchorYawDeg === 'number' && Number.isFinite(anchorYawDeg)
         ? (anchorYawDeg + 360) % 360
@@ -749,6 +829,34 @@ export class TreasureGoLocalHostEngine {
         : 74 + Math.random() * 14;
     this.lastGiftCompassYaw = yaw;
     this.lastGiftCompassPitch = pitch;
+
+    if (spawnAsTreasureBox) {
+      this.nextGiftIsTreasureBox = false;
+      this.sharedGiftPresent = {
+        id: `gift-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        toyId: TREASURE_BOX_TOY_ID,
+        coinValue: 0,
+        isTreasureBox: true,
+        anchorYawDeg: yaw,
+        anchorPitchDeg: pitch,
+        spawnedAt: now,
+        expiresAt: now + GIFT_MAX_CATCH_WINDOW_MS,
+        status: 'active',
+        wrapHits: 0,
+        requiredWraps: 1,
+        spawnedByPlayerId: spawnedByPlayerId || undefined,
+      };
+      this.addActivity({
+        kind: 'discovery',
+        message: 'A Treasure Box appeared!',
+      });
+      return;
+    }
+
+    const toy = pickWeightedGiftToy();
+    const coinValue = Math.round(
+      toy.minCoins + Math.random() * (toy.maxCoins - toy.minCoins)
+    );
     this.sharedGiftPresent = {
       id: `gift-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       toyId: toy.id,
@@ -775,13 +883,9 @@ export class TreasureGoLocalHostEngine {
 
     const holderId = present.wrappingByPlayerId || '';
     const holder = this.players.get(holderId);
-    const toyDef = GIFT_TOY_CATALOG.find((t) => t.id === present.toyId) || GIFT_TOY_CATALOG[0];
+    const toyDef = resolveGiftToyDef(present.toyId, present.isTreasureBox);
     const wrapDef =
       GIFT_WRAP_DEFS.find((w) => w.id === present.wrappingWithWrapId) || GIFT_WRAP_DEFS[2];
-    const goldRushMult = this.activeEvent?.type === 'GOLD_RUSH' ? 2 : 1;
-    const totalCoinsEarned = Math.round(
-      present.coinValue * (this.settings.goldMultiplier || 1) * goldRushMult
-    );
 
     present.status = 'caught';
     present.caughtByPlayerId = holder?.id || holderId;
@@ -789,6 +893,33 @@ export class TreasureGoLocalHostEngine {
       holder?.displayName || present.wrappingByPlayerName || 'Explorer';
     present.caughtWithWrapId = wrapDef.id;
     present.caughtAt = now;
+
+    if (present.isTreasureBox) {
+      if (holder) {
+        const surprise = this.rollAndApplyTreasureBoxSurprise(holder, now);
+        present.treasureBoxSurprise = surprise;
+        holder.xp += 120;
+        holder.gems += 12;
+        holder.lastSeenAt = now;
+        if (!holder.discoveredRarities.includes('legendary')) {
+          holder.discoveredRarities.push('legendary');
+        }
+        this.addActivity({
+          kind: 'correct',
+          message: `${holder.displayName} opened a Treasure Box: ${surprise.label}!`,
+          teamId: holder.teamId,
+          playerName: holder.displayName,
+          goldDelta: surprise.coinsDelta,
+          rarity: 'legendary',
+        });
+      }
+      return true;
+    }
+
+    const goldRushMult = this.activeEvent?.type === 'GOLD_RUSH' ? 2 : 1;
+    const totalCoinsEarned = Math.round(
+      present.coinValue * (this.settings.goldMultiplier || 1) * goldRushMult
+    );
 
     if (holder) {
       holder.gold += totalCoinsEarned;
@@ -821,6 +952,11 @@ export class TreasureGoLocalHostEngine {
         goldDelta: totalCoinsEarned,
         rarity: mappedRarity,
       });
+    }
+
+    this.giftPresentsCollectedCount = (this.giftPresentsCollectedCount || 0) + 1;
+    if (this.giftPresentsCollectedCount % TREASURE_BOX_EVERY_N_PRESENTS === 0) {
+      this.nextGiftIsTreasureBox = true;
     }
 
     return true;
@@ -966,6 +1102,8 @@ export class TreasureGoLocalHostEngine {
       this.recentGiftThrows = [];
       this.nextGiftSpawnAt =
         this.settings.huntMode === 'gift-hunt' ? now + GIFT_FIRST_SPAWN_DELAY_MS : 0;
+      this.giftPresentsCollectedCount = 0;
+      this.nextGiftIsTreasureBox = false;
       this.addActivity({
         kind: 'event',
         message:
@@ -994,6 +1132,8 @@ export class TreasureGoLocalHostEngine {
       this.endedAt = null;
       this.sharedGiftPresent = null;
       this.recentGiftThrows = [];
+      this.giftPresentsCollectedCount = 0;
+      this.nextGiftIsTreasureBox = false;
       this.activeEvent = null;
       this.players.forEach((p) => {
         p.gold = 0;
@@ -1123,13 +1263,15 @@ export class TreasureGoLocalHostEngine {
       };
     }
 
-    const toyDef = GIFT_TOY_CATALOG.find((t) => t.id === present.toyId) || GIFT_TOY_CATALOG[0];
+    const toyDef = resolveGiftToyDef(present.toyId, present.isTreasureBox);
     const wrapDef = GIFT_WRAP_DEFS.find((w) => w.id === payload.wrapId) || GIFT_WRAP_DEFS[2];
     const avatarEmoji = EXPLORER_AVATARS.find((a) => a.id === player.avatarId)?.emoji || '🧭';
     const goldRushMult = this.activeEvent?.type === 'GOLD_RUSH' ? 2 : 1;
-    const totalCoinsEarned = Math.round(
-      present.coinValue * (this.settings.goldMultiplier || 1) * goldRushMult
-    );
+    const totalCoinsEarned = present.isTreasureBox
+      ? 0
+      : Math.round(
+          present.coinValue * (this.settings.goldMultiplier || 1) * goldRushMult
+        );
 
     // CONTESTED STEAL PATH: Another player throws a wrap while someone is wrapping -> STEAL IT!
     if (present.status === 'wrapping') {
@@ -1164,6 +1306,7 @@ export class TreasureGoLocalHostEngine {
         outcome: 'stolen',
         stolenFromPlayerName: stolenFromName,
         coinsEarned: totalCoinsEarned,
+        ...(present.isTreasureBox ? { isTreasureBox: true } : {}),
         createdAt: now,
       };
       this.recentGiftThrows = [...this.recentGiftThrows.slice(-11), stealEvent];
@@ -1176,12 +1319,15 @@ export class TreasureGoLocalHostEngine {
         coinsEarned: totalCoinsEarned,
         toyName: toyDef.name,
         wrapId: wrapDef.id,
+        ...(present.isTreasureBox ? { isTreasureBox: true } : {}),
         throwEvent: stealEvent,
         state: this.getPublicState(),
       };
     }
 
-    const requiredWraps = present.requiredWraps ?? (toyDef.requiresExpensiveWrap ? 2 : 1);
+    const requiredWraps = present.isTreasureBox
+      ? 1
+      : present.requiredWraps ?? (toyDef.requiresExpensiveWrap ? 2 : 1);
     const wrapPower = wrapDef.tier === 'expensive' ? 2 : 1;
     const nextHits = (present.wrapHits || 0) + wrapPower;
     present.wrapHits = nextHits;
@@ -1215,8 +1361,11 @@ export class TreasureGoLocalHostEngine {
     }
 
     const activeHumans = Array.from(this.players.values()).filter((p) => !p.isBot).length;
-    const wrapWindowMs =
-      activeHumans > 1 ? GIFT_WRAPPING_STEAL_WINDOW_MS : GIFT_SOLO_WRAPPING_WINDOW_MS;
+    const wrapWindowMs = present.isTreasureBox
+      ? 950
+      : activeHumans > 1
+      ? GIFT_WRAPPING_STEAL_WINDOW_MS
+      : GIFT_SOLO_WRAPPING_WINDOW_MS;
 
     present.status = 'wrapping';
     present.wrappingByPlayerId = player.id;
@@ -1236,6 +1385,7 @@ export class TreasureGoLocalHostEngine {
       wrapId: wrapDef.id,
       outcome: 'wrapping',
       coinsEarned: totalCoinsEarned,
+      ...(present.isTreasureBox ? { isTreasureBox: true } : {}),
       createdAt: now,
     };
     this.recentGiftThrows = [...this.recentGiftThrows.slice(-11), wrapEvent];
@@ -1247,6 +1397,7 @@ export class TreasureGoLocalHostEngine {
       coinsEarned: totalCoinsEarned,
       toyName: toyDef.name,
       wrapId: wrapDef.id,
+      ...(present.isTreasureBox ? { isTreasureBox: true } : {}),
       throwEvent: wrapEvent,
       state: this.getPublicState(),
     };

@@ -371,6 +371,38 @@ class TreasureGoAudioEngine {
     });
   }
 
+  public playTreasureBoxSpawn(): void {
+    // Deep regal chest rumble + twinkling golden mystery chimes
+    this.playPitchSlide(130, 260, 0, 0.22, 'sine', 0.16);
+    this.playFilteredNoise(0.02, 0.3, 1200, 3800, 1.8, 0.09, 'bandpass');
+    const mystery = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98, 2093];
+    mystery.forEach((n, idx) => {
+      const t = 0.06 + idx * 0.06;
+      this.playFilteredTone(n, n, t, 0.45, 'triangle', 4200, 0.13);
+      this.playTone(n * 1.5, t + 0.015, 0.28, 'sine', 0.05);
+    });
+  }
+
+  public playTreasureBoxOpen(): void {
+    // Crisp latch click + lid pop + triumphant jackpot fanfare + coin shower
+    this.playPitchSlide(190, 92, 0, 0.09, 'triangle', 0.18);
+    this.playFilteredNoise(0.02, 0.18, 2000, 620, 1.1, 0.16, 'bandpass');
+    this.playPitchSlide(280, 1120, 0.05, 0.22, 'sine', 0.14);
+
+    const jackpot = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98, 2093];
+    jackpot.forEach((n, idx) => {
+      const t = 0.11 + idx * 0.065;
+      this.playFilteredTone(n, n, t, 0.48, 'triangle', 4800, 0.16);
+      this.playTone(n * 0.5, t, 0.42, 'sine', 0.085);
+      this.playTone(n * 2, t + 0.01, 0.25, 'sine', 0.055);
+    });
+
+    const coinStart = 0.58;
+    [1318.5, 1567.98, 1760, 2093, 2637].forEach((n, idx) => {
+      this.playTone(n, coinStart + idx * 0.055, 0.2, 'sine', 0.11);
+    });
+  }
+
   public playCorrectAnswer(): void {
     // Joyful layered marimba/bell major-9th chime + bright sparkle tail
     this.playPitchSlide(260, 520, 0, 0.055, 'sine', 0.1);
