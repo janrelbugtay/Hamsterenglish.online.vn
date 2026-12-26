@@ -6881,6 +6881,13 @@ export function SumoRoyaleMultiplayer({
                                 : null
                             )}
                             winner={bRingOutName}
+                            winnerSide={
+                              m.ringOutWinnerId
+                                ? m.ringOutWinnerId === m.leftId
+                                  ? 'left'
+                                  : 'right'
+                                : null
+                            }
                             leftPushing={bLeftPushing}
                             rightPushing={bRightPushing}
                             leftStunned={bLeftIsMe && studentStunned}
@@ -6938,6 +6945,7 @@ export function SumoRoyaleMultiplayer({
                 <PushWarsArena3D
                   pushPos={battlePosToPushPercent(liveBattlePos, displayWinnerSide)}
                   winner={ringOutWinnerName}
+                  winnerSide={displayWinnerSide}
                   leftPushing={isLeftPushingNow}
                   rightPushing={isRightPushingNow}
                   leftStunned={isFightingInDisplay && amILeftInDisplay && studentStunned}
@@ -7310,6 +7318,15 @@ export function SumoRoyaleMultiplayer({
                                 : null
                             )}
                             winner={bWin?.name || null}
+                            winnerSide={
+                              m.winnerId
+                                ? m.winnerId === m.leftId
+                                  ? 'left'
+                                  : m.winnerId === m.rightId
+                                  ? 'right'
+                                  : null
+                                : null
+                            }
                             leftCharacter={bLeft?.character || 'warrior_mouse'}
                             rightCharacter={bRight?.character || 'mia'}
                             leftName={bLeft?.name || 'Blue Fighter'}
@@ -7358,6 +7375,7 @@ export function SumoRoyaleMultiplayer({
                     showcaseWinnerSide
                   )}
                   winner={winnerDisplay?.name || null}
+                  winnerSide={showcaseWinnerSide}
                   leftCharacter={showcaseLeft?.character || 'warrior_mouse'}
                   rightCharacter={showcaseRight?.character || 'mia'}
                   leftName={showcaseLeft?.name || 'Blue Fighter'}
@@ -8803,6 +8821,7 @@ export function SumoRoyaleMultiplayer({
                       primaryLeftWon ? 'left' : primaryRightWon ? 'right' : null
                     )}
                     winner={primaryWinnerName}
+                    winnerSide={primaryLeftWon ? 'left' : primaryRightWon ? 'right' : null}
                     leftPushing={primaryLeftPushing}
                     rightPushing={primaryRightPushing}
                     leftCharacter={primaryLeft.character}
@@ -9093,6 +9112,7 @@ export function SumoRoyaleMultiplayer({
                               leftWon ? 'left' : rightWon ? 'right' : null
                             )}
                             winner={winnerName}
+                            winnerSide={leftWon ? 'left' : rightWon ? 'right' : null}
                             leftPushing={leftPushingNow}
                             rightPushing={rightPushingNow}
                             leftCharacter={left.character}

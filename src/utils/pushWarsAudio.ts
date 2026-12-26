@@ -8,6 +8,8 @@
 export type PushWarsSfxType =
   | 'round_start'
   | 'push'
+  | 'kick_push'
+  | 'head_push'
   | 'mega_push'
   | 'clash_together'
   | 'pushed_back'
@@ -158,6 +160,60 @@ export function playPushWarsSFX(type: PushWarsSfxType, intensity = 1): void {
         startTime: now + 0.038,
         duration: 0.085,
         gain: 0.16,
+      });
+      return;
+    }
+
+    if (type === 'kick_push') {
+      // Crisp martial whoosh + punchy boot thwack
+      playFilteredNoise(ctx, {
+        filterType: 'bandpass',
+        freqStart: 1800,
+        freqEnd: 520,
+        q: 1.8,
+        startTime: now,
+        duration: 0.11,
+        gain: 0.24 * clampedIntensity,
+      });
+      playTone(ctx, {
+        type: 'triangle',
+        freqStart: 280,
+        freqEnd: 78,
+        startTime: now + 0.03,
+        duration: 0.14,
+        gain: 0.34 * clampedIntensity,
+        attack: 0.004,
+      });
+      playTone(ctx, {
+        type: 'sine',
+        freqStart: 620,
+        freqEnd: 940,
+        startTime: now + 0.045,
+        duration: 0.09,
+        gain: 0.16 * clampedIntensity,
+      });
+      return;
+    }
+
+    if (type === 'head_push') {
+      // Playful cartoon boing/bonk head-ram impact
+      playTone(ctx, {
+        type: 'sine',
+        freqStart: 190,
+        freqEnd: 420,
+        startTime: now,
+        duration: 0.12,
+        gain: 0.3 * clampedIntensity,
+        attack: 0.005,
+      });
+      playTone(ctx, {
+        type: 'triangle',
+        freqStart: 360,
+        freqEnd: 115,
+        startTime: now + 0.025,
+        duration: 0.15,
+        gain: 0.28 * clampedIntensity,
+        attack: 0.005,
       });
       return;
     }

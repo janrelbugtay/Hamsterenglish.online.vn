@@ -757,8 +757,12 @@ export function Sumo({
               clearAllQuestionTimers();
               clearTeamStunTimers();
               const st = stateRef.current;
-              const curLeftHp = committedHpRef.current.left;
-              const curRightHp = committedHpRef.current.right;
+              const curLeftHp = isPushWars
+                ? committedPushPosRef.current
+                : committedHpRef.current.left;
+              const curRightHp = isPushWars
+                ? 100 - committedPushPosRef.current
+                : committedHpRef.current.right;
               let timeWinner: string = 'Draw';
               if (curLeftHp > curRightHp) {
                 timeWinner = 'Blue Team';
@@ -1100,8 +1104,12 @@ export function Sumo({
     clearAllQuestionTimers();
     clearTeamStunTimers();
 
-    const curLeftHp = committedHpRef.current.left;
-    const curRightHp = committedHpRef.current.right;
+    const curLeftHp = isPushWars
+      ? committedPushPosRef.current
+      : committedHpRef.current.left;
+    const curRightHp = isPushWars
+      ? 100 - committedPushPosRef.current
+      : committedHpRef.current.right;
     let earlyWinner: string = 'Draw';
 
     if (curLeftHp > curRightHp) {
@@ -3881,6 +3889,7 @@ export function Sumo({
               <PushWarsArena3D
                 pushPos={battlePos}
                 winner={winner}
+                winnerSide={winner === 'Blue Team' ? 'left' : winner === 'Red Team' ? 'right' : null}
                 leftPushing={leftTeam.pushing}
                 rightPushing={rightTeam.pushing}
                 leftStunned={leftTeam.stunned}

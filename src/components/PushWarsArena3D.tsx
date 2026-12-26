@@ -124,7 +124,7 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     swatches: ['#ef4444', '#b91c1c', '#fb923c', '#1e293b'],
     readyImg: '/images/pushwars/blaze-ready.png',
     img: '/images/pushwars/blaze-push.png',
-    pushedImg: '/images/pushwars/blaze-push.png',
+    pushedImg: '/images/pushwars/blaze-pushed.png',
     winImg: '/images/pushwars/blaze-ready.png',
   },
   {
@@ -175,7 +175,7 @@ export const PUSH_WARS_CHARACTER_OPTIONS: PushWarsCharacterOption[] = [
     swatches: ['#14b8a6', '#0f766e', '#99f6e4', '#ffffff'],
     readyImg: '/images/pushwars/aqua-ready.png',
     img: '/images/pushwars/aqua-push.png',
-    pushedImg: '/images/pushwars/aqua-push.png',
+    pushedImg: '/images/pushwars/aqua-pushed.png',
     winImg: '/images/pushwars/aqua-ready.png',
   },
   {
@@ -318,13 +318,18 @@ export function getContrastingPushWarsPair(
   return { leftMeta, rightMeta };
 }
 
+type PushMoveStyle = 'palm' | 'kick' | 'head';
+type ArenaPose = 'push' | 'kick' | 'head' | 'pushed' | 'win';
+
 type SpriteKey =
   | 'boy-ready'
   | 'boy-push'
+  | 'boy-kick'
   | 'boy-pushed'
   | 'boy-win'
   | 'girl-ready'
   | 'girl-push'
+  | 'girl-head'
   | 'girl-pushed'
   | 'girl-win'
   | 'volt-ready'
@@ -333,12 +338,16 @@ type SpriteKey =
   | 'jade-push'
   | 'blaze-ready'
   | 'blaze-push'
+  | 'blaze-kick'
+  | 'blaze-pushed'
   | 'nova-ready'
   | 'nova-push'
   | 'tango-ready'
   | 'tango-push'
   | 'aqua-ready'
   | 'aqua-push'
+  | 'aqua-head'
+  | 'aqua-pushed'
   | 'frost-ready'
   | 'frost-push'
   | 'berry-ready'
@@ -351,10 +360,12 @@ type SpriteKey =
 const SPRITE_URLS: Record<SpriteKey, string> = {
   'boy-ready': '/images/pushwars/boy-ready.png',
   'boy-push': '/images/pushwars/boy-push.png',
+  'boy-kick': '/images/pushwars/boy-kick.png',
   'boy-pushed': '/images/pushwars/boy-pushed.png',
   'boy-win': '/images/pushwars/boy-win.png',
   'girl-ready': '/images/pushwars/girl-ready.png',
   'girl-push': '/images/pushwars/girl-push.png',
+  'girl-head': '/images/pushwars/girl-head.png',
   'girl-pushed': '/images/pushwars/girl-pushed.png',
   'girl-win': '/images/pushwars/girl-win.png',
   'volt-ready': '/images/pushwars/volt-ready.png',
@@ -363,12 +374,16 @@ const SPRITE_URLS: Record<SpriteKey, string> = {
   'jade-push': '/images/pushwars/jade-push.png',
   'blaze-ready': '/images/pushwars/blaze-ready.png',
   'blaze-push': '/images/pushwars/blaze-push.png',
+  'blaze-kick': '/images/pushwars/blaze-kick.png',
+  'blaze-pushed': '/images/pushwars/blaze-pushed.png',
   'nova-ready': '/images/pushwars/nova-ready.png',
   'nova-push': '/images/pushwars/nova-push.png',
   'tango-ready': '/images/pushwars/tango-ready.png',
   'tango-push': '/images/pushwars/tango-push.png',
   'aqua-ready': '/images/pushwars/aqua-ready.png',
   'aqua-push': '/images/pushwars/aqua-push.png',
+  'aqua-head': '/images/pushwars/aqua-head.png',
+  'aqua-pushed': '/images/pushwars/aqua-pushed.png',
   'frost-ready': '/images/pushwars/frost-ready.png',
   'frost-push': '/images/pushwars/frost-push.png',
   'berry-ready': '/images/pushwars/berry-ready.png',
@@ -387,22 +402,35 @@ interface PalmAnchorSpec {
 
 const SPRITE_PALM_ANCHOR: Record<string, PalmAnchorSpec> = {
   'boy-push': { palmFrontFromCenter: 0.498, palmYRatio: 0.647, defaultAspect: 512 / 485 },
+  'boy-kick': { palmFrontFromCenter: 0.495, palmYRatio: 0.48, defaultAspect: 411 / 512 },
   'boy-pushed': { palmFrontFromCenter: 0.213, palmYRatio: 0.706, defaultAspect: 505 / 512 },
   'girl-push': { palmFrontFromCenter: 0.5, palmYRatio: 0.635, defaultAspect: 488 / 512 },
+  'girl-head': { palmFrontFromCenter: 0.495, palmYRatio: 0.66, defaultAspect: 393 / 512 },
   'girl-pushed': { palmFrontFromCenter: 0.5, palmYRatio: 0.717, defaultAspect: 499 / 512 },
   'volt-push': { palmFrontFromCenter: 0.497, palmYRatio: 0.61, defaultAspect: 0.7304 },
   'jade-push': { palmFrontFromCenter: 0.497, palmYRatio: 0.645, defaultAspect: 0.7155 },
   'blaze-push': { palmFrontFromCenter: 0.497, palmYRatio: 0.686, defaultAspect: 0.7025 },
+  'blaze-kick': { palmFrontFromCenter: 0.495, palmYRatio: 0.45, defaultAspect: 437 / 512 },
+  'blaze-pushed': { palmFrontFromCenter: 0.28, palmYRatio: 0.68, defaultAspect: 439 / 512 },
   'nova-push': { palmFrontFromCenter: 0.497, palmYRatio: 0.598, defaultAspect: 0.6652 },
   'tango-push': { palmFrontFromCenter: 0.497, palmYRatio: 0.659, defaultAspect: 0.7973 },
   'aqua-push': { palmFrontFromCenter: 0.497, palmYRatio: 0.658, defaultAspect: 0.761 },
+  'aqua-head': { palmFrontFromCenter: 0.495, palmYRatio: 0.77, defaultAspect: 463 / 512 },
+  'aqua-pushed': { palmFrontFromCenter: 0.495, palmYRatio: 0.63, defaultAspect: 1.0 },
   'frost-push': { palmFrontFromCenter: 0.497, palmYRatio: 0.659, defaultAspect: 0.7464 },
   'berry-push': { palmFrontFromCenter: 0.497, palmYRatio: 0.7, defaultAspect: 0.7464 },
   'kiwi-push': { palmFrontFromCenter: 0.497, palmYRatio: 0.676, defaultAspect: 0.7111 },
   'coral-push': { palmFrontFromCenter: 0.497, palmYRatio: 0.689, defaultAspect: 0.698 },
 };
 
-function getPalmAnchor(charId: PushWarsCharacterId, pose: 'push' | 'pushed'): PalmAnchorSpec {
+function hasDedicatedSprite(charId: PushWarsCharacterId, pose: 'kick' | 'head' | 'pushed'): boolean {
+  if (pose === 'kick') return charId === 'blaze' || charId === 'boy';
+  if (pose === 'head') return charId === 'aqua' || charId === 'girl';
+  if (pose === 'pushed') return charId === 'boy' || charId === 'girl' || charId === 'blaze' || charId === 'aqua';
+  return false;
+}
+
+function getPalmAnchor(charId: PushWarsCharacterId, pose: Exclude<ArenaPose, 'win'>): PalmAnchorSpec {
   return (
     SPRITE_PALM_ANCHOR[`${charId}-${pose}`] ||
     SPRITE_PALM_ANCHOR[`${charId}-push`] ||
@@ -412,19 +440,44 @@ function getPalmAnchor(charId: PushWarsCharacterId, pose: 'push' | 'pushed'): Pa
 
 function resolveArenaSpriteKey(
   charId: PushWarsCharacterId,
-  pose: 'push' | 'pushed' | 'win'
+  pose: ArenaPose
 ): SpriteKey {
   if (pose === 'win') {
     if (charId === 'boy') return 'boy-win';
     if (charId === 'girl') return 'girl-win';
     return `${charId}-ready` as SpriteKey;
   }
+  if (pose === 'kick') {
+    if (charId === 'blaze') return 'blaze-kick';
+    if (charId === 'boy') return 'boy-kick';
+    return `${charId}-push` as SpriteKey;
+  }
+  if (pose === 'head') {
+    if (charId === 'aqua') return 'aqua-head';
+    if (charId === 'girl') return 'girl-head';
+    return `${charId}-push` as SpriteKey;
+  }
   if (pose === 'pushed') {
     if (charId === 'boy') return 'boy-pushed';
     if (charId === 'girl') return 'girl-pushed';
+    if (charId === 'blaze') return 'blaze-pushed';
+    if (charId === 'aqua') return 'aqua-pushed';
     return `${charId}-push` as SpriteKey;
   }
   return `${charId}-push` as SpriteKey;
+}
+
+function pickNextPushMoveStyle(charId: PushWarsCharacterId, moveCount: number): PushMoveStyle {
+  if (hasDedicatedSprite(charId, 'kick')) {
+    const seq: PushMoveStyle[] = ['kick', 'palm', 'kick', 'head'];
+    return seq[moveCount % seq.length];
+  }
+  if (hasDedicatedSprite(charId, 'head')) {
+    const seq: PushMoveStyle[] = ['head', 'palm', 'head', 'kick'];
+    return seq[moveCount % seq.length];
+  }
+  const seq: PushMoveStyle[] = ['kick', 'head', 'palm'];
+  return seq[moveCount % seq.length];
 }
 
 const spriteCache: Partial<Record<SpriteKey, HTMLImageElement>> = {};
@@ -538,9 +591,18 @@ export const PushWarsEnvironment: React.FC<PushWarsEnvironmentProps> = ({
 
   const { leftMeta, rightMeta } = getContrastingPushWarsPair(leftCharacter, rightCharacter);
 
-  const blueWinningAll = winnerSide === 'left' || winner === 'Blue Team' || clamped >= 99.5;
+  const blueWinningAll =
+    winnerSide === 'left'
+      ? true
+      : winnerSide === 'right'
+      ? false
+      : clamped >= 99.5 || winner === 'Blue Team';
   const pinkWinningAll =
-    winnerSide === 'right' || winner === 'Pink Team' || winner === 'Red Team' || clamped <= 0.5;
+    winnerSide === 'right'
+      ? true
+      : winnerSide === 'left'
+      ? false
+      : clamped <= 0.5 || winner === 'Pink Team' || winner === 'Red Team';
   const isVictory = blueWinningAll || pinkWinningAll;
 
   useEffect(() => {
@@ -624,6 +686,7 @@ export const PushWarsEnvironment: React.FC<PushWarsEnvironmentProps> = ({
 export interface PushWarsArena3DProps {
   pushPos: number;
   winner: string | null;
+  winnerSide?: 'left' | 'right' | null;
   leftPushing?: boolean;
   rightPushing?: boolean;
   leftStunned?: boolean;
@@ -839,6 +902,7 @@ function drawForkedLightning(
 export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
   pushPos,
   winner,
+  winnerSide = null,
   leftPushing = false,
   rightPushing = false,
   leftStunned = false,
@@ -862,6 +926,7 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
   const propsRef = useRef({
     pushPos,
     winner,
+    winnerSide,
     leftPushing,
     rightPushing,
     leftStunned,
@@ -880,6 +945,7 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
   propsRef.current = {
     pushPos,
     winner,
+    winnerSide,
     leftPushing,
     rightPushing,
     leftStunned,
@@ -902,6 +968,10 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
     elapsed: 0,
     leftPushTimer: 0,
     rightPushTimer: 0,
+    leftMoveStyle: 'palm' as PushMoveStyle,
+    rightMoveStyle: 'palm' as PushMoveStyle,
+    leftMoveCount: 0,
+    rightMoveCount: 0,
     leftPushedBackTimer: 0,
     rightPushedBackTimer: 0,
     leftSuperTimer: 0,
@@ -911,6 +981,7 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
     mutualClashTimer: 0,
     mutualClashPower: 0,
     clashSparkAccum: 0,
+    dangerSweatAccum: 0,
     shakeTime: 0,
     shakeIntensity: 0,
     victoryTime: 0,
@@ -988,16 +1059,26 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
     }
 
     const nowT = sim.elapsed;
+    let chosenStyle: PushMoveStyle = 'palm';
     if (isLeft) {
-      sim.leftPushTimer = isSuper ? 0.92 : 0.66;
-      sim.rightPushedBackTimer = isSuper ? 0.98 : 0.72;
+      chosenStyle = pickNextPushMoveStyle(propsRef.current.leftChar, sim.leftMoveCount++);
+      sim.leftMoveStyle = chosenStyle;
+      sim.leftPushTimer = isSuper ? 0.96 : 0.74;
+      sim.rightPushedBackTimer = isSuper ? 1.05 : 0.82;
       if (isSuper) sim.leftSuperTimer = 1.05;
       sim.lastLeftPushAt = nowT;
     } else {
-      sim.rightPushTimer = isSuper ? 0.92 : 0.66;
-      sim.leftPushedBackTimer = isSuper ? 0.98 : 0.72;
+      chosenStyle = pickNextPushMoveStyle(propsRef.current.rightChar, sim.rightMoveCount++);
+      sim.rightMoveStyle = chosenStyle;
+      sim.rightPushTimer = isSuper ? 0.96 : 0.74;
+      sim.leftPushedBackTimer = isSuper ? 1.05 : 0.82;
       if (isSuper) sim.rightSuperTimer = 1.05;
       sim.lastRightPushAt = nowT;
+    }
+    if (chosenStyle === 'kick') {
+      playPushWarsSFX('kick_push', isSuper ? 1.25 : 1);
+    } else if (chosenStyle === 'head') {
+      playPushWarsSFX('head_push', isSuper ? 1.25 : 1);
     }
 
     const oppositeLast = isLeft ? sim.lastRightPushAt : sim.lastLeftPushAt;
@@ -1197,8 +1278,16 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
 
     if (!isMutualClash) {
       const words = isSuper
-        ? ['MEGA PUSH!', 'POWER SURGE!', 'SUPER SHOVE!']
-        : ['PUSH!', 'SHOVE!', 'BOOM!'];
+        ? chosenStyle === 'kick'
+          ? ['MEGA KICK!', 'SUPER KICK!']
+          : chosenStyle === 'head'
+          ? ['MEGA HEADBUTT!', 'HEAD SLAM!']
+          : ['MEGA PUSH!', 'POWER SURGE!']
+        : chosenStyle === 'kick'
+        ? ['KICK PUSH!', 'BOOT SHOVE!']
+        : chosenStyle === 'head'
+        ? ['HEAD PUSH!', 'BONK PUSH!']
+        : ['PUSH!', 'STRONG!', 'BOOM!'];
       sim.pops.push({
         text: words[Math.floor(Math.random() * words.length)],
         x: splitX + pushDir * 18,
@@ -1206,7 +1295,7 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
         vy: -56,
         color: isSuper ? '#fde047' : '#ffffff',
         stroke: activeMeta.accent,
-        scale: isSuper ? 1.18 : 0.96,
+        scale: isSuper ? 1.18 : 0.98,
         rot: pushDir * -0.1 + (Math.random() - 0.5) * 0.1,
         life: 0,
         maxLife: 0.78,
@@ -1223,8 +1312,9 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
       const isLeft = diff > 0;
       const nowT = sim.elapsed;
       if (isLeft) {
-        sim.leftPushTimer = 0.52;
-        sim.rightPushedBackTimer = 0.58;
+        sim.leftMoveStyle = pickNextPushMoveStyle(propsRef.current.leftChar, sim.leftMoveCount++);
+        sim.leftPushTimer = 0.62;
+        sim.rightPushedBackTimer = 0.68;
         if (nowT - sim.lastRightPushAt <= 1.55) {
           sim.mutualClashTimer = Math.max(sim.mutualClashTimer, 0.95);
           sim.mutualClashPower = Math.max(sim.mutualClashPower, 0.8);
@@ -1232,8 +1322,9 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
         }
         sim.lastLeftPushAt = nowT;
       } else {
-        sim.rightPushTimer = 0.52;
-        sim.leftPushedBackTimer = 0.58;
+        sim.rightMoveStyle = pickNextPushMoveStyle(propsRef.current.rightChar, sim.rightMoveCount++);
+        sim.rightPushTimer = 0.62;
+        sim.leftPushedBackTimer = 0.68;
         if (nowT - sim.lastLeftPushAt <= 1.55) {
           sim.mutualClashTimer = Math.max(sim.mutualClashTimer, 0.95);
           sim.mutualClashPower = Math.max(sim.mutualClashPower, 0.8);
@@ -1286,15 +1377,27 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
       const H = canvas.height / dpr;
 
       const targetPos = Math.max(0, Math.min(100, p.pushPos));
-      const blueWonAll =
-        p.winner === 'Blue Team' ||
-        (Boolean(p.winner) && Boolean(p.leftName) && p.winner === p.leftName) ||
-        targetPos >= 99.5;
-      const pinkWonAll =
-        p.winner === 'Pink Team' ||
-        p.winner === 'Red Team' ||
-        (Boolean(p.winner) && Boolean(p.rightName) && p.winner === p.rightName) ||
-        targetPos <= 0.5;
+      let blueWonAll = false;
+      let pinkWonAll = false;
+      if (p.winnerSide === 'left') {
+        blueWonAll = true;
+      } else if (p.winnerSide === 'right') {
+        pinkWonAll = true;
+      } else if (targetPos >= 99.5) {
+        blueWonAll = true;
+      } else if (targetPos <= 0.5) {
+        pinkWonAll = true;
+      } else if (p.winner) {
+        if (p.winner === 'Blue Team') {
+          blueWonAll = true;
+        } else if (p.winner === 'Red Team' || p.winner === 'Pink Team') {
+          pinkWonAll = true;
+        } else if (p.leftName && p.winner === p.leftName && p.winner !== p.rightName) {
+          blueWonAll = true;
+        } else if (p.rightName && p.winner === p.rightName && p.winner !== p.leftName) {
+          pinkWonAll = true;
+        }
+      }
       const anyWonAll = blueWonAll || pinkWonAll;
 
       const effectiveTarget = blueWonAll ? 100 : pinkWonAll ? 0 : targetPos;
@@ -1536,25 +1639,28 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
       const drawCharacter = (
         side: 'left' | 'right',
         charId: PushWarsCharacterId,
-        pose: 'push' | 'pushed' | 'win',
+        pose: ArenaPose,
         centerX: number,
         bottomY: number,
         scaleX: number,
         scaleY: number,
         rotation: number,
-        superActive: boolean
+        superActive: boolean,
+        mood: 'neutral' | 'strong' | 'danger' = 'neutral'
       ) => {
         const spriteKey: SpriteKey = resolveArenaSpriteKey(charId, pose);
         const img = getSprite(spriteKey) || getSprite(resolveArenaSpriteKey(charId, 'push'));
 
         ctx.save();
         ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+        const liftFromFloor = Math.max(0, floorY - bottomY);
+        const shadowShrink = Math.max(0.68, 1 - liftFromFloor / Math.max(120, charBaseH * 0.9));
         ctx.beginPath();
         ctx.ellipse(
           centerX,
           floorY + 3,
-          charBaseH * 0.34 * scaleX,
-          Math.max(8, charBaseH * 0.058),
+          charBaseH * 0.34 * scaleX * shadowShrink,
+          Math.max(7, charBaseH * 0.056 * shadowShrink),
           0,
           0,
           Math.PI * 2
@@ -1579,11 +1685,140 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
         ctx.rotate(rotation);
         ctx.scale(needsFlip ? -scaleX : scaleX, scaleY);
         ctx.shadowColor = superActive
-          ? 'rgba(253, 224, 71, 0.72)'
+          ? 'rgba(253, 224, 71, 0.78)'
+          : mood === 'strong'
+          ? 'rgba(250, 204, 21, 0.45)'
+          : mood === 'danger'
+          ? 'rgba(239, 68, 68, 0.38)'
           : 'rgba(15, 23, 42, 0.22)';
-        ctx.shadowBlur = superActive ? 20 : 10;
+        ctx.shadowBlur = superActive ? 22 : mood === 'strong' ? 16 : 10;
         ctx.shadowOffsetY = 6;
         ctx.drawImage(img, -drawW / 2, -drawH, drawW, drawH);
+        ctx.restore();
+      };
+
+      const drawFighterEmote = (
+        side: 'left' | 'right',
+        centerX: number,
+        topY: number,
+        mood: 'strong' | 'danger',
+        severeDanger: boolean
+      ) => {
+        const dir = side === 'left' ? -1 : 1;
+        const badgeX = Math.max(46, Math.min(W - 46, centerX + dir * (charBaseH * 0.16)));
+        const bob = Math.sin(sim.elapsed * (mood === 'danger' ? 18 : 9)) * 4;
+        const badgeY = Math.max(24, topY - charBaseH * 0.05 + bob);
+
+        ctx.save();
+        if (mood === 'danger') {
+          // Cartoon panic sweat lines + exclamation stress mark
+          const pulse = 0.92 + Math.sin(sim.elapsed * 20) * 0.12;
+          ctx.translate(badgeX, badgeY);
+          ctx.scale(pulse, pulse);
+
+          // Panic zigzag stress sparks
+          ctx.strokeStyle = severeDanger ? '#ef4444' : '#f97316';
+          ctx.lineWidth = p.mini ? 2.5 : 3.5;
+          ctx.lineCap = 'round';
+          for (let i = 0; i < 3; i++) {
+            const ang = (-0.75 + i * 0.45) * (side === 'left' ? -1 : 1) - Math.PI / 2;
+            const r1 = p.mini ? 12 : 18;
+            const r2 = p.mini ? 20 : 30;
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(ang) * r1, Math.sin(ang) * r1);
+            ctx.lineTo(Math.cos(ang) * r2, Math.sin(ang) * r2);
+            ctx.stroke();
+          }
+
+          // Comic worried / danger bubble text
+          const label = severeDanger ? 'DANGER!' : 'WHOA!';
+          ctx.font = `900 italic ${p.mini ? 12 : 17}px system-ui, -apple-system, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = p.mini ? 4 : 5.5;
+          ctx.strokeStyle = '#7f1d1d';
+          ctx.strokeText(label, 0, 0);
+          ctx.fillStyle = severeDanger ? '#fef08a' : '#ffffff';
+          ctx.fillText(label, 0, 0);
+        } else {
+          // Strong / happy golden star gleam around dominant pusher
+          const spin = sim.elapsed * 3.8;
+          ctx.fillStyle = '#fde047';
+          ctx.strokeStyle = '#92400e';
+          ctx.lineWidth = 1.5;
+          drawFourPointStar(ctx, badgeX, badgeY, p.mini ? 9 : 13, p.mini ? 3.5 : 5, spin);
+          ctx.fillStyle = '#ffffff';
+          drawFourPointStar(
+            ctx,
+            badgeX - dir * (p.mini ? 14 : 20),
+            badgeY + (p.mini ? 8 : 12),
+            p.mini ? 6 : 9,
+            p.mini ? 2.5 : 3.5,
+            -spin * 1.3
+          );
+        }
+        ctx.restore();
+      };
+
+      const drawAttackMotionArc = (
+        side: 'left' | 'right',
+        style: PushMoveStyle,
+        timer: number,
+        accentColor: string
+      ) => {
+        if (style === 'palm' || timer <= 0.06) return;
+        const dir = side === 'left' ? 1 : -1;
+        const alpha = Math.min(1, timer / 0.55);
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.88;
+        if (style === 'kick') {
+          // Sweeping martial kick arc right into the split wall
+          const arcY = floorY - charBaseH * 0.44;
+          const arcX = splitX - dir * (charBaseH * 0.14);
+          const rad = charBaseH * 0.28;
+          ctx.strokeStyle = '#ffffff';
+          ctx.shadowColor = accentColor;
+          ctx.shadowBlur = 14;
+          ctx.lineWidth = p.mini ? 5 : 9;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          if (dir === 1) {
+            ctx.arc(arcX, arcY, rad, -0.55, 0.72);
+          } else {
+            ctx.arc(arcX, arcY, rad, Math.PI - 0.72, Math.PI + 0.55);
+          }
+          ctx.stroke();
+
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = p.mini ? 2.5 : 4;
+          ctx.beginPath();
+          if (dir === 1) {
+            ctx.arc(arcX, arcY, rad * 0.82, -0.45, 0.62);
+          } else {
+            ctx.arc(arcX, arcY, rad * 0.82, Math.PI - 0.62, Math.PI + 0.45);
+          }
+          ctx.stroke();
+        } else if (style === 'head') {
+          // Concentric forehead charge shockwave arcs
+          const headY = floorY - charBaseH * 0.72;
+          const headX = splitX - dir * 4;
+          for (let ringIdx = 0; ringIdx < 2; ringIdx++) {
+            const r = (p.mini ? 16 : 26) + ringIdx * (p.mini ? 11 : 18) + (1 - alpha) * 18;
+            ctx.strokeStyle = ringIdx === 0 ? '#ffffff' : '#fde047';
+            ctx.shadowColor = accentColor;
+            ctx.shadowBlur = 12;
+            ctx.lineWidth = (p.mini ? 3.5 : 5.5) - ringIdx * 1.5;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            if (dir === 1) {
+              ctx.arc(headX, headY, r, -0.8, 0.8);
+            } else {
+              ctx.arc(headX, headY, r, Math.PI - 0.8, Math.PI + 0.8);
+            }
+            ctx.stroke();
+          }
+        }
         ctx.restore();
       };
 
@@ -1604,57 +1839,181 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
           sx,
           sy,
           Math.sin(sim.victoryTime * 4.2) * 0.05,
-          true
+          true,
+          'strong'
         );
       } else {
         const leftActivelyPushing = sim.leftPushTimer > 0 || p.leftPushing;
         const rightActivelyPushing = sim.rightPushTimer > 0 || p.rightPushing;
-        const leftBeingPushed =
-          !leftActivelyPushing && (sim.leftPushedBackTimer > 0 || p.leftStunned);
-        const rightBeingPushed =
-          !rightActivelyPushing && (sim.rightPushedBackTimer > 0 || p.rightStunned);
+        const leftInDangerZone = sim.smoothPos <= 32;
+        const rightInDangerZone = sim.smoothPos >= 68;
+        const leftSevereDanger = sim.smoothPos <= 22;
+        const rightSevereDanger = sim.smoothPos >= 78;
 
-        const leftPose: 'push' | 'pushed' = leftBeingPushed ? 'pushed' : 'push';
-        const rightPose: 'push' | 'pushed' = rightBeingPushed ? 'pushed' : 'push';
+        const leftBeingPushed =
+          !leftActivelyPushing &&
+          (sim.leftPushedBackTimer > 0 || p.leftStunned || leftInDangerZone);
+        const rightBeingPushed =
+          !rightActivelyPushing &&
+          (sim.rightPushedBackTimer > 0 || p.rightStunned || rightInDangerZone);
+
+        const leftStrongDominant =
+          leftActivelyPushing || (!leftBeingPushed && (sim.smoothPos >= 65 || p.leftStreak >= 2));
+        const rightStrongDominant =
+          rightActivelyPushing || (!rightBeingPushed && (sim.smoothPos <= 35 || p.rightStreak >= 2));
+
+        const leftActiveStyle: PushMoveStyle = leftActivelyPushing ? sim.leftMoveStyle : 'palm';
+        const rightActiveStyle: PushMoveStyle = rightActivelyPushing ? sim.rightMoveStyle : 'palm';
+
+        const leftPose: Exclude<ArenaPose, 'win'> = leftBeingPushed
+          ? 'pushed'
+          : leftActivelyPushing && leftActiveStyle === 'kick'
+          ? 'kick'
+          : leftActivelyPushing && leftActiveStyle === 'head'
+          ? 'head'
+          : 'push';
+
+        const rightPose: Exclude<ArenaPose, 'win'> = rightBeingPushed
+          ? 'pushed'
+          : rightActivelyPushing && rightActiveStyle === 'kick'
+          ? 'kick'
+          : rightActivelyPushing && rightActiveStyle === 'head'
+          ? 'head'
+          : 'push';
+
+        // Periodic worried sweat droplets when cornered in the danger zone!
+        if (leftBeingPushed || rightBeingPushed) {
+          sim.dangerSweatAccum += dt * (leftSevereDanger || rightSevereDanger ? 4.5 : 2.1);
+          if (sim.dangerSweatAccum >= 1) {
+            sim.dangerSweatAccum = 0;
+            if (leftBeingPushed) {
+              sim.sweat.push({
+                x: Math.max(26, splitX - charBaseH * 0.48),
+                y: floorY - charBaseH * 0.78,
+                vx: -35 - Math.random() * 55,
+                vy: -85 - Math.random() * 55,
+                size: p.mini ? 3.5 : 5,
+                life: 0,
+                maxLife: 0.52,
+              });
+            }
+            if (rightBeingPushed) {
+              sim.sweat.push({
+                x: Math.min(W - 26, splitX + charBaseH * 0.48),
+                y: floorY - charBaseH * 0.78,
+                vx: 35 + Math.random() * 55,
+                vy: -85 - Math.random() * 55,
+                size: p.mini ? 3.5 : 5,
+                life: 0,
+                maxLife: 0.52,
+              });
+            }
+          }
+        }
 
         const strainFreq = sim.mutualClashPower > 0.2 ? 34 : 11;
-        const strainAmp = sim.mutualClashPower > 0.2 ? 2.8 * sim.mutualClashPower : 0.7;
+        const strainAmp = sim.mutualClashPower > 0.2 ? 2.8 * sim.mutualClashPower : 0.9;
         const leftStrainX = Math.sin(sim.elapsed * strainFreq) * strainAmp;
         const rightStrainX = Math.sin(sim.elapsed * strainFreq + Math.PI) * strainAmp;
-        const breathe = Math.sin(sim.elapsed * 5.2) * 0.016;
+        const breathe = Math.sin(sim.elapsed * 5.8) * 0.018;
+        const footworkBobL = Math.abs(Math.sin(sim.elapsed * 4.4)) * (p.mini ? 2.5 : 5);
+        const footworkBobR = Math.abs(Math.sin(sim.elapsed * 4.4 + 1.4)) * (p.mini ? 2.5 : 5);
+
+        const leftPushPhase = Math.min(1, sim.leftPushTimer / 0.74);
+        const rightPushPhase = Math.min(1, sim.rightPushTimer / 0.74);
+        const leftKickLift =
+          leftActivelyPushing && leftActiveStyle === 'kick'
+            ? Math.sin(leftPushPhase * Math.PI) * (p.mini ? 12 : 24)
+            : 0;
+        const rightKickLift =
+          rightActivelyPushing && rightActiveStyle === 'kick'
+            ? Math.sin(rightPushPhase * Math.PI) * (p.mini ? 12 : 24)
+            : 0;
+
+        const leftUsesProceduralKick =
+          leftActivelyPushing && leftActiveStyle === 'kick' && !hasDedicatedSprite(p.leftChar, 'kick');
+        const rightUsesProceduralKick =
+          rightActivelyPushing && rightActiveStyle === 'kick' && !hasDedicatedSprite(p.rightChar, 'kick');
+        const leftUsesProceduralHead =
+          leftActivelyPushing && leftActiveStyle === 'head' && !hasDedicatedSprite(p.leftChar, 'head');
+        const rightUsesProceduralHead =
+          rightActivelyPushing && rightActiveStyle === 'head' && !hasDedicatedSprite(p.rightChar, 'head');
+
+        const leftShiver = leftBeingPushed
+          ? Math.sin(sim.elapsed * (leftSevereDanger ? 48 : 34)) * (leftSevereDanger ? 3.2 : 1.8)
+          : 0;
+        const rightShiver = rightBeingPushed
+          ? Math.sin(sim.elapsed * (rightSevereDanger ? 48 : 34)) * (rightSevereDanger ? 3.2 : 1.8)
+          : 0;
 
         const leftScaleX = leftActivelyPushing
-          ? 1.07
+          ? leftActiveStyle === 'head'
+            ? 1.13
+            : leftActiveStyle === 'kick'
+            ? 1.1
+            : 1.08
           : leftBeingPushed
-          ? 0.95
-          : 1 + breathe * 0.5 + sim.mutualClashPower * 0.04;
+          ? 0.94
+          : 1 + breathe * 0.6 + sim.mutualClashPower * 0.04;
         const leftScaleY = leftActivelyPushing
-          ? 0.95
+          ? leftActiveStyle === 'head'
+            ? 0.9
+            : leftActiveStyle === 'kick'
+            ? 0.97
+            : 0.94
           : leftBeingPushed
-          ? 1.04
-          : 1 - breathe * 0.5 - sim.mutualClashPower * 0.03;
+          ? 1.05
+          : 1 - breathe * 0.6 - sim.mutualClashPower * 0.03;
 
         const rightScaleX = rightActivelyPushing
-          ? 1.07
+          ? rightActiveStyle === 'head'
+            ? 1.13
+            : rightActiveStyle === 'kick'
+            ? 1.1
+            : 1.08
           : rightBeingPushed
-          ? 0.95
-          : 1 + breathe * 0.5 + sim.mutualClashPower * 0.04;
+          ? 0.94
+          : 1 + breathe * 0.6 + sim.mutualClashPower * 0.04;
         const rightScaleY = rightActivelyPushing
-          ? 0.95
+          ? rightActiveStyle === 'head'
+            ? 0.9
+            : rightActiveStyle === 'kick'
+            ? 0.97
+            : 0.94
           : rightBeingPushed
-          ? 1.04
-          : 1 - breathe * 0.5 - sim.mutualClashPower * 0.03;
+          ? 1.05
+          : 1 - breathe * 0.6 - sim.mutualClashPower * 0.03;
+
+        const leftDangerTilt = hasDedicatedSprite(p.leftChar, 'pushed') ? -0.055 : -0.155;
+        const rightDangerTilt = hasDedicatedSprite(p.rightChar, 'pushed') ? 0.055 : 0.155;
 
         const leftRot = leftActivelyPushing
-          ? 0.055
+          ? leftUsesProceduralKick
+            ? -0.22
+            : leftUsesProceduralHead
+            ? 0.24
+            : leftActiveStyle === 'head'
+            ? 0.08
+            : leftActiveStyle === 'kick'
+            ? -0.05
+            : 0.065
           : leftBeingPushed
-          ? -0.075
-          : 0.015 + sim.mutualClashPower * 0.035;
+          ? leftDangerTilt + Math.sin(sim.elapsed * 26) * 0.025
+          : 0.02 + sim.mutualClashPower * 0.035;
+
         const rightRot = rightActivelyPushing
-          ? -0.055
+          ? rightUsesProceduralKick
+            ? 0.22
+            : rightUsesProceduralHead
+            ? -0.24
+            : rightActiveStyle === 'head'
+            ? -0.08
+            : rightActiveStyle === 'kick'
+            ? 0.05
+            : -0.065
           : rightBeingPushed
-          ? 0.075
-          : -0.015 - sim.mutualClashPower * 0.035;
+          ? rightDangerTilt + Math.sin(sim.elapsed * 26) * 0.025
+          : -0.02 - sim.mutualClashPower * 0.035;
 
         const leftKey = resolveArenaSpriteKey(p.leftChar, leftPose);
         const rightKey = resolveArenaSpriteKey(p.rightChar, rightPose);
@@ -1687,36 +2046,51 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
 
         const palmEdgeGap = p.mini ? 1.5 : 3;
         const leftMicroPush = leftActivelyPushing
-          ? Math.sin(Math.min(1, sim.leftPushTimer * 2.5) * Math.PI * 0.5) * 1.5
+          ? Math.sin(Math.min(1, leftPushPhase * 1.8) * Math.PI * 0.5) * 4.5
           : 0;
         const rightMicroPush = rightActivelyPushing
-          ? Math.sin(Math.min(1, sim.rightPushTimer * 2.5) * Math.PI * 0.5) * 1.5
+          ? Math.sin(Math.min(1, rightPushPhase * 1.8) * Math.PI * 0.5) * 4.5
           : 0;
-        const leftMicroSkid = leftBeingPushed ? 2 + Math.sin(sim.elapsed * 38) * 1.2 : 0;
-        const rightMicroSkid = rightBeingPushed ? 2 + Math.sin(sim.elapsed * 38) * 1.2 : 0;
+        const leftMicroSkid = leftBeingPushed ? 3 + Math.sin(sim.elapsed * 38) * 1.6 : 0;
+        const rightMicroSkid = rightBeingPushed ? 3 + Math.sin(sim.elapsed * 38) * 1.6 : 0;
 
         const leftPalmShift = Math.min(
-          palmEdgeGap - 0.5,
-          leftMicroPush - leftMicroSkid + leftStrainX
+          palmEdgeGap + 1,
+          leftMicroPush - leftMicroSkid + leftStrainX + leftShiver
         );
         const rightPalmShift = Math.max(
-          -(palmEdgeGap - 0.5),
-          -rightMicroPush + rightMicroSkid + rightStrainX
+          -(palmEdgeGap + 1),
+          -rightMicroPush + rightMicroSkid + rightStrainX + rightShiver
         );
 
         const leftX = splitX - palmEdgeGap - leftRotatedPalmX + leftPalmShift;
         const rightX = splitX + palmEdgeGap - rightRotatedPalmX + rightPalmShift;
+
+        const leftBottomY = floorY - leftKickLift - (leftActivelyPushing ? 0 : footworkBobL);
+        const rightBottomY = floorY - rightKickLift - (rightActivelyPushing ? 0 : footworkBobR);
+
+        const leftMood: 'neutral' | 'strong' | 'danger' = leftBeingPushed
+          ? 'danger'
+          : leftStrongDominant
+          ? 'strong'
+          : 'neutral';
+        const rightMood: 'neutral' | 'strong' | 'danger' = rightBeingPushed
+          ? 'danger'
+          : rightStrongDominant
+          ? 'strong'
+          : 'neutral';
 
         drawCharacter(
           'left',
           p.leftChar,
           leftPose,
           leftX,
-          floorY,
+          leftBottomY,
           leftScaleX,
           leftScaleY,
           leftRot,
-          sim.leftSuperTimer > 0
+          sim.leftSuperTimer > 0,
+          leftMood
         );
 
         drawCharacter(
@@ -1724,12 +2098,35 @@ export const PushWarsArena3D: React.FC<PushWarsArena3DProps> = ({
           p.rightChar,
           rightPose,
           rightX,
-          floorY,
+          rightBottomY,
           rightScaleX,
           rightScaleY,
           rightRot,
-          sim.rightSuperTimer > 0
+          sim.rightSuperTimer > 0,
+          rightMood
         );
+
+        const leftMetaNow = getPushWarsCharacterMeta(p.leftChar, 'left');
+        const rightMetaNow = getPushWarsCharacterMeta(p.rightChar, 'right');
+
+        if (leftActivelyPushing && leftActiveStyle !== 'palm') {
+          drawAttackMotionArc('left', leftActiveStyle, sim.leftPushTimer, leftMetaNow.color);
+        }
+        if (rightActivelyPushing && rightActiveStyle !== 'palm') {
+          drawAttackMotionArc('right', rightActiveStyle, sim.rightPushTimer, rightMetaNow.color);
+        }
+
+        if (leftMood === 'danger') {
+          drawFighterEmote('left', leftX, leftBottomY - charBaseH, 'danger', leftSevereDanger);
+        } else if (leftMood === 'strong') {
+          drawFighterEmote('left', leftX, leftBottomY - charBaseH, 'strong', false);
+        }
+
+        if (rightMood === 'danger') {
+          drawFighterEmote('right', rightX, rightBottomY - charBaseH, 'danger', rightSevereDanger);
+        } else if (rightMood === 'strong') {
+          drawFighterEmote('right', rightX, rightBottomY - charBaseH, 'strong', false);
+        }
 
         const pulseBase = 0.85 + Math.sin(sim.elapsed * 14) * 0.15;
         const clashBoost = sim.mutualClashPower;
