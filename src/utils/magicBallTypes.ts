@@ -10,7 +10,7 @@ export type MagicBallPhase =
 
 export type MagicBallFormat = 'teams' | 'solo';
 export type MagicBallOrder = 'random' | 'ordered';
-export type MagicBallGameMode = 'guess' | 'quiz';
+export type MagicBallGameMode = 'guess' | 'quiz' | 'listening';
 
 export interface MagicBallCard {
   id: string;
@@ -24,6 +24,25 @@ export interface MagicBallCard {
   optionImages?: string[];
   correctOptionIndex?: number;
   isQuestionCard?: boolean;
+  isListeningCard?: boolean;
+  audioTranscript?: string;
+  audioDurationSec?: number; // capped at 5s max
+  ieltsSection?: string;
+  ieltsTopic?: string;
+}
+
+export interface MagicBallWordCheckItem {
+  expected: string;
+  typed: string;
+  correct: boolean;
+}
+
+export interface MagicBallListeningResult {
+  typedText: string;
+  correctWordsCount: number;
+  totalWordsCount: number;
+  allCorrect: boolean;
+  words: MagicBallWordCheckItem[];
 }
 
 export interface MagicBallTopicPreset {
@@ -80,6 +99,8 @@ export interface MagicBallPlayerPublic {
   isFastestLastRound?: boolean;
   lastAnswerCorrect?: boolean;
   lastAnswerMs?: number | null;
+  typedAnswer?: string;
+  listeningResult?: MagicBallListeningResult | null;
   joinedAt: number;
 }
 
@@ -124,6 +145,12 @@ export interface MagicBallRoomPublicState {
   fastestWinnerName: string | null;
   fastestAnswerMs: number | null;
   hostSpeakText?: string;
+  listeningTranscript?: string;
+  audioDurationSec?: number;
+  audioPlaySeq?: number;
+  audioSpeed?: number;
+  ieltsSection?: string;
+  ieltsTopic?: string;
   players: MagicBallPlayerPublic[];
   teams: MagicBallTeamStanding[];
   answeredUnitsCount: number;
@@ -573,6 +600,100 @@ export function hasCustomLoadedDeck(initialGame: any): boolean {
 export function isMagicBallQuizDeck(cards: MagicBallCard[]): boolean {
   if (!Array.isArray(cards) || cards.length === 0) return false;
   return cards.some((c) => Boolean(c?.isQuestionCard));
+}
+
+export function isMagicBallListeningDeck(cards: MagicBallCard[]): boolean {
+  if (!Array.isArray(cards) || cards.length === 0) return false;
+  return cards.some((c) => Boolean(c?.isListeningCard));
+}
+
+function normalizeDictationWord(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[’']/g, "'")
+    .replace(/[^a-z0-9'-]/g, '')
+    .replace(/^-+|-+$/g, '')
+    .replace(/-/g, '');
+}
+
+/**
+ * Word-by-word LCS alignment grading for IELTS Listening dictation.
+ * Awards +1 point per correctly matched word without cascading penalties when a word is skipped.
+ */
+export function scoreDictationWords(
+  typedRaw: string,
+  expectedRaw: string
+): MagicBallListeningResult {
+  const expectedDisplay = String(expectedRaw || '')
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.replace(/^[.,!?;:"()[\]]+|[.,!?;:"()[\]]+$/g, ''))
+    .filter(Boolean);
+
+  const typedDisplay = String(typedRaw || '')
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.replace(/^[.,!?;:"()[\]]+|[.,!?;:"()[\]]+$/g, ''))
+    .filter(Boolean);
+
+  const expNorm = expectedDisplay.map(normalizeDictationWord);
+  const typNorm = typedDisplay.map(normalizeDictationWord);
+
+  const m = expNorm.length;
+  const n = typNorm.length;
+
+  // LCS DP table
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      if (expNorm[i] && expNorm[i] === typNorm[j]) {
+        dp[i][j] = 1 + dp[i + 1][j + 1];
+      } else {
+        dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+  }
+
+  const matchedExpected = new Array<boolean>(m).fill(false);
+  const matchedTypedForExpected = new Array<string>(m).fill('');
+  let i = 0;
+  let j = 0;
+  let firstUnmatchedStart = 0;
+  while (i < m && j < n) {
+    if (expNorm[i] && expNorm[i] === typNorm[j]) {
+      matchedExpected[i] = true;
+      matchedTypedForExpected[i] = typedDisplay[j];
+      i++;
+      j++;
+      firstUnmatchedStart = j;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      if (!matchedTypedForExpected[i] && j < n && dp[i + 1][j] === dp[i][j + 1]) {
+        matchedTypedForExpected[i] = typedDisplay[j] || '';
+      }
+      i++;
+    } else {
+      j++;
+    }
+  }
+  // Keep reference clean without lint warning
+  void firstUnmatchedStart;
+
+  const words: MagicBallWordCheckItem[] = expectedDisplay.map((expWord, idx) => ({
+    expected: expWord,
+    typed: matchedTypedForExpected[idx] || '',
+    correct: matchedExpected[idx],
+  }));
+
+  const correctWordsCount = matchedExpected.filter(Boolean).length;
+  const totalWordsCount = expectedDisplay.length;
+
+  return {
+    typedText: String(typedRaw || '').trim(),
+    correctWordsCount,
+    totalWordsCount,
+    allCorrect: totalWordsCount > 0 && correctWordsCount === totalWordsCount,
+    words,
+  };
 }
 
 export function isStudioGameMultipleChoice(game: any): boolean {

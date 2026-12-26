@@ -11,8 +11,10 @@ import {
   Crown,
   Edit3,
   Eye,
+  EyeOff,
   FileQuestion,
   FolderOpen,
+  Headphones,
   Library,
   Monitor,
   Pause,
@@ -23,8 +25,10 @@ import {
   Save,
   Search,
   Shuffle,
+  SkipForward,
   Smartphone,
   Sparkles,
+  Square,
   Star,
   Trash2,
   Trophy,
@@ -48,10 +52,17 @@ import {
   MagicBallSettings,
   adaptStudioGameToMagicBallCards,
   hasCustomLoadedDeck,
+  isMagicBallListeningDeck,
   isMagicBallQuizDeck,
   isStudioGameMultipleChoice,
   magicBallCardsToStudioQuestions,
 } from '../utils/magicBallTypes';
+import {
+  CAMBRIDGE_IELTS_LISTENING_ITEMS,
+  IELTS_SECTION_TABS,
+  IeltsSectionId,
+  ieltsItemsToMagicBallCards,
+} from '../data/cambridgeIeltsListening';
 import {
   getAllLocalUserGames,
   persistUserGameToCloudAndCache,
@@ -64,6 +75,7 @@ import {
 import { FullscreenButton } from './FullscreenButton';
 import { MagicBallGame } from './flashcardGames/MagicBallGame';
 import { MagicBallQuizSingleDevice } from './MagicBallQuizSingleDevice';
+import { MagicBallListeningSingleDevice } from './MagicBallListeningSingleDevice';
 import {
   ClassroomPodiumModal,
   ClassroomTeam,
@@ -180,6 +192,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   );
 
   const isQuizDeck = useMemo(() => isMagicBallQuizDeck(cards), [cards]);
+  const isListeningDeck = useMemo(() => isMagicBallListeningDeck(cards), [cards]);
 
   const [singleTeamCount, setSingleTeamCount] = useState<number>(2);
   const [classroomTeams, setClassroomTeams] = useState<ClassroomTeam[]>(() =>
@@ -192,13 +205,24 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   const [confettiPieces, setConfettiPieces] = useState<number>(0);
   const [viewport, setViewport] = useState({ width: 1280, height: 800 });
 
-  // Single Preloaded Topics Folder + Connected Games Library + Question Setup modals
+  // Single Preloaded Topics Folder + Connected Games Library + Question Setup + IELTS Listening modals
   const [showTopicsFolder, setShowTopicsFolder] = useState<boolean>(false);
   const [showGamesPicker, setShowGamesPicker] = useState<boolean>(false);
   const [gamesPickerTab, setGamesPickerTab] = useState<'my' | 'all'>('my');
   const [gamesSearch, setGamesSearch] = useState<string>('');
   const [availableStudioGames, setAvailableStudioGames] = useState<any[]>([]);
   const [loadingStudioGames, setLoadingStudioGames] = useState<boolean>(false);
+
+  const [showIeltsPicker, setShowIeltsPicker] = useState<boolean>(false);
+  const [ieltsSectionFilter, setIeltsSectionFilter] = useState<IeltsSectionId>('all');
+  const [ieltsSearch, setIeltsSearch] = useState<string>('');
+  const [previewPlayingId, setPreviewPlayingId] = useState<string | null>(null);
+
+  const [audioPlaying, setAudioPlaying] = useState<boolean>(false);
+  const [audioElapsedSec, setAudioElapsedSec] = useState<number>(0);
+  const [audioSpeed, setAudioSpeed] = useState<0.75 | 1 | 1.25>(1);
+  const [showHostSpeedMenu, setShowHostSpeedMenu] = useState<boolean>(false);
+  const [showHostTranscript, setShowHostTranscript] = useState<boolean>(true);
 
   const [showQuestionSetup, setShowQuestionSetup] = useState<boolean>(false);
   const [draftQuizTitle, setDraftQuizTitle] = useState<string>('');
@@ -227,6 +251,8 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   const wsRef = useRef<WebSocket | null>(null);
   const bcRef = useRef<BroadcastChannel | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioStopTimerRef = useRef<number | null>(null);
+  const audioTickRef = useRef<number | null>(null);
   const prevPhaseRef = useRef<string | null>(null);
   const prevCountdownRef = useRef<number>(0);
 
@@ -319,18 +345,98 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
     [soundEnabled]
   );
 
+  const stopListeningAudio = useCallback(() => {
+    if (audioStopTimerRef.current) {
+      window.clearTimeout(audioStopTimerRef.current);
+      audioStopTimerRef.current = null;
+    }
+    if (audioTickRef.current) {
+      window.clearInterval(audioTickRef.current);
+      audioTickRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {}
+    }
+    setAudioPlaying(false);
+    setPreviewPlayingId(null);
+  }, []);
+
+  useEffect(() => {
+    return () => stopListeningAudio();
+  }, [stopListeningAudio]);
+
+  const playListeningAudio = useCallback(
+    (
+      text: string,
+      durationSec = 4.5,
+      overrideSpeed?: 0.75 | 1 | 1.25,
+      previewId?: string
+    ) => {
+      if (!soundEnabled || !text || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        return;
+      }
+      stopListeningAudio();
+      const cappedSec = Math.min(5, Math.max(2.5, Number(durationSec) || 4.5));
+      const activeSpeed = overrideSpeed ?? audioSpeed;
+      try {
+        const utter = new SpeechSynthesisUtterance(text);
+        const voices = window.speechSynthesis.getVoices() || [];
+        const ukVoice =
+          voices.find((v) => /^en[-_]GB/i.test(v.lang)) ||
+          voices.find((v) => /British|UK|Daniel|Kate|Serena|Oliver|Google UK/i.test(v.name)) ||
+          voices.find((v) => /^en/i.test(v.lang));
+        if (ukVoice) utter.voice = ukVoice;
+        utter.lang = ukVoice?.lang || 'en-GB';
+        utter.rate = Math.max(0.75, Math.min(1.25, activeSpeed * 0.96));
+
+        const startedAt = Date.now();
+        if (previewId) {
+          setPreviewPlayingId(previewId);
+        } else {
+          setAudioPlaying(true);
+          setAudioElapsedSec(0);
+          audioTickRef.current = window.setInterval(() => {
+            const secs = (Date.now() - startedAt) / 1000;
+            setAudioElapsedSec(Math.min(cappedSec, secs));
+          }, 80);
+        }
+
+        utter.onend = () => {
+          if (!previewId) setAudioElapsedSec(cappedSec);
+          stopListeningAudio();
+        };
+        utter.onerror = () => {
+          stopListeningAudio();
+        };
+
+        window.speechSynthesis.speak(utter);
+
+        // Hard 5-second max safety cutoff per Cambridge IELTS short dictation clip
+        audioStopTimerRef.current = window.setTimeout(() => {
+          if (!previewId) setAudioElapsedSec(cappedSec);
+          stopListeningAudio();
+        }, Math.min(5000, Math.round(cappedSec * 1000)));
+      } catch {
+        stopListeningAudio();
+      }
+    },
+    [audioSpeed, soundEnabled, stopListeningAudio]
+  );
+
   const triggerConfetti = useCallback((mode: 'match' | 'win') => {
     setConfettiPieces(mode === 'win' ? 280 : 120);
     window.setTimeout(() => setConfettiPieces(0), mode === 'win' ? 4200 : 2200);
   }, []);
 
-  // Keep settings.gameMode automatically aligned with whether the deck is structured Quiz Questions or Preloaded Guessing Topic
+  // Keep settings.gameMode automatically aligned with Listening, Quiz, or Guess deck
   useEffect(() => {
     setSettings((prev) => {
-      const targetMode = isQuizDeck ? 'quiz' : 'guess';
+      const targetMode = isListeningDeck ? 'listening' : isQuizDeck ? 'quiz' : 'guess';
       return prev.gameMode === targetMode ? prev : { ...prev, gameMode: targetMode };
     });
-  }, [isQuizDeck]);
+  }, [isListeningDeck, isQuizDeck]);
 
   const loadStudioGamesForPicker = useCallback(async () => {
     setLoadingStudioGames(true);
@@ -605,10 +711,12 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   );
 
   const handleHostMultiplayer = async () => {
-    const minRequired = isQuizDeck ? 1 : 2;
+    const minRequired = isQuizDeck || isListeningDeck ? 1 : 2;
     if (cards.length < minRequired) {
       setHostError(
-        isQuizDeck
+        isListeningDeck
+          ? 'Load at least 1 listening clip before hosting!'
+          : isQuizDeck
           ? 'Add at least 1 question before hosting Magic Ball!'
           : 'Add at least 2 cards before hosting Magic Ball!'
       );
@@ -620,7 +728,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
     try {
       const payloadSettings: MagicBallSettings = {
         ...settings,
-        gameMode: isQuizDeck ? 'quiz' : 'guess',
+        gameMode: isListeningDeck ? 'listening' : isQuizDeck ? 'quiz' : 'guess',
       };
       const res = await fetch(`/api/magic-ball/room/${code}`, {
         method: 'POST',
@@ -726,6 +834,11 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
 
     const prevPhase = prevPhaseRef.current;
     if (prevPhase !== roomState.phase) {
+      const isListeningPhase = roomState.gameMode === 'listening';
+      if (isListeningPhase) {
+        stopListeningAudio();
+        setAudioElapsedSec(0);
+      }
       if (roomState.phase === 'QUESTION') {
         playSfx('deal');
       } else if (roomState.phase === 'COUNTDOWN') {
@@ -734,10 +847,10 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
         const hasWinner =
           roomState.roundTeamWinnerIds.length > 0 || roomState.roundWinnerIds.length > 0;
         playSfx(hasWinner ? 'match' : 'mismatch');
-        if (hasWinner) {
+        if (hasWinner && !isListeningPhase) {
           triggerConfetti('match');
         }
-        if (roomState.revealedCard?.speakText || roomState.revealedCard?.word) {
+        if (!isListeningPhase && (roomState.revealedCard?.speakText || roomState.revealedCard?.word)) {
           speakText(roomState.revealedCard.speakText || roomState.revealedCard.word);
         }
       } else if (roomState.phase === 'SCOREBOARD') {
@@ -758,7 +871,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
       }
       prevCountdownRef.current = roomState.countdownSecondsLeft;
     }
-  }, [hostStage, playSfx, roomState, speakText, triggerConfetti]);
+  }, [hostStage, playSfx, roomState, speakText, stopListeningAudio, triggerConfetti]);
 
   useEffect(() => {
     if (hostStage !== 'LIVE' || !roomState) return;
@@ -767,13 +880,17 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
       if (e.key === ' ' || e.key === 'Enter') {
         if (roomState.phase === 'QUESTION') {
           e.preventDefault();
-          sendControlAction('show_ball');
+          sendControlAction(
+            roomState.gameMode === 'listening' ? 'check_listening' : 'show_ball'
+          );
         } else if (roomState.phase === 'SCOREBOARD') {
           e.preventDefault();
           sendControlAction('next_round');
         } else if (roomState.phase === 'REVEAL') {
           e.preventDefault();
-          sendControlAction('show_scoreboard');
+          sendControlAction(
+            roomState.gameMode === 'listening' ? 'next_round' : 'show_scoreboard'
+          );
         }
       }
     };
@@ -813,9 +930,62 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   const normalizedSingleCards = useMemo(() => magicCardsToNormalizedFlashcards(cards), [cards]);
 
   // STAGE 1: SINGLE DEVICE MODE
-  // - If structured Multiple-Choice Questions -> strict correct answers + Magic Ball Mystery Score (+100, -50, +200, etc.)
+  // - If Listening Deck -> Cambridge IELTS dictation mode
+  // - If structured Multiple-Choice Questions -> strict correct answers + Magic Ball Mystery Score
   // - If Preloaded Topic -> classic Magic Ball guessing game
   if (hostStage === 'SINGLE_DEVICE') {
+    if (isListeningDeck) {
+      return (
+        <>
+          <MagicBallListeningSingleDevice
+            cards={cards}
+            deckTitle={deckTitle}
+            teams={classroomTeams}
+            activeTeamIndex={activeTeamIndex}
+            autoRotateTurn={autoRotateTurn}
+            onSelectActiveTeam={(idx) => setActiveTeamIndex(idx)}
+            onAdjustTeamScore={(idx, delta) =>
+              setClassroomTeams((prev) =>
+                prev.map((t, i) =>
+                  i === idx
+                    ? {
+                        ...t,
+                        score: t.score + delta,
+                        streak: delta > 0 ? t.streak + 1 : 0,
+                      }
+                    : t
+                )
+              )
+            }
+            onRenameTeam={(idx, name) =>
+              setClassroomTeams((prev) => prev.map((t, i) => (i === idx ? { ...t, name } : t)))
+            }
+            onChangeTeamCount={handleChangeClassroomTeamCount}
+            onToggleAutoRotate={() => setAutoRotateTurn((prev) => !prev)}
+            onResetScores={() =>
+              setClassroomTeams((prev) => prev.map((t) => ({ ...t, score: 0, streak: 0 })))
+            }
+            onOpenPodium={() => setShowPodiumModal(true)}
+            onAdvanceTurn={() =>
+              setActiveTeamIndex((prev) => (prev + 1) % Math.max(1, classroomTeams.length))
+            }
+            onBackToSetup={() => setHostStage('SETUP')}
+            onPlaySfx={playSfx}
+          />
+          {showPodiumModal && (
+            <ClassroomPodiumModal
+              teams={classroomTeams}
+              topic={deckTitle}
+              onClose={() => setShowPodiumModal(false)}
+              onResetScores={() =>
+                setClassroomTeams((prev) => prev.map((t) => ({ ...t, score: 0, streak: 0 })))
+              }
+            />
+          )}
+        </>
+      );
+    }
+
     if (isQuizDeck) {
       return (
         <>
@@ -1310,10 +1480,11 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
     );
   }
 
-  // STAGE 3: MULTIPLAYER LIVE ARENA (HOST SHOWS MAGIC BALL + LIVE SCOREBOARD ON EVERY QUESTION)
+  // STAGE 3: MULTIPLAYER LIVE ARENA (HOST SHOWS MAGIC BALL / LISTENING AUDIO + LIVE SCOREBOARD)
   if (hostStage === 'LIVE' && roomState) {
     const isTeams = roomState.settings.matchFormat === 'teams';
     const isQuizLive = roomState.gameMode === 'quiz';
+    const isListeningLive = roomState.gameMode === 'listening';
     const isOpened = roomState.phase === 'REVEAL';
     const isCountdown = roomState.phase === 'COUNTDOWN';
     const isQuestion = roomState.phase === 'QUESTION';
@@ -1323,8 +1494,14 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
     const rankedUnits = isTeams
       ? [...roomState.teams].sort((a, b) => b.score - a.score)
       : [...roomState.players].sort((a, b) => b.score - a.score || b.correctCount - a.correctCount);
+    const rankedPlayers = [...roomState.players].sort(
+      (a, b) => b.score - a.score || b.correctCount - a.correctCount
+    );
     const maxScore = Math.max(1, rankedUnits[0]?.score || 1);
     const optLetters = ['A', 'B', 'C', 'D', 'E', 'F'];
+    const clipDurationSec = Math.min(5, Math.max(3, roomState.audioDurationSec || 4.5));
+    const clipProgressPct = Math.min(100, Math.max(0, (audioElapsedSec / clipDurationSec) * 100));
+    const formatClipSec = (s: number) => `0:0${Math.max(0, Math.min(5, Math.floor(s)))}`;
 
     return (
       <div className="min-h-screen w-full flex flex-col bg-gradient-to-br from-[#060b1c] via-[#0f1d45] to-[#1a113b] text-white overflow-x-hidden select-none">
@@ -1368,9 +1545,15 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
               PIN {roomCode}
             </span>
             <span className="font-mono tabular-nums font-black text-amber-300 text-base sm:text-lg">
-              {isQuizLive ? 'Q' : 'Ball'} {Math.min(roomState.roundIndex + 1, roomState.totalRounds)} /{' '}
-              {roomState.totalRounds}
+              {isListeningLive ? 'Clip' : isQuizLive ? 'Q' : 'Ball'}{' '}
+              {Math.min(roomState.roundIndex + 1, roomState.totalRounds)} / {roomState.totalRounds}
             </span>
+            {isListeningLive && (
+              <span className="px-2.5 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-black uppercase hidden md:inline-flex items-center gap-1">
+                <Headphones size={12} />
+                <span>+1 pt / correct word · max 5s</span>
+              </span>
+            )}
             {isQuizLive && (
               <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-black uppercase hidden md:inline-flex items-center gap-1">
                 <Zap size={12} />
@@ -1384,7 +1567,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {isQuestion && roomState.hostSpeakText && (
+            {isQuestion && !isListeningLive && roomState.hostSpeakText && (
               <button
                 type="button"
                 onClick={() => speakText(roomState.hostSpeakText!)}
@@ -1419,7 +1602,373 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           </div>
         </header>
 
-        {(isQuestion || isCountdown || isOpened) && (
+        {isListeningLive && (isQuestion || isOpened) && (
+          <main className="flex-1 w-full max-w-[1560px] mx-auto px-4 sm:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* LEFT / MAIN: Dictation Player & Student Checks */}
+            <div className="lg:col-span-8 space-y-4">
+              <div className="rounded-3xl bg-[#1f242d] border-2 border-slate-700/80 shadow-2xl p-5 sm:p-6 space-y-5">
+                {/* Top nav row matching dictation reference */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={roomState.roundIndex <= 0}
+                      onClick={() => sendControlAction('prev_round')}
+                      className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-30 cursor-pointer transition"
+                      title="Previous clip"
+                    >
+                      <ArrowLeft size={18} />
+                    </button>
+                    <span className="font-mono font-bold text-base text-slate-100">
+                      {roomState.roundIndex + 1} / {roomState.totalRounds}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => sendControlAction('skip_round')}
+                      className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer transition"
+                      title="Next clip"
+                    >
+                      <ArrowRight size={18} />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2 text-xs font-black">
+                    {roomState.ieltsSection && (
+                      <span className="px-2.5 py-1 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-200">
+                        {roomState.ieltsSection}
+                      </span>
+                    )}
+                    {roomState.ieltsTopic && (
+                      <span className="px-2.5 py-1 rounded-lg bg-white/10 text-slate-300">
+                        {roomState.ieltsTopic}
+                      </span>
+                    )}
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-400/20 border border-amber-300/40 text-amber-200 font-mono">
+                      {roomState.players.filter((p) => p.hasAnsweredCurrentRound).length} /{' '}
+                      {roomState.players.length} typed
+                    </span>
+                  </div>
+                </div>
+
+                {/* Audio Play Button + Scrubber + Speed Control (Max 5s) */}
+                <div className="flex items-center gap-3 sm:gap-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (audioPlaying) {
+                        stopListeningAudio();
+                      } else if (roomState.listeningTranscript) {
+                        playListeningAudio(
+                          roomState.listeningTranscript,
+                          clipDurationSec,
+                          audioSpeed
+                        );
+                        void sendControlAction('play_audio', { speed: audioSpeed });
+                      }
+                    }}
+                    className={`w-12 h-12 rounded-xl border-2 flex items-center justify-center shrink-0 cursor-pointer transition ${
+                      audioPlaying
+                        ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                        : 'bg-[#171b22] border-sky-500 text-sky-400 hover:bg-sky-500/15'
+                    }`}
+                    title={audioPlaying ? 'Stop audio' : 'Play clip (max 5s)'}
+                  >
+                    {audioPlaying ? (
+                      <Square size={18} className="fill-current" />
+                    ) : (
+                      <Play size={20} className="fill-current ml-0.5" />
+                    )}
+                  </button>
+
+                  <div className="flex-1 flex items-center gap-3">
+                    <span className="font-mono text-xs sm:text-sm font-semibold text-slate-300 shrink-0 tabular-nums">
+                      {formatClipSec(audioElapsedSec)} / {formatClipSec(clipDurationSec)}
+                    </span>
+                    <div className="relative flex-1 h-1.5 rounded-full bg-slate-600/80 overflow-visible">
+                      <div
+                        className="h-full rounded-full bg-sky-300 transition-all duration-75"
+                        style={{ width: `${clipProgressPct}%` }}
+                      />
+                      <div
+                        className="w-3.5 h-3.5 rounded-full bg-white shadow absolute top-1/2 -translate-y-1/2 -translate-x-1/2 pointer-events-none"
+                        style={{ left: `${clipProgressPct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowHostSpeedMenu((prev) => !prev)}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 font-mono font-bold text-xs sm:text-sm text-slate-200 cursor-pointer"
+                    >
+                      {audioSpeed}x ▾
+                    </button>
+                    {showHostSpeedMenu && (
+                      <div className="absolute right-0 mt-1 rounded-xl bg-slate-900 border border-slate-600 shadow-xl py-1 z-20 min-w-[78px]">
+                        {([0.75, 1, 1.25] as const).map((s) => (
+                          <button
+                            key={s}
+                            type="button"
+                            onClick={() => {
+                              setAudioSpeed(s);
+                              setShowHostSpeedMenu(false);
+                            }}
+                            className={`w-full px-3 py-1.5 text-left font-mono text-xs font-bold hover:bg-sky-500/20 cursor-pointer ${
+                              audioSpeed === s ? 'text-sky-300' : 'text-slate-200'
+                            }`}
+                          >
+                            {s}x
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Host-only Answer Sentence Card (Toggleable before Check so students projecting screen won't see) */}
+                <div className="rounded-2xl bg-[#161a22] border border-slate-700 p-4 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-black uppercase tracking-wider text-sky-300">
+                      {isOpened ? 'Correct Sentence (Shown to All Students)' : 'Host Audio Script'}
+                    </span>
+                    {!isOpened && (
+                      <button
+                        type="button"
+                        onClick={() => setShowHostTranscript((prev) => !prev)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-slate-200 cursor-pointer"
+                      >
+                        {showHostTranscript ? <EyeOff size={13} /> : <Eye size={13} />}
+                        <span>{showHostTranscript ? 'Hide Text' : 'Reveal Text'}</span>
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-lg sm:text-2xl font-black text-white leading-snug">
+                    {isOpened || showHostTranscript
+                      ? roomState.listeningTranscript || 'Audio sentence ready'
+                      : '••••••••••••••••••••••••••••'}
+                  </p>
+                </div>
+
+                {/* Host Controls: Check, Skip, Next, Scoreboard */}
+                <div className="flex flex-wrap items-center gap-3">
+                  {isQuestion ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => sendControlAction('check_listening')}
+                        className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-base shadow-lg cursor-pointer transition flex items-center gap-2"
+                      >
+                        <Check size={18} strokeWidth={3} />
+                        <span>Check &amp; Score All Students</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => sendControlAction('skip_round')}
+                        className="px-5 py-3 rounded-xl bg-white/5 hover:bg-white/15 border border-slate-500/60 text-slate-200 font-bold text-sm cursor-pointer transition flex items-center gap-1.5"
+                      >
+                        <SkipForward size={15} />
+                        <span>Skip</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => sendControlAction('next_round')}
+                        className="px-6 py-3 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 hover:brightness-105 text-slate-950 font-black text-base shadow-lg cursor-pointer transition flex items-center gap-2"
+                      >
+                        <span>
+                          {roomState.roundIndex + 1 >= roomState.totalRounds
+                            ? 'Show Final Champions'
+                            : 'Next Sentence'}
+                        </span>
+                        <ArrowRight size={18} strokeWidth={3} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => sendControlAction('show_scoreboard')}
+                        className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-sm cursor-pointer transition flex items-center gap-1.5"
+                      >
+                        <Trophy size={15} className="text-amber-300" />
+                        <span>Full Leaderboard</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Student Submissions / Graded Word-by-Word Breakdown */}
+              <div className="rounded-3xl bg-slate-900/85 border border-white/15 p-5 space-y-3 shadow-xl">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-black text-base flex items-center gap-2">
+                    <Users size={18} className="text-sky-300" />
+                    <span>
+                      {isOpened ? 'Student Word-by-Word Results' : 'Student Submissions'}
+                    </span>
+                  </h3>
+                  <span className="text-xs font-bold text-slate-400">
+                    {roomState.players.filter((p) => p.hasAnsweredCurrentRound).length} /{' '}
+                    {roomState.players.length} submitted
+                  </span>
+                </div>
+
+                {roomState.players.length === 0 ? (
+                  <p className="text-sm font-bold text-slate-400 py-4 text-center">
+                    No students in room yet.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {roomState.players.map((p) => {
+                      const res = p.listeningResult;
+                      return (
+                        <div
+                          key={p.id}
+                          className={`rounded-2xl border p-3 space-y-2 ${
+                            isOpened
+                              ? res?.allCorrect
+                                ? 'bg-emerald-950/50 border-emerald-400/60'
+                                : (res?.correctWordsCount || 0) > 0
+                                ? 'bg-sky-950/45 border-sky-400/50'
+                                : 'bg-rose-950/40 border-rose-400/40'
+                              : p.hasAnsweredCurrentRound
+                              ? 'bg-emerald-950/35 border-emerald-400/40'
+                              : 'bg-slate-950/60 border-white/10'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-lg">{p.avatar}</span>
+                              <span className="font-black text-sm truncate">{p.name}</span>
+                              {p.isBot && (
+                                <span className="text-[10px] font-black text-amber-300">BOT</span>
+                              )}
+                            </div>
+                            {isOpened ? (
+                              <span className="px-2 py-0.5 rounded-lg bg-amber-400 text-slate-950 font-black text-[11px] shrink-0">
+                                +{res?.correctWordsCount || 0} / {res?.totalWordsCount || 0} pts
+                              </span>
+                            ) : p.hasAnsweredCurrentRound ? (
+                              <span className="px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-300 font-black text-[11px] flex items-center gap-1 shrink-0">
+                                <Check size={12} />
+                                <span>Ready</span>
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-bold text-slate-400 shrink-0">
+                                Typing...
+                              </span>
+                            )}
+                          </div>
+
+                          {isOpened && res ? (
+                            <div className="flex flex-wrap gap-1">
+                              {res.words.map((w, idx) => (
+                                <span
+                                  key={`${p.id}_${idx}`}
+                                  className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${
+                                    w.correct
+                                      ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-100'
+                                      : 'bg-rose-500/25 border-rose-400/60 text-rose-200 line-through'
+                                  }`}
+                                >
+                                  {w.expected}
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* RIGHT SIDEBAR: Persistent Host Leaderboard */}
+            <aside className="lg:col-span-4 rounded-3xl bg-slate-900/90 border-2 border-amber-400/40 p-5 shadow-2xl space-y-3 lg:sticky lg:top-4">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                <h3 className="font-black text-lg flex items-center gap-2 text-amber-300">
+                  <Trophy size={20} />
+                  <span>Leaderboard</span>
+                </h3>
+                <span className="text-[11px] font-black uppercase text-slate-400">
+                  {isTeams ? 'Teams & Players' : 'Live Standings'}
+                </span>
+              </div>
+
+              {isTeams && (
+                <div className="space-y-1.5 pb-2 border-b border-white/10">
+                  {rankedUnits.map((team: any, idx: number) => (
+                    <div
+                      key={team.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/75 border border-white/10"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono text-xs font-black text-amber-300 w-5">
+                          #{idx + 1}
+                        </span>
+                        <span>{team.emoji}</span>
+                        <span className="font-black text-xs truncate">{team.name}</span>
+                        {isOpened && (team.lastRoundPoints || 0) > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px] font-black">
+                            +{team.lastRoundPoints}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono font-black text-sm text-amber-300">
+                        {team.score}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
+                {rankedPlayers.length === 0 ? (
+                  <p className="text-xs font-bold text-slate-400 text-center py-6">
+                    Waiting for students to join...
+                  </p>
+                ) : (
+                  rankedPlayers.map((p, idx) => (
+                    <div
+                      key={p.id}
+                      className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl border ${
+                        idx === 0 && p.score > 0
+                          ? 'bg-amber-400/20 border-amber-300'
+                          : 'bg-slate-950/70 border-white/10'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono text-xs font-black text-amber-300 w-6">
+                          #{idx + 1}
+                        </span>
+                        <span className="text-lg">{p.avatar}</span>
+                        <div className="min-w-0">
+                          <p className="font-black text-sm truncate">{p.name}</p>
+                          <p className="text-[10px] font-bold text-slate-400">
+                            {p.correctCount} correct words
+                          </p>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-mono font-black text-base text-amber-300">
+                          {p.score} pts
+                        </p>
+                        {isOpened && (p.lastRoundPoints || 0) > 0 && (
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px] font-black">
+                            +{p.lastRoundPoints}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </aside>
+          </main>
+        )}
+
+        {!isListeningLive && (isQuestion || isCountdown || isOpened) && (
           <main className="flex-1 w-full max-w-[1540px] mx-auto px-4 sm:px-6 py-3 flex flex-col items-center justify-between gap-3">
             {/* ALWAYS-VISIBLE LIVE SCORES BAR EVERY TIME A QUESTION APPEARS */}
             <div className="w-full rounded-2xl bg-slate-950/75 border border-amber-400/25 px-3.5 py-2 flex items-center gap-2.5 overflow-x-auto shadow-lg">
@@ -1867,7 +2416,11 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                         )}
                         {earned > 0 && (
                           <span className="px-2.5 py-0.5 rounded-lg bg-emerald-400 text-slate-950 font-black text-xs shrink-0">
-                            {isQuizLive ? `⚡ FASTEST +${earned} PTS` : `+${earned} PT`}
+                            {isListeningLive
+                              ? `+${earned} ${earned === 1 ? 'WORD' : 'WORDS'}`
+                              : isQuizLive
+                              ? `⚡ FASTEST +${earned} PTS`
+                              : `+${earned} PT`}
                           </span>
                         )}
                       </div>
@@ -2105,31 +2658,45 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => (isQuizDeck ? openQuestionSetupModal() : setShowCardEditor(true))}
+                  onClick={() =>
+                    isListeningDeck
+                      ? setShowIeltsPicker(true)
+                      : isQuizDeck
+                      ? openQuestionSetupModal()
+                      : setShowCardEditor(true)
+                  }
                   className="px-3 py-1 rounded-xl bg-white hover:bg-sky-50 border-2 border-sky-300 text-[#1e3a8a] font-black text-xs flex items-center gap-1.5 cursor-pointer transition"
                 >
                   <Edit3 size={12} />
                   <span>
-                    {isQuizDeck ? `Edit Questions (${cards.length})` : `Edit Cards (${cards.length})`}
+                    {isListeningDeck
+                      ? `Browse Clips (${cards.length})`
+                      : isQuizDeck
+                      ? `Edit Questions (${cards.length})`
+                      : `Edit Cards (${cards.length})`}
                   </span>
                 </button>
               </div>
 
-              {/* 3 Compact Source Folder Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {/* 4 Compact Source Folder Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                 {/* 1. SINGLE FOLDER FOR ALL 12 PRELOADED TOPICS */}
                 <button
                   type="button"
                   onClick={() => setShowTopicsFolder(true)}
                   className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
-                    !isQuizDeck && MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
+                    !isQuizDeck &&
+                    !isListeningDeck &&
+                    MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
                       ? 'bg-[#172554] text-white border-amber-400 shadow-md ring-2 ring-amber-300'
                       : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-400'
                   }`}
                 >
                   <div
                     className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
-                      !isQuizDeck && MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
+                      !isQuizDeck &&
+                      !isListeningDeck &&
+                      MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
                         ? 'bg-amber-400 text-slate-950'
                         : 'bg-amber-100 text-amber-700'
                     }`}
@@ -2143,15 +2710,17 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                     <p
                       className={`text-[11px] font-bold truncate mt-0.5 ${
                         !isQuizDeck &&
+                        !isListeningDeck &&
                         MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
                           ? 'text-amber-300'
                           : 'text-slate-500'
                       }`}
                     >
                       {!isQuizDeck &&
+                      !isListeningDeck &&
                       MAGIC_BALL_TOPIC_PRESETS.some((t) => t.id === selectedTopicId)
-                        ? `Selected: ${deckTitle} (Guess)`
-                        : '1 folder · Guessing topics'}
+                        ? `Selected: ${deckTitle}`
+                        : 'Guessing topics'}
                     </p>
                   </div>
                 </button>
@@ -2186,7 +2755,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                           : 'text-slate-500'
                       }`}
                     >
-                      Play any multiple-choice game
+                      Multiple-choice decks
                     </p>
                   </div>
                 </button>
@@ -2219,7 +2788,40 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                         selectedTopicId === 'custom-quiz' ? 'text-emerald-300' : 'text-slate-500'
                       }`}
                     >
-                      Make questions with answers
+                      Make Q&amp;A sets
+                    </p>
+                  </div>
+                </button>
+
+                {/* 4. CAMBRIDGE IELTS LISTENING (70 SHORT DICTATION CLIPS) */}
+                <button
+                  type="button"
+                  onClick={() => setShowIeltsPicker(true)}
+                  className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
+                    isListeningDeck
+                      ? 'bg-[#172554] text-white border-sky-400 shadow-md ring-2 ring-sky-300'
+                      : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-500'
+                  }`}
+                >
+                  <div
+                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                      isListeningDeck
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'bg-sky-100 text-sky-700'
+                    }`}
+                  >
+                    <Headphones size={22} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-black text-sm leading-tight truncate">
+                      Cambridge IELTS
+                    </p>
+                    <p
+                      className={`text-[11px] font-bold truncate mt-0.5 ${
+                        isListeningDeck ? 'text-sky-300' : 'text-slate-500'
+                      }`}
+                    >
+                      Listening · {CAMBRIDGE_IELTS_LISTENING_ITEMS.length} clips
                     </p>
                   </div>
                 </button>
@@ -2229,7 +2831,9 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
               <div className="rounded-xl bg-white/90 border-2 border-sky-200 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-lg shrink-0">
-                    {isQuizDeck
+                    {isListeningDeck
+                      ? '🎧'
+                      : isQuizDeck
                       ? '📝'
                       : MAGIC_BALL_TOPIC_PRESETS.find((t) => t.id === selectedTopicId)?.emoji ||
                         '🔮'}
@@ -2238,17 +2842,21 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                     {deckTitle}
                   </span>
                   <span className="text-[11px] font-bold text-slate-500 shrink-0">
-                    ({cards.length} {isQuizDeck ? 'questions' : 'items'})
+                    ({cards.length} {isListeningDeck ? 'clips' : isQuizDeck ? 'questions' : 'items'})
                   </span>
                 </div>
                 <span
                   className={`px-2.5 py-0.5 rounded-lg text-[11px] font-black shrink-0 ${
-                    isQuizDeck
+                    isListeningDeck
+                      ? 'bg-sky-100 text-sky-900 border border-sky-300'
+                      : isQuizDeck
                       ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                       : 'bg-amber-100 text-amber-900 border border-amber-300'
                   }`}
                 >
-                  {isQuizDeck
+                  {isListeningDeck
+                    ? 'Listening Dictation · Max 5s Audio · +1 pt / word'
+                    : isQuizDeck
                     ? playMode === 'single'
                       ? 'Strict Answer · Magic Ball +/- Mystery Score'
                       : 'Strict Answer · Fastest Correct +100 / Wrong 0'
@@ -3080,6 +3688,202 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
               >
                 Done
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* MODAL 4: CAMBRIDGE IELTS LISTENING PICKER */}
+      {showIeltsPicker && (
+        <div
+          className="fixed inset-0 z-[150] bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
+          onClick={() => {
+            stopListeningAudio();
+            setShowIeltsPicker(false);
+          }}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[88vh] bg-white text-slate-900 rounded-3xl shadow-2xl border-2 border-sky-300 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-[#172554] text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-sky-400 text-slate-950 flex items-center justify-center shrink-0">
+                  <Headphones size={20} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-lg sm:text-xl font-black truncate">
+                    Cambridge IELTS Listening Deck ({CAMBRIDGE_IELTS_LISTENING_ITEMS.length} Clips)
+                  </h3>
+                  <p className="text-xs font-bold text-sky-300 truncate">
+                    Short 4–5 second audio dictations · Students type what they hear · +1 pt per correct word
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  stopListeningAudio();
+                  setShowIeltsPicker(false);
+                }}
+                className="w-9 h-9 rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-4 bg-sky-50 border-b border-sky-200 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {IELTS_SECTION_TABS.map((tab) => {
+                  const active = ieltsSectionFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setIeltsSectionFilter(tab.id)}
+                      className={`px-3 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer transition flex items-center gap-1.5 ${
+                        active
+                          ? 'bg-[#172554] text-amber-300 border-[#172554]'
+                          : 'bg-white text-[#1e3a8a] border-sky-300 hover:border-sky-500'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span className="px-1.5 py-0.2 rounded-md bg-black/15 text-[10px]">
+                        {tab.badge}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[180px]">
+                  <Search
+                    size={15}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+                  <input
+                    type="text"
+                    value={ieltsSearch}
+                    onChange={(e) => setIeltsSearch(e.target.value)}
+                    placeholder="Search topic or sentence (e.g. booking, museum, climate)..."
+                    className="w-full pl-9 pr-3 py-2 rounded-xl border-2 border-sky-200 bg-white font-bold text-sm outline-none focus:border-sky-500"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const q = ieltsSearch.trim().toLowerCase();
+                    const filtered = CAMBRIDGE_IELTS_LISTENING_ITEMS.filter((item) => {
+                      if (ieltsSectionFilter !== 'all' && item.section !== ieltsSectionFilter) {
+                        return false;
+                      }
+                      if (!q) return true;
+                      return (
+                        item.topic.toLowerCase().includes(q) ||
+                        item.transcript.toLowerCase().includes(q) ||
+                        item.section.toLowerCase().includes(q)
+                      );
+                    });
+                    if (filtered.length === 0) return;
+                    stopListeningAudio();
+                    const deckCards = ieltsItemsToMagicBallCards(filtered);
+                    const label =
+                      ieltsSectionFilter === 'all'
+                        ? q
+                          ? `Cambridge IELTS (${filtered.length})`
+                          : 'Cambridge IELTS Listening'
+                        : `Cambridge IELTS ${ieltsSectionFilter}`;
+                    setCards(deckCards);
+                    setDeckTitle(label);
+                    setSelectedTopicId(`ielts_${ieltsSectionFilter.replace(/\s+/g, '_').toLowerCase()}`);
+                    setActiveSavedGameRef(null);
+                    setSettings((s) => ({ ...s, gameMode: 'listening', maxRounds: 0 }));
+                    setShowIeltsPicker(false);
+                    setHostError('');
+                    playSfx('deal');
+                  }}
+                  className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-black text-xs sm:text-sm cursor-pointer shadow flex items-center gap-1.5 shrink-0"
+                >
+                  <Check size={15} strokeWidth={3} />
+                  <span>Load Filtered Deck</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 overflow-y-auto flex-1 space-y-2">
+              {(() => {
+                const q = ieltsSearch.trim().toLowerCase();
+                const filtered = CAMBRIDGE_IELTS_LISTENING_ITEMS.filter((item) => {
+                  if (ieltsSectionFilter !== 'all' && item.section !== ieltsSectionFilter) {
+                    return false;
+                  }
+                  if (!q) return true;
+                  return (
+                    item.topic.toLowerCase().includes(q) ||
+                    item.transcript.toLowerCase().includes(q) ||
+                    item.section.toLowerCase().includes(q)
+                  );
+                });
+                if (filtered.length === 0) {
+                  return (
+                    <p className="text-center py-10 font-bold text-slate-500">
+                      No listening sentences match your search.
+                    </p>
+                  );
+                }
+                return filtered.map((item, idx) => {
+                  const isPreviewing = previewPlayingId === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className="p-3 rounded-2xl border-2 border-slate-200 hover:border-sky-400 bg-slate-50/70 flex items-center gap-3"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isPreviewing) {
+                            stopListeningAudio();
+                          } else {
+                            playListeningAudio(item.transcript, item.durationSec, 1, item.id);
+                          }
+                        }}
+                        className={`w-10 h-10 rounded-xl border-2 flex items-center justify-center shrink-0 cursor-pointer transition ${
+                          isPreviewing
+                            ? 'bg-sky-500 border-sky-600 text-white'
+                            : 'bg-white border-sky-300 text-sky-600 hover:bg-sky-50'
+                        }`}
+                        title="Preview audio clip"
+                      >
+                        {isPreviewing ? (
+                          <Square size={14} className="fill-current" />
+                        ) : (
+                          <Play size={15} className="fill-current ml-0.5" />
+                        )}
+                      </button>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[10px] font-black text-slate-400 font-mono">
+                            #{idx + 1}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 text-[10px] font-black">
+                            {item.section}
+                          </span>
+                          <span className="text-[11px] font-bold text-slate-500">
+                            {item.topic}
+                          </span>
+                          <span className="text-[10px] font-mono font-bold text-emerald-700">
+                            ~{Math.min(5, item.durationSec)}s
+                          </span>
+                        </div>
+                        <p className="font-bold text-sm text-[#172554] mt-0.5">
+                          {item.transcript}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                });
+              })()}
             </div>
           </div>
         </div>

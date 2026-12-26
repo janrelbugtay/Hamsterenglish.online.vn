@@ -3,6 +3,7 @@ import {
   MAGIC_BALL_AVATARS,
   MAGIC_BALL_TEAMS,
   MagicBallCard,
+  MagicBallListeningResult,
   MagicBallOption,
   MagicBallPhase,
   MagicBallPlayerPublic,
@@ -10,6 +11,8 @@ import {
   MagicBallSettings,
   MagicBallTeamStanding,
   STARTER_MAGIC_BALL_CARDS,
+  isMagicBallListeningDeck,
+  scoreDictationWords,
 } from '../src/utils/magicBallTypes';
 
 interface InternalPlayer {
@@ -28,6 +31,7 @@ interface InternalPlayer {
   isFastestLastRound: boolean;
   lastAnswerCorrect: boolean;
   lastAnswerMs: number | null;
+  listeningResult: MagicBallListeningResult | null;
 }
 
 interface InternalTeam {
@@ -45,6 +49,7 @@ interface InternalTeam {
 interface InternalAnswer {
   playerId: string;
   optionId: string;
+  typedText?: string;
   answeredAt: number;
 }
 
@@ -65,12 +70,14 @@ interface InternalMagicBallRoom {
   fastestWinnerId: string | null;
   fastestWinnerName: string | null;
   fastestAnswerMs: number | null;
+  audioPlaySeq: number;
+  audioSpeed: number;
   answers: Map<string, InternalAnswer>;
   players: Map<string, InternalPlayer>;
   teams: InternalTeam[];
   roundWinnerIds: string[];
   roundTeamWinnerIds: string[];
-  botAnswerTimers: Array<{ playerId: string; fireAt: number; optionId: string }>;
+  botAnswerTimers: Array<{ playerId: string; fireAt: number; optionId: string; typedText?: string }>;
   closed: boolean;
   createdAt: number;
   updatedAt: number;
@@ -113,17 +120,23 @@ function shuffle<T>(items: T[]): T[] {
 
 function sanitizeSettings(raw?: Partial<MagicBallSettings>): MagicBallSettings {
   const merged = { ...DEFAULT_MAGIC_BALL_SETTINGS, ...(raw || {}) };
+  const gameMode =
+    merged.gameMode === 'listening'
+      ? 'listening'
+      : merged.gameMode === 'quiz'
+      ? 'quiz'
+      : 'guess';
   return {
     matchFormat: merged.matchFormat === 'solo' ? 'solo' : 'teams',
     teamCount: Math.max(2, Math.min(6, Number(merged.teamCount) || 4)),
     optionCount: merged.optionCount === 6 ? 6 : 4,
     questionOrder: merged.questionOrder === 'ordered' ? 'ordered' : 'random',
-    maxRounds: Math.max(0, Math.min(50, Number(merged.maxRounds) || 0)),
+    maxRounds: Math.max(0, Math.min(70, Number(merged.maxRounds) || 0)),
     roundTimerSec: Math.max(0, Math.min(120, Number(merged.roundTimerSec) || 0)),
     autoAdvanceScoreboard: merged.autoAdvanceScoreboard !== false,
     scoreboardPauseSec: Math.max(2, Math.min(20, Number(merged.scoreboardPauseSec) || 5)),
     autoRevealWhenAllAnswered: Boolean(merged.autoRevealWhenAllAnswered),
-    gameMode: merged.gameMode === 'quiz' ? 'quiz' : 'guess',
+    gameMode,
   };
 }
 
@@ -134,6 +147,10 @@ function sanitizeCards(raw?: unknown): MagicBallCard[] {
   const clean: MagicBallCard[] = [];
   raw.forEach((item: any, idx: number) => {
     if (!item || typeof item !== 'object') return;
+    const isListeningCard = Boolean(item.isListeningCard);
+    const audioTranscript = item.audioTranscript
+      ? String(item.audioTranscript).trim()
+      : '';
     const customOptions = Array.isArray(item.customOptions)
       ? item.customOptions.map((o: any) => String(o || '').trim()).filter(Boolean).slice(0, 6)
       : undefined;
@@ -150,6 +167,7 @@ function sanitizeCards(raw?: unknown): MagicBallCard[] {
     const rawWord = String(item.word || '').trim();
     const word =
       rawWord ||
+      audioTranscript ||
       (customOptions && typeof correctOptionIndex === 'number'
         ? customOptions[correctOptionIndex]
         : customOptions?.[0] || '');
@@ -162,7 +180,12 @@ function sanitizeCards(raw?: unknown): MagicBallCard[] {
     }
     const questionText = item.questionText ? String(item.questionText).trim() : '';
     const questionImage = item.questionImage ? String(item.questionImage).trim() : '';
-    const isQuestionCard = Boolean(item.isQuestionCard && customOptions && customOptions.length >= 2);
+    const isQuestionCard = Boolean(
+      !isListeningCard && item.isQuestionCard && customOptions && customOptions.length >= 2
+    );
+    const rawDur = Number(item.audioDurationSec);
+    const audioDurationSec =
+      Number.isFinite(rawDur) && rawDur > 0 ? Math.min(5, Math.max(2, rawDur)) : undefined;
     clean.push({
       id: String(item.id || `card_${idx + 1}`),
       word,
@@ -170,14 +193,23 @@ function sanitizeCards(raw?: unknown): MagicBallCard[] {
       clueText: item.clueText ? String(item.clueText).trim() : questionText,
       questionText: questionText || undefined,
       questionImage: questionImage || undefined,
-      speakText: String(item.speakText || questionText || word).trim(),
+      speakText: String(item.speakText || audioTranscript || questionText || word).trim(),
       customOptions: customOptions && customOptions.length >= 2 ? customOptions : undefined,
       optionImages: optionImages && optionImages.some(Boolean) ? optionImages : undefined,
       correctOptionIndex,
       isQuestionCard,
+      ...(isListeningCard
+        ? {
+            isListeningCard: true,
+            audioTranscript: audioTranscript || word,
+            audioDurationSec: audioDurationSec ?? 4,
+            ieltsSection: item.ieltsSection ? String(item.ieltsSection).trim() : undefined,
+            ieltsTopic: item.ieltsTopic ? String(item.ieltsTopic).trim() : undefined,
+          }
+        : {}),
     });
   });
-  if (clean.length >= 1 && clean.some((c) => c.isQuestionCard)) {
+  if (clean.length >= 1 && (clean.some((c) => c.isQuestionCard) || clean.some((c) => c.isListeningCard))) {
     return clean;
   }
   return clean.length >= 2 ? clean : STARTER_MAGIC_BALL_CARDS;
@@ -209,7 +241,7 @@ function buildRoundOptions(
   target: MagicBallCard,
   pool: MagicBallCard[],
   optionCount: 4 | 6,
-  gameMode: 'guess' | 'quiz'
+  gameMode: 'guess' | 'quiz' | 'listening'
 ): { options: MagicBallOption[]; correctOptionId: string } {
   // Strict Question Mode: preserve the teacher's exact choices and exact correct answer
   if (
@@ -355,11 +387,40 @@ function beginQuestionRound(room: InternalMagicBallRoom, roundIdx: number, now: 
     p.isFastestLastRound = false;
     p.lastAnswerCorrect = false;
     p.lastAnswerMs = null;
+    p.listeningResult = null;
   });
 
   const target = room.deck[roundIdx];
   if (!target) {
     room.phase = 'CHAMPION';
+    room.updatedAt = now;
+    return;
+  }
+
+  if (room.settings.gameMode === 'listening') {
+    room.roundOptions = [];
+    room.correctOptionId = null;
+    room.audioPlaySeq = 0;
+    room.botAnswerTimers = [];
+    const expectedSentence = String(target.audioTranscript || target.word || '').trim();
+    const expectedWords = expectedSentence.split(/\s+/).filter(Boolean);
+    room.players.forEach((player) => {
+      if (!player.isBot) return;
+      // Bots drop 0–2 words occasionally for realistic classroom leaderboard demo
+      const missCount = Math.random() < 0.35 ? 0 : Math.min(2, Math.floor(Math.random() * 2) + 1);
+      const botWords = [...expectedWords];
+      for (let k = 0; k < missCount && botWords.length > 2; k++) {
+        const dropIdx = Math.floor(Math.random() * botWords.length);
+        botWords.splice(dropIdx, 1);
+      }
+      const delayMs = 2000 + Math.floor(Math.random() * 2600);
+      room.botAnswerTimers.push({
+        playerId: player.id,
+        fireAt: now + delayMs,
+        optionId: 'listening',
+        typedText: botWords.join(' '),
+      });
+    });
     room.updatedAt = now;
     return;
   }
@@ -406,7 +467,8 @@ function startCountdownPhase(room: InternalMagicBallRoom, now: number) {
 function resolveRevealPhase(room: InternalMagicBallRoom, now: number) {
   room.phase = 'REVEAL';
   room.phaseStartedAt = now;
-  room.phaseEndsAt = now + REVEAL_DURATION_MS;
+  // In listening mode keep REVEAL open until Host clicks Next / Leaderboard so students can study every word
+  room.phaseEndsAt = room.settings.gameMode === 'listening' ? 0 : now + REVEAL_DURATION_MS;
   room.roundWinnerIds = [];
   room.roundTeamWinnerIds = [];
   room.fastestWinnerId = null;
@@ -428,7 +490,46 @@ function resolveRevealPhase(room: InternalMagicBallRoom, now: number) {
     player.isFastestLastRound = false;
     player.lastAnswerCorrect = false;
     player.lastAnswerMs = null;
+    player.listeningResult = null;
   });
+
+  // LISTENING DICTATION MODE (Cambridge IELTS Listening):
+  // Award +1 point per correctly matched word using LCS alignment.
+  if (room.settings.gameMode === 'listening') {
+    const target = room.deck[room.roundIndex];
+    const expected = String(target?.audioTranscript || target?.word || '').trim();
+    room.players.forEach((player) => {
+      const ans = room.answers.get(player.id);
+      const typed = ans?.typedText || '';
+      const result = scoreDictationWords(typed, expected);
+      player.listeningResult = result;
+      if (ans) {
+        player.answeredCount += 1;
+        player.lastAnswerMs = Math.max(0, ans.answeredAt - room.roundStartedAt);
+      }
+      if (result.correctWordsCount > 0) {
+        player.score += result.correctWordsCount;
+        player.correctCount += result.correctWordsCount;
+        player.lastRoundPoints = result.correctWordsCount;
+        player.wonLastRound = true;
+        room.roundWinnerIds.push(player.id);
+      }
+      player.lastAnswerCorrect = result.allCorrect;
+      if (room.settings.matchFormat === 'teams' && player.teamId && result.correctWordsCount > 0) {
+        const team = room.teams.find((t) => t.id === player.teamId);
+        if (team) {
+          team.score += result.correctWordsCount;
+          team.lastRoundPoints += result.correctWordsCount;
+          team.wonLastRound = true;
+          if (!room.roundTeamWinnerIds.includes(team.id)) {
+            room.roundTeamWinnerIds.push(team.id);
+          }
+        }
+      }
+    });
+    room.updatedAt = now;
+    return;
+  }
 
   // QUIZ MODE (Questions Made With Answer):
   // Strict correct answer grading; FASTEST correct player gets +100, incorrect gets 0 (nothing).
@@ -619,7 +720,9 @@ export function createOrResetMagicBallRoom(
   const now = Date.now();
   const cards = sanitizeCards(payload?.cards);
   const settings = sanitizeSettings(payload?.settings);
-  if (cards.some((c) => c.isQuestionCard) && payload?.settings?.gameMode !== 'guess') {
+  if (isMagicBallListeningDeck(cards) || payload?.settings?.gameMode === 'listening') {
+    settings.gameMode = 'listening';
+  } else if (cards.some((c) => c.isQuestionCard) && payload?.settings?.gameMode !== 'guess') {
     settings.gameMode = 'quiz';
   }
   const deck = buildDeck(cards, settings);
@@ -641,6 +744,8 @@ export function createOrResetMagicBallRoom(
     fastestWinnerId: null,
     fastestWinnerName: null,
     fastestAnswerMs: null,
+    audioPlaySeq: 0,
+    audioSpeed: 1,
     answers: new Map(),
     players: new Map(),
     teams: buildTeams(settings.teamCount),
@@ -738,6 +843,7 @@ export function joinMagicBallPlayer(
     isFastestLastRound: existing?.isFastestLastRound ?? false,
     lastAnswerCorrect: existing?.lastAnswerCorrect ?? false,
     lastAnswerMs: existing?.lastAnswerMs ?? null,
+    listeningResult: existing?.listeningResult ?? null,
   });
 
   room.updatedAt = now;
@@ -777,18 +883,35 @@ export function removeMagicBallPlayer(rawCode: string, playerId: string): boolea
 export function submitMagicBallAnswer(
   rawCode: string,
   playerId: string,
-  optionId: string
+  optionId: string,
+  typedText?: string
 ): MagicBallRoomPublicState | null {
   const code = normalizeMagicBallCode(rawCode);
   const room = rooms.get(code);
   if (!room || room.closed || room.phase !== 'QUESTION') return null;
   if (!room.players.has(playerId)) return null;
+
+  const now = Date.now();
+
+  if (room.settings.gameMode === 'listening') {
+    const cleanText = String(typedText ?? '').trim().slice(0, 240);
+    if (!cleanText) return null;
+    // Allow students to edit & re-submit their draft until Host clicks Check
+    room.answers.set(playerId, {
+      playerId,
+      optionId: 'listening',
+      typedText: cleanText,
+      answeredAt: now,
+    });
+    room.updatedAt = now;
+    return serializeMagicBallRoom(code, false, playerId);
+  }
+
   if (!room.roundOptions.some((o) => o.id === optionId)) return null;
   if (room.answers.has(playerId)) {
     return serializeMagicBallRoom(code, false, playerId);
   }
 
-  const now = Date.now();
   room.answers.set(playerId, {
     playerId,
     optionId,
@@ -834,16 +957,55 @@ export function controlMagicBallRoom(
         p.isFastestLastRound = false;
         p.lastAnswerCorrect = false;
         p.lastAnswerMs = null;
+        p.listeningResult = null;
       });
       room.deck = buildDeck(room.allCards, room.settings);
       beginQuestionRound(room, 0, now);
       break;
     }
 
+    case 'play_audio': {
+      const requestedSpeed = Number(payload?.speed);
+      if (requestedSpeed === 0.75 || requestedSpeed === 1 || requestedSpeed === 1.25) {
+        room.audioSpeed = requestedSpeed;
+      }
+      room.audioPlaySeq += 1;
+      room.updatedAt = now;
+      break;
+    }
+
+    case 'check_listening': {
+      if (room.settings.gameMode === 'listening' && room.phase === 'QUESTION') {
+        room.botAnswerTimers = [];
+        resolveRevealPhase(room, now);
+      }
+      break;
+    }
+
+    case 'skip_round': {
+      if (room.phase === 'QUESTION' || room.phase === 'REVEAL' || room.phase === 'SCOREBOARD') {
+        room.botAnswerTimers = [];
+        advanceAfterScoreboard(room, now);
+      }
+      break;
+    }
+
+    case 'prev_round': {
+      if (room.roundIndex > 0 && (room.phase === 'QUESTION' || room.phase === 'REVEAL')) {
+        beginQuestionRound(room, room.roundIndex - 1, now);
+      }
+      break;
+    }
+
     case 'show_ball':
     case 'reveal_now': {
       if (room.phase === 'QUESTION') {
-        startCountdownPhase(room, now);
+        if (room.settings.gameMode === 'listening') {
+          room.botAnswerTimers = [];
+          resolveRevealPhase(room, now);
+        } else {
+          startCountdownPhase(room, now);
+        }
       }
       break;
     }
@@ -924,6 +1086,7 @@ export function controlMagicBallRoom(
         p.isFastestLastRound = false;
         p.lastAnswerCorrect = false;
         p.lastAnswerMs = null;
+        p.listeningResult = null;
       });
       room.deck = buildDeck(room.allCards, room.settings);
       beginQuestionRound(room, 0, now);
@@ -984,6 +1147,7 @@ export function tickAllMagicBallRooms(): string[] {
               room.answers.set(bt.playerId, {
                 playerId: bt.playerId,
                 optionId: bt.optionId,
+                typedText: bt.typedText,
                 answeredAt: now,
               });
               dirty = true;
@@ -995,7 +1159,7 @@ export function tickAllMagicBallRooms(): string[] {
         room.botAnswerTimers = remaining;
       }
 
-      if (room.settings.autoRevealWhenAllAnswered) {
+      if (room.settings.autoRevealWhenAllAnswered && room.settings.gameMode !== 'listening') {
         const units = getActiveUnitsInfo(room);
         if (units.allUnitsAnswered && units.totalActiveUnitsCount > 0) {
           startCountdownPhase(room, now);
@@ -1004,7 +1168,11 @@ export function tickAllMagicBallRooms(): string[] {
       }
 
       if (room.phase === 'QUESTION' && room.phaseEndsAt > 0 && now >= room.phaseEndsAt) {
-        startCountdownPhase(room, now);
+        if (room.settings.gameMode === 'listening') {
+          resolveRevealPhase(room, now);
+        } else {
+          startCountdownPhase(room, now);
+        }
         dirty = true;
       }
     } else if (room.phase === 'COUNTDOWN') {
@@ -1015,7 +1183,7 @@ export function tickAllMagicBallRooms(): string[] {
         dirty = true; // Keep countdown seconds crisp across clients
       }
     } else if (room.phase === 'REVEAL') {
-      if (now >= room.phaseEndsAt) {
+      if (room.phaseEndsAt > 0 && now >= room.phaseEndsAt) {
         startScoreboardPhase(room, now);
         dirty = true;
       }
@@ -1056,6 +1224,7 @@ export function serializeMagicBallRoom(
   const players: MagicBallPlayerPublic[] = Array.from(room.players.values()).map((p) => {
     const ans = room.answers.get(p.id);
     const canSeeChoice = isRevealed || (viewerPlayerId && viewerPlayerId === p.id);
+    const canSeeTyped = isHost || isRevealed || (viewerPlayerId && viewerPlayerId === p.id);
     return {
       id: p.id,
       name: p.name,
@@ -1073,6 +1242,8 @@ export function serializeMagicBallRoom(
       isFastestLastRound: isRevealed ? p.isFastestLastRound : false,
       lastAnswerCorrect: isRevealed ? p.lastAnswerCorrect : false,
       lastAnswerMs: isRevealed ? p.lastAnswerMs : null,
+      typedAnswer: canSeeTyped ? ans?.typedText || undefined : undefined,
+      listeningResult: isRevealed ? p.listeningResult : null,
       joinedAt: p.joinedAt,
     };
   });
@@ -1096,6 +1267,7 @@ export function serializeMagicBallRoom(
     };
   });
 
+  const isListening = room.settings.gameMode === 'listening';
   const roundQuestionText =
     room.settings.gameMode === 'quiz'
       ? currentCard?.questionText || currentCard?.clueText || 'Choose the correct answer!'
@@ -1129,7 +1301,7 @@ export function serializeMagicBallRoom(
     autoPaused: room.autoPaused,
     allUnitsAnswered: units.allUnitsAnswered,
     roundOptions: room.roundOptions,
-    roundClueText: currentCard?.clueText || '',
+    roundClueText: isListening ? '' : currentCard?.clueText || '',
     roundQuestionText,
     roundQuestionImage,
     revealedCard: isRevealed ? currentCard : null,
@@ -1138,10 +1310,21 @@ export function serializeMagicBallRoom(
     fastestWinnerName: isRevealed ? room.fastestWinnerName : null,
     fastestAnswerMs: isRevealed ? room.fastestAnswerMs : null,
     hostSpeakText: isHost
-      ? room.settings.gameMode === 'quiz'
+      ? isListening
+        ? currentCard?.audioTranscript || currentCard?.word || ''
+        : room.settings.gameMode === 'quiz'
         ? roundQuestionText
         : currentCard?.speakText || currentCard?.word || ''
       : undefined,
+    listeningTranscript:
+      isListening && (isHost || isRevealed)
+        ? currentCard?.audioTranscript || currentCard?.word || ''
+        : undefined,
+    audioDurationSec: isListening ? Math.min(5, currentCard?.audioDurationSec || 4) : undefined,
+    audioPlaySeq: isListening ? room.audioPlaySeq : undefined,
+    audioSpeed: isListening ? room.audioSpeed : undefined,
+    ieltsSection: isListening ? currentCard?.ieltsSection || '' : undefined,
+    ieltsTopic: isListening ? currentCard?.ieltsTopic || '' : undefined,
     players,
     teams,
     answeredUnitsCount: units.answeredUnitsCount,

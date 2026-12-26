@@ -8176,8 +8176,13 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
 
   app.post("/api/magic-ball/room/:code/answer", (req, res) => {
     const clean = normalizeMagicBallCode(req.params.code);
-    const { playerId, optionId } = req.body || {};
-    const state = submitMagicBallAnswer(clean, String(playerId || ""), String(optionId || ""));
+    const { playerId, optionId, typedText } = req.body || {};
+    const state = submitMagicBallAnswer(
+      clean,
+      String(playerId || ""),
+      String(optionId || ""),
+      typeof typedText === "string" ? typedText : undefined
+    );
     if (!state) return res.status(400).json({ error: "Unable to record answer" });
     broadcastMagicBallRoom(clean);
     return res.json({ ok: true, state });
