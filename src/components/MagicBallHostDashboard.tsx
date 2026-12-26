@@ -222,7 +222,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   const [audioElapsedSec, setAudioElapsedSec] = useState<number>(0);
   const [audioSpeed, setAudioSpeed] = useState<0.75 | 1 | 1.25>(1);
   const [showHostSpeedMenu, setShowHostSpeedMenu] = useState<boolean>(false);
-  const [showHostTranscript, setShowHostTranscript] = useState<boolean>(true);
+  const [showHostTranscript, setShowHostTranscript] = useState<boolean>(false);
 
   const [showQuestionSetup, setShowQuestionSetup] = useState<boolean>(false);
   const [draftQuizTitle, setDraftQuizTitle] = useState<string>('');
@@ -411,6 +411,11 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           stopListeningAudio();
         };
 
+        try {
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+          }
+        } catch {}
         window.speechSynthesis.speak(utter);
 
         // Hard 5-second max safety cutoff per Cambridge IELTS short dictation clip
@@ -729,6 +734,9 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
       const payloadSettings: MagicBallSettings = {
         ...settings,
         gameMode: isListeningDeck ? 'listening' : isQuizDeck ? 'quiz' : 'guess',
+        ...(isListeningDeck
+          ? { autoAdvanceScoreboard: false, autoRevealWhenAllAnswered: false }
+          : {}),
       };
       const res = await fetch(`/api/magic-ball/room/${code}`, {
         method: 'POST',
@@ -888,9 +896,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           sendControlAction('next_round');
         } else if (roomState.phase === 'REVEAL') {
           e.preventDefault();
-          sendControlAction(
-            roomState.gameMode === 'listening' ? 'next_round' : 'show_scoreboard'
-          );
+          sendControlAction('show_scoreboard');
         }
       }
     };
@@ -1211,10 +1217,13 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                 Magic Ball · {roomState.title}
               </h1>
               <p className="text-xs font-bold text-sky-300">
-                {roomState.settings.matchFormat === 'teams'
-                  ? `${roomState.settings.teamCount} Teams · ${roomState.totalRounds} Rounds`
-                  : `Solo Mode · ${roomState.totalRounds} Rounds`}{' '}
-                · Host Clicks Show
+                {roomState.gameMode === 'listening'
+                  ? `Listening Dictation · ${roomState.totalRounds} Clips · +1 pt per correct word`
+                  : `${
+                      roomState.settings.matchFormat === 'teams'
+                        ? `${roomState.settings.teamCount} Teams · ${roomState.totalRounds} Rounds`
+                        : `Solo Mode · ${roomState.totalRounds} Rounds`
+                    } · Host Clicks Show`}
               </p>
             </div>
           </div>
@@ -1339,7 +1348,9 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                   </span>
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-400 font-semibold mt-0.5">
-                  Host displays the Magic Ball · Student devices see the options · Host clicks Show!
+                  {roomState.gameMode === 'listening'
+                    ? 'Host plays audio (max 5s) · Students type what they hear · Host checks & shows Leaderboard!'
+                    : 'Host displays the Magic Ball · Student devices see the options · Host clicks Show!'}
                 </p>
               </div>
               {players.length === 0 && (
@@ -1655,14 +1666,11 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      const clipText = roomState.listeningTranscript || roomState.hostSpeakText || '';
                       if (audioPlaying) {
                         stopListeningAudio();
-                      } else if (roomState.listeningTranscript) {
-                        playListeningAudio(
-                          roomState.listeningTranscript,
-                          clipDurationSec,
-                          audioSpeed
-                        );
+                      } else if (clipText) {
+                        playListeningAudio(clipText, clipDurationSec, audioSpeed);
                         void sendControlAction('play_audio', { speed: audioSpeed });
                       }
                     }}
@@ -1739,18 +1747,18 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-slate-200 cursor-pointer"
                       >
                         {showHostTranscript ? <EyeOff size={13} /> : <Eye size={13} />}
-                        <span>{showHostTranscript ? 'Hide Text' : 'Reveal Text'}</span>
+                        <span>{showHostTranscript ? 'Hide Answer' : 'Show Answer'}</span>
                       </button>
                     )}
                   </div>
                   <p className="text-lg sm:text-2xl font-black text-white leading-snug">
                     {isOpened || showHostTranscript
-                      ? roomState.listeningTranscript || 'Audio sentence ready'
-                      : '••••••••••••••••••••••••••••'}
+                      ? roomState.listeningTranscript || roomState.hostSpeakText || 'Audio sentence ready'
+                      : 'Hidden — Click "Show Answer" or "Check & Show Answer"'}
                   </p>
                 </div>
 
-                {/* Host Controls: Check, Skip, Next, Scoreboard */}
+                {/* Host Controls: Check & Show Answer, Skip, Leaderboard before Next */}
                 <div className="flex flex-wrap items-center gap-3">
                   {isQuestion ? (
                     <>
@@ -1760,7 +1768,16 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                         className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-base shadow-lg cursor-pointer transition flex items-center gap-2"
                       >
                         <Check size={18} strokeWidth={3} />
-                        <span>Check &amp; Score All Students</span>
+                        <span>Check &amp; Show Answer</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => sendControlAction('show_scoreboard')}
+                        className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-amber-200 font-bold text-sm cursor-pointer transition flex items-center gap-1.5"
+                        title="Check current scores"
+                      >
+                        <Trophy size={15} className="text-amber-300" />
+                        <span>Scores</span>
                       </button>
                       <button
                         type="button"
@@ -1775,23 +1792,24 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                     <>
                       <button
                         type="button"
-                        onClick={() => sendControlAction('next_round')}
+                        onClick={() => sendControlAction('show_scoreboard')}
                         className="px-6 py-3 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 hover:brightness-105 text-slate-950 font-black text-base shadow-lg cursor-pointer transition flex items-center gap-2"
                       >
-                        <span>
-                          {roomState.roundIndex + 1 >= roomState.totalRounds
-                            ? 'Show Final Champions'
-                            : 'Next Sentence'}
-                        </span>
+                        <Trophy size={18} />
+                        <span>Show Leaderboard</span>
                         <ArrowRight size={18} strokeWidth={3} />
                       </button>
                       <button
                         type="button"
-                        onClick={() => sendControlAction('show_scoreboard')}
+                        onClick={() => sendControlAction('next_round')}
                         className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-sm cursor-pointer transition flex items-center gap-1.5"
                       >
-                        <Trophy size={15} className="text-amber-300" />
-                        <span>Full Leaderboard</span>
+                        <span>
+                          {roomState.roundIndex + 1 >= roomState.totalRounds
+                            ? 'Final Results'
+                            : 'Skip to Next Sentence'}
+                        </span>
+                        <ArrowRight size={15} />
                       </button>
                     </>
                   )}
@@ -1839,10 +1857,17 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
                               <span className="text-lg">{p.avatar}</span>
-                              <span className="font-black text-sm truncate">{p.name}</span>
-                              {p.isBot && (
-                                <span className="text-[10px] font-black text-amber-300">BOT</span>
-                              )}
+                              <div className="min-w-0">
+                                <p className="font-black text-sm truncate flex items-center gap-1.5">
+                                  <span>{p.name}</span>
+                                  {p.isBot && (
+                                    <span className="text-[10px] font-black text-amber-300">BOT</span>
+                                  )}
+                                </p>
+                                <p className="text-[10px] font-bold text-amber-300 font-mono">
+                                  Total Score: {p.score} pts
+                                </p>
+                              </div>
                             </div>
                             {isOpened ? (
                               <span className="px-2 py-0.5 rounded-lg bg-amber-400 text-slate-950 font-black text-[11px] shrink-0">
@@ -1851,7 +1876,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                             ) : p.hasAnsweredCurrentRound ? (
                               <span className="px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-300 font-black text-[11px] flex items-center gap-1 shrink-0">
                                 <Check size={12} />
-                                <span>Ready</span>
+                                <span>Submitted</span>
                               </span>
                             ) : (
                               <span className="text-[11px] font-bold text-slate-400 shrink-0">
@@ -2472,6 +2497,8 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                 <span>
                   {roomState.roundIndex + 1 >= roomState.totalRounds
                     ? 'Show Final Champions'
+                    : isListeningLive
+                    ? 'Next Sentence'
                     : 'Next Magic Ball'}
                 </span>
                 <ArrowRight size={20} strokeWidth={3} />
@@ -2796,7 +2823,24 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                 {/* 4. CAMBRIDGE IELTS LISTENING (70 SHORT DICTATION CLIPS) */}
                 <button
                   type="button"
-                  onClick={() => setShowIeltsPicker(true)}
+                  onClick={() => {
+                    if (!isListeningDeck) {
+                      const deckCards = ieltsItemsToMagicBallCards(CAMBRIDGE_IELTS_LISTENING_ITEMS);
+                      setCards(deckCards);
+                      setDeckTitle('Cambridge IELTS Listening');
+                      setSelectedTopicId('ielts_all');
+                      setActiveSavedGameRef(null);
+                      setSettings((s) => ({
+                        ...s,
+                        gameMode: 'listening',
+                        maxRounds: 10,
+                        autoAdvanceScoreboard: false,
+                        autoRevealWhenAllAnswered: false,
+                      }));
+                      setHostError('');
+                    }
+                    setShowIeltsPicker(true);
+                  }}
                   className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
                     isListeningDeck
                       ? 'bg-[#172554] text-white border-sky-400 shadow-md ring-2 ring-sky-300'
@@ -2968,77 +3012,93 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <label className="text-[11px] font-black uppercase tracking-wide text-[#172554]">
-                    Reveal
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSettings((s) => ({ ...s, autoRevealWhenAllAnswered: false }))
-                      }
-                      className={`flex-1 py-1.5 px-2.5 rounded-xl font-black text-xs border-2 cursor-pointer whitespace-nowrap ${
-                        !settings.autoRevealWhenAllAnswered
-                          ? 'bg-[#172554] text-amber-300 border-[#172554]'
-                          : 'bg-white text-[#1e3a8a] border-sky-300'
-                      }`}
-                    >
-                      Host Clicks
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSettings((s) => ({ ...s, autoRevealWhenAllAnswered: true }))
-                      }
-                      className={`flex-1 py-1.5 px-2.5 rounded-xl font-black text-xs border-2 cursor-pointer whitespace-nowrap ${
-                        settings.autoRevealWhenAllAnswered
-                          ? 'bg-[#172554] text-amber-300 border-[#172554]'
-                          : 'bg-white text-[#1e3a8a] border-sky-300'
-                      }`}
-                    >
-                      Auto All Answer
-                    </button>
+                {isListeningDeck ? (
+                  <div className="md:col-span-2 flex flex-wrap items-center gap-2 pt-0.5 text-xs font-black text-sky-900">
+                    <span className="px-3 py-1.5 rounded-xl bg-sky-100 border border-sky-300">
+                      🎧 Max 5s Audio Clip
+                    </span>
+                    <span className="px-3 py-1.5 rounded-xl bg-emerald-100 border border-emerald-300 text-emerald-900">
+                      ✓ Students type &amp; submit (+1 pt / correct word)
+                    </span>
+                    <span className="px-3 py-1.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-900">
+                      🏆 Leaderboard shown before next sentence
+                    </span>
                   </div>
-                </div>
+                ) : (
+                  <>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-black uppercase tracking-wide text-[#172554]">
+                        Reveal
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSettings((s) => ({ ...s, autoRevealWhenAllAnswered: false }))
+                          }
+                          className={`flex-1 py-1.5 px-2.5 rounded-xl font-black text-xs border-2 cursor-pointer whitespace-nowrap ${
+                            !settings.autoRevealWhenAllAnswered
+                              ? 'bg-[#172554] text-amber-300 border-[#172554]'
+                              : 'bg-white text-[#1e3a8a] border-sky-300'
+                          }`}
+                        >
+                          Host Clicks
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSettings((s) => ({ ...s, autoRevealWhenAllAnswered: true }))
+                          }
+                          className={`flex-1 py-1.5 px-2.5 rounded-xl font-black text-xs border-2 cursor-pointer whitespace-nowrap ${
+                            settings.autoRevealWhenAllAnswered
+                              ? 'bg-[#172554] text-amber-300 border-[#172554]'
+                              : 'bg-white text-[#1e3a8a] border-sky-300'
+                          }`}
+                        >
+                          Auto All Answer
+                        </button>
+                      </div>
+                    </div>
 
-                <div className="space-y-1">
-                  <label className="text-[11px] font-black uppercase tracking-wide text-[#172554]">
-                    Options & Next
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    {([4, 6] as const).map((cnt) => (
-                      <button
-                        key={cnt}
-                        type="button"
-                        onClick={() => setSettings((s) => ({ ...s, optionCount: cnt }))}
-                        className={`px-2.5 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer whitespace-nowrap ${
-                          settings.optionCount === cnt
-                            ? 'bg-[#172554] text-white border-[#172554]'
-                            : 'bg-white text-[#1e3a8a] border-sky-300'
-                        }`}
-                      >
-                        {cnt} Choices
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSettings((s) => ({
-                          ...s,
-                          autoAdvanceScoreboard: !s.autoAdvanceScoreboard,
-                        }))
-                      }
-                      className={`flex-1 py-1.5 px-2 rounded-xl font-black text-xs border-2 cursor-pointer whitespace-nowrap ${
-                        settings.autoAdvanceScoreboard
-                          ? 'bg-emerald-600 text-white border-emerald-700'
-                          : 'bg-white text-[#1e3a8a] border-sky-300'
-                      }`}
-                    >
-                      {settings.autoAdvanceScoreboard ? 'Auto Next (5s)' : 'Manual Next'}
-                    </button>
-                  </div>
-                </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-black uppercase tracking-wide text-[#172554]">
+                        Options & Next
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        {([4, 6] as const).map((cnt) => (
+                          <button
+                            key={cnt}
+                            type="button"
+                            onClick={() => setSettings((s) => ({ ...s, optionCount: cnt }))}
+                            className={`px-2.5 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer whitespace-nowrap ${
+                              settings.optionCount === cnt
+                                ? 'bg-[#172554] text-white border-[#172554]'
+                                : 'bg-white text-[#1e3a8a] border-sky-300'
+                            }`}
+                          >
+                            {cnt} Choices
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSettings((s) => ({
+                              ...s,
+                              autoAdvanceScoreboard: !s.autoAdvanceScoreboard,
+                            }))
+                          }
+                          className={`flex-1 py-1.5 px-2 rounded-xl font-black text-xs border-2 cursor-pointer whitespace-nowrap ${
+                            settings.autoAdvanceScoreboard
+                              ? 'bg-emerald-600 text-white border-emerald-700'
+                              : 'bg-white text-[#1e3a8a] border-sky-300'
+                          }`}
+                        >
+                          {settings.autoAdvanceScoreboard ? 'Auto Next (5s)' : 'Manual Next'}
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -3797,7 +3857,12 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                     setDeckTitle(label);
                     setSelectedTopicId(`ielts_${ieltsSectionFilter.replace(/\s+/g, '_').toLowerCase()}`);
                     setActiveSavedGameRef(null);
-                    setSettings((s) => ({ ...s, gameMode: 'listening', maxRounds: 0 }));
+                    setSettings((s) => ({
+                      ...s,
+                      gameMode: 'listening',
+                      autoAdvanceScoreboard: false,
+                      autoRevealWhenAllAnswered: false,
+                    }));
                     setShowIeltsPicker(false);
                     setHostError('');
                     playSfx('deal');
@@ -3805,7 +3870,10 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                   className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-black text-xs sm:text-sm cursor-pointer shadow flex items-center gap-1.5 shrink-0"
                 >
                   <Check size={15} strokeWidth={3} />
-                  <span>Load Filtered Deck</span>
+                  <span>
+                    Use{' '}
+                    {ieltsSectionFilter === 'all' ? 'All Clips' : ieltsSectionFilter}
+                  </span>
                 </button>
               </div>
             </div>

@@ -793,8 +793,11 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
 
             <div className="flex items-center justify-between pt-2 border-t border-white/10 text-xs font-black">
               <span className="text-amber-300">Rank #{myRank}</span>
-              <span className="text-slate-200">Total: {me?.score ?? 0} pts</span>
+              <span className="text-slate-200">Total Score: {me?.score ?? 0} pts</span>
             </div>
+            <p className="text-[11px] text-center font-bold text-slate-400">
+              Host will show the Leaderboard next...
+            </p>
           </div>
         ) : roomState.phase === 'REVEAL' ? (
           <div
@@ -866,7 +869,7 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
           <div className="w-full rounded-3xl bg-slate-900/90 border-2 border-amber-400/50 p-6 space-y-4 shadow-2xl">
             <div className="text-center space-y-1">
               <p className="text-xs font-black uppercase tracking-widest text-amber-300">
-                Live Scoring
+                {isListeningMode ? 'Leaderboard & Scores' : 'Live Scoring'}
               </p>
               <h2 className="text-2xl font-black">
                 You&apos;re #{myRank} · {isTeams ? myTeam?.score ?? 0 : me?.score ?? 0} pts
@@ -892,18 +895,24 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
                       <span className="truncate text-sm">{unit.name}</span>
                       {earned > 0 && (
                         <span className="px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px] font-black">
-                          {isQuizMode ? `⚡ +${earned}` : `+${earned}`}
+                          {isListeningMode
+                            ? `+${earned} ${earned === 1 ? 'word' : 'words'}`
+                            : isQuizMode
+                            ? `⚡ +${earned}`
+                            : `+${earned}`}
                         </span>
                       )}
                     </div>
-                    <span className="font-mono font-black text-amber-300">{unit.score}</span>
+                    <span className="font-mono font-black text-amber-300">{unit.score} pts</span>
                   </div>
                 );
               })}
             </div>
 
             <p className="text-xs text-center font-bold text-slate-400">
-              Get ready for the next Magic Ball...
+              {isListeningMode
+                ? 'Waiting for the Host to start the next sentence...'
+                : 'Get ready for the next Magic Ball...'}
             </p>
           </div>
         ) : (

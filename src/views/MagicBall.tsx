@@ -57,32 +57,39 @@ export const MagicBall: React.FC<MagicBallProps> = ({ onViewChange, initialGame 
     onViewChange('home');
   };
 
-  if (role === 'student') {
-    const defaultName = auth.currentUser?.displayName?.split(' ')[0] || '';
+  const defaultName = auth.currentUser?.displayName?.split(' ')[0] || '';
+  const isForcedStudent = Boolean(initialGame?.isStudentJoin || urlJoin.forceStudent);
+
+  if (isForcedStudent) {
     return (
       <MagicBallStudentView
         initialRoomCode={studentRoomPin}
         defaultPlayerName={defaultName}
-        onExit={() => {
-          if (initialGame?.isStudentJoin || urlJoin.forceStudent) {
-            handleExitToHome();
-          } else {
-            setRole('host');
-          }
-        }}
+        onExit={handleExitToHome}
       />
     );
   }
 
   return (
-    <MagicBallHostDashboard
-      initialGame={initialGame}
-      onSwitchToStudentJoin={(pin) => {
-        if (pin !== undefined) setStudentRoomPin(pin);
-        setRole('student');
-      }}
-      onExit={handleExitToHome}
-    />
+    <>
+      <div className={role === 'student' ? 'hidden' : 'contents'}>
+        <MagicBallHostDashboard
+          initialGame={initialGame}
+          onSwitchToStudentJoin={(pin) => {
+            if (pin !== undefined) setStudentRoomPin(pin);
+            setRole('student');
+          }}
+          onExit={handleExitToHome}
+        />
+      </div>
+      {role === 'student' && (
+        <MagicBallStudentView
+          initialRoomCode={studentRoomPin}
+          defaultPlayerName={defaultName}
+          onExit={() => setRole('host')}
+        />
+      )}
+    </>
   );
 };
 
