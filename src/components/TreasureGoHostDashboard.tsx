@@ -199,6 +199,78 @@ const MODE_OPTIONS: Array<{
   },
 ];
 
+interface LoadedDeckEntry {
+  id: string;
+  title: string;
+  questions: TreasureQuestion[];
+  rawGame?: any;
+}
+
+const TREASURE_AUTO_LOAD_PREFS_KEY = 'treasure_go_autoload_games_v1';
+
+function readTreasureAutoLoadPrefs(): { enabled: boolean; gameIds: string[] } {
+  if (typeof window === 'undefined') return { enabled: true, gameIds: [] };
+  try {
+    const raw = localStorage.getItem(TREASURE_AUTO_LOAD_PREFS_KEY);
+    if (!raw) return { enabled: true, gameIds: [] };
+    const parsed = JSON.parse(raw);
+    return {
+      enabled: parsed?.enabled !== false,
+      gameIds: Array.isArray(parsed?.gameIds)
+        ? parsed.gameIds.map((id: any) => String(id)).filter(Boolean)
+        : [],
+    };
+  } catch {
+    return { enabled: true, gameIds: [] };
+  }
+}
+
+function writeTreasureAutoLoadPrefs(enabled: boolean, gameIds: string[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(
+      TREASURE_AUTO_LOAD_PREFS_KEY,
+      JSON.stringify({ enabled, gameIds })
+    );
+  } catch {}
+}
+
+function buildMergedDeckTitle(entries: LoadedDeckEntry[]): string {
+  if (entries.length === 0) return 'Gift Hunt Starter Pack';
+  if (entries.length === 1) return entries[0].title;
+  if (entries.length === 2) return `${entries[0].title} + ${entries[1].title}`;
+  return `${entries[0].title} + ${entries.length - 1} more`;
+}
+
+function mergeDeckEntries(entries: LoadedDeckEntry[]): TreasureQuestion[] {
+  const seenContent = new Set<string>();
+  const seenIds = new Set<string>();
+  const merged: TreasureQuestion[] = [];
+
+  entries.forEach((entry, eIdx) => {
+    const safePrefix = String(entry.id || `g${eIdx}`)
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 18) || `g${eIdx}`;
+    entry.questions.forEach((q, qIdx) => {
+      const normPrompt = String(q.prompt || '').trim().toLowerCase();
+      const normImg = String(q.imageUrl || '').trim().toLowerCase();
+      const normAns = String(q.correctAnswer || '').split('|||')[0].trim().toLowerCase();
+      const contentKey = `${normPrompt}||${normImg}||${normAns}`;
+      if (contentKey !== '||||' && seenContent.has(contentKey)) return;
+      seenContent.add(contentKey);
+
+      let uniqueId = String(q.id || `${safePrefix}_q${qIdx + 1}`);
+      if (seenIds.has(uniqueId)) {
+        uniqueId = `${safePrefix}_${qIdx + 1}_${merged.length + 1}`;
+      }
+      seenIds.add(uniqueId);
+      merged.push({ ...q, id: uniqueId });
+    });
+  });
+
+  return merged;
+}
+
 function treasureQuestionsToDraftQuestions(
   list: TreasureQuestion[]
 ): DraftTreasureQuizQuestion[] {
@@ -300,6 +372,23 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
   const [activeSavedGameRef, setActiveSavedGameRef] = useState<any>(() =>
     hasInitialCustomQuestions || initialGame?.editMode ? initialGame : null
   );
+  const [loadedDeckEntries, setLoadedDeckEntries] = useState<LoadedDeckEntry[]>(() =>
+    hasInitialCustomQuestions
+      ? [
+          {
+            id: String(initialGame?.id || `init_${initialGameTitle}`),
+            title: initialGameTitle,
+            questions: adaptedInitialQuestions,
+            rawGame: initialGame,
+          },
+        ]
+      : []
+  );
+  const [autoLoadEnabled, setAutoLoadEnabled] = useState<boolean>(
+    () => readTreasureAutoLoadPrefs().enabled
+  );
+  const [savingMergedToMyGames, setSavingMergedToMyGames] = useState<boolean>(false);
+  const autoLoadedOnceRef = useRef<boolean>(false);
 
   const [settings, setSettings] = useState<TreasureSessionSettings>(() => ({
     ...DEFAULT_TREASURE_SETTINGS,
@@ -370,6 +459,18 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
     setActiveDeckTitle(initialGameTitle);
     setActiveSavedGameRef(
       adaptedInitialQuestions.length > 0 || initialGame?.editMode ? initialGame : null
+    );
+    setLoadedDeckEntries(
+      adaptedInitialQuestions.length > 0
+        ? [
+            {
+              id: String(initialGame?.id || `init_${initialGameTitle}`),
+              title: initialGameTitle,
+              questions: adaptedInitialQuestions,
+              rawGame: initialGame,
+            },
+          ]
+        : []
     );
     setSettings((prev) => ({
       ...prev,
@@ -776,31 +877,271 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
         return bTime - aTime;
       });
       setAvailableStudioGames(list);
+      return list;
     } finally {
       setLoadingStudioGames(false);
     }
   }, [user]);
+
+  const applyMergedDeckEntries = useCallback(
+    (
+      nextEntries: LoadedDeckEntry[],
+      opts?: { rotatePin?: boolean; persistPrefs?: boolean; silent?: boolean }
+    ) => {
+      setLoadedDeckEntries(nextEntries);
+      if (opts?.persistPrefs !== false) {
+        writeTreasureAutoLoadPrefs(
+          autoLoadEnabled,
+          nextEntries.map((e) => e.id).filter(Boolean)
+        );
+      }
+      if (nextEntries.length === 0) {
+        applyQuestionDeck([...STARTER_TREASURE_QUESTIONS], {
+          title: 'Gift Hunt Starter Pack',
+          source: 'starter',
+          savedGameRef: null,
+          rotatePin: opts?.rotatePin,
+        });
+        return;
+      }
+      const mergedQuestions = mergeDeckEntries(nextEntries);
+      const mergedTitle = buildMergedDeckTitle(nextEntries);
+      applyQuestionDeck(mergedQuestions, {
+        title: mergedTitle,
+        source: 'my-games',
+        savedGameRef: nextEntries.length === 1 ? nextEntries[0].rawGame || null : null,
+        rotatePin: opts?.rotatePin,
+      });
+    },
+    [applyQuestionDeck, autoLoadEnabled]
+  );
+
+  // Auto-load previously selected games when opening TreasureGo from Home without a specific initialGame
+  useEffect(() => {
+    if (autoLoadedOnceRef.current) return;
+    if (hasInitialCustomQuestions || initialGame?.editMode) {
+      autoLoadedOnceRef.current = true;
+      return;
+    }
+    const prefs = readTreasureAutoLoadPrefs();
+    if (!prefs.enabled || prefs.gameIds.length === 0) return;
+
+    autoLoadedOnceRef.current = true;
+    const wantedIds = new Set(prefs.gameIds);
+
+    const resolveAndApply = (gamesList: any[]) => {
+      const matched: LoadedDeckEntry[] = [];
+      prefs.gameIds.forEach((id) => {
+        const found = gamesList.find((g) => String(g.id) === String(id));
+        if (!found) return;
+        const adapted = adaptStudioQuestionsToTreasureGo(found);
+        if (adapted.length === 0) return;
+        matched.push({
+          id: String(found.id),
+          title: String(found.topic || found.title || found.name || 'Saved Game').trim(),
+          questions: adapted,
+          rawGame: found,
+        });
+      });
+      if (matched.length > 0) {
+        const mergedQuestions = mergeDeckEntries(matched);
+        const mergedTitle = buildMergedDeckTitle(matched);
+        setLoadedDeckEntries(matched);
+        applyQuestionDeck(mergedQuestions, {
+          title: mergedTitle,
+          source: 'my-games',
+          savedGameRef: matched.length === 1 ? matched[0].rawGame || null : null,
+          rotatePin: false,
+        });
+        showToast(
+          matched.length === 1
+            ? `Auto-loaded "${matched[0].title}" (${mergedQuestions.length} questions).`
+            : `Auto-loaded ${matched.length} merged games (${mergedQuestions.length} questions).`
+        );
+      }
+      return matched.length;
+    };
+
+    const localGames = getAllLocalUserGames(user) || [];
+    const localMatchCount = localGames.filter((g) => wantedIds.has(String(g.id))).length;
+    if (localMatchCount === prefs.gameIds.length) {
+      resolveAndApply(localGames);
+      return;
+    }
+
+    void loadStudioGamesForPicker().then((fetched) => {
+      if (Array.isArray(fetched) && fetched.length > 0) {
+        resolveAndApply(fetched);
+      }
+    });
+  }, [applyQuestionDeck, hasInitialCustomQuestions, initialGame?.editMode, loadStudioGamesForPicker, user]);
 
   const openGamesPickerModal = () => {
     setShowGamesPickerModal(true);
     void loadStudioGamesForPicker();
   };
 
-  const handleSelectStudioGame = (game: any) => {
+  const handleToggleStudioGame = (game: any) => {
+    const gameId = String(game.id);
+    const title = String(game.topic || game.title || game.name || 'Saved Game').trim();
+    const exists = loadedDeckEntries.some((entry) => entry.id === gameId);
+
+    if (exists) {
+      const nextEntries = loadedDeckEntries.filter((entry) => entry.id !== gameId);
+      applyMergedDeckEntries(nextEntries, { rotatePin: true });
+      if (nextEntries.length === 0) {
+        showToast(`Removed "${title}". Reverted to Starter Pack.`);
+      } else {
+        const mergedCount = mergeDeckEntries(nextEntries).length;
+        showToast(`Removed "${title}". ${nextEntries.length} ${nextEntries.length === 1 ? 'game' : 'games'} loaded (${mergedCount} questions).`);
+      }
+      return;
+    }
+
     const adapted = adaptStudioQuestionsToTreasureGo(game);
     if (adapted.length === 0) {
       showToast('This game has no playable questions yet.');
       return;
     }
+
+    const nextEntries: LoadedDeckEntry[] = [
+      ...loadedDeckEntries,
+      { id: gameId, title, questions: adapted, rawGame: game },
+    ];
+    const mergedCount = mergeDeckEntries(nextEntries).length;
+    applyMergedDeckEntries(nextEntries, { rotatePin: true });
+    showToast(
+      nextEntries.length === 1
+        ? `Loaded "${title}" (${mergedCount} questions).`
+        : `Merged "${title}"! ${nextEntries.length} games loaded (${mergedCount} questions).`
+    );
+  };
+
+  const handleUseSingleStudioGame = (game: any) => {
+    const adapted = adaptStudioQuestionsToTreasureGo(game);
+    if (adapted.length === 0) {
+      showToast('This game has no playable questions yet.');
+      return;
+    }
+    const gameId = String(game.id);
     const title = String(game.topic || game.title || game.name || 'Saved Game').trim();
-    applyQuestionDeck(adapted, {
-      title,
-      source: 'my-games',
-      savedGameRef: game,
-      rotatePin: true,
-    });
+    const nextEntries: LoadedDeckEntry[] = [
+      { id: gameId, title, questions: adapted, rawGame: game },
+    ];
+    applyMergedDeckEntries(nextEntries, { rotatePin: true });
     setShowGamesPickerModal(false);
     showToast(`Loaded "${title}" (${adapted.length} questions).`);
+  };
+
+  const handleRemoveLoadedDeckEntry = (entryId: string) => {
+    const target = loadedDeckEntries.find((e) => e.id === entryId);
+    const nextEntries = loadedDeckEntries.filter((e) => e.id !== entryId);
+    applyMergedDeckEntries(nextEntries, { rotatePin: true });
+    if (target) {
+      showToast(
+        nextEntries.length === 0
+          ? `Removed "${target.title}". Switched to Starter Pack.`
+          : `Removed "${target.title}".`
+      );
+    }
+  };
+
+  const handleMergeAllVisibleGames = (visibleGames: any[]) => {
+    const nextEntries = [...loadedDeckEntries];
+    const existingIds = new Set(nextEntries.map((e) => e.id));
+    let addedCount = 0;
+
+    visibleGames.forEach((game) => {
+      const gameId = String(game.id);
+      if (existingIds.has(gameId)) return;
+      const adapted = adaptStudioQuestionsToTreasureGo(game);
+      if (adapted.length === 0) return;
+      nextEntries.push({
+        id: gameId,
+        title: String(game.topic || game.title || game.name || 'Saved Game').trim(),
+        questions: adapted,
+        rawGame: game,
+      });
+      existingIds.add(gameId);
+      addedCount += 1;
+    });
+
+    if (addedCount === 0) {
+      showToast('All visible games are already loaded.');
+      return;
+    }
+    applyMergedDeckEntries(nextEntries, { rotatePin: true });
+    const mergedTotal = mergeDeckEntries(nextEntries).length;
+    showToast(`Merged ${addedCount} more ${addedCount === 1 ? 'game' : 'games'} (${mergedTotal} total questions).`);
+  };
+
+  const handleClearLoadedGames = () => {
+    applyMergedDeckEntries([], { rotatePin: true });
+    showToast('Cleared merged games. Using Starter Pack.');
+  };
+
+  const handleToggleAutoLoad = () => {
+    const next = !autoLoadEnabled;
+    setAutoLoadEnabled(next);
+    writeTreasureAutoLoadPrefs(
+      next,
+      next ? loadedDeckEntries.map((e) => e.id).filter(Boolean) : []
+    );
+    showToast(
+      next
+        ? 'Auto-load enabled: selected games will load automatically next time.'
+        : 'Auto-load turned off.'
+    );
+  };
+
+  const handleSaveMergedToMyGames = async () => {
+    if (loadedDeckEntries.length < 2) return;
+    const mergedQuestions = mergeDeckEntries(loadedDeckEntries);
+    if (mergedQuestions.length === 0) return;
+    const finalTitle = buildMergedDeckTitle(loadedDeckEntries);
+    setSavingMergedToMyGames(true);
+    try {
+      const studioQuestions = treasureQuestionsToStudioQuestions(mergedQuestions);
+      const now = new Date().toISOString();
+      const result = await persistUserGameToCloudAndCache(
+        db,
+        user,
+        {
+          name: finalTitle,
+          title: finalTitle,
+          topic: finalTitle,
+          className: '',
+          classLevel: '',
+          folderId: '',
+          gameType: 'treasure-go',
+          originalGameType: 'treasure-go',
+          customQuestions: studioQuestions,
+          questions: studioQuestions,
+          questionCount: studioQuestions.length,
+          userId: user?.uid || 'local-user',
+          creatorName: user?.displayName || user?.email?.split('@')[0] || 'Teacher',
+          creatorEmail: user?.email || '',
+          updatedAt: now,
+          createdAt: now,
+          isPublic: false,
+        },
+        { existingGame: null, candidateId: null }
+      );
+      const saved = result.savedGame;
+      const savedEntry: LoadedDeckEntry = {
+        id: String(saved.id),
+        title: finalTitle,
+        questions: mergedQuestions,
+        rawGame: saved,
+      };
+      applyMergedDeckEntries([savedEntry], { rotatePin: true });
+      void loadStudioGamesForPicker();
+      showToast(`Saved merged deck "${finalTitle}" (${mergedQuestions.length} questions) to My Games!`);
+    } catch (err: any) {
+      showToast(err?.message || 'Could not save merged game.');
+    } finally {
+      setSavingMergedToMyGames(false);
+    }
   };
 
   const openGameSetupModal = () => {
@@ -943,6 +1284,14 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
           candidateId: activeSavedGameRef?.id || null,
         }
       );
+      const savedEntry: LoadedDeckEntry = {
+        id: String(result.savedGame.id),
+        title: finalTitle,
+        questions: built,
+        rawGame: result.savedGame,
+      };
+      setLoadedDeckEntries([savedEntry]);
+      writeTreasureAutoLoadPrefs(autoLoadEnabled, [savedEntry.id]);
       applyQuestionDeck(built, {
         title: finalTitle,
         source: 'my-games',
@@ -958,6 +1307,8 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
   };
 
   const handleSelectStarterPack = () => {
+    setLoadedDeckEntries([]);
+    writeTreasureAutoLoadPrefs(autoLoadEnabled, []);
     applyQuestionDeck([...STARTER_TREASURE_QUESTIONS], {
       title: 'Gift Hunt Starter Pack',
       source: 'starter',
@@ -2041,7 +2392,9 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
                               : 'text-slate-500'
                           }`}
                         >
-                          Connect saved games
+                          {loadedDeckEntries.length > 1
+                            ? `${loadedDeckEntries.length} games merged`
+                            : 'Connect & merge games'}
                         </div>
                       </div>
                     </button>
@@ -2078,34 +2431,68 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
                   </div>
 
                   {/* Active Loaded Game Summary Bar */}
-                  <div className="rounded-xl bg-sky-50/90 border border-sky-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Gift className="w-4 h-4 text-[#0284c7] shrink-0" />
-                      <span className="font-black text-xs sm:text-sm text-[#0c2d57] truncate">
-                        {activeDeckTitle}
-                      </span>
-                      <span className="text-xs font-extrabold text-[#0369a1] shrink-0 tabular-nums">
-                        · {questions.length} {questions.length === 1 ? 'question' : 'questions'}
-                      </span>
+                  <div className="rounded-xl bg-sky-50/90 border border-sky-200 px-3 py-2 flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Gift className="w-4 h-4 text-[#0284c7] shrink-0" />
+                        <span className="font-black text-xs sm:text-sm text-[#0c2d57] truncate">
+                          {activeDeckTitle}
+                        </span>
+                        <span className="text-xs font-extrabold text-[#0369a1] shrink-0 tabular-nums">
+                          · {questions.length} {questions.length === 1 ? 'question' : 'questions'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={openGamesPickerModal}
+                          className="px-2.5 py-1 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-black inline-flex items-center gap-1 cursor-pointer transition"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Merge</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={openGameSetupModal}
+                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-black inline-flex items-center gap-1 cursor-pointer transition"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowQuestionsModal(true)}
+                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-100 text-[#0369a1] border border-sky-300 text-xs font-black inline-flex items-center gap-1 cursor-pointer transition"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Preview</span>
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={openGameSetupModal}
-                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-black inline-flex items-center gap-1 cursor-pointer transition"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>Edit</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowQuestionsModal(true)}
-                        className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-100 text-[#0369a1] border border-sky-300 text-xs font-black inline-flex items-center gap-1 cursor-pointer transition"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>Preview</span>
-                      </button>
-                    </div>
+
+                    {loadedDeckEntries.length > 1 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-sky-200/80">
+                        {loadedDeckEntries.map((entry) => (
+                          <span
+                            key={entry.id}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-sky-300 text-[11px] font-black text-[#0c2d57] max-w-[200px]"
+                          >
+                            <span className="truncate">{entry.title}</span>
+                            <span className="text-[#0369a1] tabular-nums shrink-0">
+                              {entry.questions.length}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveLoadedDeckEntry(entry.id)}
+                              className="text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                              aria-label={`Remove ${entry.title}`}
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -2433,153 +2820,270 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
           </div>
         )}
 
-        {/* MY GAMES & QUIZZES PICKER MODAL */}
-        {showGamesPickerModal && (
-          <div
-            className="fixed inset-0 z-50 bg-[#0c2d57]/75 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setShowGamesPickerModal(false)}
-          >
+        {/* MY GAMES & QUIZZES PICKER MODAL (MULTI-GAME MERGE + AUTO-LOAD) */}
+        {showGamesPickerModal && (() => {
+          const qTerm = gamesPickerSearch.trim().toLowerCase();
+          const filteredGames = availableStudioGames.filter((g) => {
+            if (gamesPickerFilter === 'mine' && !g.__isMine) return false;
+            if (gamesPickerFilter === 'community' && g.__isMine) return false;
+            if (!qTerm) return true;
+            const hay = `${g.topic || ''} ${g.title || ''} ${g.name || ''} ${g.className || g.classLevel || ''}`.toLowerCase();
+            return hay.includes(qTerm);
+          });
+          const loadedIdsSet = new Set(loadedDeckEntries.map((e) => e.id));
+          const mergedTotalQuestions =
+            loadedDeckEntries.length > 0 ? mergeDeckEntries(loadedDeckEntries).length : questions.length;
+
+          return (
             <div
-              className="w-full max-w-3xl max-h-[84vh] rounded-[30px] bg-white border-[4px] border-[#38bdf8] shadow-2xl flex flex-col overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
+              className="fixed inset-0 z-50 bg-[#0c2d57]/75 backdrop-blur-sm flex items-center justify-center p-4"
+              onClick={() => setShowGamesPickerModal(false)}
             >
-              <div className="px-6 py-4 bg-gradient-to-r from-[#0284c7] to-[#1d4ed8] text-white flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <Library className="w-5 h-5 text-[#fde047]" />
-                  <div>
-                    <h2 className="text-lg font-black tracking-tight">My Games &amp; Quizzes</h2>
-                    <p className="text-xs font-semibold text-sky-100">
-                      Select any saved game to host its exact questions in TreasureGo
-                    </p>
+              <div
+                className="w-full max-w-3xl max-h-[86vh] rounded-[30px] bg-white border-[4px] border-[#38bdf8] shadow-2xl flex flex-col overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-6 py-4 bg-gradient-to-r from-[#0284c7] to-[#1d4ed8] text-white flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <Library className="w-5 h-5 text-[#fde047]" />
+                    <div>
+                      <h2 className="text-lg font-black tracking-tight">My Games &amp; Quizzes</h2>
+                      <p className="text-xs font-semibold text-sky-100">
+                        Click multiple games to merge and auto-load them together
+                      </p>
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowGamesPickerModal(false)}
+                    className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+                    aria-label="Close games picker"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowGamesPickerModal(false)}
-                  className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer"
-                  aria-label="Close games picker"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
 
-              <div className="px-5 py-3 bg-sky-50 border-b border-sky-200 flex flex-wrap items-center gap-2.5">
-                <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-sky-200">
-                  {([
-                    { id: 'all', label: 'All Games' },
-                    { id: 'mine', label: 'My Games' },
-                    { id: 'community', label: 'Community' },
-                  ] as const).map((tab) => (
+                {/* Filter + Search + Merge All Visible */}
+                <div className="px-5 py-3 bg-sky-50 border-b border-sky-200 flex flex-wrap items-center gap-2.5">
+                  <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-sky-200">
+                    {([
+                      { id: 'all', label: 'All Games' },
+                      { id: 'mine', label: 'My Games' },
+                      { id: 'community', label: 'Community' },
+                    ] as const).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setGamesPickerFilter(tab.id)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
+                          gamesPickerFilter === tab.id
+                            ? 'bg-[#0284c7] text-white shadow-xs'
+                            : 'text-[#0c2d57] hover:bg-sky-50'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="relative flex-1 min-w-[160px]">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={gamesPickerSearch}
+                      onChange={(e) => setGamesPickerSearch(e.target.value)}
+                      placeholder="Search saved games..."
+                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-white border border-sky-200 text-xs sm:text-sm font-bold text-[#0c2d57] focus:outline-none focus:border-[#0284c7]"
+                    />
+                  </div>
+                  {filteredGames.length > 0 && (
                     <button
-                      key={tab.id}
                       type="button"
-                      onClick={() => setGamesPickerFilter(tab.id)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-black transition cursor-pointer ${
-                        gamesPickerFilter === tab.id
-                          ? 'bg-[#0284c7] text-white shadow-xs'
-                          : 'text-[#0c2d57] hover:bg-sky-50'
-                      }`}
+                      onClick={() => handleMergeAllVisibleGames(filteredGames)}
+                      className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      {tab.label}
+                      <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                      <span>Merge All ({filteredGames.length})</span>
                     </button>
-                  ))}
+                  )}
                 </div>
-                <div className="relative flex-1 min-w-[180px]">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={gamesPickerSearch}
-                    onChange={(e) => setGamesPickerSearch(e.target.value)}
-                    placeholder="Search saved games..."
-                    className="w-full pl-9 pr-3 py-2 rounded-xl bg-white border border-sky-200 text-xs sm:text-sm font-bold text-[#0c2d57] focus:outline-none focus:border-[#0284c7]"
-                  />
-                </div>
-              </div>
 
-              <div className="flex-1 overflow-y-auto p-5 bg-sky-50/40">
-                {loadingStudioGames ? (
-                  <div className="py-12 flex flex-col items-center justify-center gap-2 text-[#0369a1]">
-                    <Loader2 className="w-8 h-8 animate-spin" />
-                    <span className="text-sm font-bold">Loading your games...</span>
-                  </div>
-                ) : (() => {
-                    const qTerm = gamesPickerSearch.trim().toLowerCase();
-                    const filtered = availableStudioGames.filter((g) => {
-                      if (gamesPickerFilter === 'mine' && !g.__isMine) return false;
-                      if (gamesPickerFilter === 'community' && g.__isMine) return false;
-                      if (!qTerm) return true;
-                      const hay = `${g.topic || ''} ${g.title || ''} ${g.name || ''} ${g.className || g.classLevel || ''}`.toLowerCase();
-                      return hay.includes(qTerm);
-                    });
-                    if (filtered.length === 0) {
-                      return (
-                        <div className="py-10 text-center space-y-3">
-                          <p className="text-sm font-bold text-slate-600">
-                            No saved games found for this filter.
-                          </p>
+                {/* Currently Loaded / Merged Strip */}
+                {loadedDeckEntries.length > 0 && (
+                  <div className="px-5 py-2.5 bg-[#0c2d57]/5 border-b border-sky-200 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs font-black text-[#0c2d57]">
+                      <span className="tabular-nums">
+                        Loaded ({loadedDeckEntries.length}{' '}
+                        {loadedDeckEntries.length === 1 ? 'game' : 'games'} · {mergedTotalQuestions}{' '}
+                        {mergedTotalQuestions === 1 ? 'question' : 'questions'})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleClearLoadedGames}
+                        className="text-rose-600 hover:text-rose-700 font-black cursor-pointer"
+                      >
+                        Clear All
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                      {loadedDeckEntries.map((entry) => (
+                        <span
+                          key={entry.id}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#0c2d57] text-white text-[11px] font-bold max-w-[210px]"
+                        >
+                          <span className="truncate">{entry.title}</span>
+                          <span className="text-amber-300 tabular-nums shrink-0">
+                            {entry.questions.length}
+                          </span>
                           <button
                             type="button"
-                            onClick={() => {
-                              setShowGamesPickerModal(false);
-                              openGameSetupModal();
-                            }}
-                            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                            onClick={() => handleRemoveLoadedDeckEntry(entry.id)}
+                            className="text-sky-200 hover:text-rose-300 cursor-pointer shrink-0"
+                            aria-label={`Remove ${entry.title}`}
                           >
-                            <Plus className="w-4 h-4" />
-                            <span>Create a Game Now</span>
+                            <X className="w-3 h-3" />
                           </button>
-                        </div>
-                      );
-                    }
-                    return (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {filtered.map((g) => {
-                          const title = String(g.topic || g.title || g.name || 'Untitled Game');
-                          const isSelected =
-                            activeSavedGameRef?.id &&
-                            String(activeSavedGameRef.id) === String(g.id);
-                          return (
-                            <button
-                              key={g.id}
-                              type="button"
-                              onClick={() => handleSelectStudioGame(g)}
-                              className={`p-4 rounded-2xl border-2 text-left transition cursor-pointer flex items-center justify-between gap-3 ${
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex-1 overflow-y-auto p-5 bg-sky-50/40">
+                  {loadingStudioGames ? (
+                    <div className="py-12 flex flex-col items-center justify-center gap-2 text-[#0369a1]">
+                      <Loader2 className="w-8 h-8 animate-spin" />
+                      <span className="text-sm font-bold">Loading your games...</span>
+                    </div>
+                  ) : filteredGames.length === 0 ? (
+                    <div className="py-10 text-center space-y-3">
+                      <p className="text-sm font-bold text-slate-600">
+                        No saved games found for this filter.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowGamesPickerModal(false);
+                          openGameSetupModal();
+                        }}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Create a Game Now</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {filteredGames.map((g) => {
+                        const title = String(g.topic || g.title || g.name || 'Untitled Game');
+                        const isSelected = loadedIdsSet.has(String(g.id));
+                        return (
+                          <div
+                            key={g.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => handleToggleStudioGame(g)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                handleToggleStudioGame(g);
+                              }
+                            }}
+                            className={`p-3.5 rounded-2xl border-2 text-left transition cursor-pointer flex items-center justify-between gap-2.5 ${
+                              isSelected
+                                ? 'bg-[#0c2d57] text-white border-amber-300 shadow-md'
+                                : 'bg-white hover:bg-sky-50 text-[#0c2d57] border-sky-200 hover:border-[#0284c7]'
+                            }`}
+                          >
+                            <div
+                              className={`w-6 h-6 rounded-lg border-2 flex items-center justify-center shrink-0 transition ${
                                 isSelected
-                                  ? 'bg-[#0c2d57] text-white border-amber-300 shadow-md'
-                                  : 'bg-white hover:bg-sky-50 text-[#0c2d57] border-sky-200 hover:border-[#0284c7]'
+                                  ? 'bg-amber-300 border-amber-300 text-slate-950'
+                                  : 'bg-sky-50 border-sky-300 text-transparent'
                               }`}
                             >
-                              <div className="min-w-0 flex-1">
-                                <div className="font-black text-sm truncate">{title}</div>
-                                <div
-                                  className={`text-xs font-semibold mt-0.5 flex items-center gap-1.5 ${
-                                    isSelected ? 'text-sky-200' : 'text-slate-500'
-                                  }`}
-                                >
-                                  <span>{g.__adaptedCount || 0} questions</span>
-                                  <span>·</span>
-                                  <span>{g.__isMine ? 'My Game' : 'Community'}</span>
-                                </div>
+                              <Check className="w-4 h-4 stroke-[3.2]" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="font-black text-sm truncate">{title}</div>
+                              <div
+                                className={`text-xs font-semibold mt-0.5 flex items-center gap-1.5 ${
+                                  isSelected ? 'text-sky-200' : 'text-slate-500'
+                                }`}
+                              >
+                                <span className="tabular-nums">{g.__adaptedCount || 0} questions</span>
+                                <span>·</span>
+                                <span>{g.__isMine ? 'My Game' : 'Community'}</span>
                               </div>
+                            </div>
+                            <div className="flex flex-col items-end gap-1 shrink-0">
                               <span
-                                className={`px-3 py-1.5 rounded-xl text-xs font-black shrink-0 ${
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-black whitespace-nowrap ${
                                   isSelected
                                     ? 'bg-amber-300 text-slate-950'
                                     : 'bg-[#0284c7] text-white'
                                 }`}
                               >
-                                {isSelected ? 'Loaded' : 'Use'}
+                                {isSelected ? 'Loaded' : '+ Merge'}
                               </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleUseSingleStudioGame(g);
+                                }}
+                                className={`text-[10px] font-extrabold underline cursor-pointer ${
+                                  isSelected
+                                    ? 'text-sky-200 hover:text-white'
+                                    : 'text-[#0369a1] hover:text-[#0c2d57]'
+                                }`}
+                              >
+                                Only this
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Footer: Auto-load toggle + Save Merged + Done */}
+                <div className="px-5 py-3.5 bg-white border-t border-sky-200 flex flex-wrap items-center justify-between gap-3">
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs font-extrabold text-[#0c2d57]">
+                    <input
+                      type="checkbox"
+                      checked={autoLoadEnabled}
+                      onChange={handleToggleAutoLoad}
+                      className="w-4 h-4 rounded accent-[#0284c7] cursor-pointer"
+                    />
+                    <span>Auto-load next time</span>
+                  </label>
+
+                  <div className="flex items-center gap-2">
+                    {loadedDeckEntries.length >= 2 && (
+                      <button
+                        type="button"
+                        disabled={savingMergedToMyGames}
+                        onClick={handleSaveMergedToMyGames}
+                        className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>{savingMergedToMyGames ? 'Saving...' : 'Save Merged'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowGamesPickerModal(false)}
+                      className="px-5 py-2 rounded-xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white text-xs sm:text-sm font-black shadow-[0_3px_0_#0369a1] cursor-pointer whitespace-nowrap"
+                    >
+                      Done · {mergedTotalQuestions} Questions
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* GAME SETUP / QUESTION BUILDER MODAL (HOME + MY GAMES SAVE) */}
         {showGameSetupModal && (
