@@ -127,7 +127,7 @@ export const HAMMY_TOOLS: HammyToolDefinition[] = [
     department: "core",
     label: "Open Platform View",
     description:
-      "Navigate the teacher directly to a HamsterEnglish screen or game (e.g. 'home', 'games', 'universal-creator', 'my-slides', 'homework', 'class-rewards', 'sumo', 'mystery-box', 'bubble-pop', 'magic-ball', 'flashcards-match', 'admin-dashboard').",
+      "Navigate the teacher directly to a Teacherjanenglish.com screen or game (e.g. 'home', 'games', 'universal-creator', 'my-slides', 'homework', 'class-rewards', 'sumo', 'mystery-box', 'bubble-pop', 'magic-ball', 'flashcards-match', 'admin-dashboard').",
     requiresAdmin: false,
     requiresApproval: false,
     executionTarget: "client_commit",
@@ -137,7 +137,7 @@ export const HAMMY_TOOLS: HammyToolDefinition[] = [
         view: {
           type: "string",
           enum: [...VALID_PLATFORM_VIEWS],
-          description: "Target HamsterEnglish view ID to open.",
+          description: "Target Teacherjanenglish.com view ID to open.",
         },
         gameId: {
           type: "string",
@@ -310,7 +310,7 @@ export const HAMMY_TOOLS: HammyToolDefinition[] = [
         questionFormat: {
           type: "string",
           enum: ["multiple-choice", "true-false", "fill-blank", "anagram", "arrange-words", "flashcard"],
-          description: "Question format compatible with HamsterEnglish Universal Game Adapter.",
+          description: "Question format compatible with Teacherjanenglish.com Universal Game Adapter.",
         },
         languageMode: {
           type: "string",
@@ -567,7 +567,7 @@ export const HAMMY_TOOLS: HammyToolDefinition[] = [
     department: "website_manager",
     label: "Inspect Website & App Visibility",
     description:
-      "Admin-only tool: inspect which HamsterEnglish apps are currently published vs. hidden in settings/general and summarize overall platform status.",
+      "Admin-only tool: inspect which Teacherjanenglish.com apps are currently published vs. hidden in settings/general and summarize overall platform status.",
     requiresAdmin: true,
     requiresApproval: false,
     executionTarget: "client_read",
@@ -594,7 +594,7 @@ export const HAMMY_TOOLS: HammyToolDefinition[] = [
         appId: {
           type: "string",
           enum: [...VALID_APP_VISIBILITY_KEYS],
-          description: "The HamsterEnglish app ID to publish or hide.",
+          description: "The Teacherjanenglish.com app ID to publish or hide.",
         },
         published: {
           type: "boolean",
@@ -618,7 +618,7 @@ export const HAMMY_TOOLS: HammyToolDefinition[] = [
     },
     buildPreview(args) {
       return {
-        title: `${args.published ? "Publish" : "Hide"} "${args.appId}" on HamsterEnglish`,
+        title: `${args.published ? "Publish" : "Hide"} "${args.appId}" on Teacherjanenglish.com`,
         summary: args.published
           ? `Makes "${args.appId}" live and playable for all teachers and students.`
           : `Hides "${args.appId}" from teachers and students (remains testable for admin only).`,

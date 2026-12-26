@@ -2253,7 +2253,7 @@ export function Homework({
                   <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 leading-tight">
                     Homework QR Code
                   </h3>
-                  <p className="text-[11px] text-slate-400">hamsterenglish.online</p>
+                  <p className="text-[11px] text-slate-400">teacherjanenglish.com</p>
                 </div>
               </div>
               <button
@@ -2480,7 +2480,7 @@ export function Homework({
                 <button
                   onClick={() => handleCopyLink(selectedHomeworkDetail.pinCode)}
                   className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
-                  title="Copy Share Link (hamsterenglish.online)"
+                  title="Copy Share Link (teacherjanenglish.com)"
                 >
                   <Share2 className="w-4 h-4" />
                   {copiedPin === selectedHomeworkDetail.pinCode ? 'Copied!' : 'Share Link'}

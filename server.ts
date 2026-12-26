@@ -6438,7 +6438,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         Accept: "application/json",
       };
       const wikiHeaders = {
-        "User-Agent": "ESLGameStudio/2.2 (https://hamsterenglish.online; educational-study-app)",
+        "User-Agent": "ESLGameStudio/2.2 (https://teacherjanenglish.com; educational-study-app)",
       };
 
       const fastTasks: Promise<void>[] = [];
@@ -7041,7 +7041,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       entry = {
         room: {
           roomCode: cleanCode,
-          website: "www.hamsterenglish.online",
+          website: "www.teacherjanenglish.com",
           hostName: "Teacher Jan",
           matchMode: "teams",
           teamCount: 2,

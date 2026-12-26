@@ -32,7 +32,6 @@ import {
   Star,
   Trash2,
   Trophy,
-  UserPlus,
   Users,
   Volume2,
   VolumeX,
@@ -736,7 +735,11 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
         ...settings,
         gameMode: isListeningDeck ? 'listening' : isQuizDeck ? 'quiz' : 'guess',
         ...(isListeningDeck
-          ? { autoAdvanceScoreboard: false, autoRevealWhenAllAnswered: false }
+          ? {
+              matchFormat: 'solo',
+              autoAdvanceScoreboard: false,
+              autoRevealWhenAllAnswered: false,
+            }
           : {}),
       };
       const reqBody = JSON.stringify({
@@ -1225,312 +1228,312 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
     );
   }
 
-  // STAGE 2: MULTIPLAYER LOBBY (QR + PIN + LIVE ROSTER)
+  // STAGE 2: MULTIPLAYER LOBBY (HAMSTER COMBAT STYLE — QR + PIN + LIVE ROSTER)
   if (hostStage === 'LOBBY' && roomState) {
+    const isLobbyListening = roomState.gameMode === 'listening';
+    const isLobbyTeams = roomState.settings.matchFormat === 'teams' && !isLobbyListening;
     const activeTeams = roomState.teams;
     const players = roomState.players;
+    const displayHostDomain =
+      typeof window !== 'undefined' ? window.location.host : 'teacherjanenglish.com';
 
     return (
-      <div className="min-h-screen w-full flex flex-col bg-gradient-to-br from-[#070d20] via-[#0f1d45] to-[#17123c] text-white overflow-x-hidden">
-        <header className="w-full max-w-[1520px] mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-white/10">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={handleCloseMultiplayerAndBack}
-              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 font-bold text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer transition"
-            >
-              <ArrowLeft size={15} />
-              <span>Setup</span>
-            </button>
-            <img
-              src={magicBallCardArt}
-              alt="Magic Ball"
-              className="w-10 h-10 rounded-xl object-cover border-2 border-amber-300 shadow"
-            />
-            <div>
-              <h1 className="text-base sm:text-xl font-black tracking-tight">
-                Magic Ball · {roomState.title}
-              </h1>
-              <p className="text-xs font-bold text-sky-300">
-                {roomState.gameMode === 'listening'
-                  ? `Listening Dictation · ${roomState.totalRounds} Clips · +1 pt per correct word`
-                  : `${
-                      roomState.settings.matchFormat === 'teams'
-                        ? `${roomState.settings.teamCount} Teams · ${roomState.totalRounds} Rounds`
-                        : `Solo Mode · ${roomState.totalRounds} Rounds`
-                    } · Host Clicks Show`}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => sendControlAction('add_bot')}
-              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
-            >
-              <UserPlus size={14} />
-              <span>+ Add Bot</span>
-            </button>
-
-            {onSwitchToStudentJoin && (
+      <div
+        id="magic-ball-lobby-container"
+        className="w-full min-h-screen flex-1 flex flex-col select-none relative"
+      >
+        <GameBackground>
+          {/* Top Glossy Blue Join Header Bar (matching Hamster Combat Lobby) */}
+          <div className="relative z-30 w-[96%] max-w-[1280px] mx-auto mt-3 rounded-[28px] bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] border-[4px] border-white shadow-[0_8px_0_#0c2d57,0_16px_32px_rgba(12,45,87,0.3)] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4 text-white">
+            <div className="flex items-center gap-4">
               <button
                 type="button"
-                onClick={() => onSwitchToStudentJoin(roomCode)}
-                className="px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
+                onClick={() => setShowQrModal(true)}
+                className="bg-white p-2 rounded-2xl shadow-md hover:scale-105 transition cursor-pointer shrink-0 border-2 border-[#0c2d57]"
+                title="Click to enlarge QR Code"
               >
-                <Smartphone size={14} />
-                <span>Test Student View</span>
+                <QRCodeSVG value={joinUrl || roomCode} size={76} level="M" />
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => setSoundEnabled((prev) => !prev)}
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 cursor-pointer transition"
-            >
-              {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
-            </button>
-
-            <FullscreenButton className="!px-2.5 !py-2 !rounded-xl !bg-white/10 hover:!bg-white/20 !border !border-white/15 !text-white" />
-          </div>
-        </header>
-
-        <main className="flex-1 w-full max-w-[1520px] mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <section className="lg:col-span-5 rounded-3xl bg-slate-900/85 border-2 border-sky-400/30 p-6 shadow-2xl flex flex-col items-center text-center gap-5">
-            <div className="space-y-1">
-              <p className="text-xs font-black uppercase tracking-widest text-amber-300">
-                Join on Student Devices
-              </p>
-              <p className="text-sm text-slate-300 font-semibold">
-                Scan the QR code or enter the Game PIN
-              </p>
+              <div className="text-left">
+                <div className="text-xs font-black uppercase tracking-widest text-sky-100 mb-0.5">
+                  Scan QR or Join Online
+                </div>
+                <div className="text-sm sm:text-lg font-extrabold text-white leading-snug">
+                  Go to{' '}
+                  <span className="underline font-black decoration-amber-300 decoration-2">
+                    {displayHostDomain}
+                  </span>
+                </div>
+                <div className="text-sm sm:text-lg font-extrabold text-sky-100 leading-snug">
+                  and enter Game ID:
+                </div>
+              </div>
             </div>
 
             <button
               type="button"
               onClick={handleCopyPin}
-              title="Click to copy PIN"
-              className="w-full py-4 px-6 rounded-2xl bg-slate-950/90 border-2 border-amber-400/60 hover:border-amber-300 transition cursor-pointer flex items-center justify-center gap-3 shadow-inner"
+              title="Click to copy Game PIN"
+              className="px-5 py-1.5 rounded-2xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-[3px] border-white text-4xl sm:text-6xl md:text-7xl font-black tracking-wider text-[#fde047] tabular-nums shadow-[0_5px_0_rgba(12,45,87,0.45)] flex items-center gap-2.5 cursor-pointer hover:brightness-110 transition"
             >
-              <span className="font-mono text-4xl sm:text-5xl font-black tracking-[0.22em] text-amber-300">
-                {roomCode}
-              </span>
-              {copiedPin ? (
-                <Check size={22} className="text-emerald-400 shrink-0" />
-              ) : (
-                <Copy size={20} className="text-slate-400 shrink-0" />
-              )}
+              <span>{roomCode}</span>
+              {copiedPin && <Check className="w-7 h-7 text-emerald-400 stroke-[3]" />}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowQrModal(true)}
-              className="p-4 rounded-3xl bg-white shadow-xl border-4 border-sky-300 hover:scale-[1.02] transition cursor-pointer"
-              title="Click to enlarge QR code"
-            >
-              <QRCodeSVG value={joinUrl || roomCode} size={210} level="M" />
-            </button>
-
-            <div className="flex flex-wrap items-center justify-center gap-2.5 w-full">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleCopyJoinLink}
-                className="flex-1 min-w-[150px] px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition"
+                className="px-4 py-2.5 rounded-2xl bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:brightness-105 text-[#0c2d57] font-black text-xs sm:text-sm border-2 border-white shadow-[0_4px_0_#0369a1] flex items-center gap-1.5 cursor-pointer transition"
               >
-                {copiedLink ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
-                <span>{copiedLink ? 'Join Link Copied!' : 'Copy Join Link'}</span>
+                {copiedLink ? (
+                  <>
+                    <Check className="w-4 h-4 text-emerald-700 stroke-[3]" />
+                    <span>Copied Link!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4 stroke-[2.5]" />
+                    <span>Copy Join Link</span>
+                  </>
+                )}
               </button>
-              <button
-                type="button"
-                onClick={() => setShowQrModal(true)}
-                className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition"
-              >
-                <QrCode size={14} />
-                <span>Big QR</span>
-              </button>
-            </div>
 
-            <button
-              type="button"
-              disabled={players.length === 0}
-              onClick={() => sendControlAction('start_game')}
-              className={`w-full py-4 px-6 rounded-2xl font-black text-xl border-b-[6px] flex items-center justify-center gap-2.5 transition shadow-xl ${
-                players.length > 0
-                  ? 'bg-gradient-to-b from-emerald-400 to-emerald-600 hover:brightness-110 text-slate-950 border-emerald-800 cursor-pointer'
-                  : 'bg-slate-800 text-slate-400 border-slate-950 cursor-not-allowed'
-              }`}
-            >
-              <Play size={22} className="fill-current" />
-              <span>
-                {players.length > 0
-                  ? `Start Magic Ball (${players.length} Ready)`
-                  : 'Waiting for Players to Join...'}
-              </span>
-            </button>
-          </section>
-
-          <section className="lg:col-span-7 rounded-3xl bg-slate-900/80 border border-white/15 p-6 shadow-2xl space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-xl sm:text-2xl font-black flex items-center gap-2">
-                  <Users size={22} className="text-amber-300" />
-                  <span>
-                    {roomState.settings.matchFormat === 'teams'
-                      ? 'Teams Lobby'
-                      : 'Players Joined'}{' '}
-                    ({players.length})
-                  </span>
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-400 font-semibold mt-0.5">
-                  {roomState.gameMode === 'listening'
-                    ? 'Host plays audio · Students type what they hear · Continues until Host ends!'
-                    : 'Host displays the Magic Ball · Student devices see the options · Host clicks Show!'}
-                </p>
-              </div>
-              {players.length === 0 && (
+              {onSwitchToStudentJoin && (
                 <button
                   type="button"
-                  onClick={() => {
-                    sendControlAction('add_bot');
-                    window.setTimeout(() => sendControlAction('add_bot'), 180);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs cursor-pointer transition"
+                  onClick={() => onSwitchToStudentJoin(roomCode)}
+                  className="p-2.5 rounded-2xl bg-[#0c2d57]/60 hover:bg-[#0c2d57]/80 border-2 border-white/50 text-white cursor-pointer"
+                  title="Test Student View"
                 >
-                  Add 2 Demo Bots
+                  <Smartphone className="w-5 h-5" />
                 </button>
               )}
-            </div>
 
-            {roomState.settings.matchFormat === 'teams' ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {activeTeams.map((team) => {
-                  const members = players.filter((p) => p.teamId === team.id);
-                  const teamCfg = MAGIC_BALL_TEAMS.find((t) => t.id === team.id);
-                  return (
-                    <div
-                      key={team.id}
-                      className="rounded-2xl bg-slate-950/75 border-2 p-4 space-y-3"
-                      style={{ borderColor: `${team.color}70` }}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`w-9 h-9 rounded-xl bg-gradient-to-br ${
-                              teamCfg?.bgClass || 'from-sky-500 to-blue-600'
-                            } flex items-center justify-center text-lg shadow`}
-                          >
-                            {team.emoji}
-                          </span>
-                          <div>
-                            <p className="font-black text-base leading-tight">{team.name}</p>
-                            <p className="text-xs font-bold text-slate-400">
-                              {members.length} {members.length === 1 ? 'player' : 'players'}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
+              <FullscreenButton
+                targetId="magic-ball-lobby-container"
+                className="!p-2.5 !rounded-2xl !bg-[#0c2d57]/60 hover:!bg-[#0c2d57]/80 !text-white !border-2 !border-white/50 !shadow-none cursor-pointer"
+              />
 
-                      {members.length === 0 ? (
-                        <p className="text-xs font-semibold text-slate-500 italic py-2">
-                          Waiting for teammates...
-                        </p>
-                      ) : (
-                        <div className="flex flex-wrap gap-2">
-                          {members.map((player) => (
-                            <div
-                              key={player.id}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/10 border border-white/15 text-xs font-extrabold"
-                            >
-                              <span>{player.avatar}</span>
-                              <span className="max-w-[110px] truncate">{player.name}</span>
-                              {player.isBot && (
-                                <span className="text-[10px] text-amber-300 font-black">BOT</span>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  sendControlAction('remove_player', { playerId: player.id })
-                                }
-                                title="Remove player"
-                                className="ml-0.5 text-slate-400 hover:text-rose-400 cursor-pointer"
-                              >
-                                <X size={12} />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="flex flex-wrap gap-2.5 min-h-[160px] content-start">
-                {players.length === 0 ? (
-                  <div className="w-full py-12 text-center text-slate-400 font-bold">
-                    Players who scan the QR code or enter PIN{' '}
-                    <span className="font-mono text-amber-300">{roomCode}</span> will appear here!
-                  </div>
-                ) : (
-                  players.map((player) => (
-                    <div
-                      key={player.id}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-slate-950/80 border border-white/15 font-extrabold text-sm shadow"
-                    >
-                      <span className="text-xl">{player.avatar}</span>
-                      <span>{player.name}</span>
-                      {player.isBot && (
-                        <span className="text-[10px] text-amber-300 font-black">BOT</span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => sendControlAction('remove_player', { playerId: player.id })}
-                        className="text-slate-400 hover:text-rose-400 cursor-pointer"
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-          </section>
-        </main>
-
-        {showQrModal && (
-          <div
-            className="fixed inset-0 z-[150] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4"
-            onClick={() => setShowQrModal(false)}
-          >
-            <div
-              className="bg-white text-slate-950 rounded-3xl p-8 max-w-md w-full flex flex-col items-center gap-5 shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <h3 className="text-2xl font-black">Scan to Join Magic Ball</h3>
-              <QRCodeSVG value={joinUrl || roomCode} size={300} level="M" />
-              <div className="font-mono text-4xl font-black tracking-[0.22em] text-rose-600">
-                {roomCode}
-              </div>
               <button
                 type="button"
-                onClick={() => setShowQrModal(false)}
-                className="px-6 py-2.5 rounded-xl bg-slate-900 text-white font-black cursor-pointer"
+                onClick={() => setSoundEnabled((prev) => !prev)}
+                className="p-2.5 rounded-2xl bg-[#0c2d57]/60 hover:bg-[#0c2d57]/80 border-2 border-white/50 text-white cursor-pointer"
+                title={soundEnabled ? 'Mute Sound' : 'Unmute Sound'}
               >
-                Close
+                {soundEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCloseMultiplayerAndBack}
+                className="p-2.5 rounded-2xl bg-rose-500 hover:bg-rose-600 border-2 border-white text-white cursor-pointer shadow"
+                title="Back to Setup"
+              >
+                <X className="w-5 h-5 stroke-[2.8]" />
               </button>
             </div>
           </div>
-        )}
+
+          {/* Main Frosted Light-Blue Lobby Panel (matching Hamster Combat Lobby) */}
+          <div className="relative z-20 w-[96%] max-w-[1280px] mx-auto my-4 flex-1 flex flex-col">
+            <div
+              className="w-full flex-1 rounded-[36px] p-5 sm:p-7 border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_24px_60px_rgba(7,48,94,0.42),0_10px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] flex flex-col justify-between gap-4"
+              style={{
+                background:
+                  'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)',
+              }}
+            >
+              {/* Action & Title Row */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] border-[3px] border-white text-white text-2xl sm:text-3xl font-black tabular-nums shadow-[0_4px_0_rgba(12,45,87,0.3)]">
+                    <span>{players.length}</span>
+                    <Users className="w-6 h-6 sm:w-7 sm:h-7 text-[#38bdf8]" />
+                  </div>
+                </div>
+
+                <div className="text-center">
+                  <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-[#0c2d57] uppercase drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                    Magic Ball · {roomState.title}
+                  </h1>
+                  <div className="text-xs font-extrabold uppercase tracking-widest text-[#0369a1]">
+                    {isLobbyListening
+                      ? `Listening Dictation • ${
+                          roomState.settings.maxRounds === 0
+                            ? `${roomState.totalRounds} Clips (Until Host Ends)`
+                            : `${roomState.totalRounds} Clips`
+                        } • +1 Pt Per Correct Word`
+                      : `${
+                          isLobbyTeams
+                            ? `${roomState.settings.teamCount} Teams`
+                            : 'Solo Mode'
+                        } • ${roomState.totalRounds} Rounds • Host Clicks Show`}
+                  </div>
+                </div>
+
+                {players.length > 0 ? (
+                  <BaamboozleBlueButton
+                    onClick={() => sendControlAction('start_game')}
+                    className="min-w-[210px]"
+                  >
+                    <Play className="w-6 h-6 text-white fill-white drop-shadow-[0_2px_0_#035388]" />
+                    <span className="text-xl sm:text-2xl font-black text-white drop-shadow-[0_2px_0_#035388]">
+                      Start Game
+                    </span>
+                  </BaamboozleBlueButton>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    className="min-w-[210px] px-6 py-3.5 rounded-full bg-slate-300/90 text-slate-600 border-[4px] border-white font-black text-base sm:text-lg shadow-[0_5px_0_#94a3b8] cursor-not-allowed flex items-center justify-center gap-2"
+                  >
+                    <Play className="w-5 h-5 fill-current" />
+                    <span>Waiting for Players...</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Joined Students / Teams Area */}
+              <div className="flex-1 overflow-y-auto py-2">
+                {players.length === 0 ? (
+                  <div className="h-56 flex flex-col items-center justify-center text-center bg-white/75 rounded-3xl border-[3px] border-dashed border-[#38bdf8] p-6">
+                    <QrCode className="w-12 h-12 text-[#0284c7] mb-2" />
+                    <div className="text-xl sm:text-2xl font-black text-[#0c2d57]">
+                      Waiting for Students to Join...
+                    </div>
+                    <p className="text-xs sm:text-sm font-bold text-[#0369a1] mt-1">
+                      {isLobbyListening
+                        ? `Scan the QR code, share the join link, or enter Game ID ${roomCode}. Host plays audio & students type what they hear!`
+                        : `Scan the QR code, share the join link, or enter Game ID ${roomCode}. Host shows Magic Ball & student devices answer live!`}
+                    </p>
+                  </div>
+                ) : isLobbyTeams ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {activeTeams.map((team) => {
+                      const members = players.filter((p) => p.teamId === team.id);
+                      const teamCfg = MAGIC_BALL_TEAMS.find((t) => t.id === team.id);
+                      return (
+                        <div
+                          key={team.id}
+                          className="bg-white text-[#0c2d57] rounded-3xl overflow-hidden shadow-[0_6px_0_#38bdf8] border-[3px] border-[#7dd3fc] flex flex-col"
+                        >
+                          <div
+                            className={`bg-gradient-to-r ${
+                              teamCfg?.bgClass || 'from-sky-500 to-blue-600'
+                            } text-white px-4 py-2.5 flex items-center justify-between gap-2`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-xl">{team.emoji}</span>
+                              <span className="font-black text-base sm:text-lg truncate">
+                                {team.name}
+                              </span>
+                            </div>
+                            <span className="px-2.5 py-0.5 rounded-full bg-black/20 text-white text-xs font-black shrink-0">
+                              {members.length} {members.length === 1 ? 'player' : 'players'}
+                            </span>
+                          </div>
+
+                          <div className="p-3.5 flex-1">
+                            {members.length === 0 ? (
+                              <p className="text-xs font-bold text-[#0369a1]/70 italic py-2 text-center">
+                                Waiting for teammates...
+                              </p>
+                            ) : (
+                              <div className="flex flex-wrap gap-2">
+                                {members.map((player) => (
+                                  <div
+                                    key={player.id}
+                                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-sky-50 border-2 border-[#bae6fd] text-[#0c2d57] text-xs sm:text-sm font-black shadow-xs"
+                                  >
+                                    <span className="text-base">{player.avatar}</span>
+                                    <span className="max-w-[130px] truncate">{player.name}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        sendControlAction('remove_player', { playerId: player.id })
+                                      }
+                                      title="Remove player"
+                                      className="ml-0.5 text-rose-400 hover:text-rose-600 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
+                    {players.map((player) => (
+                      <div
+                        key={player.id}
+                        className="group relative bg-white text-[#0c2d57] rounded-3xl p-4 shadow-[0_6px_0_#38bdf8] border-[3px] border-[#7dd3fc] flex flex-col items-center text-center animate-in zoom-in-95 duration-150"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            sendControlAction('remove_player', { playerId: player.id })
+                          }
+                          className="absolute top-2 right-2 w-7 h-7 rounded-full bg-rose-50 hover:bg-rose-500 text-rose-600 hover:text-white border border-rose-200 flex items-center justify-center opacity-90 hover:opacity-100 transition cursor-pointer shadow-xs"
+                          title="Remove student"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                        <div className="text-4xl my-1">{player.avatar}</div>
+                        <div className="font-black text-sm sm:text-base text-[#0c2d57] truncate w-full mt-1">
+                          {player.name}
+                        </div>
+                        <span className="mt-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase">
+                          Ready
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {showQrModal && (
+            <div
+              className="fixed inset-0 z-[150] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4"
+              onClick={() => setShowQrModal(false)}
+            >
+              <div
+                className="bg-white text-[#0c2d57] rounded-[32px] p-8 max-w-md w-full flex flex-col items-center gap-5 shadow-2xl border-4 border-[#38bdf8]"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <h3 className="text-2xl font-black uppercase">Scan to Join Magic Ball</h3>
+                <QRCodeSVG value={joinUrl || roomCode} size={300} level="M" />
+                <div className="font-mono text-4xl font-black tracking-[0.22em] text-[#0284c7]">
+                  {roomCode}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowQrModal(false)}
+                  className="px-6 py-2.5 rounded-2xl bg-[#0c2d57] hover:bg-[#1e3a8a] text-white font-black cursor-pointer transition"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          )}
+        </GameBackground>
       </div>
     );
   }
 
   // STAGE 3: MULTIPLAYER LIVE ARENA (HOST SHOWS MAGIC BALL / LISTENING AUDIO + LIVE SCOREBOARD)
   if (hostStage === 'LIVE' && roomState) {
-    const isTeams = roomState.settings.matchFormat === 'teams';
     const isQuizLive = roomState.gameMode === 'quiz';
     const isListeningLive = roomState.gameMode === 'listening';
+    const isTeams = roomState.settings.matchFormat === 'teams' && !isListeningLive;
     const isOpened = roomState.phase === 'REVEAL';
     const isCountdown = roomState.phase === 'COUNTDOWN';
     const isQuestion = roomState.phase === 'QUESTION';
@@ -1965,36 +1968,9 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                   <span>Leaderboard</span>
                 </h3>
                 <span className="text-[11px] font-black uppercase text-slate-400">
-                  {isTeams ? 'Teams & Players' : 'Live Standings'}
+                  Student Standings
                 </span>
               </div>
-
-              {isTeams && (
-                <div className="space-y-1.5 pb-2 border-b border-white/10">
-                  {rankedUnits.map((team: any, idx: number) => (
-                    <div
-                      key={team.id}
-                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/75 border border-white/10"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-mono text-xs font-black text-amber-300 w-5">
-                          #{idx + 1}
-                        </span>
-                        <span>{team.emoji}</span>
-                        <span className="font-black text-xs truncate">{team.name}</span>
-                        {isOpened && (team.lastRoundPoints || 0) > 0 && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px] font-black">
-                            +{team.lastRoundPoints}
-                          </span>
-                        )}
-                      </div>
-                      <span className="font-mono font-black text-sm text-amber-300">
-                        {team.score}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
 
               <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
                 {rankedPlayers.length === 0 ? (
@@ -2441,8 +2417,8 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-6 flex flex-col justify-center gap-6">
             <div className="text-center space-y-1.5">
               <p className="text-xs sm:text-sm font-black uppercase tracking-[0.2em] text-amber-300">
-                Live Scoring · After {isQuizLive ? 'Question' : 'Ball'} {roomState.roundIndex + 1} of{' '}
-                {roomState.totalRounds}
+                Live Scoring · After {isListeningLive ? 'Clip' : isQuizLive ? 'Question' : 'Ball'}{' '}
+                {roomState.roundIndex + 1} of {roomState.totalRounds}
               </p>
               <h2 className="text-3xl sm:text-5xl font-black tracking-tight flex items-center justify-center gap-3">
                 <Trophy size={36} className="text-amber-300" />
@@ -2892,6 +2868,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                       setSettings((s) => ({
                         ...s,
                         gameMode: 'listening',
+                        matchFormat: 'solo',
                         maxRounds: 0,
                         autoAdvanceScoreboard: false,
                         autoRevealWhenAllAnswered: false,
@@ -2994,42 +2971,49 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-2.5 rounded-2xl bg-white/80 border-2 border-sky-200 px-3.5 py-2.5">
                 <div className="space-y-1">
                   <label className="text-[11px] font-black uppercase tracking-wide text-[#172554]">
-                    Format
+                    {isListeningDeck ? 'Leaderboard' : 'Format'}
                   </label>
-                  <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
-                    {(['teams', 'solo'] as MagicBallFormat[]).map((fmt) => (
-                      <button
-                        key={fmt}
-                        type="button"
-                        onClick={() => setSettings((s) => ({ ...s, matchFormat: fmt }))}
-                        className={`py-1.5 px-3 rounded-xl font-black text-xs border-2 cursor-pointer transition whitespace-nowrap ${
-                          settings.matchFormat === fmt
-                            ? 'bg-[#172554] text-white border-[#172554]'
-                            : 'bg-white text-[#1e3a8a] border-sky-300'
-                        }`}
-                      >
-                        {fmt === 'teams' ? 'Teams' : 'Solo'}
-                      </button>
-                    ))}
-                    {settings.matchFormat === 'teams' && (
-                      <div className="flex items-center gap-1 ml-auto">
-                        {[2, 3, 4, 5, 6].map((n) => (
-                          <button
-                            key={n}
-                            type="button"
-                            onClick={() => setSettings((s) => ({ ...s, teamCount: n }))}
-                            className={`w-7 h-7 rounded-lg font-black text-xs border-2 cursor-pointer ${
-                              settings.teamCount === n
-                                ? 'bg-rose-600 text-white border-rose-700'
-                                : 'bg-white text-[#1e3a8a] border-sky-200'
-                            }`}
-                          >
-                            {n}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                  {isListeningDeck ? (
+                    <div className="flex items-center gap-2 py-1.5 px-3 rounded-xl bg-[#172554] text-white border-2 border-[#172554] font-black text-xs">
+                      <Users size={14} className="text-sky-300 shrink-0" />
+                      <span>Individual Student Names (+1 pt / correct word)</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
+                      {(['teams', 'solo'] as MagicBallFormat[]).map((fmt) => (
+                        <button
+                          key={fmt}
+                          type="button"
+                          onClick={() => setSettings((s) => ({ ...s, matchFormat: fmt }))}
+                          className={`py-1.5 px-3 rounded-xl font-black text-xs border-2 cursor-pointer transition whitespace-nowrap ${
+                            settings.matchFormat === fmt
+                              ? 'bg-[#172554] text-white border-[#172554]'
+                              : 'bg-white text-[#1e3a8a] border-sky-300'
+                          }`}
+                        >
+                          {fmt === 'teams' ? 'Teams' : 'Solo'}
+                        </button>
+                      ))}
+                      {settings.matchFormat === 'teams' && (
+                        <div className="flex items-center gap-1 ml-auto">
+                          {[2, 3, 4, 5, 6].map((n) => (
+                            <button
+                              key={n}
+                              type="button"
+                              onClick={() => setSettings((s) => ({ ...s, teamCount: n }))}
+                              className={`w-7 h-7 rounded-lg font-black text-xs border-2 cursor-pointer ${
+                                settings.teamCount === n
+                                  ? 'bg-rose-600 text-white border-rose-700'
+                                  : 'bg-white text-[#1e3a8a] border-sky-200'
+                              }`}
+                            >
+                              {n}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1">
@@ -3923,6 +3907,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                     setSettings((s) => ({
                       ...s,
                       gameMode: 'listening',
+                      matchFormat: 'solo',
                       maxRounds: 0,
                       autoAdvanceScoreboard: false,
                       autoRevealWhenAllAnswered: false,

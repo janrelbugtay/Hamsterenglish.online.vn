@@ -728,6 +728,7 @@ export function createOrResetMagicBallRoom(
   const settings = sanitizeSettings(payload?.settings);
   if (isMagicBallListeningDeck(cards) || payload?.settings?.gameMode === 'listening') {
     settings.gameMode = 'listening';
+    settings.matchFormat = 'solo';
   } else if (cards.some((c) => c.isQuestionCard) && payload?.settings?.gameMode !== 'guess') {
     settings.gameMode = 'quiz';
   }

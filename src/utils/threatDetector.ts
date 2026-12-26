@@ -118,7 +118,7 @@ export function examineUserThreat(user: { email?: string; displayName?: string; 
   }
 
   // --- THREAT CHECK 2: Admin / Platform Impersonation ---
-  const adminKeywords = ['admin', 'superadmin', 'administrator', 'root', 'hamsterenglish', 'official', 'support-team', 'security-team', 'billing-hamster'];
+  const adminKeywords = ['admin', 'superadmin', 'administrator', 'root', 'teacherjanenglish', 'official', 'support-team', 'security-team', 'billing-teacherjan'];
   const hasAdminKeyword = adminKeywords.some(kw => localPart.includes(kw));
 
   if (hasAdminKeyword && rawEmail !== SUPER_ADMIN_EMAIL.toLowerCase()) {

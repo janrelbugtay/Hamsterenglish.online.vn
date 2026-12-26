@@ -2858,23 +2858,23 @@ export default function HamsterPaintball({
     })()
   );
 
-  // Dual-Domain Join Routing: Supports both the active host URL (`window.location.origin`) and `https://www.hamsterenglish.online`
-  const [joinDomainMode, setJoinDomainMode] = useState<'current' | 'hamsterenglish'>('current');
+  // Dual-Domain Join Routing: Supports both the active host URL (`window.location.origin`) and `https://www.teacherjanenglish.com`
+  const [joinDomainMode, setJoinDomainMode] = useState<'current' | 'teacherjanenglish'>('current');
   const currentOrigin =
     typeof window !== 'undefined' && window.location.origin
       ? window.location.origin
-      : 'https://www.hamsterenglish.online';
-  const isCurrentOriginHamsterEnglish = /(^|:\/\/)(www\.)?hamsterenglish\.online$/i.test(
+      : 'https://www.teacherjanenglish.com';
+  const isCurrentOriginTeacherJanEnglish = /(^|:\/\/)(www\.)?teacherjanenglish\.com$/i.test(
     currentOrigin.replace(/\/+$/, '')
   );
   const activeJoinBaseOrigin =
-    joinDomainMode === 'hamsterenglish' && !isCurrentOriginHamsterEnglish
-      ? 'https://www.hamsterenglish.online'
+    joinDomainMode === 'teacherjanenglish' && !isCurrentOriginTeacherJanEnglish
+      ? 'https://www.teacherjanenglish.com'
       : currentOrigin;
   const liveJoinUrl = `${activeJoinBaseOrigin}/?game=hamster-paintball&room=${roomCode}&mode=${matchMode}&teams=${teamCount}&cam=${cameraViewPreset}`;
   const liveDisplayHost = activeJoinBaseOrigin.replace(/^https?:\/\//, '');
 
-  // Discovered Host API Origin (from Firestore room doc) so students on hamsterenglish.online can also hit the Host's CORS-enabled API directly!
+  // Discovered Host API Origin (from Firestore room doc) so students on teacherjanenglish.com can also hit the Host's CORS-enabled API directly!
   const hostApiOriginRef = useRef<string>('');
 
   // Server Clock Calibration (`serverNow - Date.now()`) so timers, immunity & spawn-hold never skew across phones/tablets!
@@ -18041,7 +18041,7 @@ export default function HamsterPaintball({
               {roomCode}
             </div>
 
-            {!isCurrentOriginHamsterEnglish && (
+            {!isCurrentOriginTeacherJanEnglish && (
               <div className="flex items-center gap-1 p-1 bg-sky-100 rounded-xl mt-3">
                 <button
                   type="button"
@@ -18056,14 +18056,14 @@ export default function HamsterPaintball({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setJoinDomainMode('hamsterenglish')}
+                  onClick={() => setJoinDomainMode('teacherjanenglish')}
                   className={`px-3 py-1 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
-                    joinDomainMode === 'hamsterenglish'
+                    joinDomainMode === 'teacherjanenglish'
                       ? 'bg-white text-[#0c2d57] shadow-2xs'
                       : 'text-[#0369a1] hover:text-[#0c2d57]'
                   }`}
                 >
-                  hamsterenglish.online
+                  teacherjanenglish.com
                 </button>
               </div>
             )}

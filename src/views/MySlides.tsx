@@ -1114,7 +1114,7 @@ export function MySlides({ onViewChange }: { onViewChange: (view: ViewState, dat
                         <span>Homework</span>
                       </button>
 
-                      {/* Share & QR Code on hamsterenglish.online */}
+                      {/* Share & QR Code on teacherjanenglish.com */}
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1123,7 +1123,7 @@ export function MySlides({ onViewChange }: { onViewChange: (view: ViewState, dat
                           setDeckForShareQr(deck);
                         }}
                         className="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-                        title="Share Slide Link & QR Code (hamsterenglish.online)"
+                        title="Share Slide Link & QR Code (teacherjanenglish.com)"
                       >
                         <QrCode className="w-4 h-4" />
                       </button>
@@ -1960,7 +1960,7 @@ export function MySlides({ onViewChange }: { onViewChange: (view: ViewState, dat
         </div>
       )}
 
-      {/* Share Slide Deck & QR Code Modal (hamsterenglish.online) */}
+      {/* Share Slide Deck & QR Code Modal (teacherjanenglish.com) */}
       {deckForShareQr && (
         <div className="fixed inset-0 z-[250] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 font-sans">
           <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl p-6 text-center space-y-4">
@@ -1973,7 +1973,7 @@ export function MySlides({ onViewChange }: { onViewChange: (view: ViewState, dat
                   <h3 className="text-sm font-black text-slate-900 dark:text-white leading-tight">
                     Share Slide Deck & QR
                   </h3>
-                  <p className="text-[11px] text-slate-400">hamsterenglish.online</p>
+                  <p className="text-[11px] text-slate-400">teacherjanenglish.com</p>
                 </div>
               </div>
               <button
@@ -1996,7 +1996,7 @@ export function MySlides({ onViewChange }: { onViewChange: (view: ViewState, dat
 
             <div className="p-4 bg-white rounded-2xl border-2 border-purple-200 shadow-inner inline-flex mx-auto">
               <QRCodeSVG
-                value={`https://hamsterenglish.online/?slideId=${encodeURIComponent(deckForShareQr.id)}`}
+                value={`https://teacherjanenglish.com/?slideId=${encodeURIComponent(deckForShareQr.id)}`}
                 size={180}
                 level="H"
                 includeMargin={false}
@@ -2005,13 +2005,13 @@ export function MySlides({ onViewChange }: { onViewChange: (view: ViewState, dat
 
             <div className="text-xs font-mono text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 p-2.5 rounded-xl flex items-center justify-between gap-2 overflow-hidden border border-slate-200 dark:border-slate-700">
               <span className="truncate">
-                https://hamsterenglish.online/?slideId={deckForShareQr.id}
+                https://teacherjanenglish.com/?slideId={deckForShareQr.id}
               </span>
               <button
                 type="button"
                 onClick={() => {
                   navigator.clipboard?.writeText(
-                    `https://hamsterenglish.online/?slideId=${encodeURIComponent(deckForShareQr.id)}`
+                    `https://teacherjanenglish.com/?slideId=${encodeURIComponent(deckForShareQr.id)}`
                   );
                   setCopiedSlideLink(true);
                   setTimeout(() => setCopiedSlideLink(false), 2000);
@@ -2054,7 +2054,7 @@ export function MySlides({ onViewChange }: { onViewChange: (view: ViewState, dat
         game={deckForHomework}
         onClose={() => setDeckForHomework(null)}
         onCreated={() => {
-          triggerToast('Slide deck assigned as homework on hamsterenglish.online!');
+          triggerToast('Slide deck assigned as homework on teacherjanenglish.com!');
         }}
         onNavigateToHomework={() => {
           setDeckForHomework(null);

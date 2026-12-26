@@ -275,7 +275,8 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
   }, [me?.teamId, roomState]);
 
   if (!playerId || !roomState) {
-    const showTeamPicker = previewRoom?.settings.matchFormat === 'teams';
+    const showTeamPicker =
+      previewRoom?.settings.matchFormat === 'teams' && previewRoom?.gameMode !== 'listening';
     return (
       <div className="min-h-screen w-full bg-gradient-to-br from-[#070d20] via-[#10204d] to-[#1d1245] text-white flex flex-col items-center justify-center p-4">
         <div className="w-full max-w-md rounded-3xl bg-slate-900/90 border-2 border-sky-400/30 p-6 shadow-2xl space-y-5">
@@ -409,10 +410,10 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
     );
   }
 
-  const isTeams = roomState.settings.matchFormat === 'teams';
   const isQuizMode = roomState.gameMode === 'quiz';
   const isListeningMode = roomState.gameMode === 'listening';
-  const myTeamCfg = myTeam ? MAGIC_BALL_TEAMS.find((t) => t.id === myTeam.id) : null;
+  const isTeams = roomState.settings.matchFormat === 'teams' && !isListeningMode;
+  const myTeamCfg = myTeam && isTeams ? MAGIC_BALL_TEAMS.find((t) => t.id === myTeam.id) : null;
   const chosenId = localChoiceId || me?.currentChoiceId || null;
   const hasLockedIn = Boolean(me?.hasAnsweredCurrentRound || chosenId);
   const chosenOption = roomState.roundOptions.find((o) => o.id === chosenId) || null;
@@ -445,7 +446,7 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
           <span className="text-2xl">{me?.avatar || avatar}</span>
           <div className="min-w-0">
             <p className="font-black text-sm truncate">{me?.name || playerName}</p>
-            {myTeam ? (
+            {myTeam && isTeams ? (
               <span
                 className={`inline-flex items-center gap-1 text-[11px] font-black px-2 py-0.5 rounded-md bg-gradient-to-r ${
                   myTeamCfg?.bgClass || 'from-sky-500 to-blue-600'
@@ -497,7 +498,7 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
               Watch the Host screen for the Magic Ball. Your answer choices will appear here as soon
               as the game starts!
             </p>
-            {myTeam && (
+            {myTeam && isTeams && (
               <div className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-white/10 border border-white/15 font-black text-sm">
                 <span>{myTeam.emoji}</span>
                 <span>{myTeam.name}</span>

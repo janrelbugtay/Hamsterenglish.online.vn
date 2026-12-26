@@ -416,7 +416,7 @@ export const PLAYABLE_GAME_OPTIONS: GameOptionConfig[] = [
     title: 'Hamster Paintball',
     shortAction: 'Play in Paintball',
     tagline: '3D Multiplayer Lobby (QR & Room Code)',
-    description: 'Generates a live Room Code & QR on www.hamsterenglish.online! Students join the lobby and battle in 3D speedball.',
+    description: 'Generates a live Room Code & QR on www.teacherjanenglish.com! Students join the lobby and battle in 3D speedball.',
     players: 'Multiplayer · QR & Code Lobby',
     category: 'multiplayer-games',
     emoji: '🐹🎯',

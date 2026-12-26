@@ -868,8 +868,8 @@ const HostLobby = ({ state, dispatch }: { state: any, dispatch: any }) => {
     const teamX = players.filter((p: any) => p.team === 'X');
     const teamO = players.filter((p: any) => p.team === 'O');
     
-    // Construct the join URL using production domain hamsterenglish.online
-    const joinUrl = `https://hamsterenglish.online/?joinCode=${state.roomId}`;
+    // Construct the join URL using production domain teacherjanenglish.com
+    const joinUrl = `https://teacherjanenglish.com/?joinCode=${state.roomId}`;
 
     return (
         <div className="min-h-screen bg-emerald-100 text-gray-900 flex flex-col font-sans p-3 sm:p-8">
@@ -881,7 +881,7 @@ const HostLobby = ({ state, dispatch }: { state: any, dispatch: any }) => {
                             <QRCodeSVG value={joinUrl} size={120} className="sm:w-[150px] sm:h-[150px]" />
                         </div>
                         <div className="flex flex-col items-center sm:items-start text-center sm:text-left">
-                            <p className="text-gray-400 font-medium mb-1 uppercase tracking-widest text-xs sm:text-sm">Join at <span className="text-white font-bold">hamsterenglish.online/play</span> or use Code</p>
+                            <p className="text-gray-400 font-medium mb-1 uppercase tracking-widest text-xs sm:text-sm">Join at <span className="text-white font-bold">teacherjanenglish.com/play</span> or use Code</p>
                             <span className="text-5xl sm:text-7xl font-black tracking-[0.2em] text-white leading-none">{state.roomId}</span>
                         </div>
                     </div>

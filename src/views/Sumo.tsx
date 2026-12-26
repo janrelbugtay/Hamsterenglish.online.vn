@@ -3229,31 +3229,42 @@ export function Sumo({
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-4 pt-4 border-t border-white/10 tabular-nums">
-                  <div>
-                    <div className="text-3xl sm:text-4xl font-black text-white leading-none">
-                      {isTournamentEnd && !isPushWars
-                        ? `${fc.side === 'left' ? leftHp : rightHp} HP`
-                        : fc.wins}
+                {isPushWars ? (
+                  <div className="pt-4 border-t border-white/10 tabular-nums">
+                    <div className="text-4xl sm:text-5xl font-black text-amber-300 leading-none">
+                      {fc.wins}
                     </div>
                     <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mt-1.5">
-                      {isTournamentEnd && !isPushWars
-                        ? 'Remaining HP'
-                        : fc.wins === 1
-                        ? 'Round Won'
-                        : 'Rounds Won'}
+                      Score
                     </div>
                   </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-4 pt-4 border-t border-white/10 tabular-nums">
+                    <div>
+                      <div className="text-3xl sm:text-4xl font-black text-white leading-none">
+                        {isTournamentEnd
+                          ? `${fc.side === 'left' ? leftHp : rightHp} HP`
+                          : fc.wins}
+                      </div>
+                      <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mt-1.5">
+                        {isTournamentEnd
+                          ? 'Remaining HP'
+                          : fc.wins === 1
+                          ? 'Round Won'
+                          : 'Rounds Won'}
+                      </div>
+                    </div>
 
-                  <div className="text-right">
-                    <div className="text-3xl sm:text-4xl font-black text-amber-300 leading-none">
-                      {fc.points.toLocaleString()}
-                    </div>
-                    <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mt-1.5">
-                      Total Points
+                    <div className="text-right">
+                      <div className="text-3xl sm:text-4xl font-black text-amber-300 leading-none">
+                        {fc.points.toLocaleString()}
+                      </div>
+                      <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mt-1.5">
+                        Total Points
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
               </div>
             ))}
           </div>
@@ -3606,10 +3617,10 @@ export function Sumo({
                     <PushWarsAvatarIcon character={leftCharacter} fallbackSide="left" size={48} className="w-full h-full" />
                   </button>
 
-                  <div className="flex flex-col items-start gap-0.5 min-w-0">
+                  <div className="flex flex-col items-start min-w-0">
                     <div className="inline-flex items-stretch -skew-x-12 border-[2.5px] border-slate-950 shadow-[4px_4px_0_rgba(15,23,42,0.85)] overflow-hidden rounded-sm">
-                      <div className="bg-slate-950 text-white px-2.5 sm:px-4 py-1 sm:py-1.5 flex items-center justify-center font-black tabular-nums text-xs sm:text-xl leading-none min-w-[44px] sm:min-w-[66px]">
-                        <span className="skew-x-12">{(leftTeam.points || 0).toLocaleString()}</span>
+                      <div className="bg-slate-950 text-amber-300 px-2.5 sm:px-4 py-1 sm:py-1.5 flex items-center justify-center font-black tabular-nums text-xs sm:text-xl leading-none min-w-[44px] sm:min-w-[66px]">
+                        <span className="skew-x-12">{leftTeam.wins || 0}</span>
                       </div>
                       <div
                         style={{
@@ -3619,22 +3630,6 @@ export function Sumo({
                       >
                         <span className="skew-x-12 truncate drop-shadow-[0_1.5px_0_rgba(15,23,42,0.85)]">{blueDisplayName}</span>
                       </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 sm:gap-2.5 pl-1 text-[10px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
-                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-950/65 text-amber-300 leading-none">
-                        <Trophy size={10} className="shrink-0" /> {leftTeam.wins || 0}
-                      </span>
-                      {scoreDeltaFlash.left && (
-                        <span
-                          key={scoreDeltaFlash.left.key}
-                          className={`font-black animate-in fade-in slide-in-from-bottom-1 duration-150 ${
-                            scoreDeltaFlash.left.val >= 0 ? 'text-yellow-200' : 'text-rose-200'
-                          }`}
-                        >
-                          {scoreDeltaFlash.left.val >= 0 ? `+${scoreDeltaFlash.left.val}` : scoreDeltaFlash.left.val}
-                        </span>
-                      )}
                     </div>
                   </div>
                 </div>
@@ -3665,7 +3660,7 @@ export function Sumo({
 
                 {/* RIGHT TEAM SKEWED SCORE PLATE */}
                 <div className="flex items-center justify-end gap-2 sm:gap-3 min-w-0">
-                  <div className="flex flex-col items-end gap-0.5 min-w-0">
+                  <div className="flex flex-col items-end min-w-0">
                     <div className="inline-flex items-stretch skew-x-12 border-[2.5px] border-slate-950 shadow-[-4px_4px_0_rgba(15,23,42,0.85)] overflow-hidden rounded-sm">
                       <div
                         style={{
@@ -3675,25 +3670,9 @@ export function Sumo({
                       >
                         <span className="-skew-x-12 truncate drop-shadow-[0_1.5px_0_rgba(15,23,42,0.85)]">{redDisplayName}</span>
                       </div>
-                      <div className="bg-slate-950 text-white px-2.5 sm:px-4 py-1 sm:py-1.5 flex items-center justify-center font-black tabular-nums text-xs sm:text-xl leading-none min-w-[44px] sm:min-w-[66px]">
-                        <span className="-skew-x-12">{(rightTeam.points || 0).toLocaleString()}</span>
+                      <div className="bg-slate-950 text-amber-300 px-2.5 sm:px-4 py-1 sm:py-1.5 flex items-center justify-center font-black tabular-nums text-xs sm:text-xl leading-none min-w-[44px] sm:min-w-[66px]">
+                        <span className="-skew-x-12">{rightTeam.wins || 0}</span>
                       </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 sm:gap-2.5 pr-1 text-[10px] sm:text-xs font-black text-white tabular-nums drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)]">
-                      {scoreDeltaFlash.right && (
-                        <span
-                          key={scoreDeltaFlash.right.key}
-                          className={`font-black animate-in fade-in slide-in-from-bottom-1 duration-150 ${
-                            scoreDeltaFlash.right.val >= 0 ? 'text-yellow-200' : 'text-rose-200'
-                          }`}
-                        >
-                          {scoreDeltaFlash.right.val >= 0 ? `+${scoreDeltaFlash.right.val}` : scoreDeltaFlash.right.val}
-                        </span>
-                      )}
-                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-950/65 text-amber-300 leading-none">
-                        <Trophy size={10} className="shrink-0" /> {rightTeam.wins || 0}
-                      </span>
                     </div>
                   </div>
 

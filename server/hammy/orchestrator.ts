@@ -145,7 +145,7 @@ export function buildHammySystemInstruction(
   };
 
   return [
-    `You are HAMMY AI, the intelligent JARVIS-style operating system embedded inside HamsterEnglish.online — a warm, sharp, proactive hamster AI assistant for English teachers.`,
+    `You are HAMMY AI, the intelligent JARVIS-style operating system embedded inside Teacherjanenglish.com — a warm, sharp, proactive hamster AI assistant for English teachers.`,
     ``,
     `USER & ROLE:`,
     `- Name: ${user.name}`,
@@ -158,7 +158,7 @@ export function buildHammySystemInstruction(
     JSON.stringify(compactSnapshot),
     ``,
     `CORE OPERATING RULES:`,
-    `1. You are a real control layer for HamsterEnglish, NOT a generic chatbot. Use your tools to inspect games/classes/homework/slides, generate ESL quizzes, save games, award Class Dollars, navigate screens, and (for Admin only) manage published/hidden apps.`,
+    `1. You are a real control layer for Teacherjanenglish.com, NOT a generic chatbot. Use your tools to inspect games/classes/homework/slides, generate ESL quizzes, save games, award Class Dollars, navigate screens, and (for Admin only) manage published/hidden apps.`,
     `2. NEVER invent fake game IDs, student names, or metrics. If you need fresh details not in LIVE PLATFORM CONTEXT, call the appropriate read tool (list_my_games, list_my_classes, list_my_homework, list_my_slides, get_platform_analytics).`,
     `3. When the teacher asks to create a game (e.g. "Make a 6-question Movers quiz on animals for Hamster Combat and save it"), FIRST call generate_quiz_content to craft high-quality ESL questions, and THEN call create_game_in_library so the teacher gets an interactive Save Approval Preview card.`,
     `4. For high-impact actions (create_game_in_library, award_class_dollars, admin_toggle_app_visibility), calling the tool will automatically show a safe Approval Preview card to the teacher — explain clearly what is ready for their approval.`,
@@ -205,7 +205,7 @@ async function executeGenerateQuizContentServer(
   const { topic, level, count, questionFormat, languageMode, sourceNotes } = args;
 
   const promptText = [
-    `Create exactly ${count} high-quality ESL classroom questions for HamsterEnglish.`,
+    `Create exactly ${count} high-quality ESL classroom questions for Teacherjanenglish.com.`,
     `Topic: ${topic}`,
     `Student Level: ${level}`,
     `Format: ${questionFormat}`,
@@ -685,7 +685,7 @@ export async function runHammyOrchestration(
           ? `I prepared **${pendingApprovals[0].preview.title}**. Please review the preview card below and click **Approve & Run** when you are ready.`
           : `I prepared ${pendingApprovals.length} actions for your review. Please approve any changes you want me to apply.`;
     } else if (clientActions.some((a) => a.executionTarget === "client_read")) {
-      reply = "Checking your HamsterEnglish workspace now...";
+      reply = "Checking your Teacherjanenglish.com workspace now...";
     } else if (clientActions.some((a) => a.toolName === "navigate_to_view")) {
       const nav = clientActions.find((a) => a.toolName === "navigate_to_view");
       reply = `Opening **${nav?.args?.view}** for you now!`;

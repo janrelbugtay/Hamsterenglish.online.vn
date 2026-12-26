@@ -59,7 +59,7 @@ export function Footer({ onViewChange }: { onViewChange?: (view: ViewState) => v
             {/* TikTok & Facebook Social Buttons */}
             <div className="flex flex-wrap items-center gap-3">
               <a
-                href="https://www.tiktok.com/@hamsterenglish.online"
+                href="https://www.tiktok.com/@teacherjanenglish.com"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="group inline-flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white font-bold text-xs sm:text-sm shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all"
@@ -77,7 +77,7 @@ export function Footer({ onViewChange }: { onViewChange?: (view: ViewState) => v
               </a>
 
               <a
-                href="https://www.facebook.com/hamsterenglish.online"
+                href="https://www.facebook.com/teacherjanenglish.com"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="group inline-flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-[#1877F2] hover:bg-[#166FE5] text-white font-bold text-xs sm:text-sm shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all"

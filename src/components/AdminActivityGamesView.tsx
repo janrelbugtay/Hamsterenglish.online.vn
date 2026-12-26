@@ -906,7 +906,7 @@ export function AdminActivityGamesView({
                 <span>Platform Live User Activity Stream</span>
               </h4>
               <p className="text-xs text-slate-400">
-                Real-time timeline of games played, studio tools used, creations, and sign-ins across Hamster English.
+                Real-time timeline of games played, studio tools used, creations, and sign-ins across Teacherjanenglish.com.
               </p>
             </div>
             <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 flex items-center gap-1.5 self-start sm:self-auto">

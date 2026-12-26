@@ -2,7 +2,7 @@ import { collection, doc, getDocs, setDoc, deleteDoc, query, where, getDoc } fro
 import { db, safeFirestoreWrite, isFirestoreQuotaExhausted } from '../lib/firebase';
 import { STARTERS_MONSTER_ART_DECK, STARTERS_MONSTER_ART_DECK_ID } from '../components/StartersMonsterArtStudio';
 
-export const PRODUCTION_BASE_URL = 'https://hamsterenglish.online';
+export const PRODUCTION_BASE_URL = 'https://teacherjanenglish.com';
 
 export interface QuestionAuditItem {
   questionId: string | number;

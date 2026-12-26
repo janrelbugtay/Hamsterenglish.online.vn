@@ -25,7 +25,7 @@ import {
 } from '../utils/homeworkService';
 import { useAuth } from '../contexts/AuthContext';
 
-export const PRODUCTION_HOMEWORK_BASE_URL = 'https://hamsterenglish.online';
+export const PRODUCTION_HOMEWORK_BASE_URL = 'https://teacherjanenglish.com';
 
 export function getHomeworkShareUrl(pinCode: string): string {
   if (
@@ -253,7 +253,7 @@ export function CreateHomeworkModal({
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {createdAssignment ? (
-                  'Share the PIN or QR code with your students on hamsterenglish.online'
+                  'Share the PIN or QR code with your students on teacherjanenglish.com'
                 ) : (
                   <>
                     <span data-no-translate="true" data-game-topic="true" className="font-semibold text-slate-700 dark:text-slate-200">
@@ -285,11 +285,11 @@ export function CreateHomeworkModal({
 
               <div>
                 <h3 className="text-xl font-black text-slate-900 dark:text-white">
-                  Assignment is Live on hamsterenglish.online!
+                  Assignment is Live on teacherjanenglish.com!
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
                   Students can scan the QR code below, click the direct link, or go to{' '}
-                  <strong className="text-brand-purple">hamsterenglish.online</strong> and enter PIN{' '}
+                  <strong className="text-brand-purple">teacherjanenglish.com</strong> and enter PIN{' '}
                   <strong className="font-mono">{createdAssignment.pinCode}</strong>.
                 </p>
               </div>
@@ -327,7 +327,7 @@ export function CreateHomeworkModal({
                     Scan with Phone or Tablet Camera
                   </span>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    Direct link: hamsterenglish.online/?hwPin={createdAssignment.pinCode}
+                    Direct link: teacherjanenglish.com/?hwPin={createdAssignment.pinCode}
                   </p>
                 </div>
               </div>
