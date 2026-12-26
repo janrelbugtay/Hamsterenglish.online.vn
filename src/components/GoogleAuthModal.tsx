@@ -5,7 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { ViewState } from '../types';
 import { verifyMultiplayerRoomCode } from '../utils/roomCodeValidator';
-import { HamsterBrandLogo } from './HamsterBrandLogo';
+import { HamsterBrandLogo, HamsterMascotIcon } from './HamsterBrandLogo';
 
 interface GoogleAuthModalProps {
   isOpen: boolean;
@@ -56,9 +56,11 @@ export function GoogleAuthModal({
     setLocalError(null);
     if (clearAuthError) clearAuthError();
     try {
-      await signInWithGoogle();
-      if (onSuccess) onSuccess();
-      onClose();
+      const signedInUser = await signInWithGoogle();
+      if (signedInUser) {
+        if (onSuccess) onSuccess();
+        onClose();
+      }
     } catch {
       // Handled in context
     }
@@ -121,15 +123,9 @@ export function GoogleAuthModal({
 
           {/* Concise Greeting from Teacher Jan */}
           <div className="mb-5 p-3.5 rounded-2xl bg-indigo-50/90 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/80 flex items-center gap-3">
-            <img
-              src="https://drive.google.com/thumbnail?id=1IrQAzr2JXZjfhDxPhP-MZkFlbF8GfW9n&sz=w200"
-              alt="Teacher Jan"
-              referrerPolicy="no-referrer"
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).src = '/images/bubble-pop-card.jpg?v=3';
-              }}
-              className="w-10 h-10 rounded-xl object-cover border-2 border-white dark:border-slate-700 shadow-xs shrink-0"
-            />
+            <div className="w-10 h-10 rounded-xl bg-white dark:bg-slate-800 border-2 border-white dark:border-slate-700 shadow-xs shrink-0 flex items-center justify-center p-1">
+              <HamsterMascotIcon size="sm" className="w-8 h-8" />
+            </div>
             <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-snug font-semibold">
               {t("auth.teacherJanPrefix")} <strong className="font-extrabold text-slate-900 dark:text-white">Teacher Jan</strong>{t("auth.teacherJanSuffix")}
             </p>
@@ -137,7 +133,7 @@ export function GoogleAuthModal({
 
           {/* Error Message */}
           {(authError || localError) && (
-            <div className="mb-4 p-3 bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 rounded-xl text-rose-700 dark:text-rose-300 text-xs font-bold text-center">
+            <div className="mb-4 p-3 bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 rounded-xl text-rose-700 dark:text-rose-300 text-xs font-bold text-center whitespace-pre-line select-text">
               {localError || authError}
             </div>
           )}
@@ -163,6 +159,9 @@ export function GoogleAuthModal({
             )}
             <span>{isAuthenticating ? t("header.signingIn") : t("auth.signInGoogle")}</span>
           </button>
+          <p className="mt-2.5 text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400 leading-snug">
+            Existing Google accounts automatically keep all saved games, folders, and class rewards.
+          </p>
 
           {/* 2. JOIN MULTIPLAYER LOBBY BY 6-DIGIT ROOM CODE */}
           <div className="relative my-5">

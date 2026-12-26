@@ -53,9 +53,11 @@ export function AuthSliderModal({
     setLocalError('');
     if (clearAuthError) clearAuthError();
     try {
-      await signInWithGoogle();
-      if (onSuccess) onSuccess();
-      onClose();
+      const signedInUser = await signInWithGoogle();
+      if (signedInUser) {
+        if (onSuccess) onSuccess();
+        onClose();
+      }
     } catch {
       // Handled in context
     }
@@ -129,7 +131,7 @@ export function AuthSliderModal({
 
             {/* Error Message */}
             {(authError || localError) && (
-              <div className="mb-4 p-3 bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 rounded-xl text-rose-700 dark:text-rose-300 text-xs font-bold text-center">
+              <div className="mb-4 p-3 bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800 rounded-xl text-rose-700 dark:text-rose-300 text-xs font-bold text-center whitespace-pre-line select-text">
                 {localError || authError}
               </div>
             )}

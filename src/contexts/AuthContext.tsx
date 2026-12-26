@@ -1,10 +1,11 @@
-import React, { createContext, useContext, useEffect, useState, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from 'react';
 import { 
   User, 
   onAuthStateChanged, 
   signInWithPopup, 
   signInWithRedirect,
   getRedirectResult,
+  browserPopupRedirectResolver,
   signOut, 
   linkWithPopup, 
   GoogleAuthProvider, 
@@ -26,7 +27,7 @@ interface AuthContextType {
   loading: boolean;
   isAuthenticating: boolean;
   authError: string | null;
-  signInWithGoogle: () => Promise<void>;
+  signInWithGoogle: () => Promise<User | null>;
   signInWithFacebook: () => Promise<void>;
   linkWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, pass: string) => Promise<any>;
@@ -37,6 +38,7 @@ interface AuthContextType {
 }
 
 const ADMIN_EMAIL = 'janrelbugtay03@gmail.com';
+const GOOGLE_REDIRECT_PENDING_KEY = 'hamster_google_redirect_pending_v1';
 
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 
@@ -234,17 +236,28 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     let active = true;
     let nullDebounceTimer: number | null = null;
 
-    // Complete any pending iOS Safari redirect sign-in seamlessly on return
-    getRedirectResult(auth)
-      .then((res) => {
-        if (active && res?.user) {
-          clearStoredLocalGuest();
-          setUser(res.user);
-          setLoading(false);
-          setAuthError(null);
-        }
-      })
-      .catch(() => {});
+    // Complete any pending redirect sign-in ONLY when we explicitly initiated one
+    // (avoids calling getRedirectResult unconditionally on mount, which can stall signInWithPopup in Firebase v12 iframes)
+    let hasPendingRedirect = false;
+    try {
+      hasPendingRedirect = sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY) === '1';
+      if (hasPendingRedirect) {
+        sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+      }
+    } catch {}
+    if (hasPendingRedirect) {
+      getRedirectResult(auth, browserPopupRedirectResolver)
+        .then((res) => {
+          if (active && res?.user) {
+            clearStoredLocalGuest();
+            lastSignedInUserRef.current = res.user;
+            setUser(res.user);
+            setLoading(false);
+            setAuthError(null);
+          }
+        })
+        .catch(() => {});
+    }
 
     // Listen for auth state changes immediately from local cache / network
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -403,9 +416,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     };
   }, [user]);
 
-  const clearAuthError = () => {
+  const clearAuthError = useCallback(() => {
     setAuthError(null);
-  };
+  }, []);
 
   const linkWithGoogle = async () => {
     if (!user || !user.isAnonymous) return;
@@ -507,9 +520,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     }
   };
 
-  const signInWithGoogle = async () => {
+  const signInWithGoogle = async (): Promise<User | null> => {
     if (isAuthenticatingRef.current) {
-      return;
+      return null;
     }
 
     isAuthenticatingRef.current = true;
@@ -522,12 +535,13 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         setIsAuthenticating(false);
         setAuthError('Sign in timed out. If the popup was blocked by your browser, please enable popups and try again.');
       }
-    }, 25000);
+    }, 60000);
 
     try {
-      await ensurePersistentAuth();
-      // Direct single-roundtrip popup sign-in (avoids slow failed anonymous linkWithPopup roundtrips)
-      const result = await signInWithPopup(auth, googleProvider);
+      // CRITICAL: Call signInWithPopup synchronously (no await before it!) so the browser
+      // preserves the user-click activation gesture and does not block the Google popup.
+      // Persistence is already configured at initializeAuth time in src/lib/firebase.ts.
+      const result = await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
       if (result?.user) {
         explicitLogoutRef.current = false;
         clearStoredLocalGuest();
@@ -535,7 +549,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         setUser(result.user);
         setLoading(false);
         setAuthError(null);
+        return result.user;
       }
+      return null;
     } catch (error: any) {
       if (
         error?.code === 'auth/credential-already-in-use' ||
@@ -545,42 +561,64 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         if (cred) {
           const credResult = await signInWithCredential(auth, cred);
           if (credResult?.user) {
+            explicitLogoutRef.current = false;
             clearStoredLocalGuest();
+            lastSignedInUserRef.current = credResult.user;
             setUser(credResult.user);
             setLoading(false);
             setAuthError(null);
+            return credResult.user;
           }
-          return;
+          return null;
         }
       }
 
+      const isInIframe = (() => {
+        try {
+          return typeof window !== 'undefined' && window.self !== window.top;
+        } catch {
+          return true;
+        }
+      })();
+
       if (
+        !isInIframe &&
         isIOSWebKit() &&
         (error?.code === 'auth/popup-blocked' ||
           error?.code === 'auth/operation-not-supported-in-this-environment')
       ) {
         try {
-          await signInWithRedirect(auth, googleProvider);
-          return;
+          try {
+            sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, '1');
+          } catch {}
+          await signInWithRedirect(auth, googleProvider, browserPopupRedirectResolver);
+          return null;
         } catch {}
       }
 
-      if (error?.code === 'auth/popup-closed-by-user' || error?.code === 'auth/cancelled-popup-request') {
-        return;
+      if (error?.code === 'auth/popup-closed-by-user') {
+        return null;
+      }
+
+      if (error?.code === 'auth/cancelled-popup-request') {
+        setAuthError('A previous sign-in window was still open. Please click "Sign in with Google" again.');
+        return null;
       }
 
       console.error('Error signing in with Google', error);
-      let errorMessage = `Sign in failed: ${error.message || 'Unknown error'}`;
-      
+      let errorMessage = `Sign in failed: ${error?.message || 'Unknown error'}`;
+
       if (error?.code === 'auth/popup-blocked') {
-        errorMessage = 'Sign in popup was blocked by your browser. Please allow popups for this site, or open the app in a new tab.';
+        errorMessage = 'Sign in popup was blocked by your browser. Please allow popups for this site and click Sign in with Google again.';
       } else if (error?.code === 'auth/unauthorized-domain') {
         const host = typeof window !== 'undefined' ? window.location.hostname : 'www.teacherjanenglish.com';
-        errorMessage = `Sign in failed: "${host}" is not authorized yet. In Firebase Console (plucky-aegis-408915) -> Authentication -> Settings -> Authorized domains, add teacherjanenglish.com and www.teacherjanenglish.com.`;
+        errorMessage = `Sign in failed: "${host}" is not authorized yet in Firebase.\nIn Firebase Console (plucky-aegis-408915) -> Authentication -> Settings -> Authorized domains, add teacherjanenglish.com and www.teacherjanenglish.com.`;
+      } else if (error?.code === 'auth/network-request-failed') {
+        errorMessage = 'Network error while connecting to Google Sign-In. Please check your internet connection and try again.';
       }
-      
+
       setAuthError(errorMessage);
-      throw error;
+      return null;
     } finally {
       clearTimeout(safetyTimeout);
       isAuthenticatingRef.current = false;
