@@ -131,7 +131,7 @@ function sanitizeSettings(raw?: Partial<MagicBallSettings>): MagicBallSettings {
     teamCount: Math.max(2, Math.min(6, Number(merged.teamCount) || 4)),
     optionCount: merged.optionCount === 6 ? 6 : 4,
     questionOrder: merged.questionOrder === 'ordered' ? 'ordered' : 'random',
-    maxRounds: Math.max(0, Math.min(70, Number(merged.maxRounds) || 0)),
+    maxRounds: Math.max(0, Math.min(500, Number(merged.maxRounds) || 0)),
     roundTimerSec: Math.max(0, Math.min(120, Number(merged.roundTimerSec) || 0)),
     autoAdvanceScoreboard: merged.autoAdvanceScoreboard !== false,
     scoreboardPauseSec: Math.max(2, Math.min(20, Number(merged.scoreboardPauseSec) || 5)),
@@ -185,7 +185,7 @@ function sanitizeCards(raw?: unknown): MagicBallCard[] {
     );
     const rawDur = Number(item.audioDurationSec);
     const audioDurationSec =
-      Number.isFinite(rawDur) && rawDur > 0 ? Math.min(5, Math.max(2, rawDur)) : undefined;
+      Number.isFinite(rawDur) && rawDur > 0 ? Math.min(60, Math.max(2, rawDur)) : undefined;
     clean.push({
       id: String(item.id || `card_${idx + 1}`),
       word,
@@ -699,6 +699,12 @@ function startScoreboardPhase(room: InternalMagicBallRoom, now: number) {
 
 function advanceAfterScoreboard(room: InternalMagicBallRoom, now: number) {
   if (room.roundIndex + 1 >= room.deck.length) {
+    // In listening mode with continuous play (maxRounds === 0), keep cycling clips until the Host ends the game
+    if (room.settings.gameMode === 'listening' && room.settings.maxRounds === 0 && room.allCards.length > 0) {
+      room.deck = buildDeck(room.allCards, room.settings);
+      beginQuestionRound(room, 0, now);
+      return;
+    }
     room.phase = 'CHAMPION';
     room.phaseStartedAt = now;
     room.phaseEndsAt = 0;
@@ -1320,7 +1326,7 @@ export function serializeMagicBallRoom(
       isListening && (isHost || isRevealed)
         ? currentCard?.audioTranscript || currentCard?.word || ''
         : undefined,
-    audioDurationSec: isListening ? Math.min(5, currentCard?.audioDurationSec || 4) : undefined,
+    audioDurationSec: isListening ? Math.max(2, Number(currentCard?.audioDurationSec) || 4.5) : undefined,
     audioPlaySeq: isListening ? room.audioPlaySeq : undefined,
     audioSpeed: isListening ? room.audioSpeed : undefined,
     ieltsSection: isListening ? currentCard?.ieltsSection || '' : undefined,

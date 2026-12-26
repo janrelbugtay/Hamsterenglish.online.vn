@@ -121,7 +121,7 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
     if (seq > lastAudioSeq) {
       setLastAudioSeq(seq);
       setHostPlayingPulse(true);
-      const ms = Math.min(5000, Math.round((roomState.audioDurationSec || 4) * 1000));
+      const ms = Math.max(2500, Math.round((roomState.audioDurationSec || 4.5) * 1000));
       const t = window.setTimeout(() => setHostPlayingPulse(false), ms);
       return () => window.clearTimeout(t);
     }
@@ -571,7 +571,7 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
                         : 'Listen to the Host screen & type what you hear'}
                     </p>
                     <p className="text-[11px] font-bold text-slate-400">
-                      +1 point for every correct word · Max 5s clip
+                      +1 point for every correct word · Continues until Host ends
                     </p>
                   </div>
                 </div>

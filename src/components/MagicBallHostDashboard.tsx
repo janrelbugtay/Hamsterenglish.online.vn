@@ -378,7 +378,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
         return;
       }
       stopListeningAudio();
-      const cappedSec = Math.min(5, Math.max(2.5, Number(durationSec) || 4.5));
+      const estSec = Math.max(2.5, Number(durationSec) || 4.5);
       const activeSpeed = overrideSpeed ?? audioSpeed;
       try {
         const utter = new SpeechSynthesisUtterance(text);
@@ -399,12 +399,12 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           setAudioElapsedSec(0);
           audioTickRef.current = window.setInterval(() => {
             const secs = (Date.now() - startedAt) / 1000;
-            setAudioElapsedSec(Math.min(cappedSec, secs));
+            setAudioElapsedSec(Math.min(estSec, secs));
           }, 80);
         }
 
         utter.onend = () => {
-          if (!previewId) setAudioElapsedSec(cappedSec);
+          if (!previewId) setAudioElapsedSec(estSec);
           stopListeningAudio();
         };
         utter.onerror = () => {
@@ -418,11 +418,12 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
         } catch {}
         window.speechSynthesis.speak(utter);
 
-        // Hard 5-second max safety cutoff per Cambridge IELTS short dictation clip
+        // Generous fallback cleanup only in case the browser never fires onend
+        const fallbackMs = Math.max(12000, Math.round((estSec / activeSpeed) * 2500));
         audioStopTimerRef.current = window.setTimeout(() => {
-          if (!previewId) setAudioElapsedSec(cappedSec);
+          if (!previewId) setAudioElapsedSec(estSec);
           stopListeningAudio();
-        }, Math.min(5000, Math.round(cappedSec * 1000)));
+        }, fallbackMs);
       } catch {
         stopListeningAudio();
       }
@@ -738,20 +739,54 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           ? { autoAdvanceScoreboard: false, autoRevealWhenAllAnswered: false }
           : {}),
       };
-      const res = await fetch(`/api/magic-ball/room/${code}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: deckTitle || 'Magic Ball',
-          cards,
-          settings: payloadSettings,
-        }),
+      const reqBody = JSON.stringify({
+        title: deckTitle || 'Magic Ball',
+        cards,
+        settings: payloadSettings,
       });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err?.error || 'Could not start Magic Ball room');
+
+      let data: any = null;
+      let lastErrMsg = '';
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await fetch(`/api/magic-ball/room/${code}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: reqBody,
+          });
+          if (res.ok) {
+            data = await res.json();
+            break;
+          }
+          const rawText = await res.text().catch(() => '');
+          let parsedErr = '';
+          try {
+            const parsed = JSON.parse(rawText);
+            parsedErr = parsed?.error || '';
+          } catch {}
+          lastErrMsg =
+            parsedErr ||
+            (res.status >= 500
+              ? `Server error (${res.status}). Please try again.`
+              : `Could not start Magic Ball room (HTTP ${res.status})`);
+          if (attempt === 0 && (res.status === 502 || res.status === 503 || res.status === 504)) {
+            await new Promise((r) => window.setTimeout(r, 450));
+            continue;
+          }
+          break;
+        } catch (netErr: any) {
+          lastErrMsg = netErr?.message || 'Network error while creating room';
+          if (attempt === 0) {
+            await new Promise((r) => window.setTimeout(r, 450));
+            continue;
+          }
+        }
       }
-      const data = await res.json();
+
+      if (!data?.state) {
+        throw new Error(lastErrMsg || 'Could not start Magic Ball room');
+      }
+
       setRoomCode(code);
       setRoomState(data.state);
       setHostStage('LOBBY');
@@ -1349,7 +1384,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-400 font-semibold mt-0.5">
                   {roomState.gameMode === 'listening'
-                    ? 'Host plays audio (max 5s) · Students type what they hear · Host checks & shows Leaderboard!'
+                    ? 'Host plays audio · Students type what they hear · Continues until Host ends!'
                     : 'Host displays the Magic Ball · Student devices see the options · Host clicks Show!'}
                 </p>
               </div>
@@ -1510,9 +1545,14 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
     );
     const maxScore = Math.max(1, rankedUnits[0]?.score || 1);
     const optLetters = ['A', 'B', 'C', 'D', 'E', 'F'];
-    const clipDurationSec = Math.min(5, Math.max(3, roomState.audioDurationSec || 4.5));
+    const clipDurationSec = Math.max(2.5, Number(roomState.audioDurationSec) || 4.5);
     const clipProgressPct = Math.min(100, Math.max(0, (audioElapsedSec / clipDurationSec) * 100));
-    const formatClipSec = (s: number) => `0:0${Math.max(0, Math.min(5, Math.floor(s)))}`;
+    const formatClipSec = (s: number) => {
+      const total = Math.max(0, Math.floor(s));
+      const mins = Math.floor(total / 60);
+      const secs = total % 60;
+      return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+    };
 
     return (
       <div className="min-h-screen w-full flex flex-col bg-gradient-to-br from-[#060b1c] via-[#0f1d45] to-[#1a113b] text-white overflow-x-hidden select-none">
@@ -1562,7 +1602,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
             {isListeningLive && (
               <span className="px-2.5 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-black uppercase hidden md:inline-flex items-center gap-1">
                 <Headphones size={12} />
-                <span>+1 pt / correct word · max 5s</span>
+                <span>+1 pt / correct word · Until Host Ends</span>
               </span>
             )}
             {isQuizLive && (
@@ -1661,7 +1701,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                   </div>
                 </div>
 
-                {/* Audio Play Button + Scrubber + Speed Control (Max 5s) */}
+                {/* Audio Play Button + Scrubber + Speed Control */}
                 <div className="flex items-center gap-3 sm:gap-4">
                   <button
                     type="button"
@@ -1679,7 +1719,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                         ? 'bg-sky-500/20 border-sky-400 text-sky-300'
                         : 'bg-[#171b22] border-sky-500 text-sky-400 hover:bg-sky-500/15'
                     }`}
-                    title={audioPlaying ? 'Stop audio' : 'Play clip (max 5s)'}
+                    title={audioPlaying ? 'Stop audio' : 'Play audio clip'}
                   >
                     {audioPlaying ? (
                       <Square size={18} className="fill-current" />
@@ -1805,11 +1845,19 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                         className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-sm cursor-pointer transition flex items-center gap-1.5"
                       >
                         <span>
-                          {roomState.roundIndex + 1 >= roomState.totalRounds
+                          {roomState.settings.maxRounds > 0 &&
+                          roomState.roundIndex + 1 >= roomState.totalRounds
                             ? 'Final Results'
                             : 'Skip to Next Sentence'}
                         </span>
                         <ArrowRight size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => sendControlAction('end_game')}
+                        className="px-5 py-3 rounded-xl bg-rose-600/80 hover:bg-rose-500 text-white font-bold text-sm cursor-pointer transition"
+                      >
+                        End Game
                       </button>
                     </>
                   )}
@@ -2495,7 +2543,9 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                 className="px-8 py-4 rounded-2xl bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 hover:brightness-105 text-slate-950 font-black text-lg border-2 border-yellow-100 border-b-[6px] border-b-orange-700 flex items-center gap-2.5 shadow-xl cursor-pointer transition"
               >
                 <span>
-                  {roomState.roundIndex + 1 >= roomState.totalRounds
+                  {isListeningLive && roomState.settings.maxRounds === 0
+                    ? 'Next Sentence'
+                    : roomState.roundIndex + 1 >= roomState.totalRounds
                     ? 'Show Final Champions'
                     : isListeningLive
                     ? 'Next Sentence'
@@ -2503,6 +2553,15 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                 </span>
                 <ArrowRight size={20} strokeWidth={3} />
               </button>
+              {isListeningLive && (
+                <button
+                  type="button"
+                  onClick={() => sendControlAction('end_game')}
+                  className="px-6 py-4 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-black text-base border-b-[6px] border-rose-800 shadow-xl cursor-pointer transition"
+                >
+                  End Game
+                </button>
+              )}
             </div>
           </main>
         )}
@@ -2833,7 +2892,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                       setSettings((s) => ({
                         ...s,
                         gameMode: 'listening',
-                        maxRounds: 10,
+                        maxRounds: 0,
                         autoAdvanceScoreboard: false,
                         autoRevealWhenAllAnswered: false,
                       }));
@@ -2899,7 +2958,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                   }`}
                 >
                   {isListeningDeck
-                    ? 'Listening Dictation · Max 5s Audio · +1 pt / word'
+                    ? 'Listening Dictation · Continuous · +1 pt / word'
                     : isQuizDeck
                     ? playMode === 'single'
                       ? 'Strict Answer · Magic Ball +/- Mystery Score'
@@ -2978,7 +3037,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                     Rounds & Order
                   </label>
                   <div className="flex items-center gap-1">
-                    {[5, 10, 15, 0].map((r) => (
+                    {(isListeningDeck ? [10, 15, 0] : [5, 10, 15, 0]).map((r) => (
                       <button
                         key={r}
                         type="button"
@@ -2989,7 +3048,11 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                             : 'bg-white text-[#1e3a8a] border-sky-300'
                         }`}
                       >
-                        {r === 0 ? `All (${cards.length})` : r}
+                        {r === 0
+                          ? isListeningDeck
+                            ? 'Until Host Ends'
+                            : `All (${cards.length})`
+                          : r}
                       </button>
                     ))}
                     <button
@@ -3015,7 +3078,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                 {isListeningDeck ? (
                   <div className="md:col-span-2 flex flex-wrap items-center gap-2 pt-0.5 text-xs font-black text-sky-900">
                     <span className="px-3 py-1.5 rounded-xl bg-sky-100 border border-sky-300">
-                      🎧 Max 5s Audio Clip
+                      ∞ Continues Until Host Ends
                     </span>
                     <span className="px-3 py-1.5 rounded-xl bg-emerald-100 border border-emerald-300 text-emerald-900">
                       ✓ Students type &amp; submit (+1 pt / correct word)
@@ -3860,6 +3923,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                     setSettings((s) => ({
                       ...s,
                       gameMode: 'listening',
+                      maxRounds: 0,
                       autoAdvanceScoreboard: false,
                       autoRevealWhenAllAnswered: false,
                     }));
@@ -3941,7 +4005,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                             {item.topic}
                           </span>
                           <span className="text-[10px] font-mono font-bold text-emerald-700">
-                            ~{Math.min(5, item.durationSec)}s
+                            ~{item.durationSec}s
                           </span>
                         </div>
                         <p className="font-bold text-sm text-[#172554] mt-0.5">

@@ -42,8 +42,10 @@ export interface MagicBallListeningSingleDeviceProps {
 }
 
 function formatSec(sec: number): string {
-  const clamped = Math.max(0, Math.min(5, Math.floor(sec)));
-  return `0:0${clamped}`;
+  const total = Math.max(0, Math.floor(sec));
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
 }
 
 export const MagicBallListeningSingleDevice: React.FC<
@@ -79,7 +81,7 @@ export const MagicBallListeningSingleDevice: React.FC<
 
   const currentCard = cards[index] || cards[0];
   const transcript = String(currentCard?.audioTranscript || currentCard?.word || '').trim();
-  const maxDurationSec = Math.min(5, Math.max(3, Number(currentCard?.audioDurationSec) || 4.5));
+  const maxDurationSec = Math.max(2.5, Number(currentCard?.audioDurationSec) || 4.5);
 
   const stopAudio = useCallback(() => {
     if (stopTimerRef.current) {
@@ -122,7 +124,7 @@ export const MagicBallListeningSingleDevice: React.FC<
         utter.rate = Math.max(0.75, Math.min(1.25, activeSpeed * 0.96));
 
         const startedAt = Date.now();
-        const capMs = Math.min(5000, Math.round(maxDurationSec * 1000));
+        const fallbackMs = Math.max(12000, Math.round((maxDurationSec / activeSpeed) * 2500));
         setIsPlaying(true);
         setElapsedSec(0);
 
@@ -139,13 +141,18 @@ export const MagicBallListeningSingleDevice: React.FC<
           stopAudio();
         };
 
+        try {
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+          }
+        } catch {}
         window.speechSynthesis.speak(utter);
 
-        // Hard 5-second max safety cutoff
+        // Generous fallback cleanup only in case the browser never fires onend
         stopTimerRef.current = window.setTimeout(() => {
           setElapsedSec(maxDurationSec);
           stopAudio();
-        }, capMs);
+        }, fallbackMs);
       } catch {
         stopAudio();
       }
@@ -212,7 +219,7 @@ export const MagicBallListeningSingleDevice: React.FC<
                 Magic Ball · {deckTitle}
               </h1>
               <p className="text-[11px] font-bold text-sky-300 truncate">
-                Cambridge IELTS Listening · +1 pt per correct word · Max 5s clip
+                Cambridge IELTS Listening · +1 pt per correct word · Continuous
               </p>
             </div>
           </div>
@@ -288,7 +295,7 @@ export const MagicBallListeningSingleDevice: React.FC<
                   ? 'bg-sky-500/20 border-sky-400 text-sky-300'
                   : 'bg-[#171b22] border-sky-500 text-sky-400 hover:bg-sky-500/15'
               }`}
-              title={isPlaying ? 'Stop audio' : 'Play audio clip (max 5s)'}
+              title={isPlaying ? 'Stop audio' : 'Play audio clip'}
             >
               {isPlaying ? (
                 <Square size={18} className="fill-current" />

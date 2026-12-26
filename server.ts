@@ -8138,61 +8138,92 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
   });
 
   app.get("/api/magic-ball/room/:code", (req, res) => {
-    const clean = normalizeMagicBallCode(req.params.code);
-    if (!clean) return res.status(400).json({ exists: false, error: "Invalid room code" });
-    const isHost = req.query.role === "host" || req.query.host === "1";
-    const playerId = typeof req.query.playerId === "string" ? req.query.playerId : undefined;
-    const state = serializeMagicBallRoom(clean, isHost, playerId);
-    if (!state) return res.status(404).json({ exists: false, error: "Room not found" });
-    return res.json({ exists: isMagicBallRoomActive(clean), state });
+    try {
+      const clean = normalizeMagicBallCode(req.params.code);
+      if (!clean) return res.status(400).json({ exists: false, error: "Invalid room code" });
+      const isHost = req.query.role === "host" || req.query.host === "1";
+      const playerId = typeof req.query.playerId === "string" ? req.query.playerId : undefined;
+      const state = serializeMagicBallRoom(clean, isHost, playerId);
+      if (!state) return res.status(404).json({ exists: false, error: "Room not found" });
+      return res.json({ exists: isMagicBallRoomActive(clean), state });
+    } catch (err: any) {
+      console.error("[MagicBall] GET room error:", err);
+      return res.status(500).json({ exists: false, error: err?.message || "Failed to load Magic Ball room" });
+    }
   });
 
   app.post("/api/magic-ball/room/:code", (req, res) => {
-    const clean = normalizeMagicBallCode(req.params.code);
-    if (!clean || clean.length < 4) {
-      return res.status(400).json({ error: "Invalid room code" });
+    try {
+      const clean = normalizeMagicBallCode(req.params.code);
+      if (!clean || clean.length < 4) {
+        return res.status(400).json({ error: "Invalid room code" });
+      }
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const state = createOrResetMagicBallRoom(clean, body);
+      broadcastMagicBallRoom(clean);
+      return res.json({ ok: true, state });
+    } catch (err: any) {
+      console.error("[MagicBall] POST room error:", err);
+      return res.status(500).json({ error: err?.message || "Failed to create Magic Ball room" });
     }
-    const state = createOrResetMagicBallRoom(clean, req.body || {});
-    broadcastMagicBallRoom(clean);
-    return res.json({ ok: true, state });
   });
 
   app.post("/api/magic-ball/room/:code/control", (req, res) => {
-    const clean = normalizeMagicBallCode(req.params.code);
-    const { action, payload } = req.body || {};
-    const state = controlMagicBallRoom(clean, String(action || ""), payload);
-    if (!state) return res.status(404).json({ error: "Room not found" });
-    broadcastMagicBallRoom(clean);
-    return res.json({ ok: true, state });
+    try {
+      const clean = normalizeMagicBallCode(req.params.code);
+      const { action, payload } = req.body || {};
+      const state = controlMagicBallRoom(clean, String(action || ""), payload);
+      if (!state) return res.status(404).json({ error: "Room not found" });
+      broadcastMagicBallRoom(clean);
+      return res.json({ ok: true, state });
+    } catch (err: any) {
+      console.error("[MagicBall] POST control error:", err);
+      return res.status(500).json({ error: err?.message || "Failed to control Magic Ball room" });
+    }
   });
 
   app.post("/api/magic-ball/room/:code/player", (req, res) => {
-    const clean = normalizeMagicBallCode(req.params.code);
-    const result = joinMagicBallPlayer(clean, req.body || {});
-    if (!result) return res.status(404).json({ error: "Magic Ball room not found or closed" });
-    broadcastMagicBallRoom(clean);
-    return res.json({ ok: true, playerId: result.playerId, state: result.state });
+    try {
+      const clean = normalizeMagicBallCode(req.params.code);
+      const result = joinMagicBallPlayer(clean, req.body || {});
+      if (!result) return res.status(404).json({ error: "Magic Ball room not found or closed" });
+      broadcastMagicBallRoom(clean);
+      return res.json({ ok: true, playerId: result.playerId, state: result.state });
+    } catch (err: any) {
+      console.error("[MagicBall] POST player error:", err);
+      return res.status(500).json({ error: err?.message || "Failed to join Magic Ball room" });
+    }
   });
 
   app.post("/api/magic-ball/room/:code/answer", (req, res) => {
-    const clean = normalizeMagicBallCode(req.params.code);
-    const { playerId, optionId, typedText } = req.body || {};
-    const state = submitMagicBallAnswer(
-      clean,
-      String(playerId || ""),
-      String(optionId || ""),
-      typeof typedText === "string" ? typedText : undefined
-    );
-    if (!state) return res.status(400).json({ error: "Unable to record answer" });
-    broadcastMagicBallRoom(clean);
-    return res.json({ ok: true, state });
+    try {
+      const clean = normalizeMagicBallCode(req.params.code);
+      const { playerId, optionId, typedText } = req.body || {};
+      const state = submitMagicBallAnswer(
+        clean,
+        String(playerId || ""),
+        String(optionId || ""),
+        typeof typedText === "string" ? typedText : undefined
+      );
+      if (!state) return res.status(400).json({ error: "Unable to record answer" });
+      broadcastMagicBallRoom(clean);
+      return res.json({ ok: true, state });
+    } catch (err: any) {
+      console.error("[MagicBall] POST answer error:", err);
+      return res.status(500).json({ error: err?.message || "Failed to submit answer" });
+    }
   });
 
   app.delete("/api/magic-ball/room/:code/player/:playerId", (req, res) => {
-    const clean = normalizeMagicBallCode(req.params.code);
-    removeMagicBallPlayer(clean, String(req.params.playerId || ""));
-    broadcastMagicBallRoom(clean);
-    return res.json({ ok: true });
+    try {
+      const clean = normalizeMagicBallCode(req.params.code);
+      removeMagicBallPlayer(clean, String(req.params.playerId || ""));
+      broadcastMagicBallRoom(clean);
+      return res.json({ ok: true });
+    } catch (err: any) {
+      console.error("[MagicBall] DELETE player error:", err);
+      return res.status(500).json({ error: err?.message || "Failed to remove player" });
+    }
   });
 
   app.use("/api/treasure-go", (_req, res, next) => {
