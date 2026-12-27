@@ -24,6 +24,76 @@ const MAX_CACHE_ENTRIES = 320;
 const audioCache = new Map<string, CachedAudioEntry>();
 const inFlightRequests = new Map<string, Promise<CachedAudioEntry>>();
 
+// Circuit breaker to avoid hammering Gemini TTS when credits are depleted or rate-limited.
+let ttsPauseUntil = 0;
+let ttsPauseStatus = 502;
+let ttsPauseCode = "TTS_UNAVAILABLE";
+let ttsPauseMessage = "Unable to generate Cambridge studio voice right now.";
+
+interface ClassifiedTtsError {
+  status: number;
+  code: string;
+  message: string;
+  pauseMs: number;
+}
+
+function classifyTtsError(err: any): ClassifiedTtsError {
+  const rawMsg = String(err?.message || "");
+  const numericStatus =
+    typeof err?.status === "number"
+      ? err.status
+      : typeof err?.statusCode === "number"
+        ? err.statusCode
+        : 0;
+
+  if (
+    numericStatus === 402 ||
+    /\b402\b|payment_required|prepayment credits|credits are depleted/i.test(rawMsg)
+  ) {
+    return {
+      status: 402,
+      code: "CREDITS_DEPLETED",
+      message:
+        "AI Studio prepayment credits are depleted. Switched to built-in British voice.",
+      pauseMs: 10 * 60 * 1000,
+    };
+  }
+
+  if (
+    numericStatus === 429 ||
+    /\b429\b|RESOURCE_EXHAUSTED|rate limit|quota/i.test(rawMsg)
+  ) {
+    return {
+      status: 429,
+      code: "RATE_LIMITED",
+      message:
+        "Cambridge studio voice quota reached temporarily. Switched to built-in British voice.",
+      pauseMs: 60 * 1000,
+    };
+  }
+
+  if (
+    numericStatus === 401 ||
+    numericStatus === 403 ||
+    /API_KEY_INVALID|PERMISSION_DENIED/i.test(rawMsg)
+  ) {
+    return {
+      status: 403,
+      code: "API_KEY_ERROR",
+      message:
+        "Gemini API key is missing or unauthorized. Check Settings > Secrets.",
+      pauseMs: 5 * 60 * 1000,
+    };
+  }
+
+  return {
+    status: 502,
+    code: "TTS_UNAVAILABLE",
+    message: "Unable to generate Cambridge studio voice right now.",
+    pauseMs: 15 * 1000,
+  };
+}
+
 // Dedicated module-scope v1beta client for Gemini 3.8 TTS (SDK 3.x defaults to v1).
 let singletonAudioAi: GoogleGenAI | null = null;
 let singletonApiKey = "";
@@ -33,6 +103,8 @@ function getAudioAiClient(resolveApiKey: () => string): GoogleGenAI | null {
   if (!apiKey) return null;
   if (!singletonAudioAi || singletonApiKey !== apiKey) {
     singletonApiKey = apiKey;
+    // Reset cooldown when a new API key is configured.
+    ttsPauseUntil = 0;
     singletonAudioAi = new GoogleGenAI({
       apiKey,
       apiVersion: "v1beta",
@@ -372,66 +444,77 @@ export function registerListenUpTtsRoutes(
       if (!audioAi) {
         return res.status(503).json({
           error: "Cambridge studio voice service is not configured on the server.",
+          code: "NOT_CONFIGURED",
+          fallbackToBrowser: true,
+        });
+      }
+
+      if (Date.now() < ttsPauseUntil) {
+        return res.status(ttsPauseStatus).json({
+          error: ttsPauseMessage,
+          code: ttsPauseCode,
+          fallbackToBrowser: true,
         });
       }
 
       let pending = inFlightRequests.get(cacheKey);
       if (!pending) {
         pending = (async () => {
-          const interaction: any = await (audioAi.interactions as any).create({
-            model: "gemini-3.8-flash-lite-tts",
-            input: [
-              {
-                type: "text",
-                text: rawText,
-                annotations: [
+          try {
+            const interaction: any = await (audioAi.interactions as any).create({
+              model: "gemini-3.8-flash-lite-tts",
+              input: [
+                {
+                  type: "text",
+                  text: rawText,
+                  annotations: [
+                    {
+                      type: "speech_metadata",
+                      style: profile.style,
+                    },
+                  ],
+                },
+              ],
+              response_format: { type: "audio" },
+              generation_config: {
+                speech_config: [
                   {
-                    type: "speech_metadata",
-                    style: profile.style,
+                    language: profile.language,
+                    voice: profile.voice,
                   },
                 ],
               },
-            ],
-            response_format: { type: "audio" },
-            generation_config: {
-              speech_config: [
-                {
-                  language: profile.language,
-                  voice: profile.voice,
-                },
-              ],
-            },
-            store: false,
-          });
+              store: false,
+            });
 
-          const base64Audio: string | undefined =
-            interaction?.output_audio?.data ||
-            interaction?.outputs?.find((o: any) => o?.type === "audio" && o?.data)?.data;
+            const base64Audio: string | undefined =
+              interaction?.output_audio?.data ||
+              interaction?.outputs?.find((o: any) => o?.type === "audio" && o?.data)?.data;
 
-          if (!base64Audio) {
-            throw new Error("Gemini TTS returned an empty audio payload.");
+            if (!base64Audio) {
+              throw new Error("Gemini TTS returned an empty audio payload.");
+            }
+
+            const wavBuffer = Buffer.from(base64Audio, "base64");
+            if (wavBuffer.length < 64) {
+              throw new Error("Gemini TTS returned an invalid WAV buffer.");
+            }
+
+            const entry: CachedAudioEntry = {
+              wavBuffer,
+              voice: profile.voice,
+              accentLabel: profile.accentLabel,
+              speakerLabel: profile.speakerLabel,
+              createdAt: Date.now(),
+            };
+            setCachedEntry(cacheKey, entry);
+            return entry;
+          } finally {
+            inFlightRequests.delete(cacheKey);
           }
-
-          const wavBuffer = Buffer.from(base64Audio, "base64");
-          if (wavBuffer.length < 64) {
-            throw new Error("Gemini TTS returned an invalid WAV buffer.");
-          }
-
-          const entry: CachedAudioEntry = {
-            wavBuffer,
-            voice: profile.voice,
-            accentLabel: profile.accentLabel,
-            speakerLabel: profile.speakerLabel,
-            createdAt: Date.now(),
-          };
-          setCachedEntry(cacheKey, entry);
-          return entry;
         })();
 
         inFlightRequests.set(cacheKey, pending);
-        pending.finally(() => {
-          inFlightRequests.delete(cacheKey);
-        });
       }
 
       const generated = await pending;
@@ -443,11 +526,23 @@ export function registerListenUpTtsRoutes(
       res.setHeader("X-Cambridge-Cache", "MISS");
       return res.status(200).send(generated.wavBuffer);
     } catch (err: any) {
-      const msg = err?.message || "Failed to generate Cambridge listening audio.";
-      console.error("[ListenUp TTS Error]", msg);
-      return res.status(502).json({
-        error: "Unable to generate Cambridge studio voice right now.",
-        detail: msg,
+      const classified = classifyTtsError(err);
+      const wasPaused = Date.now() < ttsPauseUntil && ttsPauseCode === classified.code;
+      ttsPauseUntil = Date.now() + classified.pauseMs;
+      ttsPauseStatus = classified.status;
+      ttsPauseCode = classified.code;
+      ttsPauseMessage = classified.message;
+
+      if (!wasPaused) {
+        console.warn(
+          `[ListenUp TTS] ${classified.code} (HTTP ${classified.status}) — pausing studio TTS for ${Math.round(classified.pauseMs / 1000)}s and falling back to browser voice.`
+        );
+      }
+
+      return res.status(classified.status).json({
+        error: classified.message,
+        code: classified.code,
+        fallbackToBrowser: true,
       });
     }
   });

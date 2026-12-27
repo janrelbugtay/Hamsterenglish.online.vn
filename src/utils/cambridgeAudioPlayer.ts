@@ -30,7 +30,33 @@ let activeAbortController: AbortController | null = null;
 let activePlayToken = 0;
 let activeSpeechTimer: number | null = null;
 let activeSpeechTick: number | null = null;
-let ttsBackendUnavailable = false;
+let ttsBackendPermanentOff = false;
+let ttsCooldownUntil = 0;
+let lastTtsFallbackMessage = '';
+
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  try {
+    window.speechSynthesis.getVoices();
+    window.speechSynthesis.addEventListener?.('voiceschanged', () => {
+      try {
+        window.speechSynthesis.getVoices();
+      } catch {}
+    });
+  } catch {}
+}
+
+function isTtsBackendPaused(): boolean {
+  return ttsBackendPermanentOff || Date.now() < ttsCooldownUntil;
+}
+
+function stableHash(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return Math.abs(hash);
+}
 
 export function inferCambridgeCourse(
   deckTitle?: string,
@@ -76,68 +102,85 @@ async function fetchCambridgeAudioClip(
   if (!text) {
     throw new Error('No listening script available for this clip.');
   }
-  if (ttsBackendUnavailable) {
-    throw new Error('STATIC_HOST_TTS_UNAVAILABLE');
-  }
   const key = makeCacheKey(req);
   const existing = clientClipCache.get(key);
   if (existing) {
     storeClientClip(key, existing);
     return existing;
   }
+  if (isTtsBackendPaused()) {
+    throw new Error('USE_BROWSER_FALLBACK');
+  }
 
   let pending = inFlightFetches.get(key);
   if (!pending) {
     const course = req.course || inferCambridgeCourse('', req.section, req.clipId);
     pending = (async () => {
-      const resp = await fetch('/api/listen-up/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text,
-          course,
-          section: req.section || '',
-          topic: req.topic || '',
-          clipId: req.clipId || '',
-          accent: req.accent || 'auto',
-        }),
-      });
+      try {
+        const resp = await fetch('/api/listen-up/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text,
+            course,
+            section: req.section || '',
+            topic: req.topic || '',
+            clipId: req.clipId || '',
+            accent: req.accent || 'auto',
+          }),
+        });
 
-      const contentType = resp.headers.get('content-type') || '';
-      if (resp.status === 404 || resp.status === 405 || (resp.ok && !contentType.includes('audio/'))) {
-        ttsBackendUnavailable = true;
-        throw new Error('STATIC_HOST_TTS_UNAVAILABLE');
+        const contentType = resp.headers.get('content-type') || '';
+        if (resp.status === 404 || resp.status === 405 || (resp.ok && !contentType.includes('audio/'))) {
+          ttsBackendPermanentOff = true;
+          lastTtsFallbackMessage = 'Studio voice endpoint unavailable.';
+          throw new Error('USE_BROWSER_FALLBACK');
+        }
+
+        if (!resp.ok) {
+          let errMsg = 'Unable to load Cambridge studio voice.';
+          let errCode = '';
+          try {
+            const payload = await resp.json();
+            if (payload?.error) errMsg = String(payload.error);
+            if (payload?.code) errCode = String(payload.code);
+          } catch {}
+          lastTtsFallbackMessage = errMsg;
+
+          if (resp.status === 402 || errCode === 'CREDITS_DEPLETED') {
+            ttsCooldownUntil = Date.now() + 10 * 60 * 1000;
+          } else if (resp.status === 429 || errCode === 'RATE_LIMITED') {
+            ttsCooldownUntil = Date.now() + 60 * 1000;
+          } else if (resp.status === 401 || resp.status === 403 || resp.status === 503) {
+            ttsCooldownUntil = Date.now() + 5 * 60 * 1000;
+          } else if (resp.status >= 500) {
+            ttsCooldownUntil = Date.now() + 30 * 1000;
+          }
+
+          throw new Error('USE_BROWSER_FALLBACK');
+        }
+
+        const blob = await resp.blob();
+        if (!blob || blob.size < 64) {
+          lastTtsFallbackMessage = 'Received empty audio from Cambridge voice studio.';
+          throw new Error('USE_BROWSER_FALLBACK');
+        }
+
+        const objectUrl = URL.createObjectURL(blob);
+        const voiceInfo: CambridgeVoiceInfo = {
+          voice: resp.headers.get('X-Cambridge-Voice') || 'Cambridge',
+          accentLabel: resp.headers.get('X-Cambridge-Accent') || 'British RP',
+          speakerLabel: resp.headers.get('X-Cambridge-Speaker') || 'Cambridge Studio Speaker',
+        };
+        const entry: CachedClientClip = { objectUrl, voiceInfo };
+        storeClientClip(key, entry);
+        return entry;
+      } finally {
+        inFlightFetches.delete(key);
       }
-
-      if (!resp.ok) {
-        let errMsg = 'Unable to load Cambridge studio voice.';
-        try {
-          const payload = await resp.json();
-          if (payload?.error) errMsg = String(payload.error);
-        } catch {}
-        throw new Error(errMsg);
-      }
-
-      const blob = await resp.blob();
-      if (!blob || blob.size < 64) {
-        throw new Error('Received empty audio from Cambridge voice studio.');
-      }
-
-      const objectUrl = URL.createObjectURL(blob);
-      const voiceInfo: CambridgeVoiceInfo = {
-        voice: resp.headers.get('X-Cambridge-Voice') || 'Cambridge',
-        accentLabel: resp.headers.get('X-Cambridge-Accent') || 'British RP',
-        speakerLabel: resp.headers.get('X-Cambridge-Speaker') || 'Cambridge Studio Speaker',
-      };
-      const entry: CachedClientClip = { objectUrl, voiceInfo };
-      storeClientClip(key, entry);
-      return entry;
     })();
 
     inFlightFetches.set(key, pending);
-    pending.finally(() => {
-      inFlightFetches.delete(key);
-    });
   }
 
   if (!signal) {
@@ -169,7 +212,7 @@ export function isCambridgeClipCached(req: CambridgeClipRequest): boolean {
 }
 
 export function prefetchCambridgeClip(req: CambridgeClipRequest): void {
-  if (typeof window === 'undefined' || !req.text?.trim() || ttsBackendUnavailable) return;
+  if (typeof window === 'undefined' || !req.text?.trim() || isTtsBackendPaused()) return;
   if (isCambridgeClipCached(req)) return;
   void fetchCambridgeAudioClip(req).catch(() => {
     // Silent background prefetch
@@ -237,30 +280,61 @@ function playWithBrowserBritishFallback(
     return false;
   }
   try {
-    const utter = new SpeechSynthesisUtterance(req.text.trim());
+    const cleanText = req.text.trim();
+    const course = req.course || inferCambridgeCourse('', req.section, req.clipId);
+    const seed = stableHash(`${course}:${req.clipId || cleanText}`);
+    const utter = new SpeechSynthesisUtterance(cleanText);
     const voices = window.speechSynthesis.getVoices() || [];
-    const preferAu = req.accent === 'au';
-    const pickedVoice = preferAu
-      ? voices.find((v) => /^en[-_]AU/i.test(v.lang)) ||
-        voices.find((v) => /Australian|Karen|Lee/i.test(v.name)) ||
-        voices.find((v) => /^en[-_]GB/i.test(v.lang))
-      : voices.find((v) => /^en[-_]GB/i.test(v.lang) && /Natural|Online|Google|Daniel|Serena|Kate|Martha|Arthur/i.test(v.name)) ||
-        voices.find((v) => /^en[-_]GB/i.test(v.lang)) ||
-        voices.find((v) => /British|UK/i.test(v.name)) ||
-        voices.find((v) => /^en/i.test(v.lang));
+    const preferAu =
+      req.accent === 'au' ||
+      (req.accent !== 'uk' &&
+        course === 'ielts' &&
+        (/\bdollars?\b/i.test(cleanText) || seed % 3 === 0));
+
+    const qualityRegex =
+      /Natural|Online|Google|Libby|Sonia|Ryan|Maisie|Daniel|Serena|Kate|Martha|Arthur|Karen|Natasha|William|Catherine/i;
+
+    const auNatural = voices.filter((v) => /^en[-_]AU/i.test(v.lang) && qualityRegex.test(v.name));
+    const auAll = voices.filter((v) => /^en[-_]AU/i.test(v.lang) || /Australian/i.test(v.name));
+    const ukNatural = voices.filter((v) => /^en[-_]GB/i.test(v.lang) && qualityRegex.test(v.name));
+    const ukAll = voices.filter((v) => /^en[-_]GB/i.test(v.lang) || /British|UK/i.test(v.name));
+    const enAll = voices.filter((v) => /^en/i.test(v.lang));
+
+    const pool = preferAu
+      ? auNatural.length
+        ? auNatural
+        : auAll.length
+          ? auAll
+          : ukNatural.length
+            ? ukNatural
+            : ukAll.length
+              ? ukAll
+              : enAll
+      : ukNatural.length
+        ? ukNatural
+        : ukAll.length
+          ? ukAll
+          : enAll;
+
+    const pickedVoice = pool.length > 0 ? pool[seed % pool.length] : undefined;
     if (pickedVoice) utter.voice = pickedVoice;
     utter.lang = pickedVoice?.lang || (preferAu ? 'en-AU' : 'en-GB');
-    utter.rate = Math.max(0.72, Math.min(1.25, rate * 0.94));
 
-    const estDuration = Math.max(2.6, Math.min(6.0, req.text.trim().split(/\s+/).length * 0.42));
+    const courseBasePace =
+      course === 'flyers' ? 0.9 : course === 'ket' ? 0.94 : course === 'pet' ? 0.96 : 0.98;
+    utter.rate = Math.max(0.7, Math.min(1.3, rate * courseBasePace));
+
+    const wordCount = cleanText.split(/\s+/).filter(Boolean).length;
+    const estDuration = Math.max(2.4, Math.min(8.5, wordCount * 0.42));
     const startedAt = Date.now();
+    const isAuPicked = /^en[-_]AU/i.test(utter.lang);
 
     callbacks.onStart?.({
       durationSec: estDuration,
       voiceInfo: {
-        voice: pickedVoice?.name || 'British Voice',
-        accentLabel: preferAu ? 'Australian' : 'British RP',
-        speakerLabel: pickedVoice?.name || 'Cambridge UK Voice',
+        voice: pickedVoice?.name || (isAuPicked ? 'Australian Voice' : 'British Voice'),
+        accentLabel: isAuPicked ? 'Australian' : 'British RP',
+        speakerLabel: pickedVoice?.name || (isAuPicked ? 'Cambridge AU Voice' : 'Cambridge UK Voice'),
       },
     });
 
@@ -284,8 +358,9 @@ function playWithBrowserBritishFallback(
       callbacks.onEnd?.();
     };
 
-    utter.onerror = () => {
+    utter.onerror = (ev) => {
       if (token !== activePlayToken) return;
+      if (ev?.error === 'interrupted' || ev?.error === 'canceled') return;
       stopCambridgePlayback();
       callbacks.onEnd?.();
     };
@@ -319,14 +394,16 @@ export async function playCambridgeClip(
   activeAbortController = controller;
 
   const rate = callbacks.speed ?? 1;
+  const alreadyCached = isCambridgeClipCached(req);
 
-  if (ttsBackendUnavailable) {
+  if (!alreadyCached && isTtsBackendPaused()) {
     const ok = playWithBrowserBritishFallback(req, rate, token, callbacks);
-    if (!ok) callbacks.onError?.('Audio playback is unavailable in this browser.');
+    if (!ok) {
+      callbacks.onError?.(lastTtsFallbackMessage || 'Audio playback is unavailable in this browser.');
+    }
     return;
   }
 
-  const alreadyCached = isCambridgeClipCached(req);
   if (!alreadyCached) {
     callbacks.onLoading?.(true);
   }
@@ -383,7 +460,10 @@ export async function playCambridgeClip(
       stopRaf();
       if (token !== activePlayToken) return;
       if (activeAudioEl === audio) activeAudioEl = null;
-      callbacks.onError?.('Audio playback failed. Please try playing the clip again.');
+      const ok = playWithBrowserBritishFallback(req, rate, token, callbacks);
+      if (!ok) {
+        callbacks.onError?.('Audio playback failed. Please try playing the clip again.');
+      }
     };
 
     await audio.play();
@@ -399,10 +479,10 @@ export async function playCambridgeClip(
     callbacks.onLoading?.(false);
     if (token !== activePlayToken) return;
     if (err?.name === 'AbortError') return;
-    if (err?.message === 'STATIC_HOST_TTS_UNAVAILABLE') {
-      const ok = playWithBrowserBritishFallback(req, rate, token, callbacks);
-      if (ok) return;
-    }
-    callbacks.onError?.(err?.message || 'Unable to play Cambridge studio voice right now.');
+    const ok = playWithBrowserBritishFallback(req, rate, token, callbacks);
+    if (ok) return;
+    callbacks.onError?.(
+      lastTtsFallbackMessage || err?.message || 'Unable to play Cambridge voice right now.'
+    );
   }
 }

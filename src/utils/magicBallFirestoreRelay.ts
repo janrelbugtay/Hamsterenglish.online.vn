@@ -44,8 +44,13 @@ function roomActionsCol(code: string) {
 }
 
 function buildPublishHash(state: MagicBallRoomPublicState): string {
-  // Exclude volatile serverNow so identical states do not trigger redundant Firestore writes
-  const { serverNow: _ignored, ...stable } = state;
+  // Exclude volatile clock fields so identical states (or smooth local countdowns) do not trigger redundant Firestore writes
+  const {
+    serverNow: _ignoredNow,
+    roundTimerSecondsLeft: _ignoredRoundTimer,
+    listeningTimerRemainingSec: _ignoredListeningTimer,
+    ...stable
+  } = state;
   return JSON.stringify(stable);
 }
 

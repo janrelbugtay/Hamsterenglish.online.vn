@@ -72,6 +72,10 @@ interface InternalMagicBallRoom {
   fastestAnswerMs: number | null;
   audioPlaySeq: number;
   audioSpeed: number;
+  listeningTimerDurationSec: number; // 5..60 seconds (max 1 minute)
+  listeningTimerRunning: boolean;
+  listeningTimerRemainingMs: number;
+  listeningTimeUp: boolean;
   answers: Map<string, InternalAnswer>;
   players: Map<string, InternalPlayer>;
   teams: InternalTeam[];
@@ -401,6 +405,10 @@ function beginQuestionRound(room: InternalMagicBallRoom, roundIdx: number, now: 
     room.roundOptions = [];
     room.correctOptionId = null;
     room.audioPlaySeq = 0;
+    room.phaseEndsAt = 0;
+    room.listeningTimerRunning = false;
+    room.listeningTimerRemainingMs = room.listeningTimerDurationSec * 1000;
+    room.listeningTimeUp = false;
     room.botAnswerTimers = [];
     const expectedSentence = String(target.audioTranscript || target.word || '').trim();
     const expectedWords = expectedSentence.split(/\s+/).filter(Boolean);
@@ -469,6 +477,7 @@ function resolveRevealPhase(room: InternalMagicBallRoom, now: number) {
   room.phaseStartedAt = now;
   // In listening mode keep REVEAL open until Host clicks Next / Leaderboard so students can study every word
   room.phaseEndsAt = room.settings.gameMode === 'listening' ? 0 : now + REVEAL_DURATION_MS;
+  room.listeningTimerRunning = false;
   room.roundWinnerIds = [];
   room.roundTeamWinnerIds = [];
   room.fastestWinnerId = null;
@@ -753,6 +762,10 @@ export function createOrResetMagicBallRoom(
     fastestAnswerMs: null,
     audioPlaySeq: 0,
     audioSpeed: 1,
+    listeningTimerDurationSec: 30,
+    listeningTimerRunning: false,
+    listeningTimerRemainingMs: 30 * 1000,
+    listeningTimeUp: false,
     answers: new Map(),
     players: new Map(),
     teams: buildTeams(settings.teamCount),
@@ -982,9 +995,76 @@ export function controlMagicBallRoom(
       break;
     }
 
+    case 'set_listening_timer': {
+      if (room.settings.gameMode === 'listening') {
+        const rawSec = Math.round(Number(payload?.seconds));
+        const clampedSec = Math.max(5, Math.min(60, Number.isFinite(rawSec) ? rawSec : 30));
+        room.listeningTimerDurationSec = clampedSec;
+        if (room.phase === 'QUESTION') {
+          if (room.listeningTimerRunning) {
+            room.listeningTimerRemainingMs = clampedSec * 1000;
+            room.phaseEndsAt = now + clampedSec * 1000;
+            room.listeningTimeUp = false;
+          } else {
+            room.listeningTimerRemainingMs = clampedSec * 1000;
+            room.phaseEndsAt = 0;
+            room.listeningTimeUp = false;
+          }
+        } else {
+          room.listeningTimerRemainingMs = clampedSec * 1000;
+        }
+        room.updatedAt = now;
+      }
+      break;
+    }
+
+    case 'start_listening_timer': {
+      if (room.settings.gameMode === 'listening' && room.phase === 'QUESTION') {
+        const requestedSec = Number(payload?.seconds);
+        if (Number.isFinite(requestedSec) && requestedSec >= 5) {
+          room.listeningTimerDurationSec = Math.max(5, Math.min(60, Math.round(requestedSec)));
+        }
+        const remainingMs =
+          room.listeningTimeUp || room.listeningTimerRemainingMs <= 500
+            ? room.listeningTimerDurationSec * 1000
+            : Math.min(60 * 1000, room.listeningTimerRemainingMs);
+        room.listeningTimerRemainingMs = remainingMs;
+        room.listeningTimerRunning = true;
+        room.listeningTimeUp = false;
+        room.phaseEndsAt = now + remainingMs;
+        room.updatedAt = now;
+      }
+      break;
+    }
+
+    case 'pause_listening_timer': {
+      if (room.settings.gameMode === 'listening' && room.phase === 'QUESTION') {
+        if (room.listeningTimerRunning && room.phaseEndsAt > now) {
+          room.listeningTimerRemainingMs = Math.max(0, room.phaseEndsAt - now);
+        }
+        room.listeningTimerRunning = false;
+        room.phaseEndsAt = 0;
+        room.updatedAt = now;
+      }
+      break;
+    }
+
+    case 'reset_listening_timer': {
+      if (room.settings.gameMode === 'listening' && room.phase === 'QUESTION') {
+        room.listeningTimerRunning = false;
+        room.listeningTimeUp = false;
+        room.listeningTimerRemainingMs = room.listeningTimerDurationSec * 1000;
+        room.phaseEndsAt = 0;
+        room.updatedAt = now;
+      }
+      break;
+    }
+
     case 'check_listening': {
       if (room.settings.gameMode === 'listening' && room.phase === 'QUESTION') {
         room.botAnswerTimers = [];
+        room.listeningTimerRunning = false;
+        room.phaseEndsAt = 0;
         resolveRevealPhase(room, now);
       }
       break;
@@ -1177,7 +1257,13 @@ export function tickAllMagicBallRooms(): string[] {
 
       if (room.phase === 'QUESTION' && room.phaseEndsAt > 0 && now >= room.phaseEndsAt) {
         if (room.settings.gameMode === 'listening') {
-          resolveRevealPhase(room, now);
+          // Time is up: lock students' inputs & trigger automatic submission of their current typed text,
+          // keeping the round in QUESTION so the teacher can inspect hidden/shown submissions and click Check & Show Answer.
+          room.listeningTimerRunning = false;
+          room.listeningTimerRemainingMs = 0;
+          room.phaseEndsAt = 0;
+          room.listeningTimeUp = true;
+          room.updatedAt = now;
         } else {
           startCountdownPhase(room, now);
         }
@@ -1331,6 +1417,14 @@ export function serializeMagicBallRoom(
     audioDurationSec: isListening ? Math.max(2, Number(currentCard?.audioDurationSec) || 4.5) : undefined,
     audioPlaySeq: isListening ? room.audioPlaySeq : undefined,
     audioSpeed: isListening ? room.audioSpeed : undefined,
+    listeningTimerDurationSec: isListening ? room.listeningTimerDurationSec : undefined,
+    listeningTimerRunning: isListening ? room.listeningTimerRunning : undefined,
+    listeningTimerRemainingSec: isListening
+      ? room.listeningTimerRunning && room.phaseEndsAt > now
+        ? Math.ceil((room.phaseEndsAt - now) / 1000)
+        : Math.ceil(Math.max(0, room.listeningTimerRemainingMs) / 1000)
+      : undefined,
+    listeningTimeUp: isListening ? room.listeningTimeUp : undefined,
     ieltsSection: isListening ? currentCard?.ieltsSection || '' : undefined,
     ieltsTopic: isListening ? currentCard?.ieltsTopic || '' : undefined,
     players,

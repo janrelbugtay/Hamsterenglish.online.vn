@@ -3,6 +3,7 @@ import Confetti from 'react-confetti';
 import {
   ArrowLeft,
   Check,
+  Clock,
   Crown,
   Headphones,
   Loader2,
@@ -12,6 +13,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { ListenUpWordDiff } from './ListenUpWordDiff';
 import {
   MAGIC_BALL_AVATARS,
   MAGIC_BALL_TEAMS,
@@ -76,10 +78,16 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
   const [hostPlayingPulse, setHostPlayingPulse] = useState<boolean>(false);
   const [lastAudioSeq, setLastAudioSeq] = useState<number>(0);
   const [lastRoundIdx, setLastRoundIdx] = useState<number>(-1);
+  const [studentTimerSec, setStudentTimerSec] = useState<number | null>(null);
+  const [autoSubmittedNotice, setAutoSubmittedNotice] = useState<boolean>(false);
   const [studentTransport, setStudentTransport] = useState<MagicBallTransportMode>('express');
   const [viewport, setViewport] = useState({ width: 420, height: 800 });
 
   const wsRef = useRef<WebSocket | null>(null);
+  const typedTextRef = useRef<string>('');
+  const savedTypedDraftRef = useRef<string>('');
+  const studentClockOffsetRef = useRef<number>(0);
+  const autoSubmitTriggeredKeyRef = useRef<string>('');
 
   useEffect(() => {
     const update = () => {
@@ -132,11 +140,24 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
   }, [playerId, roomCode]);
 
   useEffect(() => {
+    typedTextRef.current = typedText;
+  }, [typedText]);
+
+  useEffect(() => {
+    savedTypedDraftRef.current = savedTypedDraft;
+  }, [savedTypedDraft]);
+
+  useEffect(() => {
     if (!roomState) return;
     if (roomState.roundIndex !== lastRoundIdx || roomState.phase === 'LOBBY') {
       setLocalChoiceId(null);
       setTypedText('');
+      typedTextRef.current = '';
       setSavedTypedDraft('');
+      savedTypedDraftRef.current = '';
+      setAutoSubmittedNotice(false);
+      setStudentTimerSec(null);
+      autoSubmitTriggeredKeyRef.current = '';
       setLastAudioSeq(roomState.audioPlaySeq || 0);
       setHostPlayingPulse(false);
       setLastRoundIdx(roomState.roundIndex);
@@ -311,11 +332,12 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
     }
   };
 
-  const handleSubmitListening = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!roomState || roomState.phase !== 'QUESTION' || submitting || !playerId) return;
-    const clean = typedText.trim();
+  const submitListeningText = async (rawText: string, isAutoSubmit = false) => {
+    if (!roomState || roomState.phase !== 'QUESTION' || !playerId) return;
+    const clean = rawText.trim();
     if (!clean) return;
+    const prevSaved = savedTypedDraftRef.current;
+    savedTypedDraftRef.current = clean;
     setSubmitting(true);
     try {
       if (studentTransport === 'firestore') {
@@ -327,6 +349,7 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
           roundIndex: roomState.roundIndex,
         });
         setSavedTypedDraft(clean);
+        if (isAutoSubmit) setAutoSubmittedNotice(true);
         return;
       }
       const res = await fetch(`/api/magic-ball/room/${roomCode}/answer`, {
@@ -337,12 +360,88 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
       if (res.ok) {
         const data = await res.json();
         setSavedTypedDraft(clean);
+        if (isAutoSubmit) setAutoSubmittedNotice(true);
         if (data?.state) setRoomState(data.state);
+      } else {
+        savedTypedDraftRef.current = prevSaved;
       }
+    } catch {
+      savedTypedDraftRef.current = prevSaved;
     } finally {
       setSubmitting(false);
     }
   };
+
+  const handleSubmitListening = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (submitting || roomState?.listeningTimeUp) return;
+    await submitListeningText(typedText, false);
+  };
+
+  // Synced countdown + automatic submission when time runs out in ListenUp!
+  useEffect(() => {
+    if (!roomState || roomState.gameMode !== 'listening' || !playerId) return;
+    if (typeof roomState.serverNow === 'number' && roomState.serverNow > 0) {
+      studentClockOffsetRef.current = roomState.serverNow - Date.now();
+    }
+
+    if (roomState.phase !== 'QUESTION') {
+      setStudentTimerSec(null);
+      return;
+    }
+
+    // If Host resets or restarts the timer after time up, unlock auto-submit for the new run
+    if (!roomState.listeningTimeUp && roomState.listeningTimerRunning) {
+      setAutoSubmittedNotice(false);
+    }
+
+    const triggerAutoSubmit = (expiryKey: string) => {
+      if (autoSubmitTriggeredKeyRef.current === expiryKey) return;
+      autoSubmitTriggeredKeyRef.current = expiryKey;
+      const latest = typedTextRef.current.trim();
+      if (!latest) return;
+      if (latest !== savedTypedDraftRef.current) {
+        void submitListeningText(latest, true);
+      } else {
+        setAutoSubmittedNotice(true);
+      }
+    };
+
+    if (roomState.listeningTimeUp) {
+      setStudentTimerSec(0);
+      triggerAutoSubmit(`timeup_${roomState.roundIndex}_${roomState.phaseStartedAt}`);
+      return;
+    }
+
+    if (roomState.listeningTimerRunning && roomState.phaseEndsAt > 0) {
+      const tick = () => {
+        const syncedNow = Date.now() + studentClockOffsetRef.current;
+        const remainingMs = roomState.phaseEndsAt - syncedNow;
+        const secsLeft = Math.max(0, Math.ceil(remainingMs / 1000));
+        setStudentTimerSec(secsLeft);
+        if (remainingMs <= 150) {
+          triggerAutoSubmit(`end_${roomState.roundIndex}_${roomState.phaseEndsAt}`);
+        }
+      };
+      tick();
+      const interval = window.setInterval(tick, 200);
+      return () => window.clearInterval(interval);
+    }
+
+    setStudentTimerSec(null);
+  }, [
+    playerId,
+    roomCode,
+    studentTransport,
+    roomState?.gameMode,
+    roomState?.phase,
+    roomState?.roundIndex,
+    roomState?.phaseStartedAt,
+    roomState?.phaseEndsAt,
+    roomState?.listeningTimerRunning,
+    roomState?.listeningTimeUp,
+    roomState?.serverNow,
+  ]);
 
   const me = useMemo(
     () => roomState?.players.find((p) => p.id === playerId) || null,
@@ -685,80 +784,142 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
               </div>
             )}
 
-            {isListeningMode ? (
-              <form
-                onSubmit={handleSubmitListening}
-                className="w-full rounded-3xl bg-[#1f242d]/95 border-2 border-sky-400/50 p-5 sm:p-6 space-y-4 shadow-2xl"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-black uppercase tracking-widest text-amber-300">
-                    Clip {roomState.roundIndex + 1} of {roomState.totalRounds}
-                  </span>
-                  {roomState.ieltsSection && (
-                    <span className="px-2.5 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-black">
-                      {roomState.ieltsSection}
-                      {roomState.ieltsTopic ? ` · ${roomState.ieltsTopic}` : ''}
-                    </span>
-                  )}
-                </div>
+            {isListeningMode ? (() => {
+              const isTimeUpLocked =
+                Boolean(roomState.listeningTimeUp) ||
+                (Boolean(roomState.listeningTimerRunning) && studentTimerSec === 0);
+              const showTimerPill = isTimeUpLocked || studentTimerSec !== null;
+              const secsDisplay = isTimeUpLocked ? 0 : studentTimerSec ?? 0;
+              const timerLabel = `${Math.floor(secsDisplay / 60)}:${
+                secsDisplay % 60 < 10 ? '0' : ''
+              }${secsDisplay % 60}`;
+              const isUrgent = !isTimeUpLocked && secsDisplay > 0 && secsDisplay <= 5;
 
-                <div
-                  className={`rounded-2xl border px-4 py-3 flex items-center gap-3 transition ${
-                    hostPlayingPulse
-                      ? 'bg-sky-500/25 border-sky-300 text-sky-100'
-                      : 'bg-slate-950/60 border-white/10 text-slate-300'
-                  }`}
+              return (
+                <form
+                  onSubmit={handleSubmitListening}
+                  className="w-full rounded-3xl bg-[#1f242d]/95 border-2 border-sky-400/50 p-5 sm:p-6 space-y-4 shadow-2xl"
                 >
-                  <Headphones
-                    size={22}
-                    className={hostPlayingPulse ? 'text-amber-300 animate-pulse' : 'text-sky-400'}
-                  />
-                  <div className="min-w-0">
-                    <p className="font-black text-sm">
-                      {hostPlayingPulse
-                        ? 'Host is playing the audio...'
-                        : 'Listen to the Host screen & type what you hear'}
-                    </p>
-                    <p className="text-[11px] font-bold text-slate-400">
-                      +1 point for every correct word · Continues until Host ends
-                    </p>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <textarea
-                    value={typedText}
-                    onChange={(e) => setTypedText(e.target.value)}
-                    placeholder="Type what you hear..."
-                    rows={3}
-                    autoFocus
-                    className="w-full rounded-xl bg-[#161a22] border-2 border-sky-500/80 focus:border-sky-300 px-4 py-3 text-lg font-semibold text-white placeholder-slate-400 outline-none resize-none"
-                  />
-                  <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 px-1">
-                    <span>
-                      {typedText.trim()
-                        ? `${typedText.trim().split(/\s+/).length} words`
-                        : '0 words'}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-black uppercase tracking-widest text-amber-300">
+                      Clip {roomState.roundIndex + 1} of {roomState.totalRounds}
                     </span>
-                    {savedTypedDraft && (
-                      <span className="text-emerald-300 font-black flex items-center gap-1">
-                        <Check size={12} />
-                        <span>Sent! You can edit until Host clicks Check</span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {showTimerPill && (
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-mono font-black text-xs tabular-nums ${
+                            isTimeUpLocked
+                              ? 'bg-rose-500/25 border-rose-400 text-rose-200'
+                              : isUrgent
+                              ? 'bg-rose-500/30 border-rose-400 text-rose-100 animate-pulse'
+                              : 'bg-amber-400/20 border-amber-300 text-amber-200'
+                          }`}
+                        >
+                          <Clock size={13} />
+                          <span>{isTimeUpLocked ? "Time's Up!" : timerLabel}</span>
+                        </span>
+                      )}
+                      {roomState.ieltsSection && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-black">
+                          {roomState.ieltsSection}
+                          {roomState.ieltsTopic ? ` · ${roomState.ieltsTopic}` : ''}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    className={`rounded-2xl border px-4 py-3 flex items-center gap-3 transition ${
+                      isTimeUpLocked
+                        ? 'bg-rose-500/15 border-rose-400/60 text-rose-100'
+                        : hostPlayingPulse
+                        ? 'bg-sky-500/25 border-sky-300 text-sky-100'
+                        : 'bg-slate-950/60 border-white/10 text-slate-300'
+                    }`}
+                  >
+                    <Headphones
+                      size={22}
+                      className={
+                        isTimeUpLocked
+                          ? 'text-rose-300'
+                          : hostPlayingPulse
+                          ? 'text-amber-300 animate-pulse'
+                          : 'text-sky-400'
+                      }
+                    />
+                    <div className="min-w-0">
+                      <p className="font-black text-sm">
+                        {isTimeUpLocked
+                          ? autoSubmittedNotice || savedTypedDraft
+                            ? "Time's up! Your answer was automatically submitted."
+                            : "Time's up! Waiting for Host to show answers..."
+                          : hostPlayingPulse
+                          ? 'Host is playing the audio...'
+                          : 'Listen to the Host screen & type what you hear'}
+                      </p>
+                      <p className="text-[11px] font-bold text-slate-400">
+                        {isTimeUpLocked
+                          ? 'Input locked · Host will reveal and check answers next'
+                          : '+1 point for every correct word · Auto-submits if timer runs out'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <textarea
+                      value={typedText}
+                      onChange={(e) => setTypedText(e.target.value)}
+                      disabled={isTimeUpLocked}
+                      placeholder={
+                        isTimeUpLocked ? "Time's up!" : 'Type what you hear...'
+                      }
+                      rows={3}
+                      autoFocus
+                      className="w-full rounded-xl bg-[#161a22] border-2 border-sky-500/80 focus:border-sky-300 disabled:opacity-65 disabled:border-slate-600 px-4 py-3 text-lg font-semibold text-white placeholder-slate-400 outline-none resize-none"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-bold text-slate-400 px-1">
+                      <span>
+                        {typedText.trim()
+                          ? `${typedText.trim().split(/\s+/).length} words`
+                          : '0 words'}
                       </span>
-                    )}
+                      {isTimeUpLocked ? (
+                        <span className="text-emerald-300 font-black flex items-center gap-1">
+                          <Check size={12} />
+                          <span>
+                            {savedTypedDraft
+                              ? 'Auto-submitted!'
+                              : 'Locked — waiting for Host'}
+                          </span>
+                        </span>
+                      ) : savedTypedDraft ? (
+                        <span className="text-emerald-300 font-black flex items-center gap-1">
+                          <Check size={12} />
+                          <span>Sent! You can edit until time is up or Host checks</span>
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
 
-                <button
-                  type="submit"
-                  disabled={submitting || !typedText.trim()}
-                  className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-sky-400 to-blue-600 hover:brightness-110 disabled:opacity-50 text-white font-black text-base border-b-[5px] border-blue-900 shadow-xl cursor-pointer transition flex items-center justify-center gap-2"
-                >
-                  {submitting ? <Loader2 size={18} className="animate-spin" /> : <Send size={17} />}
-                  <span>{savedTypedDraft ? 'Update Answer' : 'Submit Answer'}</span>
-                </button>
-              </form>
-            ) : hasLockedIn ? (
+                  <button
+                    type="submit"
+                    disabled={submitting || !typedText.trim() || isTimeUpLocked}
+                    className="w-full py-3.5 rounded-2xl bg-gradient-to-b from-sky-400 to-blue-600 hover:brightness-110 disabled:opacity-50 text-white font-black text-base border-b-[5px] border-blue-900 shadow-xl cursor-pointer transition flex items-center justify-center gap-2"
+                  >
+                    {submitting ? <Loader2 size={18} className="animate-spin" /> : <Send size={17} />}
+                    <span>
+                      {isTimeUpLocked
+                        ? savedTypedDraft
+                          ? 'Answer Submitted'
+                          : "Time's Up"
+                        : savedTypedDraft
+                        ? 'Update Answer'
+                        : 'Submit Answer'}
+                    </span>
+                  </button>
+                </form>
+              );
+            })() : hasLockedIn ? (
               <div className="w-full rounded-3xl bg-slate-900/90 border-2 border-emerald-400/60 p-6 text-center space-y-3.5 shadow-2xl">
                 <div className="w-16 h-16 mx-auto rounded-full bg-emerald-400 text-slate-950 flex items-center justify-center shadow-lg">
                   <Check size={34} strokeWidth={3.5} />
@@ -904,24 +1065,11 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
             </div>
 
             {myListeningResult && myListeningResult.words.length > 0 && (
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <p className="text-[11px] font-black uppercase tracking-wider text-slate-300">
-                  Word-by-Word Check
+                  Your Answer vs Correct Words
                 </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {myListeningResult.words.map((w, idx) => (
-                    <span
-                      key={`${w.expected}_${idx}`}
-                      className={`px-2.5 py-1 rounded-lg font-black text-sm border ${
-                        w.correct
-                          ? 'bg-emerald-500/25 border-emerald-400 text-emerald-100'
-                          : 'bg-rose-500/25 border-rose-400 text-rose-100 line-through'
-                      }`}
-                    >
-                      {w.expected}
-                    </span>
-                  ))}
-                </div>
+                <ListenUpWordDiff result={myListeningResult} theme="dark" />
               </div>
             )}
 

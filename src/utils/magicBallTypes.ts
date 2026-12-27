@@ -31,16 +31,22 @@ export interface MagicBallCard {
   ieltsTopic?: string;
 }
 
+export type MagicBallWordStatus = 'correct' | 'wrong' | 'missing' | 'extra';
+
 export interface MagicBallWordCheckItem {
   expected: string;
   typed: string;
   correct: boolean;
+  status?: MagicBallWordStatus;
 }
 
 export interface MagicBallListeningResult {
   typedText: string;
   correctWordsCount: number;
   totalWordsCount: number;
+  wrongWordsCount?: number;
+  missingWordsCount?: number;
+  extraWordsCount?: number;
   allCorrect: boolean;
   words: MagicBallWordCheckItem[];
 }
@@ -149,6 +155,10 @@ export interface MagicBallRoomPublicState {
   audioDurationSec?: number;
   audioPlaySeq?: number;
   audioSpeed?: number;
+  listeningTimerDurationSec?: number;
+  listeningTimerRunning?: boolean;
+  listeningTimerRemainingSec?: number;
+  listeningTimeUp?: boolean;
   ieltsSection?: string;
   ieltsTopic?: string;
   players: MagicBallPlayerPublic[];
@@ -657,6 +667,48 @@ const UK_US_SPELLING_MAP: Record<string, string> = {
   oclock: 'oclock',
 };
 
+const NUMBER_EQUIVALENT_MAP: Record<string, string> = {
+  '0': 'zero',
+  '1': 'one',
+  '2': 'two',
+  '3': 'three',
+  '4': 'four',
+  '5': 'five',
+  '6': 'six',
+  '7': 'seven',
+  '8': 'eight',
+  '9': 'nine',
+  '10': 'ten',
+  '11': 'eleven',
+  '12': 'twelve',
+  '13': 'thirteen',
+  '14': 'fourteen',
+  '15': 'fifteen',
+  '16': 'sixteen',
+  '17': 'seventeen',
+  '18': 'eighteen',
+  '19': 'nineteen',
+  '20': 'twenty',
+  '30': 'thirty',
+  '40': 'forty',
+  '50': 'fifty',
+  '60': 'sixty',
+  '70': 'seventy',
+  '80': 'eighty',
+  '90': 'ninety',
+  '100': 'hundred',
+  '1st': 'first',
+  '2nd': 'second',
+  '3rd': 'third',
+  '4th': 'fourth',
+  '5th': 'fifth',
+  '6th': 'sixth',
+  '7th': 'seventh',
+  '8th': 'eighth',
+  '9th': 'ninth',
+  '10th': 'tenth',
+};
+
 function normalizeDictationWord(raw: string): string {
   const cleaned = String(raw || '')
     .normalize('NFD')
@@ -664,7 +716,8 @@ function normalizeDictationWord(raw: string): string {
     .toLowerCase()
     .replace(/[’']/g, '')
     .replace(/[^a-z0-9]/g, '');
-  return UK_US_SPELLING_MAP[cleaned] || cleaned;
+  const mappedNum = NUMBER_EQUIVALENT_MAP[cleaned] || cleaned;
+  return UK_US_SPELLING_MAP[mappedNum] || mappedNum;
 }
 
 function tokenizeDictationText(raw: string): string[] {
@@ -676,10 +729,41 @@ function tokenizeDictationText(raw: string): string[] {
     .filter(Boolean);
 }
 
+/** Normalized character-level similarity in [0, 1] using Levenshtein distance. */
+function charSimilarity(a: string, b: string): number {
+  if (!a && !b) return 1;
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const la = a.length;
+  const lb = b.length;
+  let prev = new Array<number>(lb + 1);
+  let curr = new Array<number>(lb + 1);
+  for (let j = 0; j <= lb; j++) prev[j] = j;
+  for (let i = 1; i <= la; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= lb; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  const dist = prev[lb];
+  return Math.max(0, 1 - dist / Math.max(la, lb));
+}
+
 /**
- * Word-by-word LCS alignment grading for Cambridge Listening dictation.
- * Awards +1 point per correctly matched word without cascading penalties when a word is skipped,
- * while fairly accepting UK/US spelling variants, contractions, accents, and hyphen spacing.
+ * Exam-accurate minimum-edit-distance word alignment for Cambridge Listening dictation.
+ * - Match cost = 0, Missing (delete) = 1.0, Extra (insert) = 1.0
+ * - Substitution cost = 1.05 + (1 - charSimilarity) * 0.55  (strictly in [1.05, 1.60])
+ * Mathematical guarantee:
+ *  - Because Sub > 1.0, 2 substitutions (>= 2.10) never beat 1 match + 1 delete + 1 insert (2.0),
+ *    so the matched word count is provably maximal (identical to LCS).
+ *  - Because Sub < 2.0, any single wrong/misspelled word aligns directly with its corrected target
+ *    instead of fragmenting into separate missing + extra words, preferring phonetically/orthographically
+ *    similar words when a neighbor was skipped.
+ *  - Fairly accepts UK/US spelling variants, contractions, accents, hyphens, and Cambridge number forms.
  */
 export function scoreDictationWords(
   typedRaw: string,
@@ -694,56 +778,110 @@ export function scoreDictationWords(
   const m = expNorm.length;
   const n = typNorm.length;
 
-  // LCS DP table
-  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  // dp[i][j] = min cost to align exp[i..m-1] with typ[j..n-1]
+  // op[i][j]: 0 = match, 1 = substitute (wrong), 2 = delete (missing), 3 = insert (extra)
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  const op: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+
+  for (let i = m - 1; i >= 0; i--) {
+    dp[i][n] = dp[i + 1][n] + 1.0;
+    op[i][n] = 2; // missing expected word
+  }
+  for (let j = n - 1; j >= 0; j--) {
+    dp[m][j] = dp[m][j + 1] + 1.0;
+    op[m][j] = 3; // extra typed word
+  }
+
   for (let i = m - 1; i >= 0; i--) {
     for (let j = n - 1; j >= 0; j--) {
       if (expNorm[i] && expNorm[i] === typNorm[j]) {
-        dp[i][j] = 1 + dp[i + 1][j + 1];
+        dp[i][j] = dp[i + 1][j + 1];
+        op[i][j] = 0;
+        continue;
+      }
+
+      const sim = charSimilarity(expNorm[i], typNorm[j]);
+      const subCost = dp[i + 1][j + 1] + (1.05 + (1 - sim) * 0.55);
+      const delCost = dp[i + 1][j] + 1.0;
+      const insCost = dp[i][j + 1] + 1.0;
+
+      if (subCost <= delCost && subCost <= insCost) {
+        dp[i][j] = subCost;
+        op[i][j] = 1; // wrong word substituted for expected
+      } else if (delCost <= insCost) {
+        dp[i][j] = delCost;
+        op[i][j] = 2; // missing expected word
       } else {
-        dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+        dp[i][j] = insCost;
+        op[i][j] = 3; // extra typed word
       }
     }
   }
 
-  const matchedExpected = new Array<boolean>(m).fill(false);
-  const matchedTypedForExpected = new Array<string>(m).fill('');
+  const words: MagicBallWordCheckItem[] = [];
+  let correctWordsCount = 0;
+  let wrongWordsCount = 0;
+  let missingWordsCount = 0;
+  let extraWordsCount = 0;
+
   let i = 0;
   let j = 0;
-  let firstUnmatchedStart = 0;
-  while (i < m && j < n) {
-    if (expNorm[i] && expNorm[i] === typNorm[j]) {
-      matchedExpected[i] = true;
-      matchedTypedForExpected[i] = typedDisplay[j];
-      i++;
-      j++;
-      firstUnmatchedStart = j;
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      if (!matchedTypedForExpected[i] && j < n && dp[i + 1][j] === dp[i][j + 1]) {
-        matchedTypedForExpected[i] = typedDisplay[j] || '';
-      }
-      i++;
-    } else {
-      j++;
+  while (i < m || j < n) {
+    const code = op[i][j];
+    if (i < m && j < n && code === 0) {
+      words.push({
+        expected: expectedDisplay[i],
+        typed: typedDisplay[j],
+        correct: true,
+        status: 'correct',
+      });
+      correctWordsCount += 1;
+      i += 1;
+      j += 1;
+    } else if (i < m && j < n && code === 1) {
+      words.push({
+        expected: expectedDisplay[i],
+        typed: typedDisplay[j],
+        correct: false,
+        status: 'wrong',
+      });
+      wrongWordsCount += 1;
+      i += 1;
+      j += 1;
+    } else if (i < m && (j >= n || code === 2)) {
+      words.push({
+        expected: expectedDisplay[i],
+        typed: '',
+        correct: false,
+        status: 'missing',
+      });
+      missingWordsCount += 1;
+      i += 1;
+    } else if (j < n) {
+      words.push({
+        expected: '',
+        typed: typedDisplay[j],
+        correct: false,
+        status: 'extra',
+      });
+      extraWordsCount += 1;
+      j += 1;
     }
   }
-  // Keep reference clean without lint warning
-  void firstUnmatchedStart;
 
-  const words: MagicBallWordCheckItem[] = expectedDisplay.map((expWord, idx) => ({
-    expected: expWord,
-    typed: matchedTypedForExpected[idx] || '',
-    correct: matchedExpected[idx],
-  }));
-
-  const correctWordsCount = matchedExpected.filter(Boolean).length;
   const totalWordsCount = expectedDisplay.length;
 
   return {
     typedText: String(typedRaw || '').trim(),
     correctWordsCount,
     totalWordsCount,
-    allCorrect: totalWordsCount > 0 && correctWordsCount === totalWordsCount,
+    wrongWordsCount,
+    missingWordsCount,
+    extraWordsCount,
+    allCorrect:
+      totalWordsCount > 0 &&
+      correctWordsCount === totalWordsCount &&
+      extraWordsCount === 0,
     words,
   };
 }
