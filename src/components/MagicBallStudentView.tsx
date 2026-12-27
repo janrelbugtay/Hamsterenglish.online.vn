@@ -26,6 +26,13 @@ import {
   listenUpGirlBig,
   listenUpStageBg,
 } from './ListenUpArtwork';
+import {
+  MagicBallTransportMode,
+  fetchStudentFirestoreRoomPreview,
+  joinStudentFirestoreRoom,
+  submitStudentFirestoreAnswer,
+  subscribeStudentFirestoreRoom,
+} from '../utils/magicBallFirestoreRelay';
 
 export interface MagicBallStudentViewProps {
   gameVariant?: 'magic-ball' | 'listen-up';
@@ -69,6 +76,7 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
   const [hostPlayingPulse, setHostPlayingPulse] = useState<boolean>(false);
   const [lastAudioSeq, setLastAudioSeq] = useState<number>(0);
   const [lastRoundIdx, setLastRoundIdx] = useState<number>(-1);
+  const [studentTransport, setStudentTransport] = useState<MagicBallTransportMode>('express');
   const [viewport, setViewport] = useState({ width: 420, height: 800 });
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -95,16 +103,27 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
     const timer = window.setTimeout(async () => {
       try {
         const res = await fetch(`/api/magic-ball/room/${clean}`);
-        if (res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
           const data = await res.json();
           if (!cancelled && data?.state) {
             setPreviewRoom(data.state);
             setErrorMsg('');
+            return;
           }
-        } else if (!cancelled) {
-          setPreviewRoom(null);
         }
       } catch {}
+
+      // Fallback to Firestore room preview (static hosting or Firestore-mode rooms)
+      const fsPreview = await fetchStudentFirestoreRoomPreview(clean);
+      if (!cancelled) {
+        if (fsPreview.exists && fsPreview.state) {
+          setPreviewRoom(fsPreview.state);
+          setErrorMsg('');
+        } else {
+          setPreviewRoom(null);
+        }
+      }
     }, 260);
     return () => {
       cancelled = true;
@@ -140,6 +159,18 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
     if (!playerId || !roomCode) return;
     let cancelled = false;
     const cleanCode = roomCode.trim().toUpperCase();
+
+    if (studentTransport === 'firestore') {
+      const unsub = subscribeStudentFirestoreRoom(cleanCode, (nextState) => {
+        if (!cancelled) {
+          setRoomState(nextState);
+        }
+      });
+      return () => {
+        cancelled = true;
+        unsub();
+      };
+    }
 
     const connectWs = () => {
       if (cancelled || typeof window === 'undefined') return;
@@ -188,7 +219,7 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
       } catch {}
       wsRef.current = null;
     };
-  }, [playerId, roomCode]);
+  }, [playerId, roomCode, studentTransport]);
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -206,25 +237,42 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
     setJoining(true);
     setErrorMsg('');
     try {
-      const res = await fetch(`/api/magic-ball/room/${cleanCode}/player`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      let expressJoined = false;
+      try {
+        const res = await fetch(`/api/magic-ball/room/${cleanCode}/player`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: cleanName,
+            avatar,
+            teamId: selectedTeamId || undefined,
+          }),
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
+          const data = await res.json();
+          if (data?.playerId && data?.state) {
+            setStudentTransport('express');
+            setRoomCode(cleanCode);
+            setPlayerId(data.playerId);
+            setRoomState(data.state);
+            expressJoined = true;
+          }
+        }
+      } catch {}
+
+      if (!expressJoined) {
+        const fsJoined = await joinStudentFirestoreRoom({
+          code: cleanCode,
           name: cleanName,
           avatar,
           teamId: selectedTeamId || undefined,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(
-          data?.error ||
-            (gameVariant === 'listen-up' ? 'Could not join ListenUp! room.' : 'Could not join Magic Ball room.')
-        );
+        });
+        setStudentTransport('firestore');
+        setRoomCode(cleanCode);
+        setPlayerId(fsJoined.playerId);
+        setRoomState(fsJoined.state);
       }
-      setRoomCode(cleanCode);
-      setPlayerId(data.playerId);
-      setRoomState(data.state);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Room not found. Check the PIN and try again.');
     } finally {
@@ -238,6 +286,15 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
     setLocalChoiceId(optionId);
     setSubmitting(true);
     try {
+      if (studentTransport === 'firestore') {
+        await submitStudentFirestoreAnswer({
+          code: roomCode,
+          playerId,
+          optionId,
+          roundIndex: roomState.roundIndex,
+        });
+        return;
+      }
       const res = await fetch(`/api/magic-ball/room/${roomCode}/answer`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -261,6 +318,17 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
     if (!clean) return;
     setSubmitting(true);
     try {
+      if (studentTransport === 'firestore') {
+        await submitStudentFirestoreAnswer({
+          code: roomCode,
+          playerId,
+          optionId: 'listening',
+          typedText: clean,
+          roundIndex: roomState.roundIndex,
+        });
+        setSavedTypedDraft(clean);
+        return;
+      }
       const res = await fetch(`/api/magic-ball/room/${roomCode}/answer`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

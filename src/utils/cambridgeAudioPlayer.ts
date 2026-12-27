@@ -28,6 +28,9 @@ const inFlightFetches = new Map<string, Promise<CachedClientClip>>();
 let activeAudioEl: HTMLAudioElement | null = null;
 let activeAbortController: AbortController | null = null;
 let activePlayToken = 0;
+let activeSpeechTimer: number | null = null;
+let activeSpeechTick: number | null = null;
+let ttsBackendUnavailable = false;
 
 export function inferCambridgeCourse(
   deckTitle?: string,
@@ -73,6 +76,9 @@ async function fetchCambridgeAudioClip(
   if (!text) {
     throw new Error('No listening script available for this clip.');
   }
+  if (ttsBackendUnavailable) {
+    throw new Error('STATIC_HOST_TTS_UNAVAILABLE');
+  }
   const key = makeCacheKey(req);
   const existing = clientClipCache.get(key);
   if (existing) {
@@ -96,6 +102,12 @@ async function fetchCambridgeAudioClip(
           accent: req.accent || 'auto',
         }),
       });
+
+      const contentType = resp.headers.get('content-type') || '';
+      if (resp.status === 404 || resp.status === 405 || (resp.ok && !contentType.includes('audio/'))) {
+        ttsBackendUnavailable = true;
+        throw new Error('STATIC_HOST_TTS_UNAVAILABLE');
+      }
 
       if (!resp.ok) {
         let errMsg = 'Unable to load Cambridge studio voice.';
@@ -157,10 +169,10 @@ export function isCambridgeClipCached(req: CambridgeClipRequest): boolean {
 }
 
 export function prefetchCambridgeClip(req: CambridgeClipRequest): void {
-  if (typeof window === 'undefined' || !req.text?.trim()) return;
+  if (typeof window === 'undefined' || !req.text?.trim() || ttsBackendUnavailable) return;
   if (isCambridgeClipCached(req)) return;
   void fetchCambridgeAudioClip(req).catch(() => {
-    // Silent background prefetch — errors will only surface if user plays the clip
+    // Silent background prefetch
   });
 }
 
@@ -171,6 +183,19 @@ export function stopCambridgePlayback(): void {
       activeAbortController.abort();
     } catch {}
     activeAbortController = null;
+  }
+  if (activeSpeechTimer !== null) {
+    window.clearTimeout(activeSpeechTimer);
+    activeSpeechTimer = null;
+  }
+  if (activeSpeechTick !== null) {
+    window.clearInterval(activeSpeechTick);
+    activeSpeechTick = null;
+  }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {}
   }
   if (activeAudioEl) {
     try {
@@ -202,6 +227,86 @@ export interface PlayCambridgeCallbacks {
   onError?: (message: string) => void;
 }
 
+function playWithBrowserBritishFallback(
+  req: CambridgeClipRequest,
+  rate: 0.75 | 1 | 1.25,
+  token: number,
+  callbacks: PlayCambridgeCallbacks
+): boolean {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return false;
+  }
+  try {
+    const utter = new SpeechSynthesisUtterance(req.text.trim());
+    const voices = window.speechSynthesis.getVoices() || [];
+    const preferAu = req.accent === 'au';
+    const pickedVoice = preferAu
+      ? voices.find((v) => /^en[-_]AU/i.test(v.lang)) ||
+        voices.find((v) => /Australian|Karen|Lee/i.test(v.name)) ||
+        voices.find((v) => /^en[-_]GB/i.test(v.lang))
+      : voices.find((v) => /^en[-_]GB/i.test(v.lang) && /Natural|Online|Google|Daniel|Serena|Kate|Martha|Arthur/i.test(v.name)) ||
+        voices.find((v) => /^en[-_]GB/i.test(v.lang)) ||
+        voices.find((v) => /British|UK/i.test(v.name)) ||
+        voices.find((v) => /^en/i.test(v.lang));
+    if (pickedVoice) utter.voice = pickedVoice;
+    utter.lang = pickedVoice?.lang || (preferAu ? 'en-AU' : 'en-GB');
+    utter.rate = Math.max(0.72, Math.min(1.25, rate * 0.94));
+
+    const estDuration = Math.max(2.6, Math.min(6.0, req.text.trim().split(/\s+/).length * 0.42));
+    const startedAt = Date.now();
+
+    callbacks.onStart?.({
+      durationSec: estDuration,
+      voiceInfo: {
+        voice: pickedVoice?.name || 'British Voice',
+        accentLabel: preferAu ? 'Australian' : 'British RP',
+        speakerLabel: pickedVoice?.name || 'Cambridge UK Voice',
+      },
+    });
+
+    activeSpeechTick = window.setInterval(() => {
+      if (token !== activePlayToken) return;
+      const secs = ((Date.now() - startedAt) / 1000) * rate;
+      callbacks.onProgress?.(Math.min(estDuration, secs), estDuration);
+    }, 80);
+
+    utter.onend = () => {
+      if (token !== activePlayToken) return;
+      if (activeSpeechTick !== null) {
+        window.clearInterval(activeSpeechTick);
+        activeSpeechTick = null;
+      }
+      if (activeSpeechTimer !== null) {
+        window.clearTimeout(activeSpeechTimer);
+        activeSpeechTimer = null;
+      }
+      callbacks.onProgress?.(estDuration, estDuration);
+      callbacks.onEnd?.();
+    };
+
+    utter.onerror = () => {
+      if (token !== activePlayToken) return;
+      stopCambridgePlayback();
+      callbacks.onEnd?.();
+    };
+
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+    }
+    window.speechSynthesis.speak(utter);
+
+    activeSpeechTimer = window.setTimeout(() => {
+      if (token !== activePlayToken) return;
+      stopCambridgePlayback();
+      callbacks.onEnd?.();
+    }, Math.max(10000, Math.round((estDuration / rate) * 2400)));
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function playCambridgeClip(
   req: CambridgeClipRequest,
   callbacks: PlayCambridgeCallbacks = {}
@@ -214,6 +319,13 @@ export async function playCambridgeClip(
   activeAbortController = controller;
 
   const rate = callbacks.speed ?? 1;
+
+  if (ttsBackendUnavailable) {
+    const ok = playWithBrowserBritishFallback(req, rate, token, callbacks);
+    if (!ok) callbacks.onError?.('Audio playback is unavailable in this browser.');
+    return;
+  }
+
   const alreadyCached = isCambridgeClipCached(req);
   if (!alreadyCached) {
     callbacks.onLoading?.(true);
@@ -228,7 +340,6 @@ export async function playCambridgeClip(
     const audio = new Audio(clip.objectUrl);
     audio.preload = 'auto';
     audio.playbackRate = rate;
-    // Preserve natural pitch when teachers slow down to 0.75x or speed up to 1.25x
     (audio as any).preservesPitch = true;
     (audio as any).webkitPreservesPitch = true;
     activeAudioEl = audio;
@@ -288,6 +399,10 @@ export async function playCambridgeClip(
     callbacks.onLoading?.(false);
     if (token !== activePlayToken) return;
     if (err?.name === 'AbortError') return;
+    if (err?.message === 'STATIC_HOST_TTS_UNAVAILABLE') {
+      const ok = playWithBrowserBritishFallback(req, rate, token, callbacks);
+      if (ok) return;
+    }
     callbacks.onError?.(err?.message || 'Unable to play Cambridge studio voice right now.');
   }
 }

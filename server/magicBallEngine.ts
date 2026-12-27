@@ -790,8 +790,9 @@ export function joinMagicBallPlayer(
 
   const now = Date.now();
   const existingId = payload.playerId ? String(payload.playerId).trim() : '';
+  const isValidClientId = /^mbp_[a-zA-Z0-9_]{6,48}$/.test(existingId);
   const playerId =
-    existingId && room.players.has(existingId)
+    existingId && (room.players.has(existingId) || isValidClientId)
       ? existingId
       : `mbp_${now}_${Math.random().toString(36).slice(2, 7)}`;
 

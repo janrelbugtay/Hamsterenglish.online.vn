@@ -67,6 +67,12 @@ import {
   updateCambridgePlaybackRate,
 } from '../utils/cambridgeAudioPlayer';
 import {
+  MagicBallTransportMode,
+  createHostFirestoreMagicBallRoom,
+  dispatchHostFirestoreControl,
+  subscribeHostFirestoreMagicBallRoom,
+} from '../utils/magicBallFirestoreRelay';
+import {
   DEFAULT_MAGIC_BALL_SETTINGS,
   MAGIC_BALL_TEAMS,
   MAGIC_BALL_TOPIC_PRESETS,
@@ -311,6 +317,8 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   const [audioSpeed, setAudioSpeed] = useState<0.75 | 1 | 1.25>(1);
   const [showHostSpeedMenu, setShowHostSpeedMenu] = useState<boolean>(false);
   const [showHostTranscript, setShowHostTranscript] = useState<boolean>(false);
+  const [roomTransport, setRoomTransport] = useState<MagicBallTransportMode>('express');
+  const roomTransportRef = useRef<MagicBallTransportMode>('express');
 
   const [showQuestionSetup, setShowQuestionSetup] = useState<boolean>(false);
   const [draftQuizTitle, setDraftQuizTitle] = useState<string>('');
@@ -866,6 +874,13 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   const sendControlAction = useCallback(
     async (action: string, payload?: Record<string, any>) => {
       if (!roomCode) return;
+      if (roomTransportRef.current === 'firestore') {
+        try {
+          const nextState = await dispatchHostFirestoreControl(roomCode, action, payload);
+          if (nextState) setRoomState(nextState);
+        } catch {}
+        return;
+      }
       try {
         const res = await fetch(`/api/magic-ball/room/${roomCode}/control`, {
           method: 'POST',
@@ -917,6 +932,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
       });
 
       let data: any = null;
+      let shouldFallbackToFirestore = false;
       let lastErrMsg = '';
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
@@ -925,8 +941,14 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
             headers: { 'Content-Type': 'application/json' },
             body: reqBody,
           });
-          if (res.ok) {
+          const contentType = res.headers.get('content-type') || '';
+          if (res.ok && contentType.includes('application/json')) {
             data = await res.json();
+            break;
+          }
+          // Static hosting (e.g. teacherjanenglish.com) returns 404 or HTML fallback for /api/*
+          if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
+            shouldFallbackToFirestore = true;
             break;
           }
           const rawText = await res.text().catch(() => '');
@@ -944,25 +966,47 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
             await new Promise((r) => window.setTimeout(r, 450));
             continue;
           }
+          shouldFallbackToFirestore = res.status >= 500;
           break;
         } catch (netErr: any) {
           lastErrMsg = netErr?.message || 'Network error while creating room';
+          shouldFallbackToFirestore = true;
           if (attempt === 0) {
-            await new Promise((r) => window.setTimeout(r, 450));
+            await new Promise((r) => window.setTimeout(r, 350));
             continue;
           }
         }
       }
 
-      if (!data?.state) {
-        throw new Error(lastErrMsg || `Could not start ${brandTitle} room`);
+      if (data?.state) {
+        roomTransportRef.current = 'express';
+        setRoomTransport('express');
+        setRoomCode(code);
+        setRoomState(data.state);
+        setHostStage('LOBBY');
+        syncFirestoreMarker(code, true, deckTitle || brandTitle);
+        playSfx('deal');
+        return;
       }
 
-      setRoomCode(code);
-      setRoomState(data.state);
-      setHostStage('LOBBY');
-      syncFirestoreMarker(code, true, deckTitle || brandTitle);
-      playSfx('deal');
+      if (shouldFallbackToFirestore) {
+        const localState = await createHostFirestoreMagicBallRoom({
+          code,
+          title: deckTitle || brandTitle,
+          gameType: isListenUp ? 'listen-up' : 'magic-ball',
+          cards,
+          settings: payloadSettings,
+        });
+        roomTransportRef.current = 'firestore';
+        setRoomTransport('firestore');
+        setRoomCode(code);
+        setRoomState(localState);
+        setHostStage('LOBBY');
+        playSfx('deal');
+        return;
+      }
+
+      throw new Error(lastErrMsg || `Could not start ${brandTitle} room`);
     } catch (e: any) {
       setHostError(e?.message || 'Failed to create multiplayer room');
     } finally {
@@ -984,6 +1028,22 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
         }
       };
     } catch {}
+
+    if (roomTransport === 'firestore') {
+      const unsubFirestore = subscribeHostFirestoreMagicBallRoom(roomCode, (nextState) => {
+        if (!cancelled) {
+          setRoomState(nextState);
+        }
+      });
+      return () => {
+        cancelled = true;
+        unsubFirestore();
+        try {
+          bcRef.current?.close();
+        } catch {}
+        bcRef.current = null;
+      };
+    }
 
     const connectWs = () => {
       if (cancelled || typeof window === 'undefined') return;
@@ -1036,7 +1096,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
       } catch {}
       bcRef.current = null;
     };
-  }, [hostStage, roomCode]);
+  }, [hostStage, roomCode, roomTransport]);
 
   useEffect(() => {
     if (!roomState) return;
