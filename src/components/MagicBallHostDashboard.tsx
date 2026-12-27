@@ -63,6 +63,14 @@ import {
   ieltsItemsToMagicBallCards,
 } from '../data/cambridgeIeltsListening';
 import {
+  CAMBRIDGE_FLYERS_LISTENING_ITEMS,
+  FLYERS_BOOK_TABS,
+  FLYERS_PART_TABS,
+  FlyersBookId,
+  FlyersPartId,
+  flyersItemsToMagicBallCards,
+} from '../data/cambridgeFlyersListening';
+import {
   getAllLocalUserGames,
   persistUserGameToCloudAndCache,
 } from '../utils/platformCache';
@@ -186,21 +194,21 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   const [playMode, setPlayMode] = useState<PlayMode>('multiplayer');
   const [selectedTopicId, setSelectedTopicId] = useState<string>(() =>
     isListenUp
-      ? 'ielts_all'
+      ? 'flyers_all'
       : hasLoadedCustom
       ? 'loaded-deck'
       : MAGIC_BALL_TOPIC_PRESETS[0].id
   );
   const [cards, setCards] = useState<MagicBallCard[]>(() =>
     isListenUp
-      ? ieltsItemsToMagicBallCards(CAMBRIDGE_IELTS_LISTENING_ITEMS)
+      ? flyersItemsToMagicBallCards(CAMBRIDGE_FLYERS_LISTENING_ITEMS)
       : hasLoadedCustom
       ? loadedDeckCards
       : MAGIC_BALL_TOPIC_PRESETS[0].cards
   );
   const [deckTitle, setDeckTitle] = useState<string>(() =>
     isListenUp
-      ? 'Cambridge IELTS Listening'
+      ? 'Cambridge A2 Flyers Listening (Books 1–4)'
       : hasLoadedCustom
       ? String(initialGame?.title || 'Custom Magic Ball')
       : MAGIC_BALL_TOPIC_PRESETS[0].title
@@ -235,6 +243,9 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   const [loadingStudioGames, setLoadingStudioGames] = useState<boolean>(false);
 
   const [showIeltsPicker, setShowIeltsPicker] = useState<boolean>(false);
+  const [listeningExamPack, setListeningExamPack] = useState<'flyers' | 'ielts'>('flyers');
+  const [flyersBookFilter, setFlyersBookFilter] = useState<FlyersBookId>('all');
+  const [flyersPartFilter, setFlyersPartFilter] = useState<FlyersPartId>('all');
   const [ieltsSectionFilter, setIeltsSectionFilter] = useState<IeltsSectionId>('all');
   const [ieltsSearch, setIeltsSearch] = useState<string>('');
   const [previewPlayingId, setPreviewPlayingId] = useState<string | null>(null);
@@ -2777,71 +2788,288 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
               </div>
 
               {isListenUp ? (
-                /* LISTENUP! CAMBRIDGE IELTS LISTENING SECTION PICKER */
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-                  {IELTS_SECTION_TABS.map((sec) => {
-                    const secItems =
-                      sec.id === 'all'
-                        ? CAMBRIDGE_IELTS_LISTENING_ITEMS
-                        : CAMBRIDGE_IELTS_LISTENING_ITEMS.filter((it) => it.section === sec.id);
-                    const topicKey = `ielts_${sec.id.replace(/\s+/g, '_').toLowerCase()}`;
-                    const isSelected = selectedTopicId === topicKey;
-                    return (
-                      <button
-                        key={sec.id}
-                        type="button"
-                        onClick={() => {
-                          const deckCards = ieltsItemsToMagicBallCards(secItems);
-                          setCards(deckCards);
-                          setDeckTitle(
-                            sec.id === 'all'
-                              ? 'Cambridge IELTS Listening'
-                              : `Cambridge IELTS ${sec.id}`
-                          );
-                          setSelectedTopicId(topicKey);
-                          setIeltsSectionFilter(sec.id);
-                          setActiveSavedGameRef(null);
-                          setSettings((s) => ({
-                            ...s,
-                            gameMode: 'listening',
-                            matchFormat: 'solo',
-                            maxRounds: 0,
-                            autoAdvanceScoreboard: false,
-                            autoRevealWhenAllAnswered: false,
-                          }));
-                          setHostError('');
-                          playSfx('deal');
-                        }}
-                        className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-2.5 ${
-                          isSelected
-                            ? 'bg-[#172554] text-white border-sky-400 shadow-md ring-2 ring-sky-300'
-                            : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-500'
+                /* LISTENUP! CAMBRIDGE A2 FLYERS (BOOKS 1-4) & CAMBRIDGE IELTS LISTENING PICKER */
+                <div className="space-y-2.5">
+                  {/* Exam Pack Switcher: Cambridge A2 Flyers vs Cambridge IELTS */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setListeningExamPack('flyers');
+                        setFlyersBookFilter('all');
+                        setFlyersPartFilter('all');
+                        const deckCards = flyersItemsToMagicBallCards(CAMBRIDGE_FLYERS_LISTENING_ITEMS);
+                        setCards(deckCards);
+                        setDeckTitle('Cambridge A2 Flyers Listening (Books 1–4)');
+                        setSelectedTopicId('flyers_all');
+                        setActiveSavedGameRef(null);
+                        setSettings((s) => ({
+                          ...s,
+                          gameMode: 'listening',
+                          matchFormat: 'solo',
+                          maxRounds: 0,
+                          autoAdvanceScoreboard: false,
+                          autoRevealWhenAllAnswered: false,
+                        }));
+                        setHostError('');
+                        playSfx('deal');
+                      }}
+                      className={`p-2.5 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-2.5 ${
+                        listeningExamPack === 'flyers'
+                          ? 'bg-emerald-700 text-white border-emerald-400 shadow-md ring-2 ring-emerald-300'
+                          : 'bg-white/95 text-[#172554] border-emerald-200 hover:border-emerald-500'
+                      }`}
+                    >
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 font-black text-xs ${
+                          listeningExamPack === 'flyers'
+                            ? 'bg-lime-300 text-emerald-950'
+                            : 'bg-emerald-100 text-emerald-800'
                         }`}
                       >
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                            isSelected
-                              ? 'bg-gradient-to-br from-sky-400 to-pink-500 text-white'
-                              : 'bg-sky-100 text-sky-700'
+                        A2
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-black text-xs sm:text-sm leading-tight truncate">
+                          Cambridge A2 Flyers
+                        </p>
+                        <p
+                          className={`text-[11px] font-bold truncate mt-0.5 ${
+                            listeningExamPack === 'flyers' ? 'text-lime-200' : 'text-slate-500'
                           }`}
                         >
-                          <Headphones size={20} />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="font-black text-xs sm:text-sm leading-tight truncate">
-                            {sec.id === 'all' ? 'All Sections' : sec.id}
-                          </p>
-                          <p
-                            className={`text-[11px] font-bold truncate mt-0.5 ${
-                              isSelected ? 'text-sky-300' : 'text-slate-500'
+                          Books 1–4 · Parts 1–5 · {CAMBRIDGE_FLYERS_LISTENING_ITEMS.length} clips
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setListeningExamPack('ielts');
+                        setIeltsSectionFilter('all');
+                        const deckCards = ieltsItemsToMagicBallCards(CAMBRIDGE_IELTS_LISTENING_ITEMS);
+                        setCards(deckCards);
+                        setDeckTitle('Cambridge IELTS Listening');
+                        setSelectedTopicId('ielts_all');
+                        setActiveSavedGameRef(null);
+                        setSettings((s) => ({
+                          ...s,
+                          gameMode: 'listening',
+                          matchFormat: 'solo',
+                          maxRounds: 0,
+                          autoAdvanceScoreboard: false,
+                          autoRevealWhenAllAnswered: false,
+                        }));
+                        setHostError('');
+                        playSfx('deal');
+                      }}
+                      className={`p-2.5 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-2.5 ${
+                        listeningExamPack === 'ielts'
+                          ? 'bg-[#172554] text-white border-sky-400 shadow-md ring-2 ring-sky-300'
+                          : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-500'
+                      }`}
+                    >
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                          listeningExamPack === 'ielts'
+                            ? 'bg-gradient-to-br from-sky-400 to-pink-500 text-white'
+                            : 'bg-sky-100 text-sky-700'
+                        }`}
+                      >
+                        <Headphones size={18} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-black text-xs sm:text-sm leading-tight truncate">
+                          Cambridge IELTS
+                        </p>
+                        <p
+                          className={`text-[11px] font-bold truncate mt-0.5 ${
+                            listeningExamPack === 'ielts' ? 'text-sky-300' : 'text-slate-500'
+                          }`}
+                        >
+                          Sections 1–4 · {CAMBRIDGE_IELTS_LISTENING_ITEMS.length} clips
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+
+                  {listeningExamPack === 'flyers' ? (
+                    <div className="space-y-2">
+                      {/* 5 Book Cards: All Flyers Books, Flyers 1, Flyers 2, Flyers 3, Flyers 4 */}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                        {FLYERS_BOOK_TABS.map((bk) => {
+                          const bookItems = CAMBRIDGE_FLYERS_LISTENING_ITEMS.filter((it) => {
+                            if (bk.id !== 'all' && it.book !== bk.id) return false;
+                            if (flyersPartFilter !== 'all' && it.part !== flyersPartFilter) return false;
+                            return true;
+                          });
+                          const topicKey = `flyers_${bk.id.replace(/\s+/g, '_').toLowerCase()}`;
+                          const isSelected = selectedTopicId === topicKey;
+                          return (
+                            <button
+                              key={bk.id}
+                              type="button"
+                              onClick={() => {
+                                const deckCards = flyersItemsToMagicBallCards(bookItems);
+                                setCards(deckCards);
+                                const partSuffix = flyersPartFilter === 'all' ? '' : ` · ${flyersPartFilter}`;
+                                setDeckTitle(
+                                  bk.id === 'all'
+                                    ? `Cambridge A2 Flyers (Books 1–4${partSuffix})`
+                                    : `Cambridge A2 ${bk.id}${partSuffix}`
+                                );
+                                setSelectedTopicId(topicKey);
+                                setFlyersBookFilter(bk.id);
+                                setActiveSavedGameRef(null);
+                                setSettings((s) => ({
+                                  ...s,
+                                  gameMode: 'listening',
+                                  matchFormat: 'solo',
+                                  maxRounds: 0,
+                                  autoAdvanceScoreboard: false,
+                                  autoRevealWhenAllAnswered: false,
+                                }));
+                                setHostError('');
+                                playSfx('deal');
+                              }}
+                              className={`p-2.5 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-2 ${
+                                isSelected
+                                  ? 'bg-emerald-800 text-white border-lime-300 shadow-md ring-2 ring-lime-200'
+                                  : 'bg-white/95 text-[#172554] border-emerald-200 hover:border-emerald-500'
+                              }`}
+                            >
+                              <div
+                                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 font-black text-xs ${
+                                  isSelected
+                                    ? 'bg-lime-300 text-emerald-950'
+                                    : 'bg-emerald-100 text-emerald-700'
+                                }`}
+                              >
+                                {bk.id === 'all' ? '1-4' : bk.id.replace('Flyers ', 'B')}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="font-black text-xs leading-tight truncate">
+                                  {bk.id === 'all' ? 'All Books' : bk.label}
+                                </p>
+                                <p
+                                  className={`text-[10px] font-bold truncate mt-0.5 ${
+                                    isSelected ? 'text-lime-200' : 'text-slate-500'
+                                  }`}
+                                >
+                                  {bookItems.length} clips
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Part Filter Row (Part 1 - Part 5) */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {FLYERS_PART_TABS.map((pt) => {
+                          const active = flyersPartFilter === pt.id;
+                          return (
+                            <button
+                              key={pt.id}
+                              type="button"
+                              onClick={() => {
+                                setFlyersPartFilter(pt.id);
+                                const filtered = CAMBRIDGE_FLYERS_LISTENING_ITEMS.filter((it) => {
+                                  if (flyersBookFilter !== 'all' && it.book !== flyersBookFilter) return false;
+                                  if (pt.id !== 'all' && it.part !== pt.id) return false;
+                                  return true;
+                                });
+                                if (filtered.length === 0) return;
+                                setCards(flyersItemsToMagicBallCards(filtered));
+                                const partSuffix = pt.id === 'all' ? '' : ` · ${pt.id}`;
+                                setDeckTitle(
+                                  flyersBookFilter === 'all'
+                                    ? `Cambridge A2 Flyers (Books 1–4${partSuffix})`
+                                    : `Cambridge A2 ${flyersBookFilter}${partSuffix}`
+                                );
+                                playSfx('deal');
+                              }}
+                              className={`px-2.5 py-1 rounded-xl font-black text-[11px] border-2 cursor-pointer transition ${
+                                active
+                                  ? 'bg-emerald-700 text-lime-200 border-emerald-700 shadow-sm'
+                                  : 'bg-white/90 text-emerald-900 border-emerald-200 hover:border-emerald-400'
+                              }`}
+                            >
+                              {pt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    /* 5 IELTS Section Cards */
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                      {IELTS_SECTION_TABS.map((sec) => {
+                        const secItems =
+                          sec.id === 'all'
+                            ? CAMBRIDGE_IELTS_LISTENING_ITEMS
+                            : CAMBRIDGE_IELTS_LISTENING_ITEMS.filter((it) => it.section === sec.id);
+                        const topicKey = `ielts_${sec.id.replace(/\s+/g, '_').toLowerCase()}`;
+                        const isSelected = selectedTopicId === topicKey;
+                        return (
+                          <button
+                            key={sec.id}
+                            type="button"
+                            onClick={() => {
+                              const deckCards = ieltsItemsToMagicBallCards(secItems);
+                              setCards(deckCards);
+                              setDeckTitle(
+                                sec.id === 'all'
+                                  ? 'Cambridge IELTS Listening'
+                                  : `Cambridge IELTS ${sec.id}`
+                              );
+                              setSelectedTopicId(topicKey);
+                              setIeltsSectionFilter(sec.id);
+                              setActiveSavedGameRef(null);
+                              setSettings((s) => ({
+                                ...s,
+                                gameMode: 'listening',
+                                matchFormat: 'solo',
+                                maxRounds: 0,
+                                autoAdvanceScoreboard: false,
+                                autoRevealWhenAllAnswered: false,
+                              }));
+                              setHostError('');
+                              playSfx('deal');
+                            }}
+                            className={`p-2.5 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-2 ${
+                              isSelected
+                                ? 'bg-[#172554] text-white border-sky-400 shadow-md ring-2 ring-sky-300'
+                                : 'bg-white/95 text-[#172554] border-sky-200 hover:border-sky-500'
                             }`}
                           >
-                            {secItems.length} clips
-                          </p>
-                        </div>
-                      </button>
-                    );
-                  })}
+                            <div
+                              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                                isSelected
+                                  ? 'bg-gradient-to-br from-sky-400 to-pink-500 text-white'
+                                  : 'bg-sky-100 text-sky-700'
+                              }`}
+                            >
+                              <Headphones size={18} />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="font-black text-xs leading-tight truncate">
+                                {sec.id === 'all' ? 'All Sections' : sec.id}
+                              </p>
+                              <p
+                                className={`text-[10px] font-bold truncate mt-0.5 ${
+                                  isSelected ? 'text-sky-300' : 'text-slate-500'
+                                }`}
+                              >
+                                {secItems.length} clips
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               ) : (
                 /* 3 Compact Source Folder Cards for Magic Ball (Cambridge IELTS relocated to ListenUp!) */
@@ -3862,16 +4090,28 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
             className="w-full max-w-4xl max-h-[88vh] bg-white text-slate-900 rounded-3xl shadow-2xl border-2 border-sky-300 flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-4 bg-[#172554] text-white flex items-center justify-between gap-3">
+            <div
+              className={`px-5 py-4 text-white flex items-center justify-between gap-3 ${
+                listeningExamPack === 'flyers' ? 'bg-emerald-800' : 'bg-[#172554]'
+              }`}
+            >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-sky-400 text-slate-950 flex items-center justify-center shrink-0">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                    listeningExamPack === 'flyers'
+                      ? 'bg-lime-300 text-emerald-950'
+                      : 'bg-sky-400 text-slate-950'
+                  }`}
+                >
                   <Headphones size={20} />
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-lg sm:text-xl font-black truncate">
-                    Cambridge IELTS Listening Deck ({CAMBRIDGE_IELTS_LISTENING_ITEMS.length} Clips)
+                    {listeningExamPack === 'flyers'
+                      ? `Cambridge A2 Flyers Listening (${CAMBRIDGE_FLYERS_LISTENING_ITEMS.length} Clips)`
+                      : `Cambridge IELTS Listening (${CAMBRIDGE_IELTS_LISTENING_ITEMS.length} Clips)`}
                   </h3>
-                  <p className="text-xs font-bold text-sky-300 truncate">
+                  <p className="text-xs font-bold text-sky-200 truncate">
                     Short 4–5 second audio dictations · Students type what they hear · +1 pt per correct word
                   </p>
                 </div>
@@ -3889,28 +4129,106 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
             </div>
 
             <div className="p-4 bg-sky-50 border-b border-sky-200 space-y-2.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {IELTS_SECTION_TABS.map((tab) => {
-                  const active = ieltsSectionFilter === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setIeltsSectionFilter(tab.id)}
-                      className={`px-3 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer transition flex items-center gap-1.5 ${
-                        active
-                          ? 'bg-[#172554] text-amber-300 border-[#172554]'
-                          : 'bg-white text-[#1e3a8a] border-sky-300 hover:border-sky-500'
-                      }`}
-                    >
-                      <span>{tab.label}</span>
-                      <span className="px-1.5 py-0.2 rounded-md bg-black/15 text-[10px]">
-                        {tab.badge}
-                      </span>
-                    </button>
-                  );
-                })}
+              {/* Exam Pack Switch Tabs inside Modal */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopListeningAudio();
+                    setListeningExamPack('flyers');
+                  }}
+                  className={`px-3.5 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer transition ${
+                    listeningExamPack === 'flyers'
+                      ? 'bg-emerald-700 text-lime-200 border-emerald-700 shadow'
+                      : 'bg-white text-emerald-900 border-emerald-300 hover:border-emerald-500'
+                  }`}
+                >
+                  Cambridge A2 Flyers ({CAMBRIDGE_FLYERS_LISTENING_ITEMS.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopListeningAudio();
+                    setListeningExamPack('ielts');
+                  }}
+                  className={`px-3.5 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer transition ${
+                    listeningExamPack === 'ielts'
+                      ? 'bg-[#172554] text-amber-300 border-[#172554] shadow'
+                      : 'bg-white text-[#1e3a8a] border-sky-300 hover:border-sky-500'
+                  }`}
+                >
+                  Cambridge IELTS ({CAMBRIDGE_IELTS_LISTENING_ITEMS.length})
+                </button>
               </div>
+
+              {listeningExamPack === 'flyers' ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {FLYERS_BOOK_TABS.map((tab) => {
+                      const active = flyersBookFilter === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setFlyersBookFilter(tab.id)}
+                          className={`px-3 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer transition flex items-center gap-1.5 ${
+                            active
+                              ? 'bg-emerald-700 text-lime-200 border-emerald-700'
+                              : 'bg-white text-emerald-900 border-emerald-300 hover:border-emerald-500'
+                          }`}
+                        >
+                          <span>{tab.label}</span>
+                          <span className="px-1.5 py-0.2 rounded-md bg-black/15 text-[10px]">
+                            {tab.badge}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {FLYERS_PART_TABS.map((pt) => {
+                      const active = flyersPartFilter === pt.id;
+                      return (
+                        <button
+                          key={pt.id}
+                          type="button"
+                          onClick={() => setFlyersPartFilter(pt.id)}
+                          className={`px-2.5 py-1 rounded-lg font-black text-[11px] border cursor-pointer transition ${
+                            active
+                              ? 'bg-emerald-600 text-white border-emerald-700'
+                              : 'bg-white text-emerald-800 border-emerald-200 hover:border-emerald-400'
+                          }`}
+                        >
+                          {pt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {IELTS_SECTION_TABS.map((tab) => {
+                    const active = ieltsSectionFilter === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setIeltsSectionFilter(tab.id)}
+                        className={`px-3 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer transition flex items-center gap-1.5 ${
+                          active
+                            ? 'bg-[#172554] text-amber-300 border-[#172554]'
+                            : 'bg-white text-[#1e3a8a] border-sky-300 hover:border-sky-500'
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        <span className="px-1.5 py-0.2 rounded-md bg-black/15 text-[10px]">
+                          {tab.badge}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative flex-1 min-w-[180px]">
@@ -3922,7 +4240,11 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                     type="text"
                     value={ieltsSearch}
                     onChange={(e) => setIeltsSearch(e.target.value)}
-                    placeholder="Search topic or sentence (e.g. booking, museum, climate)..."
+                    placeholder={
+                      listeningExamPack === 'flyers'
+                        ? 'Search Flyers book, part, topic, or sentence (e.g. camel, castle, colour)...'
+                        : 'Search topic or sentence (e.g. booking, museum, climate)...'
+                    }
                     className="w-full pl-9 pr-3 py-2 rounded-xl border-2 border-sky-200 bg-white font-bold text-sm outline-none focus:border-sky-500"
                   />
                 </div>
@@ -3930,29 +4252,56 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                   type="button"
                   onClick={() => {
                     const q = ieltsSearch.trim().toLowerCase();
-                    const filtered = CAMBRIDGE_IELTS_LISTENING_ITEMS.filter((item) => {
-                      if (ieltsSectionFilter !== 'all' && item.section !== ieltsSectionFilter) {
-                        return false;
-                      }
-                      if (!q) return true;
-                      return (
-                        item.topic.toLowerCase().includes(q) ||
-                        item.transcript.toLowerCase().includes(q) ||
-                        item.section.toLowerCase().includes(q)
-                      );
-                    });
-                    if (filtered.length === 0) return;
-                    stopListeningAudio();
-                    const deckCards = ieltsItemsToMagicBallCards(filtered);
-                    const label =
-                      ieltsSectionFilter === 'all'
-                        ? q
-                          ? `Cambridge IELTS (${filtered.length})`
-                          : 'Cambridge IELTS Listening'
-                        : `Cambridge IELTS ${ieltsSectionFilter}`;
-                    setCards(deckCards);
-                    setDeckTitle(label);
-                    setSelectedTopicId(`ielts_${ieltsSectionFilter.replace(/\s+/g, '_').toLowerCase()}`);
+                    if (listeningExamPack === 'flyers') {
+                      const filtered = CAMBRIDGE_FLYERS_LISTENING_ITEMS.filter((item) => {
+                        if (flyersBookFilter !== 'all' && item.book !== flyersBookFilter) return false;
+                        if (flyersPartFilter !== 'all' && item.part !== flyersPartFilter) return false;
+                        if (!q) return true;
+                        return (
+                          item.topic.toLowerCase().includes(q) ||
+                          item.transcript.toLowerCase().includes(q) ||
+                          item.book.toLowerCase().includes(q) ||
+                          item.part.toLowerCase().includes(q)
+                        );
+                      });
+                      if (filtered.length === 0) return;
+                      stopListeningAudio();
+                      const deckCards = flyersItemsToMagicBallCards(filtered);
+                      const partSuffix = flyersPartFilter === 'all' ? '' : ` · ${flyersPartFilter}`;
+                      const label =
+                        flyersBookFilter === 'all'
+                          ? q
+                            ? `Cambridge A2 Flyers (${filtered.length})`
+                            : `Cambridge A2 Flyers (Books 1–4${partSuffix})`
+                          : `Cambridge A2 ${flyersBookFilter}${partSuffix}`;
+                      setCards(deckCards);
+                      setDeckTitle(label);
+                      setSelectedTopicId(`flyers_${flyersBookFilter.replace(/\s+/g, '_').toLowerCase()}`);
+                    } else {
+                      const filtered = CAMBRIDGE_IELTS_LISTENING_ITEMS.filter((item) => {
+                        if (ieltsSectionFilter !== 'all' && item.section !== ieltsSectionFilter) {
+                          return false;
+                        }
+                        if (!q) return true;
+                        return (
+                          item.topic.toLowerCase().includes(q) ||
+                          item.transcript.toLowerCase().includes(q) ||
+                          item.section.toLowerCase().includes(q)
+                        );
+                      });
+                      if (filtered.length === 0) return;
+                      stopListeningAudio();
+                      const deckCards = ieltsItemsToMagicBallCards(filtered);
+                      const label =
+                        ieltsSectionFilter === 'all'
+                          ? q
+                            ? `Cambridge IELTS (${filtered.length})`
+                            : 'Cambridge IELTS Listening'
+                          : `Cambridge IELTS ${ieltsSectionFilter}`;
+                      setCards(deckCards);
+                      setDeckTitle(label);
+                      setSelectedTopicId(`ielts_${ieltsSectionFilter.replace(/\s+/g, '_').toLowerCase()}`);
+                    }
                     setActiveSavedGameRef(null);
                     setSettings((s) => ({
                       ...s,
@@ -3966,12 +4315,22 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                     setHostError('');
                     playSfx('deal');
                   }}
-                  className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-black text-xs sm:text-sm cursor-pointer shadow flex items-center gap-1.5 shrink-0"
+                  className={`px-4 py-2 rounded-xl text-white font-black text-xs sm:text-sm cursor-pointer shadow flex items-center gap-1.5 shrink-0 ${
+                    listeningExamPack === 'flyers'
+                      ? 'bg-emerald-600 hover:bg-emerald-500'
+                      : 'bg-sky-600 hover:bg-sky-500'
+                  }`}
                 >
                   <Check size={15} strokeWidth={3} />
                   <span>
                     Use{' '}
-                    {ieltsSectionFilter === 'all' ? 'All Clips' : ieltsSectionFilter}
+                    {listeningExamPack === 'flyers'
+                      ? flyersBookFilter === 'all'
+                        ? 'All Flyers'
+                        : flyersBookFilter
+                      : ieltsSectionFilter === 'all'
+                      ? 'All Clips'
+                      : ieltsSectionFilter}
                   </span>
                 </button>
               </div>
@@ -3980,25 +4339,51 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
             <div className="p-4 overflow-y-auto flex-1 space-y-2">
               {(() => {
                 const q = ieltsSearch.trim().toLowerCase();
-                const filtered = CAMBRIDGE_IELTS_LISTENING_ITEMS.filter((item) => {
-                  if (ieltsSectionFilter !== 'all' && item.section !== ieltsSectionFilter) {
-                    return false;
-                  }
-                  if (!q) return true;
-                  return (
-                    item.topic.toLowerCase().includes(q) ||
-                    item.transcript.toLowerCase().includes(q) ||
-                    item.section.toLowerCase().includes(q)
-                  );
-                });
-                if (filtered.length === 0) {
+                const displayItems =
+                  listeningExamPack === 'flyers'
+                    ? CAMBRIDGE_FLYERS_LISTENING_ITEMS.filter((item) => {
+                        if (flyersBookFilter !== 'all' && item.book !== flyersBookFilter) return false;
+                        if (flyersPartFilter !== 'all' && item.part !== flyersPartFilter) return false;
+                        if (!q) return true;
+                        return (
+                          item.topic.toLowerCase().includes(q) ||
+                          item.transcript.toLowerCase().includes(q) ||
+                          item.book.toLowerCase().includes(q) ||
+                          item.part.toLowerCase().includes(q)
+                        );
+                      }).map((item) => ({
+                        id: item.id,
+                        badge: `${item.book} · ${item.part}`,
+                        topic: item.topic,
+                        transcript: item.transcript,
+                        durationSec: item.durationSec,
+                      }))
+                    : CAMBRIDGE_IELTS_LISTENING_ITEMS.filter((item) => {
+                        if (ieltsSectionFilter !== 'all' && item.section !== ieltsSectionFilter) {
+                          return false;
+                        }
+                        if (!q) return true;
+                        return (
+                          item.topic.toLowerCase().includes(q) ||
+                          item.transcript.toLowerCase().includes(q) ||
+                          item.section.toLowerCase().includes(q)
+                        );
+                      }).map((item) => ({
+                        id: item.id,
+                        badge: item.section,
+                        topic: item.topic,
+                        transcript: item.transcript,
+                        durationSec: item.durationSec,
+                      }));
+
+                if (displayItems.length === 0) {
                   return (
                     <p className="text-center py-10 font-bold text-slate-500">
                       No listening sentences match your search.
                     </p>
                   );
                 }
-                return filtered.map((item, idx) => {
+                return displayItems.map((item, idx) => {
                   const isPreviewing = previewPlayingId === item.id;
                   return (
                     <div
@@ -4033,8 +4418,14 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                           <span className="text-[10px] font-black text-slate-400 font-mono">
                             #{idx + 1}
                           </span>
-                          <span className="px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 text-[10px] font-black">
-                            {item.section}
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                              listeningExamPack === 'flyers'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-sky-100 text-sky-800'
+                            }`}
+                          >
+                            {item.badge}
                           </span>
                           <span className="text-[11px] font-bold text-slate-500">
                             {item.topic}
