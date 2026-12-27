@@ -3,21 +3,36 @@ import { QRCodeSVG } from 'qrcode.react';
 import Confetti from 'react-confetti';
 import { doc, setDoc } from 'firebase/firestore';
 import {
+  Activity,
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Crown,
   Edit3,
   Eye,
   EyeOff,
   FileQuestion,
+  Film,
   FolderOpen,
+  Gamepad2,
   Headphones,
   Library,
+  Link2,
+  ListFilter,
+  Loader2,
+  MapPin,
+  MessageCircle,
   Monitor,
+  Palette,
   Pause,
+  Pencil,
   Play,
   Plus,
   QrCode,
@@ -32,6 +47,7 @@ import {
   Star,
   Trash2,
   Trophy,
+  User,
   Users,
   Volume2,
   VolumeX,
@@ -40,6 +56,16 @@ import {
 } from 'lucide-react';
 import { db, safeFirestoreWrite } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
+import {
+  CambridgeAccentMode,
+  CambridgeCourseType,
+  CambridgeVoiceInfo,
+  inferCambridgeCourse,
+  playCambridgeClip,
+  prefetchCambridgeClip,
+  stopCambridgePlayback,
+  updateCambridgePlaybackRate,
+} from '../utils/cambridgeAudioPlayer';
 import {
   DEFAULT_MAGIC_BALL_SETTINGS,
   MAGIC_BALL_TEAMS,
@@ -71,6 +97,18 @@ import {
   flyersItemsToMagicBallCards,
 } from '../data/cambridgeFlyersListening';
 import {
+  CAMBRIDGE_KET_LISTENING_ITEMS,
+  KET_PART_TABS,
+  KetPartId,
+  ketItemsToMagicBallCards,
+} from '../data/cambridgeKetListening';
+import {
+  CAMBRIDGE_PET_LISTENING_ITEMS,
+  PET_PART_TABS,
+  PetPartId,
+  petItemsToMagicBallCards,
+} from '../data/cambridgePetListening';
+import {
   getAllLocalUserGames,
   persistUserGameToCloudAndCache,
 } from '../utils/platformCache';
@@ -93,6 +131,16 @@ import {
 } from './flashcardGames/flashcardGameUtils';
 import magicBallCardArt from '../assets/images/flashcard_magic_ball_1798021015446.jpg';
 import listenUpCardArt from '../assets/images/cards/listen-up-card.jpg';
+import {
+  FlyersBookStackIcon,
+  IeltsCapLaurelIcon,
+  KetKeyBadgeIcon,
+  ListenUpLogo3D,
+  PetMedalBadgeIcon,
+  listenUpBoyBig,
+  listenUpGirlBig,
+  listenUpStageBg,
+} from './ListenUpArtwork';
 
 export interface MagicBallHostDashboardProps {
   gameVariant?: 'magic-ball' | 'listen-up';
@@ -243,15 +291,23 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   const [loadingStudioGames, setLoadingStudioGames] = useState<boolean>(false);
 
   const [showIeltsPicker, setShowIeltsPicker] = useState<boolean>(false);
-  const [listeningExamPack, setListeningExamPack] = useState<'flyers' | 'ielts'>('flyers');
+  const [listeningExamPack, setListeningExamPack] = useState<'flyers' | 'ket' | 'pet' | 'ielts'>('flyers');
   const [flyersBookFilter, setFlyersBookFilter] = useState<FlyersBookId>('all');
   const [flyersPartFilter, setFlyersPartFilter] = useState<FlyersPartId>('all');
+  const [ketPartFilter, setKetPartFilter] = useState<KetPartId>('all');
+  const [petPartFilter, setPetPartFilter] = useState<PetPartId>('all');
   const [ieltsSectionFilter, setIeltsSectionFilter] = useState<IeltsSectionId>('all');
   const [ieltsSearch, setIeltsSearch] = useState<string>('');
   const [previewPlayingId, setPreviewPlayingId] = useState<string | null>(null);
 
   const [audioPlaying, setAudioPlaying] = useState<boolean>(false);
+  const [audioLoading, setAudioLoading] = useState<boolean>(false);
+  const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
   const [audioElapsedSec, setAudioElapsedSec] = useState<number>(0);
+  const [audioActualDurationSec, setAudioActualDurationSec] = useState<number | null>(null);
+  const [audioVoiceInfo, setAudioVoiceInfo] = useState<CambridgeVoiceInfo | null>(null);
+  const [audioError, setAudioError] = useState<string>('');
+  const [cambridgeAccent, setCambridgeAccent] = useState<CambridgeAccentMode>('auto');
   const [audioSpeed, setAudioSpeed] = useState<0.75 | 1 | 1.25>(1);
   const [showHostSpeedMenu, setShowHostSpeedMenu] = useState<boolean>(false);
   const [showHostTranscript, setShowHostTranscript] = useState<boolean>(false);
@@ -397,81 +453,149 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
       window.clearInterval(audioTickRef.current);
       audioTickRef.current = null;
     }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {}
-    }
+    stopCambridgePlayback();
     setAudioPlaying(false);
+    setAudioLoading(false);
     setPreviewPlayingId(null);
+    setPreviewLoadingId(null);
   }, []);
 
   useEffect(() => {
     return () => stopListeningAudio();
   }, [stopListeningAudio]);
 
+  // Prefetch the active Multiplayer listening round clip so Host Play is instantaneous
+  useEffect(() => {
+    const liveTranscript = roomState?.listeningTranscript || roomState?.hostSpeakText || '';
+    if (hostStage === 'LIVE' && roomState?.gameMode === 'listening' && liveTranscript) {
+      setAudioActualDurationSec(null);
+      setAudioElapsedSec(0);
+      setAudioVoiceInfo(null);
+      setAudioError('');
+      prefetchCambridgeClip({
+        text: liveTranscript,
+        course: inferCambridgeCourse(
+          roomState.title,
+          roomState.ieltsSection,
+          roomState.revealedCard?.id
+        ),
+        section: roomState.ieltsSection || '',
+        topic: roomState.ieltsTopic || '',
+        clipId: roomState.revealedCard?.id || `round_${roomState.roundIndex}`,
+        accent: cambridgeAccent,
+      });
+    }
+  }, [
+    cambridgeAccent,
+    hostStage,
+    roomState?.gameMode,
+    roomState?.hostSpeakText,
+    roomState?.ieltsSection,
+    roomState?.ieltsTopic,
+    roomState?.listeningTranscript,
+    roomState?.revealedCard?.id,
+    roomState?.roundIndex,
+    roomState?.title,
+  ]);
+
   const playListeningAudio = useCallback(
     (
       text: string,
       durationSec = 4.5,
       overrideSpeed?: 0.75 | 1 | 1.25,
-      previewId?: string
+      previewId?: string,
+      meta?: {
+        course?: CambridgeCourseType;
+        section?: string;
+        topic?: string;
+        clipId?: string;
+        accent?: CambridgeAccentMode;
+      }
     ) => {
-      if (!soundEnabled || !text || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      if (!soundEnabled || !text) {
         return;
       }
       stopListeningAudio();
-      const estSec = Math.max(2.5, Number(durationSec) || 4.5);
       const activeSpeed = overrideSpeed ?? audioSpeed;
-      try {
-        const utter = new SpeechSynthesisUtterance(text);
-        const voices = window.speechSynthesis.getVoices() || [];
-        const ukVoice =
-          voices.find((v) => /^en[-_]GB/i.test(v.lang)) ||
-          voices.find((v) => /British|UK|Daniel|Kate|Serena|Oliver|Google UK/i.test(v.name)) ||
-          voices.find((v) => /^en/i.test(v.lang));
-        if (ukVoice) utter.voice = ukVoice;
-        utter.lang = ukVoice?.lang || 'en-GB';
-        utter.rate = Math.max(0.75, Math.min(1.25, activeSpeed * 0.96));
-
-        const startedAt = Date.now();
-        if (previewId) {
-          setPreviewPlayingId(previewId);
-        } else {
-          setAudioPlaying(true);
-          setAudioElapsedSec(0);
-          audioTickRef.current = window.setInterval(() => {
-            const secs = (Date.now() - startedAt) / 1000;
-            setAudioElapsedSec(Math.min(estSec, secs));
-          }, 80);
-        }
-
-        utter.onend = () => {
-          if (!previewId) setAudioElapsedSec(estSec);
-          stopListeningAudio();
-        };
-        utter.onerror = () => {
-          stopListeningAudio();
-        };
-
-        try {
-          if (window.speechSynthesis.paused) {
-            window.speechSynthesis.resume();
-          }
-        } catch {}
-        window.speechSynthesis.speak(utter);
-
-        // Generous fallback cleanup only in case the browser never fires onend
-        const fallbackMs = Math.max(12000, Math.round((estSec / activeSpeed) * 2500));
-        audioStopTimerRef.current = window.setTimeout(() => {
-          if (!previewId) setAudioElapsedSec(estSec);
-          stopListeningAudio();
-        }, fallbackMs);
-      } catch {
-        stopListeningAudio();
+      const activeAccent = meta?.accent ?? cambridgeAccent;
+      const resolvedCourse =
+        meta?.course ||
+        inferCambridgeCourse(
+          roomState?.title || deckTitle,
+          meta?.section || roomState?.ieltsSection,
+          meta?.clipId || previewId
+        );
+      setAudioError('');
+      if (!previewId) {
+        setAudioElapsedSec(0);
+        setAudioActualDurationSec(Math.max(2.5, Number(durationSec) || 4.5));
       }
+
+      void playCambridgeClip(
+        {
+          text,
+          course: resolvedCourse,
+          section: meta?.section || roomState?.ieltsSection || '',
+          topic: meta?.topic || roomState?.ieltsTopic || '',
+          clipId: meta?.clipId || previewId || `round_${roomState?.roundIndex ?? 0}`,
+          accent: activeAccent,
+        },
+        {
+          speed: activeSpeed,
+          onLoading: (loading) => {
+            if (previewId) {
+              setPreviewLoadingId(loading ? previewId : null);
+            } else {
+              setAudioLoading(loading);
+            }
+          },
+          onStart: ({ durationSec: realDur, voiceInfo }) => {
+            if (previewId) {
+              setPreviewLoadingId(null);
+              setPreviewPlayingId(previewId);
+            } else {
+              setAudioLoading(false);
+              setAudioPlaying(true);
+              setAudioActualDurationSec(realDur);
+              setAudioVoiceInfo(voiceInfo);
+            }
+          },
+          onProgress: (elapsed, realDur) => {
+            if (!previewId) {
+              setAudioElapsedSec(elapsed);
+              if (realDur > 0.5) setAudioActualDurationSec(realDur);
+            }
+          },
+          onEnd: () => {
+            if (previewId) {
+              setPreviewPlayingId(null);
+              setPreviewLoadingId(null);
+            } else {
+              setAudioPlaying(false);
+              setAudioLoading(false);
+            }
+          },
+          onError: (msg) => {
+            setAudioPlaying(false);
+            setAudioLoading(false);
+            setPreviewPlayingId(null);
+            setPreviewLoadingId(null);
+            setAudioError(msg);
+          },
+        }
+      );
     },
-    [audioSpeed, soundEnabled, stopListeningAudio]
+    [
+      audioSpeed,
+      cambridgeAccent,
+      deckTitle,
+      roomState?.ieltsSection,
+      roomState?.ieltsTopic,
+      roomState?.roundIndex,
+      roomState?.title,
+      soundEnabled,
+      stopListeningAudio,
+    ]
   );
 
   const triggerConfetti = useCallback((mode: 'match' | 'win') => {
@@ -1282,13 +1406,9 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
     const displayHostDomain =
       typeof window !== 'undefined' ? window.location.host : 'teacherjanenglish.com';
 
-    return (
-      <div
-        id="magic-ball-lobby-container"
-        className="w-full min-h-screen flex-1 flex flex-col select-none relative"
-      >
-        <GameBackground>
-          {/* Top Glossy Blue Join Header Bar (matching Hamster Combat Lobby) */}
+    const lobbyBody = (
+      <>
+          {/* Top Glossy Blue Join Header Bar */}
           <div className="relative z-30 w-[96%] max-w-[1280px] mx-auto mt-3 rounded-[28px] bg-gradient-to-b from-[#4fd1ff] via-[#0ea5e9] to-[#0284c7] border-[4px] border-white shadow-[0_8px_0_#0c2d57,0_16px_32px_rgba(12,45,87,0.3)] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4 text-white">
             <div className="flex items-center gap-4">
               <button
@@ -1381,13 +1501,14 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
             </div>
           </div>
 
-          {/* Main Frosted Light-Blue Lobby Panel (matching Hamster Combat Lobby) */}
+          {/* Main Frosted Light-Blue Lobby Panel */}
           <div className="relative z-20 w-[96%] max-w-[1280px] mx-auto my-4 flex-1 flex flex-col">
             <div
-              className="w-full flex-1 rounded-[36px] p-5 sm:p-7 border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_24px_60px_rgba(7,48,94,0.42),0_10px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] flex flex-col justify-between gap-4"
+              className="w-full flex-1 rounded-[36px] p-5 sm:p-7 border-[6px] border-white ring-4 ring-[#6bc2ff]/85 shadow-[0_24px_60px_rgba(7,48,94,0.42),0_10px_0_#4ca6ee,inset_0_4px_14px_rgba(255,255,255,0.98)] flex flex-col justify-between gap-4 backdrop-blur-md"
               style={{
-                background:
-                  'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)',
+                background: isListenUp || isLobbyListening
+                  ? 'linear-gradient(180deg, rgba(184,225,255,0.92) 0%, rgba(223,242,255,0.94) 30%, rgba(242,250,255,0.94) 60%, rgba(181,222,255,0.93) 100%)'
+                  : 'linear-gradient(180deg, #b8e1ff 0%, #dff2ff 24%, #f2faff 54%, #b5deff 100%)',
               }}
             >
               {/* Action & Title Row */}
@@ -1399,9 +1520,14 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                   </div>
                 </div>
 
-                <div className="text-center">
-                  <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-[#0c2d57] uppercase drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
-                    {brandTitle} · {roomState.title}
+                <div className="text-center flex flex-col items-center">
+                  {(isListenUp || isLobbyListening) && (
+                    <div className="-mt-2 mb-0.5">
+                      <ListenUpLogo3D compact />
+                    </div>
+                  )}
+                  <h1 className="text-xl sm:text-3xl font-black tracking-tight text-[#0c2d57] uppercase drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
+                    {isListenUp || isLobbyListening ? roomState.title : `${brandTitle} · ${roomState.title}`}
                   </h1>
                   <div className="text-xs font-extrabold uppercase tracking-widest text-[#0369a1]">
                     {isLobbyListening
@@ -1443,17 +1569,47 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
               {/* Joined Students / Teams Area */}
               <div className="flex-1 overflow-y-auto py-2">
                 {players.length === 0 ? (
-                  <div className="h-56 flex flex-col items-center justify-center text-center bg-white/75 rounded-3xl border-[3px] border-dashed border-[#38bdf8] p-6">
-                    <QrCode className="w-12 h-12 text-[#0284c7] mb-2" />
-                    <div className="text-xl sm:text-2xl font-black text-[#0c2d57]">
-                      Waiting for Students to Join...
+                  isListenUp || isLobbyListening ? (
+                    <div className="min-h-[270px] flex flex-col md:flex-row items-center justify-between gap-5 bg-white/80 rounded-3xl border-[3px] border-dashed border-[#38bdf8] p-5 sm:p-6">
+                      <div className="w-36 sm:w-44 md:w-48 aspect-[3/4] rounded-[26px] overflow-hidden border-[4px] border-white shadow-[0_12px_28px_rgba(12,45,87,0.28)] ring-3 ring-sky-300 shrink-0">
+                        <img
+                          src={listenUpBoyBig}
+                          alt="ListenUp! student listener"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <div className="flex-1 flex flex-col items-center justify-center text-center px-2">
+                        <QrCode className="w-12 h-12 text-[#0284c7] mb-2" />
+                        <div className="text-xl sm:text-2xl font-black text-[#0c2d57]">
+                          Waiting for Students to Join...
+                        </div>
+                        <p className="text-xs sm:text-sm font-bold text-[#0369a1] mt-1.5 max-w-md">
+                          Scan the QR code, share the join link, or enter Game ID{' '}
+                          <span className="font-mono font-black text-[#0c2d57]">{roomCode}</span>.
+                          Host plays audio &amp; students type what they hear!
+                        </p>
+                      </div>
+                      <div className="w-36 sm:w-44 md:w-48 aspect-[3/4] rounded-[26px] overflow-hidden border-[4px] border-white shadow-[0_12px_28px_rgba(12,45,87,0.28)] ring-3 ring-pink-300 shrink-0">
+                        <img
+                          src={listenUpGirlBig}
+                          alt="ListenUp! student listener"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
                     </div>
-                    <p className="text-xs sm:text-sm font-bold text-[#0369a1] mt-1">
-                      {isLobbyListening
-                        ? `Scan the QR code, share the join link, or enter Game ID ${roomCode}. Host plays audio & students type what they hear!`
-                        : `Scan the QR code, share the join link, or enter Game ID ${roomCode}. Host shows Magic Ball & student devices answer live!`}
-                    </p>
-                  </div>
+                  ) : (
+                    <div className="h-56 flex flex-col items-center justify-center text-center bg-white/75 rounded-3xl border-[3px] border-dashed border-[#38bdf8] p-6">
+                      <QrCode className="w-12 h-12 text-[#0284c7] mb-2" />
+                      <div className="text-xl sm:text-2xl font-black text-[#0c2d57]">
+                        Waiting for Students to Join...
+                      </div>
+                      <p className="text-xs sm:text-sm font-bold text-[#0369a1] mt-1">
+                        Scan the QR code, share the join link, or enter Game ID {roomCode}. Host shows Magic Ball &amp; student devices answer live!
+                      </p>
+                    </div>
+                  )
                 ) : isLobbyTeams ? (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {activeTeams.map((team) => {
@@ -1569,7 +1725,25 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
               </div>
             </div>
           )}
-        </GameBackground>
+      </>
+    );
+
+    return (
+      <div
+        id="magic-ball-lobby-container"
+        className="w-full min-h-screen flex-1 flex flex-col select-none relative"
+      >
+        {isListenUp || isLobbyListening ? (
+          <div
+            className="w-full min-h-screen flex-1 flex flex-col relative bg-cover bg-center bg-no-repeat"
+            style={{ backgroundImage: `url(${listenUpStageBg})` }}
+          >
+            <div className="absolute inset-0 bg-gradient-to-b from-sky-950/25 via-transparent to-sky-950/35 pointer-events-none" />
+            {lobbyBody}
+          </div>
+        ) : (
+          <GameBackground>{lobbyBody}</GameBackground>
+        )}
       </div>
     );
   }
@@ -1593,7 +1767,10 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
     );
     const maxScore = Math.max(1, rankedUnits[0]?.score || 1);
     const optLetters = ['A', 'B', 'C', 'D', 'E', 'F'];
-    const clipDurationSec = Math.max(2.5, Number(roomState.audioDurationSec) || 4.5);
+    const clipDurationSec =
+      audioActualDurationSec && audioActualDurationSec > 0.5
+        ? audioActualDurationSec
+        : Math.max(2.5, Number(roomState.audioDurationSec) || 4.5);
     const clipProgressPct = Math.min(100, Math.max(0, (audioElapsedSec / clipDurationSec) * 100));
     const formatClipSec = (s: number) => {
       const total = Math.max(0, Math.floor(s));
@@ -1602,8 +1779,30 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
       return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
     };
 
+    const isBrightListenStage = isListeningLive && (isQuestion || isOpened);
+
     return (
-      <div className="min-h-screen w-full flex flex-col bg-gradient-to-br from-[#060b1c] via-[#0f1d45] to-[#1a113b] text-white overflow-x-hidden select-none">
+      <div
+        id="magic-ball-live-container"
+        className={`min-h-screen w-full flex flex-col overflow-x-hidden select-none relative ${
+          isBrightListenStage
+            ? 'bg-gradient-to-b from-[#d8ebff] via-[#e9f4ff] to-[#cfe5ff] text-[#0f295c]'
+            : 'bg-gradient-to-br from-[#060b1c] via-[#0f1d45] to-[#1a113b] text-white'
+        }`}
+      >
+        {isBrightListenStage && (
+          <svg
+            viewBox="0 0 1440 900"
+            preserveAspectRatio="none"
+            className="pointer-events-none fixed inset-0 w-full h-full z-0"
+            aria-hidden="true"
+          >
+            <path d="M 0 190 Q 320 320 520 580 T 1050 900 L 0 900 Z" fill="#c4e0ff" opacity="0.45" />
+            <path d="M 1440 160 Q 1120 340 1040 620 T 680 900 L 1440 900 Z" fill="#b9dbff" opacity="0.4" />
+            <path d="M 0 540 Q 260 470 460 720 T 860 900 L 0 900 Z" fill="#aed5ff" opacity="0.32" />
+            <path d="M 1440 580 Q 1240 540 1080 760 T 840 900 L 1440 900 Z" fill="#9ecbff" opacity="0.3" />
+          </svg>
+        )}
         {confettiPieces > 0 && (
           <Confetti
             width={viewport.width}
@@ -1638,222 +1837,335 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           }
         `}</style>
 
-        <header className="w-full max-w-[1620px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <span className="font-mono text-sm sm:text-base font-black tracking-widest px-3 py-1 rounded-xl bg-amber-400 text-slate-950 shadow">
-              PIN {roomCode}
-            </span>
-            <span className="font-mono tabular-nums font-black text-amber-300 text-base sm:text-lg">
-              {isListeningLive ? 'Clip' : isQuizLive ? 'Q' : 'Ball'}{' '}
-              {Math.min(roomState.roundIndex + 1, roomState.totalRounds)} / {roomState.totalRounds}
-            </span>
-            {isListeningLive && (
-              <span className="px-2.5 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-black uppercase hidden md:inline-flex items-center gap-1">
-                <Headphones size={12} />
-                <span>+1 pt / correct word · Until Host Ends</span>
+        <header
+          className={`relative z-20 w-full shrink-0 ${
+            isBrightListenStage
+              ? 'bg-gradient-to-r from-[#0e2354] via-[#0c1f4c] to-[#0a1a40] text-white shadow-[0_4px_18px_rgba(10,26,64,0.28)]'
+              : 'border-b border-white/10'
+          }`}
+        >
+          <div className="w-full max-w-[1620px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="font-mono text-sm sm:text-base font-black tracking-widest px-3 py-1 rounded-xl bg-amber-400 text-slate-950 shadow shrink-0">
+                PIN {roomCode}
               </span>
-            )}
-            {isQuizLive && (
-              <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-black uppercase hidden md:inline-flex items-center gap-1">
-                <Zap size={12} />
-                <span>Fastest Correct +100</span>
+              {isBrightListenStage && (
+                <img
+                  src={listenUpCardArt}
+                  alt={brandTitle}
+                  referrerPolicy="no-referrer"
+                  className="w-9 h-9 rounded-xl object-cover border-2 border-sky-300/75 shadow shrink-0"
+                />
+              )}
+              <span className="font-mono tabular-nums font-black text-amber-300 text-base sm:text-lg shrink-0">
+                {isListeningLive ? 'Clip' : isQuizLive ? 'Q' : 'Ball'}{' '}
+                {Math.min(roomState.roundIndex + 1, roomState.totalRounds)} / {roomState.totalRounds}
               </span>
-            )}
-            <span className="text-white/30 hidden sm:inline">·</span>
-            <span className="text-sm font-extrabold text-slate-200 hidden sm:inline truncate max-w-[220px]">
-              {roomState.title}
-            </span>
-          </div>
+              {isListeningLive && (
+                <span className="px-2.5 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-black uppercase hidden md:inline-flex items-center gap-1 shrink-0">
+                  <Headphones size={12} />
+                  <span>+1 pt / correct word · Until Host Ends</span>
+                </span>
+              )}
+              {isQuizLive && (
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-black uppercase hidden md:inline-flex items-center gap-1 shrink-0">
+                  <Zap size={12} />
+                  <span>Fastest Correct +100</span>
+                </span>
+              )}
+              <span className="text-white/30 hidden sm:inline">·</span>
+              <span className="text-sm font-extrabold text-slate-200 hidden sm:inline truncate max-w-[240px]">
+                {roomState.title}
+              </span>
+            </div>
 
-          <div className="flex items-center gap-2">
-            {isQuestion && !isListeningLive && roomState.hostSpeakText && (
+            <div className="flex items-center gap-2 shrink-0">
+              {isQuestion && !isListeningLive && roomState.hostSpeakText && (
+                <button
+                  type="button"
+                  onClick={() => speakText(roomState.hostSpeakText!)}
+                  className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-sky-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <Volume2 size={14} className="text-amber-300" />
+                  <span>{isQuizLive ? 'Read Question' : 'Word Hint'}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => speakText(roomState.hostSpeakText!)}
-                className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-sky-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
+                onClick={() => setSoundEnabled((prev) => !prev)}
+                className="p-2 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 cursor-pointer transition"
               >
-                <Volume2 size={14} className="text-amber-300" />
-                <span>{isQuizLive ? 'Read Question' : 'Word Hint'}</span>
+                {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setSoundEnabled((prev) => !prev)}
-              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 cursor-pointer transition"
-            >
-              {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-            </button>
-            <button
-              type="button"
-              onClick={() => sendControlAction('back_to_lobby')}
-              className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 font-bold text-xs cursor-pointer transition"
-            >
-              Lobby
-            </button>
-            <button
-              type="button"
-              onClick={handleCloseMultiplayerAndBack}
-              className="px-3 py-1.5 rounded-xl bg-rose-600/80 hover:bg-rose-500 font-bold text-xs cursor-pointer transition"
-            >
-              End
-            </button>
-            <FullscreenButton className="!px-2.5 !py-1.5 !rounded-xl !bg-white/10 hover:!bg-white/20 !border !border-white/15 !text-white" />
+              <button
+                type="button"
+                onClick={() => sendControlAction('back_to_lobby')}
+                className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 font-bold text-xs cursor-pointer transition"
+              >
+                Lobby
+              </button>
+              <button
+                type="button"
+                onClick={handleCloseMultiplayerAndBack}
+                className="px-3.5 py-1.5 rounded-full bg-rose-600/90 hover:bg-rose-500 font-bold text-xs cursor-pointer transition"
+              >
+                End
+              </button>
+              {isBrightListenStage && (
+                <div className="hidden md:flex items-center gap-1.5 pl-2 ml-1 border-l border-white/20">
+                  <Headphones size={19} className="text-sky-300" strokeWidth={2.5} />
+                  <span className="text-base font-black tracking-tight">
+                    <span className="text-white">Listen</span>
+                    <span className="text-[#fbbf24]">Up!</span>
+                  </span>
+                </div>
+              )}
+              <FullscreenButton
+                targetId="magic-ball-live-container"
+                className="!px-2.5 !py-1.5 !rounded-full !bg-white/10 hover:!bg-white/20 !border !border-white/15 !text-white"
+              />
+            </div>
           </div>
         </header>
 
         {isListeningLive && (isQuestion || isOpened) && (
-          <main className="flex-1 w-full max-w-[1560px] mx-auto px-4 sm:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* LEFT / MAIN: Dictation Player & Student Checks */}
-            <div className="lg:col-span-8 space-y-4">
-              <div className="rounded-3xl bg-[#1f242d] border-2 border-slate-700/80 shadow-2xl p-5 sm:p-6 space-y-5">
-                {/* Top nav row matching dictation reference */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
+          <main className="relative z-10 flex-1 w-full max-w-[1520px] mx-auto px-4 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* LEFT / MAIN: Crisp White Dictation Player & Student Checks */}
+            <div className="lg:col-span-8 space-y-5">
+              <div className="rounded-[28px] bg-white border border-sky-100 shadow-[0_22px_55px_rgba(14,45,105,0.12)] p-5 sm:p-7 space-y-5 text-[#0f295c]">
+                {/* Top nav row matching bright classroom mockup */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
                     <button
                       type="button"
                       disabled={roomState.roundIndex <= 0}
                       onClick={() => sendControlAction('prev_round')}
-                      className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-30 cursor-pointer transition"
+                      className="w-10 h-10 rounded-full bg-[#edf4ff] hover:bg-[#dbeafe] text-[#0f295c] disabled:opacity-35 flex items-center justify-center cursor-pointer transition"
                       title="Previous clip"
                     >
-                      <ArrowLeft size={18} />
+                      <ChevronLeft size={20} strokeWidth={2.5} />
                     </button>
-                    <span className="font-mono font-bold text-base text-slate-100">
+                    <span className="font-black text-xl sm:text-2xl text-[#0f295c] tabular-nums tracking-tight">
                       {roomState.roundIndex + 1} / {roomState.totalRounds}
                     </span>
                     <button
                       type="button"
                       onClick={() => sendControlAction('skip_round')}
-                      className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer transition"
+                      className="w-10 h-10 rounded-full bg-[#edf4ff] hover:bg-[#dbeafe] text-[#0f295c] flex items-center justify-center cursor-pointer transition"
                       title="Next clip"
                     >
-                      <ArrowRight size={18} />
+                      <ChevronRight size={20} strokeWidth={2.5} />
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-2 text-xs font-black">
+                  <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-bold">
                     {roomState.ieltsSection && (
-                      <span className="px-2.5 py-1 rounded-lg bg-sky-500/20 border border-sky-400/40 text-sky-200">
-                        {roomState.ieltsSection}
+                      <span className="px-4 py-1.5 rounded-full bg-[#1062e6] text-white shadow-xs inline-flex items-center gap-1.5">
+                        <Headphones size={14} strokeWidth={2.5} />
+                        <span>{roomState.ieltsSection}</span>
                       </span>
                     )}
                     {roomState.ieltsTopic && (
-                      <span className="px-2.5 py-1 rounded-lg bg-white/10 text-slate-300">
-                        {roomState.ieltsTopic}
+                      <span className="px-4 py-1.5 rounded-full bg-[#eef5ff] border border-[#d6e6ff] text-[#0f295c] inline-flex items-center gap-1.5">
+                        <MapPin size={14} className="text-[#1062e6]" />
+                        <span>{roomState.ieltsTopic}</span>
                       </span>
                     )}
-                    <span className="px-2.5 py-1 rounded-lg bg-amber-400/20 border border-amber-300/40 text-amber-200 font-mono">
-                      {roomState.players.filter((p) => p.hasAnsweredCurrentRound).length} /{' '}
-                      {roomState.players.length} typed
+                    <span className="px-4 py-1.5 rounded-full bg-[#fef0b8] border border-[#f5db7b] text-[#172554] inline-flex items-center gap-1.5 tabular-nums">
+                      <Users size={14} className="text-[#92400e]" />
+                      <span>
+                        {roomState.players.filter((p) => p.hasAnsweredCurrentRound).length} /{' '}
+                        {roomState.players.length} typed
+                      </span>
                     </span>
                   </div>
                 </div>
 
-                {/* Audio Play Button + Scrubber + Speed Control */}
-                <div className="flex items-center gap-3 sm:gap-4">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const clipText = roomState.listeningTranscript || roomState.hostSpeakText || '';
-                      if (audioPlaying) {
-                        stopListeningAudio();
-                      } else if (clipText) {
-                        playListeningAudio(clipText, clipDurationSec, audioSpeed);
-                        void sendControlAction('play_audio', { speed: audioSpeed });
+                {/* Audio Play Button + Scrubber + Accent + Speed Control */}
+                <div className="space-y-2">
+                  <div className="rounded-2xl bg-[#eef5ff] border border-[#d4e5ff] px-4 sm:px-5 py-3.5 flex items-center gap-3.5 sm:gap-4">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const clipText = roomState.listeningTranscript || roomState.hostSpeakText || '';
+                        if (audioPlaying || audioLoading) {
+                          stopListeningAudio();
+                        } else if (clipText) {
+                          playListeningAudio(clipText, clipDurationSec, audioSpeed, undefined, {
+                            course: inferCambridgeCourse(
+                              roomState.title,
+                              roomState.ieltsSection,
+                              roomState.revealedCard?.id
+                            ),
+                            section: roomState.ieltsSection || '',
+                            topic: roomState.ieltsTopic || '',
+                            clipId: roomState.revealedCard?.id || `round_${roomState.roundIndex}`,
+                          });
+                          void sendControlAction('play_audio', { speed: audioSpeed });
+                        }
+                      }}
+                      className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition shadow-[0_6px_16px_rgba(16,98,230,0.34)] ${
+                        audioPlaying || audioLoading
+                          ? 'bg-gradient-to-b from-[#0ea5e9] to-[#0284c7] text-white scale-105'
+                          : 'bg-gradient-to-b from-[#1a74f6] to-[#0a52cc] hover:brightness-110 text-white'
+                      }`}
+                      title={
+                        audioLoading
+                          ? 'Preparing Cambridge studio voice...'
+                          : audioPlaying
+                          ? 'Stop audio'
+                          : 'Play Cambridge studio voice'
                       }
-                    }}
-                    className={`w-12 h-12 rounded-xl border-2 flex items-center justify-center shrink-0 cursor-pointer transition ${
-                      audioPlaying
-                        ? 'bg-sky-500/20 border-sky-400 text-sky-300'
-                        : 'bg-[#171b22] border-sky-500 text-sky-400 hover:bg-sky-500/15'
-                    }`}
-                    title={audioPlaying ? 'Stop audio' : 'Play audio clip'}
-                  >
-                    {audioPlaying ? (
-                      <Square size={18} className="fill-current" />
-                    ) : (
-                      <Play size={20} className="fill-current ml-0.5" />
-                    )}
-                  </button>
+                    >
+                      {audioLoading ? (
+                        <Loader2 size={22} className="animate-spin" />
+                      ) : audioPlaying ? (
+                        <Square size={18} className="fill-white" />
+                      ) : (
+                        <Play size={22} className="fill-white ml-0.5" />
+                      )}
+                    </button>
 
-                  <div className="flex-1 flex items-center gap-3">
-                    <span className="font-mono text-xs sm:text-sm font-semibold text-slate-300 shrink-0 tabular-nums">
-                      {formatClipSec(audioElapsedSec)} / {formatClipSec(clipDurationSec)}
-                    </span>
-                    <div className="relative flex-1 h-1.5 rounded-full bg-slate-600/80 overflow-visible">
-                      <div
-                        className="h-full rounded-full bg-sky-300 transition-all duration-75"
-                        style={{ width: `${clipProgressPct}%` }}
-                      />
-                      <div
-                        className="w-3.5 h-3.5 rounded-full bg-white shadow absolute top-1/2 -translate-y-1/2 -translate-x-1/2 pointer-events-none"
-                        style={{ left: `${clipProgressPct}%` }}
-                      />
+                    <div className="flex-1 flex items-center gap-3.5">
+                      <span className="font-bold text-sm sm:text-base text-[#0f295c] shrink-0 tabular-nums">
+                        {formatClipSec(audioElapsedSec)} / {formatClipSec(clipDurationSec)}
+                      </span>
+                      <div className="relative flex-1 h-2 rounded-full bg-[#c5d7ef] overflow-visible">
+                        <div
+                          className="h-full rounded-full bg-[#1062e6] transition-all duration-75"
+                          style={{ width: `${clipProgressPct}%` }}
+                        />
+                        <div
+                          className="w-5 h-5 rounded-full bg-white border border-sky-200 shadow-[0_2px_8px_rgba(15,41,92,0.28)] absolute top-1/2 -translate-y-1/2 -translate-x-1/2 pointer-events-none"
+                          style={{ left: `${clipProgressPct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextAccent: CambridgeAccentMode =
+                            cambridgeAccent === 'auto'
+                              ? 'uk'
+                              : cambridgeAccent === 'uk'
+                              ? 'au'
+                              : 'auto';
+                          setCambridgeAccent(nextAccent);
+                          const clipText =
+                            roomState.listeningTranscript || roomState.hostSpeakText || '';
+                          if (audioPlaying && clipText) {
+                            playListeningAudio(clipText, clipDurationSec, audioSpeed, undefined, {
+                              accent: nextAccent,
+                            });
+                          }
+                        }}
+                        className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-sky-50 border border-[#cddff7] text-xs font-extrabold text-[#1e3a8a] shadow-xs cursor-pointer transition"
+                        title="Switch Cambridge exam accent (Auto Exam Mix / British RP / Australian)"
+                      >
+                        <Volume2 size={14} className="text-[#1062e6]" />
+                        <span>
+                          {cambridgeAccent === 'auto'
+                            ? audioVoiceInfo?.accentLabel || 'Cambridge Auto'
+                            : cambridgeAccent === 'uk'
+                            ? 'British RP'
+                            : 'Australian'}
+                        </span>
+                      </button>
+
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setShowHostSpeedMenu((prev) => !prev)}
+                          className="px-3.5 py-2 rounded-xl bg-white hover:bg-sky-50 border border-[#cddff7] font-black text-sm text-[#0f295c] shadow-xs cursor-pointer flex items-center gap-1.5 transition"
+                        >
+                          <span>{audioSpeed}x</span>
+                          <ChevronDown size={15} className="text-[#4b6285]" />
+                        </button>
+                        {showHostSpeedMenu && (
+                          <div className="absolute right-0 mt-1.5 rounded-xl bg-white border border-[#cddff7] shadow-xl py-1 z-30 min-w-[84px]">
+                            {([0.75, 1, 1.25] as const).map((s) => (
+                              <button
+                                key={s}
+                                type="button"
+                                onClick={() => {
+                                  setAudioSpeed(s);
+                                  updateCambridgePlaybackRate(s);
+                                  setShowHostSpeedMenu(false);
+                                }}
+                                className={`w-full px-3.5 py-2 text-left text-xs sm:text-sm font-bold hover:bg-[#eef5ff] cursor-pointer ${
+                                  audioSpeed === s ? 'text-[#1062e6]' : 'text-[#0f295c]'
+                                }`}
+                              >
+                                {s}x
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
 
-                  <div className="relative shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setShowHostSpeedMenu((prev) => !prev)}
-                      className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 font-mono font-bold text-xs sm:text-sm text-slate-200 cursor-pointer"
-                    >
-                      {audioSpeed}x ▾
-                    </button>
-                    {showHostSpeedMenu && (
-                      <div className="absolute right-0 mt-1 rounded-xl bg-slate-900 border border-slate-600 shadow-xl py-1 z-20 min-w-[78px]">
-                        {([0.75, 1, 1.25] as const).map((s) => (
-                          <button
-                            key={s}
-                            type="button"
-                            onClick={() => {
-                              setAudioSpeed(s);
-                              setShowHostSpeedMenu(false);
-                            }}
-                            className={`w-full px-3 py-1.5 text-left font-mono text-xs font-bold hover:bg-sky-500/20 cursor-pointer ${
-                              audioSpeed === s ? 'text-sky-300' : 'text-slate-200'
-                            }`}
-                          >
-                            {s}x
-                          </button>
-                        ))}
+                  {audioError && (
+                    <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2 flex items-center justify-between gap-2 text-xs font-bold text-rose-700">
+                      <div className="flex items-center gap-2">
+                        <AlertCircle size={15} className="shrink-0" />
+                        <span>{audioError}</span>
                       </div>
-                    )}
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const clipText =
+                            roomState.listeningTranscript || roomState.hostSpeakText || '';
+                          if (clipText) playListeningAudio(clipText, clipDurationSec, audioSpeed);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-black text-[11px] cursor-pointer shrink-0"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {/* Host-only Answer Sentence Card (Toggleable before Check so students projecting screen won't see) */}
-                <div className="rounded-2xl bg-[#161a22] border border-slate-700 p-4 space-y-2">
+                {/* Host-only Answer Sentence Box */}
+                <div className="rounded-2xl bg-[#f1f6fd] border-2 border-[#a8c7f5] p-4 sm:p-5 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-black uppercase tracking-wider text-sky-300">
+                    <span className="text-xs font-black uppercase tracking-wider text-[#1062e6]">
                       {isOpened ? 'Correct Sentence (Shown to All Students)' : 'Host Audio Script'}
                     </span>
                     {!isOpened && (
                       <button
                         type="button"
                         onClick={() => setShowHostTranscript((prev) => !prev)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold text-slate-200 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white hover:bg-sky-50 border border-[#cddff7] text-xs font-bold text-[#0f295c] cursor-pointer shadow-xs"
                       >
                         {showHostTranscript ? <EyeOff size={13} /> : <Eye size={13} />}
                         <span>{showHostTranscript ? 'Hide Answer' : 'Show Answer'}</span>
                       </button>
                     )}
                   </div>
-                  <p className="text-lg sm:text-2xl font-black text-white leading-snug">
+                  <p
+                    className={`text-lg sm:text-2xl leading-snug ${
+                      isOpened || showHostTranscript
+                        ? 'font-black text-[#0f295c]'
+                        : 'font-semibold italic text-[#7c94b8]'
+                    }`}
+                  >
                     {isOpened || showHostTranscript
                       ? roomState.listeningTranscript || roomState.hostSpeakText || 'Audio sentence ready'
                       : 'Hidden — Click "Show Answer" or "Check & Show Answer"'}
                   </p>
                 </div>
 
-                {/* Host Controls: Check & Show Answer, Skip, Leaderboard before Next */}
+                {/* Host Controls: Check & Show Answer, Scores, Skip, Leaderboard before Next */}
                 <div className="flex flex-wrap items-center gap-3">
                   {isQuestion ? (
                     <>
                       <button
                         type="button"
                         onClick={() => sendControlAction('check_listening')}
-                        className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-base shadow-lg cursor-pointer transition flex items-center gap-2"
+                        className="px-7 py-3 rounded-2xl bg-gradient-to-b from-[#166ef4] to-[#0a51c9] hover:brightness-110 text-white font-black text-base shadow-[0_6px_18px_rgba(16,98,230,0.3)] cursor-pointer transition flex items-center gap-2"
                       >
                         <Check size={18} strokeWidth={3} />
                         <span>Check &amp; Show Answer</span>
@@ -1861,18 +2173,18 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                       <button
                         type="button"
                         onClick={() => sendControlAction('show_scoreboard')}
-                        className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-amber-200 font-bold text-sm cursor-pointer transition flex items-center gap-1.5"
+                        className="px-5 py-3 rounded-2xl bg-gradient-to-b from-[#fde047] to-[#facc15] hover:brightness-105 text-[#172554] font-black text-sm shadow-xs cursor-pointer transition flex items-center gap-1.5"
                         title="Check current scores"
                       >
-                        <Trophy size={15} className="text-amber-300" />
+                        <Trophy size={16} />
                         <span>Scores</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => sendControlAction('skip_round')}
-                        className="px-5 py-3 rounded-xl bg-white/5 hover:bg-white/15 border border-slate-500/60 text-slate-200 font-bold text-sm cursor-pointer transition flex items-center gap-1.5"
+                        className="px-6 py-3 rounded-2xl bg-gradient-to-b from-white to-[#eef4fc] hover:from-[#f8fbff] hover:to-[#e3eefc] border-2 border-[#c8dbf5] text-[#0f295c] font-black text-sm shadow-xs cursor-pointer transition flex items-center gap-1.5"
                       >
-                        <SkipForward size={15} />
+                        <SkipForward size={16} />
                         <span>Skip</span>
                       </button>
                     </>
@@ -1881,7 +2193,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                       <button
                         type="button"
                         onClick={() => sendControlAction('show_scoreboard')}
-                        className="px-6 py-3 rounded-xl bg-gradient-to-b from-amber-300 via-amber-400 to-orange-500 hover:brightness-105 text-slate-950 font-black text-base shadow-lg cursor-pointer transition flex items-center gap-2"
+                        className="px-7 py-3 rounded-2xl bg-gradient-to-b from-[#fde047] to-[#facc15] hover:brightness-105 text-[#172554] font-black text-base shadow-md cursor-pointer transition flex items-center gap-2"
                       >
                         <Trophy size={18} />
                         <span>Show Leaderboard</span>
@@ -1890,7 +2202,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                       <button
                         type="button"
                         onClick={() => sendControlAction('next_round')}
-                        className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold text-sm cursor-pointer transition flex items-center gap-1.5"
+                        className="px-6 py-3 rounded-2xl bg-gradient-to-b from-[#166ef4] to-[#0a51c9] hover:brightness-110 text-white font-black text-sm shadow-sm cursor-pointer transition flex items-center gap-1.5"
                       >
                         <span>
                           {roomState.settings.maxRounds > 0 &&
@@ -1903,7 +2215,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                       <button
                         type="button"
                         onClick={() => sendControlAction('end_game')}
-                        className="px-5 py-3 rounded-xl bg-rose-600/80 hover:bg-rose-500 text-white font-bold text-sm cursor-pointer transition"
+                        className="px-5 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-black text-sm cursor-pointer transition shadow-xs"
                       >
                         End Game
                       </button>
@@ -1913,22 +2225,22 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
               </div>
 
               {/* Student Submissions / Graded Word-by-Word Breakdown */}
-              <div className="rounded-3xl bg-slate-900/85 border border-white/15 p-5 space-y-3 shadow-xl">
+              <div className="rounded-[28px] bg-white border border-sky-100 p-5 sm:p-6 space-y-3 shadow-[0_14px_38px_rgba(14,45,105,0.09)] text-[#0f295c]">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-black text-base flex items-center gap-2">
-                    <Users size={18} className="text-sky-300" />
+                  <h3 className="font-black text-base sm:text-lg flex items-center gap-2">
+                    <Users size={19} className="text-[#1062e6]" />
                     <span>
                       {isOpened ? 'Student Word-by-Word Results' : 'Student Submissions'}
                     </span>
                   </h3>
-                  <span className="text-xs font-bold text-slate-400">
+                  <span className="text-xs font-bold text-[#4b6285]">
                     {roomState.players.filter((p) => p.hasAnsweredCurrentRound).length} /{' '}
                     {roomState.players.length} submitted
                   </span>
                 </div>
 
                 {roomState.players.length === 0 ? (
-                  <p className="text-sm font-bold text-slate-400 py-4 text-center">
+                  <p className="text-sm font-bold text-[#64748b] py-5 text-center">
                     No students in room yet.
                   </p>
                 ) : (
@@ -1938,44 +2250,44 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                       return (
                         <div
                           key={p.id}
-                          className={`rounded-2xl border p-3 space-y-2 ${
+                          className={`rounded-2xl border-2 p-3 space-y-2 ${
                             isOpened
                               ? res?.allCorrect
-                                ? 'bg-emerald-950/50 border-emerald-400/60'
+                                ? 'bg-emerald-50 border-emerald-300'
                                 : (res?.correctWordsCount || 0) > 0
-                                ? 'bg-sky-950/45 border-sky-400/50'
-                                : 'bg-rose-950/40 border-rose-400/40'
+                                ? 'bg-sky-50 border-sky-300'
+                                : 'bg-rose-50 border-rose-300'
                               : p.hasAnsweredCurrentRound
-                              ? 'bg-emerald-950/35 border-emerald-400/40'
-                              : 'bg-slate-950/60 border-white/10'
+                              ? 'bg-emerald-50 border-emerald-200'
+                              : 'bg-[#f6faff] border-[#dce9fa]'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
                               <span className="text-lg">{p.avatar}</span>
                               <div className="min-w-0">
-                                <p className="font-black text-sm truncate flex items-center gap-1.5">
+                                <p className="font-black text-sm text-[#0f295c] truncate flex items-center gap-1.5">
                                   <span>{p.name}</span>
                                   {p.isBot && (
-                                    <span className="text-[10px] font-black text-amber-300">BOT</span>
+                                    <span className="text-[10px] font-black text-amber-700 bg-amber-100 px-1.5 rounded">BOT</span>
                                   )}
                                 </p>
-                                <p className="text-[10px] font-bold text-amber-300 font-mono">
+                                <p className="text-[11px] font-bold text-[#0e5cd8] font-mono">
                                   Total Score: {p.score} pts
                                 </p>
                               </div>
                             </div>
                             {isOpened ? (
-                              <span className="px-2 py-0.5 rounded-lg bg-amber-400 text-slate-950 font-black text-[11px] shrink-0">
+                              <span className="px-2.5 py-0.5 rounded-full bg-[#fde047] border border-[#eab308] text-[#172554] font-black text-[11px] shrink-0">
                                 +{res?.correctWordsCount || 0} / {res?.totalWordsCount || 0} pts
                               </span>
                             ) : p.hasAnsweredCurrentRound ? (
-                              <span className="px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-300 font-black text-[11px] flex items-center gap-1 shrink-0">
+                              <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 font-black text-[11px] flex items-center gap-1 shrink-0">
                                 <Check size={12} />
                                 <span>Submitted</span>
                               </span>
                             ) : (
-                              <span className="text-[11px] font-bold text-slate-400 shrink-0">
+                              <span className="text-[11px] font-bold text-[#64748b] shrink-0">
                                 Typing...
                               </span>
                             )}
@@ -1986,10 +2298,10 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                               {res.words.map((w, idx) => (
                                 <span
                                   key={`${p.id}_${idx}`}
-                                  className={`px-1.5 py-0.5 rounded text-[11px] font-bold border ${
+                                  className={`px-2 py-0.5 rounded-lg text-[11px] font-bold border ${
                                     w.correct
-                                      ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-100'
-                                      : 'bg-rose-500/25 border-rose-400/60 text-rose-200 line-through'
+                                      ? 'bg-emerald-100 border-emerald-300 text-emerald-900'
+                                      : 'bg-rose-100 border-rose-300 text-rose-800 line-through'
                                   }`}
                                 >
                                   {w.expected}
@@ -2005,51 +2317,51 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
               </div>
             </div>
 
-            {/* RIGHT SIDEBAR: Persistent Host Leaderboard */}
-            <aside className="lg:col-span-4 rounded-3xl bg-slate-900/90 border-2 border-amber-400/40 p-5 shadow-2xl space-y-3 lg:sticky lg:top-4">
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
-                <h3 className="font-black text-lg flex items-center gap-2 text-amber-300">
-                  <Trophy size={20} />
+            {/* RIGHT SIDEBAR: Crisp White Host Leaderboard */}
+            <aside className="lg:col-span-4 rounded-[28px] bg-white border border-sky-100 p-5 sm:p-6 shadow-[0_20px_50px_rgba(14,45,105,0.11)] space-y-3 lg:sticky lg:top-4 text-[#0f295c]">
+              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-sky-100">
+                <h3 className="font-black text-lg flex items-center gap-2 text-[#0f295c]">
+                  <Trophy size={20} className="text-amber-500" />
                   <span>Leaderboard</span>
                 </h3>
-                <span className="text-[11px] font-black uppercase text-slate-400">
+                <span className="text-[11px] font-black uppercase text-[#4b6285]">
                   Student Standings
                 </span>
               </div>
 
-              <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
+              <div className="space-y-2 max-h-[58vh] overflow-y-auto pr-1">
                 {rankedPlayers.length === 0 ? (
-                  <p className="text-xs font-bold text-slate-400 text-center py-6">
+                  <p className="text-xs font-bold text-[#64748b] text-center py-6">
                     Waiting for students to join...
                   </p>
                 ) : (
                   rankedPlayers.map((p, idx) => (
                     <div
                       key={p.id}
-                      className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl border ${
+                      className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl border-2 ${
                         idx === 0 && p.score > 0
-                          ? 'bg-amber-400/20 border-amber-300'
-                          : 'bg-slate-950/70 border-white/10'
+                          ? 'bg-[#fef9db] border-[#facc15]'
+                          : 'bg-[#f6faff] border-[#dce9fa]'
                       }`}
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-mono text-xs font-black text-amber-300 w-6">
+                        <span className="font-mono text-xs font-black text-[#1062e6] w-6">
                           #{idx + 1}
                         </span>
                         <span className="text-lg">{p.avatar}</span>
                         <div className="min-w-0">
-                          <p className="font-black text-sm truncate">{p.name}</p>
-                          <p className="text-[10px] font-bold text-slate-400">
+                          <p className="font-black text-sm text-[#0f295c] truncate">{p.name}</p>
+                          <p className="text-[11px] font-bold text-[#64748b]">
                             {p.correctCount} correct words
                           </p>
                         </div>
                       </div>
                       <div className="text-right shrink-0">
-                        <p className="font-mono font-black text-base text-amber-300">
+                        <p className="font-mono font-black text-base text-[#0e5cd8]">
                           {p.score} pts
                         </p>
                         {isOpened && (p.lastRoundPoints || 0) > 0 && (
-                          <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px] font-black">
+                          <span className="inline-block px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-black">
                             +{p.lastRoundPoints}
                           </span>
                         )}
@@ -2661,10 +2973,858 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
   }
 
   // STAGE 0: SETUP SCREEN (SINGLE DEVICE + MULTIPLAYER + 12+ TOPICS)
+  const renderPartIcon = (partId: FlyersPartId) => {
+    switch (partId) {
+      case 'Part 1':
+        return <User size={12} className="shrink-0" />;
+      case 'Part 2':
+        return <Pencil size={12} className="shrink-0" />;
+      case 'Part 3':
+        return <Link2 size={12} className="shrink-0" />;
+      case 'Part 4':
+        return <MessageCircle size={12} className="shrink-0" />;
+      case 'Part 5':
+        return <Palette size={12} className="shrink-0" />;
+      default:
+        return null;
+    }
+  };
+
   return (
-    <GameBackground>
-      <div className="min-h-screen w-full flex flex-col items-center justify-center py-2.5 sm:py-3 px-3 sm:px-5">
-        <div className="w-full max-w-[1040px] flex items-center justify-between gap-2 mb-2.5 sm:mb-3">
+    <>
+      {isListenUp ? (
+        <div
+          id="listen-up-setup-stage"
+          className="min-h-screen w-full relative overflow-x-hidden flex flex-col items-center justify-between py-3 sm:py-4 px-3 sm:px-6 bg-cover bg-center bg-no-repeat select-none"
+          style={{ backgroundImage: `url(${listenUpStageBg})` }}
+        >
+          {/* Subtle top/bottom ambient vignette so controls always pop over sunlit classroom */}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-sky-900/15 via-transparent to-amber-950/20" />
+
+          {/* Floating Top Controls Bar */}
+          <div className="relative z-30 w-full max-w-[1260px] flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onExit}
+              className="px-4 py-2 rounded-full bg-white/95 hover:bg-white text-[#0f295c] font-black text-xs sm:text-sm shadow-[0_6px_18px_rgba(12,45,87,0.22)] border-2 border-white flex items-center gap-1.5 cursor-pointer transition hover:-translate-y-0.5 shrink-0"
+            >
+              <ArrowLeft size={15} strokeWidth={2.8} />
+              <span>Back</span>
+            </button>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {onSwitchToStudentJoin && (
+                <button
+                  type="button"
+                  onClick={() => onSwitchToStudentJoin('')}
+                  className="px-4 py-2 rounded-full bg-gradient-to-b from-[#1e3a8a] to-[#0f1f4b] hover:brightness-110 text-white font-black text-xs sm:text-sm shadow-[0_6px_18px_rgba(12,45,87,0.35)] border-2 border-sky-200/90 flex items-center gap-1.5 cursor-pointer transition hover:-translate-y-0.5"
+                >
+                  <Smartphone size={14} />
+                  <span>Join with PIN</span>
+                </button>
+              )}
+              <FullscreenButton
+                targetId="listen-up-setup-stage"
+                className="!p-2 !rounded-full !bg-white/95 hover:!bg-white !text-[#0f295c] !border-2 !border-white !shadow-[0_6px_18px_rgba(12,45,87,0.22)]"
+              />
+            </div>
+          </div>
+
+          {/* Center Stage: Overlapping 3D LISTEN UP! Logo + Frosted Sky-Blue Glass Panel */}
+          <div className="relative z-20 w-full max-w-[770px] xl:max-w-[820px] mx-auto my-auto pt-1 pb-2 flex flex-col items-center">
+            {/* Overlapping 3D Logo Badge */}
+            <div className="relative z-30 -mb-8 sm:-mb-10">
+              <ListenUpLogo3D />
+            </div>
+
+            {/* Frosted Sky-Blue Classroom Control Panel */}
+            <div className="w-full rounded-[32px] border-[3px] border-white/95 ring-4 ring-sky-300/80 shadow-[0_24px_64px_rgba(12,45,87,0.42),inset_0_2px_12px_rgba(255,255,255,0.88)] bg-gradient-to-b from-[#6ec6ff]/92 via-[#dff3ff]/94 to-[#b6e3ff]/95 backdrop-blur-md px-4 sm:px-6 pt-10 sm:pt-12 pb-5 space-y-3.5">
+              {/* Segmented Mode Capsule: Single Device vs Multiplayer (QR & PIN) */}
+              <div className="rounded-full p-1 bg-white/95 border-2 border-sky-200 shadow-[inset_0_2px_6px_rgba(14,165,233,0.18)] grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPlayMode('single')}
+                  className={`px-3 sm:px-4 py-2 rounded-full font-black text-xs sm:text-base flex items-center justify-center gap-2.5 cursor-pointer transition ${
+                    playMode === 'single'
+                      ? 'bg-gradient-to-b from-[#0f4596] via-[#0c357a] to-[#082458] text-white shadow-[0_4px_12px_rgba(8,36,88,0.4)]'
+                      : 'text-[#0c2d57] hover:bg-sky-50'
+                  }`}
+                >
+                  <span
+                    className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 ${
+                      playMode === 'single'
+                        ? 'bg-amber-400 text-[#0c2d57] shadow-sm'
+                        : 'bg-sky-100 text-sky-700'
+                    }`}
+                  >
+                    <Monitor size={16} strokeWidth={2.6} />
+                  </span>
+                  <span className="truncate">Single Device</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPlayMode('multiplayer')}
+                  className={`px-3 sm:px-4 py-2 rounded-full font-black text-xs sm:text-base flex items-center justify-center gap-2.5 cursor-pointer transition ${
+                    playMode === 'multiplayer'
+                      ? 'bg-gradient-to-b from-[#1d4ed8] via-[#1e3a8a] to-[#172554] text-white shadow-[0_4px_12px_rgba(23,37,84,0.4)]'
+                      : 'text-[#0c2d57] hover:bg-sky-50'
+                  }`}
+                >
+                  <span
+                    className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 ${
+                      playMode === 'multiplayer'
+                        ? 'bg-sky-300 text-[#0c2d57] shadow-sm'
+                        : 'bg-sky-100 text-sky-600'
+                    }`}
+                  >
+                    <Users size={16} strokeWidth={2.6} />
+                  </span>
+                  <span className="truncate">Multiplayer (QR &amp; PIN)</span>
+                </button>
+              </div>
+
+              {/* Section 1: COURSES */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <BookOpen size={17} className="text-violet-600 shrink-0" />
+                    <h2 className="text-xs sm:text-sm font-black uppercase tracking-wide text-[#0c2d57]">
+                      Courses
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowIeltsPicker(true)}
+                    className="px-3.5 py-1 rounded-full bg-white hover:bg-sky-50 border-2 border-sky-300 text-[#0c2d57] font-black text-xs shadow-xs flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Film size={13} className="text-[#1e3a8a]" />
+                    <span>Browse Clips ({cards.length})</span>
+                  </button>
+                </div>
+
+                {/* 4 Illustrated Cambridge Course Cards (Flyers, KET, PET, IELTS) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {/* 1. Cambridge A2 Flyers */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setListeningExamPack('flyers');
+                      setFlyersBookFilter('all');
+                      setFlyersPartFilter('all');
+                      const deckCards = flyersItemsToMagicBallCards(CAMBRIDGE_FLYERS_LISTENING_ITEMS);
+                      setCards(deckCards);
+                      setDeckTitle('Cambridge A2 Flyers Listening (Books 1–4)');
+                      setSelectedTopicId('flyers_all');
+                      setActiveSavedGameRef(null);
+                      setSettings((s) => ({
+                        ...s,
+                        gameMode: 'listening',
+                        matchFormat: 'solo',
+                        maxRounds: 0,
+                        autoAdvanceScoreboard: false,
+                        autoRevealWhenAllAnswered: false,
+                      }));
+                      setHostError('');
+                      playSfx('deal');
+                    }}
+                    className={`px-3.5 py-2 rounded-2xl border-[2.5px] text-left transition cursor-pointer flex items-center gap-2.5 ${
+                      listeningExamPack === 'flyers'
+                        ? 'bg-gradient-to-r from-[#059669] via-[#047857] to-[#065f46] text-white border-emerald-300 shadow-[0_6px_18px_rgba(4,120,87,0.35)] ring-2 ring-emerald-200/75'
+                        : 'bg-gradient-to-b from-white to-sky-50/95 text-[#0c2d57] border-sky-200 hover:border-emerald-400 shadow-xs'
+                    }`}
+                  >
+                    <div
+                      className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 font-black text-xs shadow-sm ${
+                        listeningExamPack === 'flyers'
+                          ? 'bg-lime-300 text-emerald-950'
+                          : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      A2
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-black text-sm leading-tight truncate">
+                        Cambridge A2 Flyers
+                      </p>
+                      <p
+                        className={`text-[11px] font-bold truncate mt-0.5 ${
+                          listeningExamPack === 'flyers' ? 'text-lime-200' : 'text-slate-600'
+                        }`}
+                      >
+                        Books 1–4 · Parts 1–5 · {CAMBRIDGE_FLYERS_LISTENING_ITEMS.length} clips
+                      </p>
+                    </div>
+                    <FlyersBookStackIcon className="w-12 h-11 shrink-0 -my-1 drop-shadow-md" />
+                  </button>
+
+                  {/* 2. Cambridge A2 Key (KET) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setListeningExamPack('ket');
+                      setKetPartFilter('all');
+                      const deckCards = ketItemsToMagicBallCards(CAMBRIDGE_KET_LISTENING_ITEMS);
+                      setCards(deckCards);
+                      setDeckTitle('Cambridge A2 Key (KET) Listening');
+                      setSelectedTopicId('ket_all');
+                      setActiveSavedGameRef(null);
+                      setSettings((s) => ({
+                        ...s,
+                        gameMode: 'listening',
+                        matchFormat: 'solo',
+                        maxRounds: 0,
+                        autoAdvanceScoreboard: false,
+                        autoRevealWhenAllAnswered: false,
+                      }));
+                      setHostError('');
+                      playSfx('deal');
+                    }}
+                    className={`px-3.5 py-2 rounded-2xl border-[2.5px] text-left transition cursor-pointer flex items-center gap-2.5 ${
+                      listeningExamPack === 'ket'
+                        ? 'bg-gradient-to-r from-[#d97706] via-[#ea580c] to-[#b45309] text-white border-amber-300 shadow-[0_6px_18px_rgba(217,119,6,0.35)] ring-2 ring-amber-200/75'
+                        : 'bg-gradient-to-b from-white to-sky-50/95 text-[#0c2d57] border-sky-200 hover:border-amber-400 shadow-xs'
+                    }`}
+                  >
+                    <div
+                      className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 font-black text-xs shadow-sm ${
+                        listeningExamPack === 'ket'
+                          ? 'bg-amber-200 text-amber-950'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      KET
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-black text-sm leading-tight truncate">
+                        Cambridge A2 Key (KET)
+                      </p>
+                      <p
+                        className={`text-[11px] font-bold truncate mt-0.5 ${
+                          listeningExamPack === 'ket' ? 'text-amber-100' : 'text-slate-600'
+                        }`}
+                      >
+                        Parts 1–5 · {CAMBRIDGE_KET_LISTENING_ITEMS.length} clips
+                      </p>
+                    </div>
+                    <KetKeyBadgeIcon className="w-12 h-11 shrink-0 -my-1 drop-shadow-md" />
+                  </button>
+
+                  {/* 3. Cambridge B1 Preliminary (PET) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setListeningExamPack('pet');
+                      setPetPartFilter('all');
+                      const deckCards = petItemsToMagicBallCards(CAMBRIDGE_PET_LISTENING_ITEMS);
+                      setCards(deckCards);
+                      setDeckTitle('Cambridge B1 Preliminary (PET) Listening');
+                      setSelectedTopicId('pet_all');
+                      setActiveSavedGameRef(null);
+                      setSettings((s) => ({
+                        ...s,
+                        gameMode: 'listening',
+                        matchFormat: 'solo',
+                        maxRounds: 0,
+                        autoAdvanceScoreboard: false,
+                        autoRevealWhenAllAnswered: false,
+                      }));
+                      setHostError('');
+                      playSfx('deal');
+                    }}
+                    className={`px-3.5 py-2 rounded-2xl border-[2.5px] text-left transition cursor-pointer flex items-center gap-2.5 ${
+                      listeningExamPack === 'pet'
+                        ? 'bg-gradient-to-r from-[#6d28d9] via-[#7c3aed] to-[#4f46e5] text-white border-violet-300 shadow-[0_6px_18px_rgba(109,40,217,0.35)] ring-2 ring-violet-200/75'
+                        : 'bg-gradient-to-b from-white to-sky-50/95 text-[#0c2d57] border-sky-200 hover:border-violet-400 shadow-xs'
+                    }`}
+                  >
+                    <div
+                      className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 font-black text-xs shadow-sm ${
+                        listeningExamPack === 'pet'
+                          ? 'bg-violet-200 text-violet-950'
+                          : 'bg-violet-100 text-violet-800'
+                      }`}
+                    >
+                      PET
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-black text-sm leading-tight truncate">
+                        Cambridge B1 Preliminary (PET)
+                      </p>
+                      <p
+                        className={`text-[11px] font-bold truncate mt-0.5 ${
+                          listeningExamPack === 'pet' ? 'text-violet-200' : 'text-slate-600'
+                        }`}
+                      >
+                        Parts 1–4 · {CAMBRIDGE_PET_LISTENING_ITEMS.length} clips
+                      </p>
+                    </div>
+                    <PetMedalBadgeIcon className="w-12 h-11 shrink-0 -my-1 drop-shadow-md" />
+                  </button>
+
+                  {/* 4. Cambridge IELTS */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setListeningExamPack('ielts');
+                      setIeltsSectionFilter('all');
+                      const deckCards = ieltsItemsToMagicBallCards(CAMBRIDGE_IELTS_LISTENING_ITEMS);
+                      setCards(deckCards);
+                      setDeckTitle('Cambridge IELTS Listening');
+                      setSelectedTopicId('ielts_all');
+                      setActiveSavedGameRef(null);
+                      setSettings((s) => ({
+                        ...s,
+                        gameMode: 'listening',
+                        matchFormat: 'solo',
+                        maxRounds: 0,
+                        autoAdvanceScoreboard: false,
+                        autoRevealWhenAllAnswered: false,
+                      }));
+                      setHostError('');
+                      playSfx('deal');
+                    }}
+                    className={`px-3.5 py-2 rounded-2xl border-[2.5px] text-left transition cursor-pointer flex items-center gap-2.5 ${
+                      listeningExamPack === 'ielts'
+                        ? 'bg-gradient-to-r from-[#1e3a8a] via-[#1d4ed8] to-[#0369a1] text-white border-sky-300 shadow-[0_6px_18px_rgba(30,58,138,0.35)] ring-2 ring-sky-200/75'
+                        : 'bg-gradient-to-b from-white to-sky-50/95 text-[#0c2d57] border-sky-200 hover:border-sky-400 shadow-xs'
+                    }`}
+                  >
+                    <div
+                      className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-sm ${
+                        listeningExamPack === 'ielts'
+                          ? 'bg-sky-300 text-[#0c2d57]'
+                          : 'bg-sky-100 text-sky-700'
+                      }`}
+                    >
+                      <Headphones size={18} strokeWidth={2.5} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-black text-sm leading-tight truncate">
+                        Cambridge IELTS
+                      </p>
+                      <p
+                        className={`text-[11px] font-bold truncate mt-0.5 ${
+                          listeningExamPack === 'ielts' ? 'text-sky-200' : 'text-slate-600'
+                        }`}
+                      >
+                        Sections 1–4 · {CAMBRIDGE_IELTS_LISTENING_ITEMS.length} clips
+                      </p>
+                    </div>
+                    <IeltsCapLaurelIcon className="w-12 h-11 shrink-0 -my-1 drop-shadow-md" />
+                  </button>
+                </div>
+
+                {/* Section 2: Course Levels / Books / Parts / Sections */}
+                {listeningExamPack === 'flyers' ? (
+                  <div className="space-y-2.5 pt-0.5">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <BookOpen size={15} className="text-violet-700 shrink-0" />
+                        <span className="text-[11px] sm:text-xs font-black uppercase tracking-wide text-[#0c2d57]">
+                          Levels / Books
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                        {FLYERS_BOOK_TABS.map((bk) => {
+                          const bookItems = CAMBRIDGE_FLYERS_LISTENING_ITEMS.filter((it) => {
+                            if (bk.id !== 'all' && it.book !== bk.id) return false;
+                            if (flyersPartFilter !== 'all' && it.part !== flyersPartFilter) return false;
+                            return true;
+                          });
+                          const topicKey = `flyers_${bk.id.replace(/\s+/g, '_').toLowerCase()}`;
+                          const isSelected = selectedTopicId === topicKey;
+                          return (
+                            <button
+                              key={bk.id}
+                              type="button"
+                              onClick={() => {
+                                const deckCards = flyersItemsToMagicBallCards(bookItems);
+                                setCards(deckCards);
+                                const partSuffix =
+                                  flyersPartFilter === 'all' ? '' : ` · ${flyersPartFilter}`;
+                                setDeckTitle(
+                                  bk.id === 'all'
+                                    ? `Cambridge A2 Flyers (Books 1–4${partSuffix})`
+                                    : `Cambridge A2 ${bk.id}${partSuffix}`
+                                );
+                                setSelectedTopicId(topicKey);
+                                setFlyersBookFilter(bk.id);
+                                setActiveSavedGameRef(null);
+                                setSettings((s) => ({
+                                  ...s,
+                                  gameMode: 'listening',
+                                  matchFormat: 'solo',
+                                  maxRounds: 0,
+                                  autoAdvanceScoreboard: false,
+                                  autoRevealWhenAllAnswered: false,
+                                }));
+                                setHostError('');
+                                playSfx('deal');
+                              }}
+                              className={`p-2 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-2 ${
+                                isSelected
+                                  ? 'bg-gradient-to-b from-[#047857] to-[#065f46] text-white border-lime-300 shadow-md ring-2 ring-lime-200/80'
+                                  : 'bg-white/95 text-[#0c2d57] border-emerald-200 hover:border-emerald-400 shadow-xs'
+                              }`}
+                            >
+                              <div
+                                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 font-black text-xs ${
+                                  isSelected
+                                    ? 'bg-lime-300 text-emerald-950'
+                                    : 'bg-emerald-100 text-emerald-800'
+                                }`}
+                              >
+                                {bk.id === 'all' ? '1-4' : bk.id.replace('Flyers ', 'B')}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="font-black text-xs leading-tight truncate">
+                                  {bk.id === 'all' ? 'All Books' : bk.label}
+                                </p>
+                                <p
+                                  className={`text-[10px] font-bold truncate mt-0.5 ${
+                                    isSelected ? 'text-lime-200' : 'text-slate-500'
+                                  }`}
+                                >
+                                  {bookItems.length} clips
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Section 3: PARTS (Cambridge A2 Flyers) */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <ListFilter size={15} className="text-violet-700 shrink-0" />
+                        <span className="text-[11px] sm:text-xs font-black uppercase tracking-wide text-[#0c2d57]">
+                          Parts
+                        </span>
+                        <span className="text-[11px] font-bold text-[#1e3a8a]">
+                          (Cambridge A2 Flyers)
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {FLYERS_PART_TABS.map((pt) => {
+                          const active = flyersPartFilter === pt.id;
+                          return (
+                            <button
+                              key={pt.id}
+                              type="button"
+                              onClick={() => {
+                                setFlyersPartFilter(pt.id);
+                                const filtered = CAMBRIDGE_FLYERS_LISTENING_ITEMS.filter((it) => {
+                                  if (flyersBookFilter !== 'all' && it.book !== flyersBookFilter)
+                                    return false;
+                                  if (pt.id !== 'all' && it.part !== pt.id) return false;
+                                  return true;
+                                });
+                                if (filtered.length === 0) return;
+                                setCards(flyersItemsToMagicBallCards(filtered));
+                                const partSuffix = pt.id === 'all' ? '' : ` · ${pt.id}`;
+                                setDeckTitle(
+                                  flyersBookFilter === 'all'
+                                    ? `Cambridge A2 Flyers (Books 1–4${partSuffix})`
+                                    : `Cambridge A2 ${flyersBookFilter}${partSuffix}`
+                                );
+                                playSfx('deal');
+                              }}
+                              className={`px-3 py-1 rounded-full font-black text-[11px] border-2 cursor-pointer transition flex items-center gap-1.5 ${
+                                active
+                                  ? 'bg-gradient-to-b from-[#059669] to-[#065f46] text-white border-emerald-400 shadow-sm'
+                                  : 'bg-white/95 text-[#0c2d57] border-emerald-200 hover:border-emerald-400'
+                              }`}
+                            >
+                              {renderPartIcon(pt.id)}
+                              <span>{pt.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                ) : listeningExamPack === 'ket' ? (
+                  <div className="space-y-1.5 pt-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <ListFilter size={15} className="text-amber-700 shrink-0" />
+                      <span className="text-[11px] sm:text-xs font-black uppercase tracking-wide text-[#0c2d57]">
+                        Parts (Cambridge A2 Key · KET)
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {KET_PART_TABS.map((pt) => {
+                        const partItems =
+                          pt.id === 'all'
+                            ? CAMBRIDGE_KET_LISTENING_ITEMS
+                            : CAMBRIDGE_KET_LISTENING_ITEMS.filter((it) => it.part === pt.id);
+                        const topicKey = `ket_${pt.id.replace(/\s+/g, '_').toLowerCase()}`;
+                        const isSelected = ketPartFilter === pt.id && selectedTopicId.startsWith('ket_');
+                        return (
+                          <button
+                            key={pt.id}
+                            type="button"
+                            onClick={() => {
+                              setKetPartFilter(pt.id);
+                              setCards(ketItemsToMagicBallCards(partItems));
+                              setDeckTitle(
+                                pt.id === 'all'
+                                  ? 'Cambridge A2 Key (KET) Listening'
+                                  : `Cambridge A2 Key (KET) · ${pt.id}`
+                              );
+                              setSelectedTopicId(topicKey);
+                              setActiveSavedGameRef(null);
+                              setSettings((s) => ({
+                                ...s,
+                                gameMode: 'listening',
+                                matchFormat: 'solo',
+                                maxRounds: 0,
+                                autoAdvanceScoreboard: false,
+                                autoRevealWhenAllAnswered: false,
+                              }));
+                              setHostError('');
+                              playSfx('deal');
+                            }}
+                            className={`p-2 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-2 ${
+                              isSelected
+                                ? 'bg-gradient-to-b from-[#d97706] to-[#b45309] text-white border-amber-300 shadow-md ring-2 ring-amber-200/80'
+                                : 'bg-white/95 text-[#0c2d57] border-amber-200 hover:border-amber-400 shadow-xs'
+                            }`}
+                          >
+                            <div
+                              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 font-black text-xs ${
+                                isSelected
+                                  ? 'bg-amber-200 text-amber-950'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {pt.id === 'all' ? '1-5' : pt.id.replace('Part ', 'P')}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="font-black text-xs leading-tight truncate">{pt.label}</p>
+                              <p
+                                className={`text-[10px] font-bold truncate mt-0.5 ${
+                                  isSelected ? 'text-amber-100' : 'text-slate-500'
+                                }`}
+                              >
+                                {partItems.length} clips
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : listeningExamPack === 'pet' ? (
+                  <div className="space-y-1.5 pt-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <ListFilter size={15} className="text-violet-700 shrink-0" />
+                      <span className="text-[11px] sm:text-xs font-black uppercase tracking-wide text-[#0c2d57]">
+                        Parts (Cambridge B1 Preliminary · PET)
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      {PET_PART_TABS.map((pt) => {
+                        const partItems =
+                          pt.id === 'all'
+                            ? CAMBRIDGE_PET_LISTENING_ITEMS
+                            : CAMBRIDGE_PET_LISTENING_ITEMS.filter((it) => it.part === pt.id);
+                        const topicKey = `pet_${pt.id.replace(/\s+/g, '_').toLowerCase()}`;
+                        const isSelected = petPartFilter === pt.id && selectedTopicId.startsWith('pet_');
+                        return (
+                          <button
+                            key={pt.id}
+                            type="button"
+                            onClick={() => {
+                              setPetPartFilter(pt.id);
+                              setCards(petItemsToMagicBallCards(partItems));
+                              setDeckTitle(
+                                pt.id === 'all'
+                                  ? 'Cambridge B1 Preliminary (PET) Listening'
+                                  : `Cambridge B1 Preliminary (PET) · ${pt.id}`
+                              );
+                              setSelectedTopicId(topicKey);
+                              setActiveSavedGameRef(null);
+                              setSettings((s) => ({
+                                ...s,
+                                gameMode: 'listening',
+                                matchFormat: 'solo',
+                                maxRounds: 0,
+                                autoAdvanceScoreboard: false,
+                                autoRevealWhenAllAnswered: false,
+                              }));
+                              setHostError('');
+                              playSfx('deal');
+                            }}
+                            className={`p-2 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-2 ${
+                              isSelected
+                                ? 'bg-gradient-to-b from-[#6d28d9] to-[#4f46e5] text-white border-violet-300 shadow-md ring-2 ring-violet-200/80'
+                                : 'bg-white/95 text-[#0c2d57] border-violet-200 hover:border-violet-400 shadow-xs'
+                            }`}
+                          >
+                            <div
+                              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 font-black text-xs ${
+                                isSelected
+                                  ? 'bg-violet-200 text-violet-950'
+                                  : 'bg-violet-100 text-violet-800'
+                              }`}
+                            >
+                              {pt.id === 'all' ? '1-4' : pt.id.replace('Part ', 'P')}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="font-black text-xs leading-tight truncate">
+                                {pt.id === 'all' ? 'All Parts' : pt.id}
+                              </p>
+                              <p
+                                className={`text-[10px] font-bold truncate mt-0.5 ${
+                                  isSelected ? 'text-violet-200' : 'text-slate-500'
+                                }`}
+                              >
+                                {partItems.length} clips
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 pt-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <BookOpen size={15} className="text-violet-700 shrink-0" />
+                      <span className="text-[11px] sm:text-xs font-black uppercase tracking-wide text-[#0c2d57]">
+                        Sections (Cambridge IELTS)
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      {IELTS_SECTION_TABS.map((sec) => {
+                        const secItems =
+                          sec.id === 'all'
+                            ? CAMBRIDGE_IELTS_LISTENING_ITEMS
+                            : CAMBRIDGE_IELTS_LISTENING_ITEMS.filter((it) => it.section === sec.id);
+                        const topicKey = `ielts_${sec.id.replace(/\s+/g, '_').toLowerCase()}`;
+                        const isSelected = selectedTopicId === topicKey;
+                        return (
+                          <button
+                            key={sec.id}
+                            type="button"
+                            onClick={() => {
+                              const deckCards = ieltsItemsToMagicBallCards(secItems);
+                              setCards(deckCards);
+                              setDeckTitle(
+                                sec.id === 'all'
+                                  ? 'Cambridge IELTS Listening'
+                                  : `Cambridge IELTS ${sec.id}`
+                              );
+                              setSelectedTopicId(topicKey);
+                              setIeltsSectionFilter(sec.id);
+                              setActiveSavedGameRef(null);
+                              setSettings((s) => ({
+                                ...s,
+                                gameMode: 'listening',
+                                matchFormat: 'solo',
+                                maxRounds: 0,
+                                autoAdvanceScoreboard: false,
+                                autoRevealWhenAllAnswered: false,
+                              }));
+                              setHostError('');
+                              playSfx('deal');
+                            }}
+                            className={`p-2 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-2 ${
+                              isSelected
+                                ? 'bg-gradient-to-b from-[#1e3a8a] to-[#0f1f4b] text-white border-sky-300 shadow-md ring-2 ring-sky-200/80'
+                                : 'bg-white/95 text-[#0c2d57] border-sky-200 hover:border-sky-400 shadow-xs'
+                            }`}
+                          >
+                            <div
+                              className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 font-black text-xs ${
+                                isSelected
+                                  ? 'bg-sky-300 text-[#0c2d57]'
+                                  : 'bg-sky-100 text-sky-700'
+                              }`}
+                            >
+                              {sec.id === 'all' ? '1-4' : sec.id.replace('Section ', 'S')}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="font-black text-xs leading-tight truncate">
+                                {sec.id === 'all' ? 'All Sections' : sec.id}
+                              </p>
+                              <p
+                                className={`text-[10px] font-bold truncate mt-0.5 ${
+                                  isSelected ? 'text-sky-200' : 'text-slate-500'
+                                }`}
+                              >
+                                {secItems.length} clips
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Active Deck Pill Strip */}
+                <div className="rounded-full bg-white/95 border-2 border-sky-200/90 shadow-xs px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Headphones size={17} className="text-[#1d4ed8] shrink-0" strokeWidth={2.5} />
+                    <span className="font-black text-xs sm:text-sm text-[#0c2d57] truncate">
+                      {deckTitle}
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-500 shrink-0">
+                      ({cards.length} clips)
+                    </span>
+                  </div>
+                  <span className="px-3 py-0.5 rounded-full bg-sky-100/90 text-[#0369a1] border border-sky-300 text-[11px] font-black shrink-0 inline-flex items-center gap-1.5">
+                    <Activity size={12} className="text-sky-600" />
+                    <span>Listening Dictation · Continuous · +1 pt / word</span>
+                  </span>
+                </div>
+              </div>
+
+              {/* Teams (Single Device) OR Multiplayer Options Strip */}
+              {playMode === 'single' ? (
+                <div className="rounded-full bg-white/95 border-2 border-sky-200/90 shadow-xs px-4 py-2 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Users size={17} className="text-violet-700 shrink-0" />
+                    <span className="font-black text-xs sm:text-sm text-[#0c2d57] uppercase tracking-wide">
+                      Teams
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {[2, 3, 4, 5, 6].map((cnt) => (
+                      <button
+                        key={cnt}
+                        type="button"
+                        onClick={() => setSingleTeamCount(cnt)}
+                        className={`w-9 h-8 sm:w-10 sm:h-9 rounded-xl font-black text-sm border-2 transition cursor-pointer ${
+                          singleTeamCount === cnt
+                            ? 'bg-[#0c2d57] text-amber-300 border-[#0c2d57] shadow-md scale-105'
+                            : 'bg-white text-[#0c2d57] border-sky-300 hover:border-sky-500'
+                        }`}
+                      >
+                        {cnt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-2 rounded-2xl bg-white/95 border-2 border-sky-200/90 px-4 py-2.5 shadow-xs">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-black uppercase tracking-wide text-[#0c2d57]">
+                      Leaderboard
+                    </label>
+                    <div className="flex items-center gap-2 py-1.5 px-3 rounded-full bg-[#0c2d57] text-white font-black text-xs">
+                      <Users size={14} className="text-sky-300 shrink-0" />
+                      <span className="truncate">Individual Student Names (+1 pt / word)</span>
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-black uppercase tracking-wide text-[#0c2d57]">
+                      Rounds &amp; Order
+                    </label>
+                    <div className="flex items-center gap-1">
+                      {[10, 15, 0].map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setSettings((s) => ({ ...s, maxRounds: r }))}
+                          className={`flex-1 py-1.5 px-2 rounded-full font-black text-xs border-2 cursor-pointer whitespace-nowrap ${
+                            settings.maxRounds === r
+                              ? 'bg-[#0c2d57] text-amber-300 border-[#0c2d57]'
+                              : 'bg-white text-[#0c2d57] border-sky-300'
+                          }`}
+                        >
+                          {r === 0 ? 'Until Host Ends' : r}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSettings((s) => ({
+                            ...s,
+                            questionOrder: s.questionOrder === 'random' ? 'ordered' : 'random',
+                          }))
+                        }
+                        className={`py-1.5 px-2.5 rounded-full font-black text-xs border-2 cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                          settings.questionOrder === 'random'
+                            ? 'bg-sky-600 text-white border-sky-700'
+                            : 'bg-white text-slate-600 border-sky-300'
+                        }`}
+                      >
+                        <Shuffle size={12} />
+                        <span>{settings.questionOrder === 'random' ? 'Shuffle' : 'Ordered'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {hostError && (
+                <div className="px-3 py-2 rounded-xl bg-rose-100 border border-rose-300 text-rose-800 text-xs font-bold text-center">
+                  {hostError}
+                </div>
+              )}
+
+              {/* Hero Gold-Rimmed Royal-Blue Play / Host CTA Button */}
+              <div className="flex justify-center pt-1">
+                {playMode === 'single' ? (
+                  <button
+                    type="button"
+                    onClick={handleStartSingleDevice}
+                    className="px-8 sm:px-11 py-3 rounded-full bg-gradient-to-b from-[#38a3ff] via-[#1d64ec] to-[#0d3b9c] hover:brightness-110 active:translate-y-0.5 text-white font-black text-base sm:text-lg border-[3px] border-amber-300 ring-4 ring-amber-400/40 shadow-[0_8px_24px_rgba(12,45,87,0.45),inset_0_2px_6px_rgba(255,255,255,0.55)] flex items-center justify-center gap-2.5 cursor-pointer transition max-w-full"
+                  >
+                    <Play size={20} className="fill-white shrink-0" />
+                    <span className="truncate">Play · {deckTitle}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isHosting}
+                    onClick={() => {
+                      if (!isHosting) void handleHostMultiplayer();
+                    }}
+                    className={`px-8 sm:px-11 py-3 rounded-full bg-gradient-to-b from-[#38a3ff] via-[#1d64ec] to-[#0d3b9c] hover:brightness-110 active:translate-y-0.5 text-white font-black text-base sm:text-lg border-[3px] border-amber-300 ring-4 ring-amber-400/40 shadow-[0_8px_24px_rgba(12,45,87,0.45),inset_0_2px_6px_rgba(255,255,255,0.55)] flex items-center justify-center gap-2.5 cursor-pointer transition max-w-full ${
+                      isHosting ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                  >
+                    <ArrowRight size={20} className="shrink-0" />
+                    <span className="truncate">
+                      {isHosting ? 'Creating Room...' : `Host Now · ${deckTitle}`}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Mobile/Tablet Big Character Portrait Showcase (when widescreen backdrop edges crop) */}
+            <div className="lg:hidden grid grid-cols-2 gap-3 w-full max-w-[420px] mt-4">
+              <div className="aspect-[3/4] rounded-[24px] overflow-hidden border-[3px] border-white shadow-[0_10px_24px_rgba(12,45,87,0.35)] ring-2 ring-sky-300/80">
+                <img
+                  src={listenUpBoyBig}
+                  alt="ListenUp! boy listener"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <div className="aspect-[3/4] rounded-[24px] overflow-hidden border-[3px] border-white shadow-[0_10px_24px_rgba(12,45,87,0.35)] ring-2 ring-pink-300/80">
+                <img
+                  src={listenUpGirlBig}
+                  alt="ListenUp! girl listener"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="h-1" />
+        </div>
+      ) : (
+        <GameBackground>
+          <div className="min-h-screen w-full flex flex-col items-center justify-center py-2.5 sm:py-3 px-3 sm:px-5">
+            <div className="w-full max-w-[1040px] flex items-center justify-between gap-2 mb-2.5 sm:mb-3">
           <button
             type="button"
             onClick={onExit}
@@ -3457,6 +4617,8 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           </div>
         </MainGamePanel>
       </div>
+        </GameBackground>
+      )}
 
       {/* MODAL 1: SINGLE PRELOADED TOPICS FOLDER */}
       {showTopicsFolder && (
@@ -4092,7 +5254,13 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           >
             <div
               className={`px-5 py-4 text-white flex items-center justify-between gap-3 ${
-                listeningExamPack === 'flyers' ? 'bg-emerald-800' : 'bg-[#172554]'
+                listeningExamPack === 'flyers'
+                  ? 'bg-emerald-800'
+                  : listeningExamPack === 'ket'
+                  ? 'bg-amber-700'
+                  : listeningExamPack === 'pet'
+                  ? 'bg-violet-800'
+                  : 'bg-[#172554]'
               }`}
             >
               <div className="flex items-center gap-3 min-w-0">
@@ -4100,6 +5268,10 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                   className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
                     listeningExamPack === 'flyers'
                       ? 'bg-lime-300 text-emerald-950'
+                      : listeningExamPack === 'ket'
+                      ? 'bg-amber-200 text-amber-950'
+                      : listeningExamPack === 'pet'
+                      ? 'bg-violet-200 text-violet-950'
                       : 'bg-sky-400 text-slate-950'
                   }`}
                 >
@@ -4109,9 +5281,13 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                   <h3 className="text-lg sm:text-xl font-black truncate">
                     {listeningExamPack === 'flyers'
                       ? `Cambridge A2 Flyers Listening (${CAMBRIDGE_FLYERS_LISTENING_ITEMS.length} Clips)`
+                      : listeningExamPack === 'ket'
+                      ? `Cambridge A2 Key (KET) Listening (${CAMBRIDGE_KET_LISTENING_ITEMS.length} Clips)`
+                      : listeningExamPack === 'pet'
+                      ? `Cambridge B1 Preliminary (PET) Listening (${CAMBRIDGE_PET_LISTENING_ITEMS.length} Clips)`
                       : `Cambridge IELTS Listening (${CAMBRIDGE_IELTS_LISTENING_ITEMS.length} Clips)`}
                   </h3>
-                  <p className="text-xs font-bold text-sky-200 truncate">
+                  <p className="text-xs font-bold text-white/85 truncate">
                     Short 4–5 second audio dictations · Students type what they hear · +1 pt per correct word
                   </p>
                 </div>
@@ -4129,7 +5305,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
             </div>
 
             <div className="p-4 bg-sky-50 border-b border-sky-200 space-y-2.5">
-              {/* Exam Pack Switch Tabs inside Modal */}
+              {/* Course Switch Tabs inside Modal */}
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -4143,7 +5319,35 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                       : 'bg-white text-emerald-900 border-emerald-300 hover:border-emerald-500'
                   }`}
                 >
-                  Cambridge A2 Flyers ({CAMBRIDGE_FLYERS_LISTENING_ITEMS.length})
+                  A2 Flyers ({CAMBRIDGE_FLYERS_LISTENING_ITEMS.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopListeningAudio();
+                    setListeningExamPack('ket');
+                  }}
+                  className={`px-3.5 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer transition ${
+                    listeningExamPack === 'ket'
+                      ? 'bg-amber-600 text-white border-amber-700 shadow'
+                      : 'bg-white text-amber-900 border-amber-300 hover:border-amber-500'
+                  }`}
+                >
+                  A2 Key · KET ({CAMBRIDGE_KET_LISTENING_ITEMS.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopListeningAudio();
+                    setListeningExamPack('pet');
+                  }}
+                  className={`px-3.5 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer transition ${
+                    listeningExamPack === 'pet'
+                      ? 'bg-violet-700 text-white border-violet-800 shadow'
+                      : 'bg-white text-violet-900 border-violet-300 hover:border-violet-500'
+                  }`}
+                >
+                  B1 Preliminary · PET ({CAMBRIDGE_PET_LISTENING_ITEMS.length})
                 </button>
                 <button
                   type="button"
@@ -4157,7 +5361,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                       : 'bg-white text-[#1e3a8a] border-sky-300 hover:border-sky-500'
                   }`}
                 >
-                  Cambridge IELTS ({CAMBRIDGE_IELTS_LISTENING_ITEMS.length})
+                  IELTS ({CAMBRIDGE_IELTS_LISTENING_ITEMS.length})
                 </button>
               </div>
 
@@ -4205,6 +5409,46 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                     })}
                   </div>
                 </div>
+              ) : listeningExamPack === 'ket' ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {KET_PART_TABS.map((pt) => {
+                    const active = ketPartFilter === pt.id;
+                    return (
+                      <button
+                        key={pt.id}
+                        type="button"
+                        onClick={() => setKetPartFilter(pt.id)}
+                        className={`px-3 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer transition ${
+                          active
+                            ? 'bg-amber-600 text-white border-amber-700'
+                            : 'bg-white text-amber-900 border-amber-300 hover:border-amber-500'
+                        }`}
+                      >
+                        {pt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : listeningExamPack === 'pet' ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {PET_PART_TABS.map((pt) => {
+                    const active = petPartFilter === pt.id;
+                    return (
+                      <button
+                        key={pt.id}
+                        type="button"
+                        onClick={() => setPetPartFilter(pt.id)}
+                        className={`px-3 py-1.5 rounded-xl font-black text-xs border-2 cursor-pointer transition ${
+                          active
+                            ? 'bg-violet-700 text-white border-violet-800'
+                            : 'bg-white text-violet-900 border-violet-300 hover:border-violet-500'
+                        }`}
+                      >
+                        {pt.label}
+                      </button>
+                    );
+                  })}
+                </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {IELTS_SECTION_TABS.map((tab) => {
@@ -4240,11 +5484,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                     type="text"
                     value={ieltsSearch}
                     onChange={(e) => setIeltsSearch(e.target.value)}
-                    placeholder={
-                      listeningExamPack === 'flyers'
-                        ? 'Search Flyers book, part, topic, or sentence (e.g. camel, castle, colour)...'
-                        : 'Search topic or sentence (e.g. booking, museum, climate)...'
-                    }
+                    placeholder="Search topic, part, or sentence..."
                     className="w-full pl-9 pr-3 py-2 rounded-xl border-2 border-sky-200 bg-white font-bold text-sm outline-none focus:border-sky-500"
                   />
                 </div>
@@ -4277,6 +5517,48 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                       setCards(deckCards);
                       setDeckTitle(label);
                       setSelectedTopicId(`flyers_${flyersBookFilter.replace(/\s+/g, '_').toLowerCase()}`);
+                    } else if (listeningExamPack === 'ket') {
+                      const filtered = CAMBRIDGE_KET_LISTENING_ITEMS.filter((item) => {
+                        if (ketPartFilter !== 'all' && item.part !== ketPartFilter) return false;
+                        if (!q) return true;
+                        return (
+                          item.topic.toLowerCase().includes(q) ||
+                          item.transcript.toLowerCase().includes(q) ||
+                          item.part.toLowerCase().includes(q)
+                        );
+                      });
+                      if (filtered.length === 0) return;
+                      stopListeningAudio();
+                      setCards(ketItemsToMagicBallCards(filtered));
+                      setDeckTitle(
+                        ketPartFilter === 'all'
+                          ? q
+                            ? `Cambridge A2 Key (KET) (${filtered.length})`
+                            : 'Cambridge A2 Key (KET) Listening'
+                          : `Cambridge A2 Key (KET) · ${ketPartFilter}`
+                      );
+                      setSelectedTopicId(`ket_${ketPartFilter.replace(/\s+/g, '_').toLowerCase()}`);
+                    } else if (listeningExamPack === 'pet') {
+                      const filtered = CAMBRIDGE_PET_LISTENING_ITEMS.filter((item) => {
+                        if (petPartFilter !== 'all' && item.part !== petPartFilter) return false;
+                        if (!q) return true;
+                        return (
+                          item.topic.toLowerCase().includes(q) ||
+                          item.transcript.toLowerCase().includes(q) ||
+                          item.part.toLowerCase().includes(q)
+                        );
+                      });
+                      if (filtered.length === 0) return;
+                      stopListeningAudio();
+                      setCards(petItemsToMagicBallCards(filtered));
+                      setDeckTitle(
+                        petPartFilter === 'all'
+                          ? q
+                            ? `Cambridge B1 Preliminary (PET) (${filtered.length})`
+                            : 'Cambridge B1 Preliminary (PET) Listening'
+                          : `Cambridge B1 Preliminary (PET) · ${petPartFilter}`
+                      );
+                      setSelectedTopicId(`pet_${petPartFilter.replace(/\s+/g, '_').toLowerCase()}`);
                     } else {
                       const filtered = CAMBRIDGE_IELTS_LISTENING_ITEMS.filter((item) => {
                         if (ieltsSectionFilter !== 'all' && item.section !== ieltsSectionFilter) {
@@ -4318,6 +5600,10 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                   className={`px-4 py-2 rounded-xl text-white font-black text-xs sm:text-sm cursor-pointer shadow flex items-center gap-1.5 shrink-0 ${
                     listeningExamPack === 'flyers'
                       ? 'bg-emerald-600 hover:bg-emerald-500'
+                      : listeningExamPack === 'ket'
+                      ? 'bg-amber-600 hover:bg-amber-500'
+                      : listeningExamPack === 'pet'
+                      ? 'bg-violet-600 hover:bg-violet-500'
                       : 'bg-sky-600 hover:bg-sky-500'
                   }`}
                 >
@@ -4328,8 +5614,16 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                       ? flyersBookFilter === 'all'
                         ? 'All Flyers'
                         : flyersBookFilter
+                      : listeningExamPack === 'ket'
+                      ? ketPartFilter === 'all'
+                        ? 'All KET'
+                        : `KET ${ketPartFilter}`
+                      : listeningExamPack === 'pet'
+                      ? petPartFilter === 'all'
+                        ? 'All PET'
+                        : `PET ${petPartFilter}`
                       : ieltsSectionFilter === 'all'
-                      ? 'All Clips'
+                      ? 'All IELTS'
                       : ieltsSectionFilter}
                   </span>
                 </button>
@@ -4354,6 +5648,38 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                       }).map((item) => ({
                         id: item.id,
                         badge: `${item.book} · ${item.part}`,
+                        topic: item.topic,
+                        transcript: item.transcript,
+                        durationSec: item.durationSec,
+                      }))
+                    : listeningExamPack === 'ket'
+                    ? CAMBRIDGE_KET_LISTENING_ITEMS.filter((item) => {
+                        if (ketPartFilter !== 'all' && item.part !== ketPartFilter) return false;
+                        if (!q) return true;
+                        return (
+                          item.topic.toLowerCase().includes(q) ||
+                          item.transcript.toLowerCase().includes(q) ||
+                          item.part.toLowerCase().includes(q)
+                        );
+                      }).map((item) => ({
+                        id: item.id,
+                        badge: `KET · ${item.part}`,
+                        topic: item.topic,
+                        transcript: item.transcript,
+                        durationSec: item.durationSec,
+                      }))
+                    : listeningExamPack === 'pet'
+                    ? CAMBRIDGE_PET_LISTENING_ITEMS.filter((item) => {
+                        if (petPartFilter !== 'all' && item.part !== petPartFilter) return false;
+                        if (!q) return true;
+                        return (
+                          item.topic.toLowerCase().includes(q) ||
+                          item.transcript.toLowerCase().includes(q) ||
+                          item.part.toLowerCase().includes(q)
+                        );
+                      }).map((item) => ({
+                        id: item.id,
+                        badge: `PET · ${item.part}`,
                         topic: item.topic,
                         transcript: item.transcript,
                         durationSec: item.durationSec,
@@ -4385,6 +5711,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                 }
                 return displayItems.map((item, idx) => {
                   const isPreviewing = previewPlayingId === item.id;
+                  const isPreviewLoading = previewLoadingId === item.id;
                   return (
                     <div
                       key={item.id}
@@ -4393,20 +5720,27 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (isPreviewing) {
+                          if (isPreviewing || isPreviewLoading) {
                             stopListeningAudio();
                           } else {
-                            playListeningAudio(item.transcript, item.durationSec, 1, item.id);
+                            playListeningAudio(item.transcript, item.durationSec, 1, item.id, {
+                              course: listeningExamPack,
+                              section: item.badge,
+                              topic: item.topic,
+                              clipId: item.id,
+                            });
                           }
                         }}
                         className={`w-10 h-10 rounded-xl border-2 flex items-center justify-center shrink-0 cursor-pointer transition ${
-                          isPreviewing
+                          isPreviewing || isPreviewLoading
                             ? 'bg-sky-500 border-sky-600 text-white'
                             : 'bg-white border-sky-300 text-sky-600 hover:bg-sky-50'
                         }`}
-                        title="Preview audio clip"
+                        title="Preview Cambridge studio voice"
                       >
-                        {isPreviewing ? (
+                        {isPreviewLoading ? (
+                          <Loader2 size={15} className="animate-spin" />
+                        ) : isPreviewing ? (
                           <Square size={14} className="fill-current" />
                         ) : (
                           <Play size={15} className="fill-current ml-0.5" />
@@ -4422,6 +5756,10 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
                             className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
                               listeningExamPack === 'flyers'
                                 ? 'bg-emerald-100 text-emerald-800'
+                                : listeningExamPack === 'ket'
+                                ? 'bg-amber-100 text-amber-900'
+                                : listeningExamPack === 'pet'
+                                ? 'bg-violet-100 text-violet-900'
                                 : 'bg-sky-100 text-sky-800'
                             }`}
                           >
@@ -4446,7 +5784,7 @@ export const MagicBallHostDashboard: React.FC<MagicBallHostDashboardProps> = ({
           </div>
         </div>
       )}
-    </GameBackground>
+    </>
   );
 };
 

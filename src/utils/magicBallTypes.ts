@@ -607,34 +607,86 @@ export function isMagicBallListeningDeck(cards: MagicBallCard[]): boolean {
   return cards.some((c) => Boolean(c?.isListeningCard));
 }
 
+const UK_US_SPELLING_MAP: Record<string, string> = {
+  colour: 'color',
+  colours: 'colors',
+  coloured: 'colored',
+  colouring: 'coloring',
+  colourful: 'colorful',
+  favourite: 'favorite',
+  favourites: 'favorites',
+  centre: 'center',
+  centres: 'centers',
+  harbour: 'harbor',
+  harbours: 'harbors',
+  neighbourhood: 'neighborhood',
+  neighbourhoods: 'neighborhoods',
+  practise: 'practice',
+  practises: 'practices',
+  practised: 'practiced',
+  practising: 'practicing',
+  realise: 'realize',
+  realises: 'realizes',
+  realised: 'realized',
+  organise: 'organize',
+  organised: 'organized',
+  artefact: 'artifact',
+  artefacts: 'artifacts',
+  woollen: 'woolen',
+  programme: 'program',
+  programmes: 'programs',
+  theatre: 'theater',
+  theatres: 'theaters',
+  travelled: 'traveled',
+  travelling: 'traveling',
+  cancelled: 'canceled',
+  towards: 'toward',
+  grey: 'gray',
+  cheque: 'check',
+  catalogue: 'catalog',
+  dialogue: 'dialog',
+  metre: 'meter',
+  metres: 'meters',
+  kilometre: 'kilometer',
+  kilometres: 'kilometers',
+  litre: 'liter',
+  litres: 'liters',
+  mum: 'mom',
+  mums: 'moms',
+  checkup: 'checkup',
+  oclock: 'oclock',
+};
+
 function normalizeDictationWord(raw: string): string {
-  return String(raw || '')
+  const cleaned = String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[’']/g, "'")
-    .replace(/[^a-z0-9'-]/g, '')
-    .replace(/^-+|-+$/g, '')
-    .replace(/-/g, '');
+    .replace(/[’']/g, '')
+    .replace(/[^a-z0-9]/g, '');
+  return UK_US_SPELLING_MAP[cleaned] || cleaned;
+}
+
+function tokenizeDictationText(raw: string): string[] {
+  return String(raw || '')
+    .trim()
+    .replace(/([a-zA-Z0-9])-([a-zA-Z0-9])/g, '$1 $2')
+    .split(/\s+/)
+    .map((w) => w.replace(/^[.,!?;:"()[\]—–-]+|[.,!?;:"()[\]—–-]+$/g, ''))
+    .filter(Boolean);
 }
 
 /**
- * Word-by-word LCS alignment grading for IELTS Listening dictation.
- * Awards +1 point per correctly matched word without cascading penalties when a word is skipped.
+ * Word-by-word LCS alignment grading for Cambridge Listening dictation.
+ * Awards +1 point per correctly matched word without cascading penalties when a word is skipped,
+ * while fairly accepting UK/US spelling variants, contractions, accents, and hyphen spacing.
  */
 export function scoreDictationWords(
   typedRaw: string,
   expectedRaw: string
 ): MagicBallListeningResult {
-  const expectedDisplay = String(expectedRaw || '')
-    .trim()
-    .split(/\s+/)
-    .map((w) => w.replace(/^[.,!?;:"()[\]]+|[.,!?;:"()[\]]+$/g, ''))
-    .filter(Boolean);
-
-  const typedDisplay = String(typedRaw || '')
-    .trim()
-    .split(/\s+/)
-    .map((w) => w.replace(/^[.,!?;:"()[\]]+|[.,!?;:"()[\]]+$/g, ''))
-    .filter(Boolean);
+  const expectedDisplay = tokenizeDictationText(expectedRaw);
+  const typedDisplay = tokenizeDictationText(typedRaw);
 
   const expNorm = expectedDisplay.map(normalizeDictationWord);
   const typNorm = typedDisplay.map(normalizeDictationWord);

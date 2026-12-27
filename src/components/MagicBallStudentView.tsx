@@ -20,6 +20,12 @@ import {
 import { FlashcardMediaThumb } from './flashcardGames/flashcardGameUtils';
 import magicBallCardArt from '../assets/images/flashcard_magic_ball_1798021015446.jpg';
 import listenUpCardArt from '../assets/images/cards/listen-up-card.jpg';
+import {
+  ListenUpLogo3D,
+  listenUpBoyBig,
+  listenUpGirlBig,
+  listenUpStageBg,
+} from './ListenUpArtwork';
 
 export interface MagicBallStudentViewProps {
   gameVariant?: 'magic-ball' | 'listen-up';
@@ -290,8 +296,18 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
       previewRoom?.gameMode !== 'listening' &&
       !isListenUpBrand;
     return (
-      <div className="min-h-screen w-full bg-gradient-to-br from-[#070d20] via-[#10204d] to-[#1d1245] text-white flex flex-col items-center justify-center p-4">
-        <div className="w-full max-w-md rounded-3xl bg-slate-900/90 border-2 border-sky-400/30 p-6 shadow-2xl space-y-5">
+      <div
+        className={`min-h-screen w-full text-white flex flex-col items-center justify-center p-4 relative ${
+          isListenUpBrand
+            ? 'bg-cover bg-center bg-no-repeat'
+            : 'bg-gradient-to-br from-[#070d20] via-[#10204d] to-[#1d1245]'
+        }`}
+        style={isListenUpBrand ? { backgroundImage: `url(${listenUpStageBg})` } : undefined}
+      >
+        {isListenUpBrand && (
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-sky-950/45 via-sky-950/35 to-slate-950/60" />
+        )}
+        <div className="relative z-10 w-full max-w-md rounded-3xl bg-slate-900/92 border-2 border-sky-400/45 p-6 shadow-2xl space-y-5 backdrop-blur-md">
           <div className="flex items-center justify-between">
             <button
               type="button"
@@ -301,15 +317,43 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
               <ArrowLeft size={18} />
             </button>
             <div className="flex items-center gap-2">
-              <img
-                src={brandArt}
-                alt={brandName}
-                className="w-9 h-9 rounded-xl object-cover border-2 border-amber-300"
-              />
-              <span className="font-black text-lg tracking-tight">{brandName}</span>
+              {isListenUpBrand ? (
+                <ListenUpLogo3D compact />
+              ) : (
+                <>
+                  <img
+                    src={brandArt}
+                    alt={brandName}
+                    referrerPolicy="no-referrer"
+                    className="w-9 h-9 rounded-xl object-cover border-2 border-amber-300"
+                  />
+                  <span className="font-black text-lg tracking-tight">{brandName}</span>
+                </>
+              )}
             </div>
             <div className="w-9" />
           </div>
+
+          {isListenUpBrand && (
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="aspect-[4/3] rounded-2xl overflow-hidden border-2 border-sky-300/80 shadow-md">
+                <img
+                  src={listenUpBoyBig}
+                  alt="ListenUp! boy listener"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover object-top"
+                />
+              </div>
+              <div className="aspect-[4/3] rounded-2xl overflow-hidden border-2 border-pink-300/80 shadow-md">
+                <img
+                  src={listenUpGirlBig}
+                  alt="ListenUp! girl listener"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover object-top"
+                />
+              </div>
+            </div>
+          )}
 
           <form onSubmit={handleJoin} className="space-y-4">
             <div className="space-y-1.5">
@@ -502,10 +546,25 @@ export const MagicBallStudentView: React.FC<MagicBallStudentViewProps> = ({
             </button>
           </div>
         ) : roomState.phase === 'LOBBY' ? (
-          <div className="w-full rounded-3xl bg-slate-900/85 border-2 border-sky-400/30 p-7 text-center space-y-4 shadow-2xl">
+          <div className="w-full rounded-3xl bg-slate-900/90 border-2 border-sky-400/40 p-6 sm:p-7 text-center space-y-4 shadow-2xl backdrop-blur-md">
             {isListeningMode || gameVariant === 'listen-up' ? (
-              <div className="w-20 h-20 mx-auto rounded-3xl bg-gradient-to-br from-sky-400 via-blue-600 to-pink-500 border-4 border-white flex items-center justify-center shadow-lg animate-bounce">
-                <Headphones size={38} className="text-white" />
+              <div className="flex items-center justify-center gap-3">
+                <div className="w-28 sm:w-32 aspect-[3/4] rounded-2xl overflow-hidden border-[3px] border-white shadow-lg ring-2 ring-sky-300">
+                  <img
+                    src={listenUpBoyBig}
+                    alt="ListenUp! boy listener"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="w-28 sm:w-32 aspect-[3/4] rounded-2xl overflow-hidden border-[3px] border-white shadow-lg ring-2 ring-pink-300">
+                  <img
+                    src={listenUpGirlBig}
+                    alt="ListenUp! girl listener"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
               </div>
             ) : (
               <div className="w-20 h-20 mx-auto rounded-full bg-gradient-to-b from-red-500 via-red-600 to-white border-4 border-slate-950 flex items-center justify-center relative overflow-hidden shadow-lg animate-bounce">

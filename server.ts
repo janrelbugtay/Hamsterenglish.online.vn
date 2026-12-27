@@ -7,6 +7,7 @@ import { GoogleGenAI, Type, ThinkingLevel, GenerateVideosOperation } from "@goog
 import multer from "multer";
 import { WebSocketServer, WebSocket } from "ws";
 import { registerHammyRoutes } from "./server/hammy/routes";
+import { registerListenUpTtsRoutes } from "./server/listenUpTts";
 import { attachHammyLiveVoiceServer } from "./server/hammy/liveVoice";
 import {
   MAX_AI_BOTS,
@@ -187,6 +188,9 @@ async function startServer() {
 
   // Mount HAMMY AI orchestration & session endpoints
   registerHammyRoutes(app, { getAiClient, formatGeminiError: recordGeminiFailure });
+
+  // Mount ListenUp! Cambridge Studio Natural Voice TTS endpoints
+  registerListenUpTtsRoutes(app, { getResolvedGeminiKey });
 
   // Persistent Server-Side Platform Cache (Games, Registered Users, Activities, Page Visits, Homework)
   const PLATFORM_CACHE_FILE = path.resolve("./.platform-cache.json");
