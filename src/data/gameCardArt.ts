@@ -15,7 +15,7 @@ import rollerCoasterQuizCardImg from "../assets/images/cards/roller-coaster-quiz
 import yogaQuizCardImg from "../assets/images/cards/yoga-quiz-card.jpg";
 import pushWarsCardImg from "../assets/images/cards/push-wars-card.jpg";
 import mysteryBoxCardImg from "../assets/images/cards/mystery-box-card.jpg";
-import neonChainCardImg from "../assets/images/cards/neon-chain-card.jpg";
+import neonChainCardImg from "../assets/images/word_chain_card_1798437957405.jpg";
 import bubbleIslandCardImg from "../assets/images/cards/bubble-island-card.jpg";
 import sharkAttackCardImg from "../assets/images/cards/shark-attack-card.jpg";
 import familyFeudCardImg from "../assets/images/cards/family-feud-card.jpg";

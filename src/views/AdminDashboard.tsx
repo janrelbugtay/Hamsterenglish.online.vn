@@ -349,7 +349,7 @@ const APP_GAMES = [
   { id: "sumo", title: "Hamster Combat", category: "Board Trivia & Team Games", imageUrl: hamsterCombatCardImg, icon: "⚔️" },
   { id: "push-wars", title: "Push Wars", category: "Board Trivia & Team Games", imageUrl: pushWarsCardImg, icon: "💥" },
   { id: "mystery-box", title: "Mystery Box", category: "Board Trivia & Team Games", imageUrl: mysteryBoxCardImg, icon: "🎁" },
-  { id: "neon-chain", title: "Neon Chain", category: "Board Trivia & Team Games", imageUrl: neonChainCardImg, icon: "⚡" },
+  { id: "neon-chain", title: "Word Chain", category: "Board Trivia & Team Games", imageUrl: neonChainCardImg, icon: "🔗" },
   { id: "bubble-sentence-pro", title: "Bubble Island", category: "Board Trivia & Team Games", imageUrl: bubbleIslandCardImg, icon: "🏝️" },
   { id: "shark-attack", title: "Shark Attack", category: "Board Trivia & Team Games", imageUrl: sharkAttackCardImg, icon: "🦈" },
   { id: "family-feud", title: "Family Feud", category: "Board Trivia & Team Games", imageUrl: familyFeudCardImg, icon: "👨‍👩‍👧‍👦" },

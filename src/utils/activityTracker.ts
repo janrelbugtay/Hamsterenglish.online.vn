@@ -498,7 +498,7 @@ export function getGameTypeMeta(gameType: string = ''): { name: string; icon: st
     return { name: 'Noise Control', icon: '🐹', color: 'text-purple-600', badgeBg: 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300' };
   }
   if (norm.includes('neon') || norm.includes('chain')) {
-    return { name: 'Neon Chain', icon: '⚡', color: 'text-cyan-600', badgeBg: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/40 dark:text-cyan-300' };
+    return { name: 'Word Chain', icon: '🔗', color: 'text-sky-600', badgeBg: 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300' };
   }
   if (norm.includes('flashcard')) {
     return { name: 'Flashcard', icon: '🃏', color: 'text-indigo-600', badgeBg: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300' };

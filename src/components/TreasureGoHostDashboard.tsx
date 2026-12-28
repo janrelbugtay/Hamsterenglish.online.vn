@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { motion, AnimatePresence, MotionConfig } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import Papa from 'papaparse';
 import Confetti from 'react-confetti';
@@ -21,6 +22,7 @@ import {
   FolderOpen,
   Gamepad2,
   Gift,
+  Heart,
   Image as ImageIcon,
   Library,
   Loader2,
@@ -102,10 +104,131 @@ import {
   MainGamePanel,
 } from './MysteryBox3DLobby';
 import { FullscreenButton } from './FullscreenButton';
+import {
+  ExpandableSearchBar,
+  HoldToConfirmButton,
+  LISTENUP_SNAPPY,
+  LISTENUP_SOFT,
+  LISTENUP_SPRING,
+  LiquidHeartButton,
+  MagneticButton,
+  MorphActionButton,
+  RollingNumber,
+  SquashToggleButton,
+  VelocityTiltCard,
+} from './ListenUpMotion';
 import treasureCardImg from '../assets/images/treasure_chest_blank_shield_1795603185465.jpg';
 import hamsterScannerImg from '../assets/images/gift_hunt_hamster_ar_1798103837942.jpg';
 import chestOpenGoldImg from '../assets/images/gift_hunt_magic_box_1798103837670.jpg';
 import giftChristmasBoxImg from '../assets/images/gift_hunt_magic_box_1798103837670.jpg';
+import treasureGoStageBg from '../assets/images/treasure_go_stage_bg_1798396014123.jpg';
+
+const TreasureGoLogo3D: React.FC = () => (
+  <div className="relative inline-flex items-center justify-center select-none pointer-events-none">
+    <svg
+      viewBox="0 0 380 156"
+      className="w-[235px] sm:w-[290px] h-auto drop-shadow-[0_8px_18px_rgba(15,33,82,0.5)]"
+      aria-label="TREASURE GO!"
+    >
+      <defs>
+        <linearGradient id="tgGoldTop" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fef9c3" />
+          <stop offset="48%" stopColor="#fde047" />
+          <stop offset="100%" stopColor="#f59e0b" />
+        </linearGradient>
+        <linearGradient id="tgOrangeGo" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fed7aa" />
+          <stop offset="45%" stopColor="#fb923c" />
+          <stop offset="100%" stopColor="#ea580c" />
+        </linearGradient>
+        <linearGradient id="tgShield" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#1d4ed8" />
+          <stop offset="100%" stopColor="#172554" />
+        </linearGradient>
+      </defs>
+
+      {/* Subtle sunlit rays behind badge */}
+      <g stroke="#fde047" strokeWidth="3.5" strokeLinecap="round" opacity="0.92">
+        <line x1="88" y1="26" x2="70" y2="14" />
+        <line x1="292" y1="26" x2="310" y2="14" />
+        <line x1="58" y1="48" x2="38" y2="40" />
+        <line x1="322" y1="48" x2="342" y2="40" />
+        <line x1="130" y1="20" x2="122" y2="6" />
+        <line x1="250" y1="20" x2="258" y2="6" />
+      </g>
+
+      {/* Golden compass crown perched on top */}
+      <g transform="translate(190, 26)">
+        <circle cx="0" cy="0" r="20" fill="#172554" stroke="#facc15" strokeWidth="4.5" />
+        <circle cx="0" cy="0" r="12" fill="#0284c7" />
+        <polygon points="0,-9 4,0 0,3 -4,0" fill="#fde047" />
+        <polygon points="0,9 4,0 0,-3 -4,0" fill="#f97316" />
+        <circle cx="0" cy="0" r="2.6" fill="#ffffff" />
+      </g>
+
+      {/* Backing ribbon shield */}
+      <path
+        d="M 42 62 Q 190 32 338 62 L 318 110 Q 190 146 62 110 Z"
+        fill="url(#tgShield)"
+        stroke="#facc15"
+        strokeWidth="5"
+        strokeLinejoin="round"
+      />
+
+      {/* Flanking 5-point stars */}
+      <polygon
+        points="40,68 45,78 56,79 48,87 50,98 40,92 30,98 32,87 24,79 35,78"
+        fill="#fde047"
+        stroke="#172554"
+        strokeWidth="3.2"
+        strokeLinejoin="round"
+      />
+      <polygon
+        points="340,68 345,78 356,79 348,87 350,98 340,92 330,98 332,87 324,79 335,78"
+        fill="#fde047"
+        stroke="#172554"
+        strokeWidth="3.2"
+        strokeLinejoin="round"
+      />
+
+      {/* TREASURE text */}
+      <text
+        x="190"
+        y="86"
+        textAnchor="middle"
+        fontFamily="'Fredoka', 'Nunito', 'Arial Black', sans-serif"
+        fontWeight="900"
+        fontSize="46"
+        letterSpacing="1.2"
+        stroke="#172554"
+        strokeWidth="12"
+        strokeLinejoin="round"
+        paintOrder="stroke"
+        fill="url(#tgGoldTop)"
+      >
+        TREASURE
+      </text>
+
+      {/* GO! text */}
+      <text
+        x="190"
+        y="134"
+        textAnchor="middle"
+        fontFamily="'Fredoka', 'Nunito', 'Arial Black', sans-serif"
+        fontWeight="900"
+        fontSize="50"
+        letterSpacing="2"
+        stroke="#172554"
+        strokeWidth="13"
+        strokeLinejoin="round"
+        paintOrder="stroke"
+        fill="url(#tgOrangeGo)"
+      >
+        GO!
+      </text>
+    </svg>
+  </div>
+);
 
 type HostTab = 'control' | 'map' | 'questions' | 'reports';
 type HostViewPhase = 'SETUP' | 'LOBBY' | 'LIVE';
@@ -329,6 +452,56 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
     Boolean(initialGame?.editMode)
   );
   const [showModeSwitcherModal, setShowModeSwitcherModal] = useState<boolean>(false);
+
+  // ListenUp-matched UI transition states
+  const [hostLaunchStatus, setHostLaunchStatus] = useState<'idle' | 'loading' | 'success'>('idle');
+  const [questionsModalOrigin, setQuestionsModalOrigin] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [gamesPickerOrigin, setGamesPickerOrigin] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [questionsSearch, setQuestionsSearch] = useState<string>('');
+  const [showFavoriteQuestionsOnly, setShowFavoriteQuestionsOnly] = useState<boolean>(false);
+  const [favoriteQuestionIds, setFavoriteQuestionIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('treasurego_fav_questions_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [showGraphicsMenu, setShowGraphicsMenu] = useState<boolean>(false);
+  const graphicsMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const toggleFavoriteQuestion = useCallback((id: string) => {
+    setFavoriteQuestionIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      try {
+        window.localStorage.setItem('treasurego_fav_questions_v1', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const computeTriggerOrigin = useCallback((el: HTMLElement | null) => {
+    if (!el || typeof window === 'undefined') return { x: 0, y: 0 };
+    const rect = el.getBoundingClientRect();
+    const rawX = rect.left + rect.width / 2 - window.innerWidth / 2;
+    const rawY = rect.top + rect.height / 2 - window.innerHeight / 2;
+    return {
+      x: Math.max(-280, Math.min(280, rawX)),
+      y: Math.max(-220, Math.min(220, rawY)),
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!showGraphicsMenu) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (graphicsMenuRef.current && !graphicsMenuRef.current.contains(ev.target as Node)) {
+        setShowGraphicsMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [showGraphicsMenu]);
 
   const [hostId] = useState<string>(() => {
     const uid = auth.currentUser?.uid;
@@ -2227,600 +2400,699 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
       : 'Marathon';
 
   // ============================================================================
-  // STAGE 1: HAMSTER MULTIPLAYER STYLE SETUP SCREEN (Format, Questions, Time + Host Now)
+  // STAGE 1: LISTENUP-STYLE CLEAN SETUP SCREEN WITH SPRING UI TRANSITIONS
   // ============================================================================
   if (hostViewPhase === 'SETUP') {
-    const setupIsGiftHunt = true;
+    const graphicsLabels: Record<GraphicsQualityPreset, string> = {
+      auto: 'Auto',
+      low: 'Low',
+      medium: 'Balanced',
+      high: 'High',
+    };
+    const currentGraphics = (settings.graphicsQuality || 'auto') as GraphicsQualityPreset;
+    const currentMoveMode = (settings.movementSafetyMode || 'indoor-walk') as MovementSafetyMode;
+
+    const triggerHostMorph = () => {
+      if (hostLaunchStatus !== 'idle') return;
+      setHostLaunchStatus('loading');
+      window.setTimeout(() => {
+        setHostLaunchStatus('success');
+        window.setTimeout(() => {
+          setHostLaunchStatus('idle');
+          void handleHostNow();
+        }, 220);
+      }, 160);
+    };
+
+    const openQuestionsFromTrigger = (e?: React.MouseEvent<HTMLElement>) => {
+      setQuestionsModalOrigin(computeTriggerOrigin(e?.currentTarget || null));
+      setShowQuestionsModal(true);
+    };
+
+    const openGamesPickerFromTrigger = (e?: React.MouseEvent<HTMLElement>) => {
+      setGamesPickerOrigin(computeTriggerOrigin(e?.currentTarget || null));
+      openGamesPickerModal();
+    };
+
+    const filteredPreviewQuestions = questions.filter((q) => {
+      if (showFavoriteQuestionsOnly && !favoriteQuestionIds.includes(q.id)) return false;
+      const term = questionsSearch.trim().toLowerCase();
+      if (!term) return true;
+      return `${q.prompt} ${q.correctAnswer} ${q.category}`.toLowerCase().includes(term);
+    });
+
     return (
+      <MotionConfig reducedMotion="user">
       <div
         id="treasure-go-container"
-        className="w-full min-h-screen flex-1 flex flex-col select-none relative"
+        className="w-full min-h-screen flex-1 flex flex-col items-center justify-between py-3 sm:py-4 px-3 sm:px-6 bg-cover bg-center bg-no-repeat select-none relative overflow-x-hidden"
+        style={{ backgroundImage: `url(${treasureGoStageBg})` }}
       >
-        <GameBackground>
-          {/* Top Utility Controls */}
-          <div className="relative z-30 w-[95%] sm:w-[92%] max-w-[1080px] mx-auto pt-3 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onExit}
-              className="relative px-4 sm:px-5 py-2 rounded-full bg-gradient-to-b from-white via-[#f0f9ff] to-[#d8efff] hover:from-white hover:to-[#e0f2fe] text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white ring-2 ring-[#0284c7]/60 shadow-[0_4px_0_#0369a1,0_6px_12px_rgba(3,105,161,0.28)] flex items-center gap-1.5 transition-all cursor-pointer active:translate-y-0.5 whitespace-nowrap shrink-0"
-            >
-              <ArrowLeft className="w-4 h-4 stroke-[3]" />
-              <span>Back</span>
-            </button>
+        {/* Subtle top/bottom ambient scrim so controls stay crisp over sunlit classroom */}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-sky-900/15 via-transparent to-amber-950/20" />
 
-            <div className="flex items-center gap-2">
-              {onViewChange && (
-                <button
-                  type="button"
-                  onClick={() => setShowModeSwitcherModal(true)}
-                  className="px-3.5 sm:px-4 py-2 rounded-full bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:brightness-105 text-[#0c2d57] font-black text-xs sm:text-sm border-[2.5px] border-white shadow-[0_4px_0_#b45309] flex items-center gap-1.5 cursor-pointer transition-all active:translate-y-0.5 whitespace-nowrap shrink-0"
-                  title="Play these questions in another connected game"
-                >
-                  <Gamepad2 className="w-4 h-4 shrink-0" />
-                  <span className="hidden sm:inline">Switch Game</span>
-                </button>
-              )}
+        {/* Floating Top Controls Bar (Magnetic Buttons) */}
+        <div className="relative z-30 w-full max-w-[1260px] flex items-center justify-between gap-2">
+          <MagneticButton
+            type="button"
+            onClick={onExit}
+            className="px-4 py-2 rounded-full bg-white/95 hover:bg-white text-[#0f295c] font-black text-xs sm:text-sm shadow-[0_6px_18px_rgba(12,45,87,0.22)] border-2 border-white flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <ArrowLeft className="w-4 h-4 stroke-[2.8]" />
+            <span>Back</span>
+          </MagneticButton>
 
-              <button
+          <div className="flex items-center gap-2 shrink-0">
+            {onViewChange && (
+              <MagneticButton
                 type="button"
-                onClick={() => setShowQuestionsModal(true)}
-                className="px-4 sm:px-5 py-2 rounded-full bg-gradient-to-b from-[#38bdf8] via-[#0284c7] to-[#0369a1] hover:brightness-105 text-white font-black text-xs sm:text-sm border-[2.5px] border-[#bae6fd] shadow-[0_4px_0_#075985,0_6px_12px_rgba(3,105,161,0.32)] flex items-center gap-1.5 cursor-pointer transition-all active:translate-y-0.5 whitespace-nowrap shrink-0"
-                title="Preview loaded TreasureGo questions"
+                onClick={() => setShowModeSwitcherModal(true)}
+                className="px-3.5 sm:px-4 py-2 rounded-full bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:brightness-105 text-[#0c2d57] font-black text-xs sm:text-sm border-2 border-white shadow-[0_6px_18px_rgba(180,83,9,0.3)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                <Trophy className="w-4 h-4 shrink-0" />
-                <span>{questions.length} Questions</span>
-              </button>
-
-              <FullscreenButton
-                targetId="treasure-go-container"
-                className="!px-3.5 !py-2 !rounded-full !bg-gradient-to-b !from-white !via-[#f0f9ff] !to-[#d8efff] !text-[#0c2d57] !border-[2.5px] !border-white !ring-2 !ring-[#0284c7]/60 !shadow-[0_4px_0_#0369a1] cursor-pointer"
-              />
-            </div>
-          </div>
-
-          {/* Centered TreasureGo Arcade Title + Setup Panel */}
-          <div className="relative z-20 w-full flex-1 flex flex-col items-center justify-center pb-5 sm:pb-7 pt-2 gap-3">
-            {/* Hero Title Banner matching Hamster Combat centerpiece */}
-            <div className="flex items-center justify-center gap-3 sm:gap-6 px-4">
-              <div className="w-20 h-20 sm:w-28 sm:h-28 rounded-3xl overflow-hidden border-[4px] border-white shadow-[0_8px_0_#0c2d57,0_14px_26px_rgba(12,45,87,0.32)] bg-sky-100 -rotate-3 shrink-0">
-                <img
-                  src={hamsterScannerImg}
-                  alt="TreasureGo explorer hamster scanning"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-
-              <div className="text-center">
-                <div
-                  className="text-4xl sm:text-6xl md:text-[68px] font-black tracking-tight leading-none uppercase text-[#fde047]"
-                  style={{
-                    WebkitTextStroke: '3px #0c2d57',
-                    textShadow: '0 6px 0 #0c2d57, 0 12px 24px rgba(12,45,87,0.35)',
-                  }}
-                >
-                  TREASURE
-                </div>
-                <div
-                  className="text-4xl sm:text-6xl md:text-[64px] font-black tracking-tight leading-none uppercase text-[#fb923c] -mt-1"
-                  style={{
-                    WebkitTextStroke: '3px #0c2d57',
-                    textShadow: '0 6px 0 #0c2d57, 0 12px 24px rgba(12,45,87,0.35)',
-                  }}
-                >
-                  GO!
-                </div>
-              </div>
-
-              <div className="w-20 h-20 sm:w-28 sm:h-28 rounded-3xl overflow-hidden border-[4px] border-white shadow-[0_8px_0_#0c2d57,0_14px_26px_rgba(12,45,87,0.32)] bg-amber-100 rotate-3 shrink-0">
-                <img
-                  src={setupIsGiftHunt ? giftChristmasBoxImg : chestOpenGoldImg}
-                  alt={setupIsGiftHunt ? 'Magical gift hunt box' : 'Golden treasure chest'}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-            </div>
-
-            {statusNotice && (
-              <div className="px-4 py-2 rounded-2xl bg-[#0c2d57] text-[#fde047] font-extrabold text-xs sm:text-sm border-2 border-white shadow-lg">
-                {statusNotice}
-              </div>
+                <Gamepad2 className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">Switch Game</span>
+              </MagneticButton>
             )}
 
-            <MainGamePanel>
-              <div className="w-full max-w-3xl mx-auto flex flex-col gap-3.5 sm:gap-4 py-1 sm:py-2">
-                {/* GAME SETUP & CONNECTED GAMES HUB */}
-                <div className="rounded-2xl bg-white/80 border-2 border-[#7dd3fc] p-3 sm:p-3.5 flex flex-col gap-2.5 shadow-xs">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <button
+            <MagneticButton
+              type="button"
+              onClick={openQuestionsFromTrigger}
+              className="px-4 py-2 rounded-full bg-gradient-to-b from-[#1e3a8a] to-[#0f1f4b] hover:brightness-110 text-white font-black text-xs sm:text-sm shadow-[0_6px_18px_rgba(12,45,87,0.35)] border-2 border-sky-200/90 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Trophy className="w-4 h-4 text-[#fde047] shrink-0" />
+              <span>
+                <RollingNumber value={questions.length} /> Questions
+              </span>
+            </MagneticButton>
+
+            <FullscreenButton
+              targetId="treasure-go-container"
+              className="!p-2 !rounded-full !bg-white/95 hover:!bg-white !text-[#0f295c] !border-2 !border-white !shadow-[0_6px_18px_rgba(12,45,87,0.22)]"
+            />
+          </div>
+        </div>
+
+        {/* Center Stage: Overlapping 3D TREASURE GO! Logo + Frosted Sky-Blue Glass Panel */}
+        <div className="relative z-20 w-full max-w-[770px] xl:max-w-[820px] mx-auto my-auto pt-1 pb-2 flex flex-col items-center">
+          <motion.div
+            initial={{ opacity: 0, y: -16, scale: 0.92 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={LISTENUP_SPRING}
+            className="relative z-30 -mb-8 sm:-mb-10"
+          >
+            <TreasureGoLogo3D />
+          </motion.div>
+
+          <AnimatePresence>
+            {statusNotice && (
+              <motion.div
+                initial={{ opacity: 0, y: -8, scale: 0.95 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.95 }}
+                transition={LISTENUP_SNAPPY}
+                className="relative z-30 mb-2 px-4 py-1.5 rounded-full bg-[#0c2d57] text-[#fde047] font-extrabold text-xs sm:text-sm border-2 border-white shadow-lg"
+              >
+                {statusNotice}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Frosted Sky-Blue Classroom Control Panel */}
+          <motion.div
+            initial={{ opacity: 0, y: 18, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={LISTENUP_SOFT}
+            className="w-full rounded-[32px] border-[3px] border-white/95 ring-4 ring-sky-300/80 shadow-[0_24px_64px_rgba(12,45,87,0.42),inset_0_2px_12px_rgba(255,255,255,0.88)] bg-gradient-to-b from-[#6ec6ff]/92 via-[#dff3ff]/94 to-[#b6e3ff]/95 backdrop-blur-md px-4 sm:px-6 pt-10 sm:pt-12 pb-5 space-y-3.5"
+          >
+            {/* 1. Segmented Format Capsule (Solo | Teams) with Tap Pill Glide + Icon Squash */}
+            <div className="space-y-2">
+              <div className="relative rounded-full p-1 bg-white/95 border-2 border-sky-200 shadow-[inset_0_2px_6px_rgba(14,165,233,0.18)] grid grid-cols-2 gap-1.5">
+                {([
+                  { id: 'solo', label: 'Solo', icon: User },
+                  { id: 'teams', label: 'Teams', icon: Users },
+                ] as const).map((item) => {
+                  const Icon = item.icon;
+                  const isActive = matchFormat === item.id;
+                  return (
+                    <motion.button
+                      key={item.id}
                       type="button"
-                      onClick={openGameSetupModal}
-                      className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
-                        deckSource === 'custom-setup'
-                          ? 'bg-[#0c2d57] text-white border-amber-300 shadow-md ring-2 ring-amber-300/70'
-                          : 'bg-white text-[#0c2d57] border-sky-200 hover:border-emerald-400'
+                      onClick={() =>
+                        setSettings((prev) => ({
+                          ...prev,
+                          matchFormat: item.id,
+                          mode: item.id === 'teams' ? 'team-race' : 'classroom-hunt',
+                        }))
+                      }
+                      whileTap={{ scaleX: 1.04, scaleY: 0.94 }}
+                      className={`relative z-10 px-3 sm:px-4 py-2 rounded-full font-black text-xs sm:text-base flex items-center justify-center gap-2.5 cursor-pointer transition-colors whitespace-nowrap ${
+                        isActive ? 'text-white' : 'text-[#0c2d57] hover:text-[#1e3a8a]'
                       }`}
                     >
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                          deckSource === 'custom-setup'
-                            ? 'bg-emerald-400 text-slate-950'
-                            : 'bg-emerald-100 text-emerald-700'
+                      {isActive && (
+                        <motion.span
+                          layoutId="treasurego-format-pill"
+                          transition={LISTENUP_SPRING}
+                          className={`absolute inset-0 rounded-full -z-10 ${
+                            item.id === 'solo'
+                              ? 'bg-gradient-to-b from-[#0f4596] via-[#0c357a] to-[#082458] shadow-[0_4px_14px_rgba(8,36,88,0.42)]'
+                              : 'bg-gradient-to-b from-[#1d4ed8] via-[#1e3a8a] to-[#172554] shadow-[0_4px_14px_rgba(23,37,84,0.42)]'
+                          }`}
+                        />
+                      )}
+                      <motion.span
+                        animate={
+                          isActive
+                            ? { scale: [1, 1.18, 0.95, 1], rotate: [0, -6, 4, 0] }
+                            : { scale: 1, rotate: 0 }
+                        }
+                        transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                          isActive
+                            ? item.id === 'solo'
+                              ? 'bg-amber-400 text-[#0c2d57] shadow-sm'
+                              : 'bg-sky-400 text-[#0c2d57] shadow-sm'
+                            : 'bg-sky-100 text-[#0284c7]'
                         }`}
                       >
-                        <FileQuestion className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="font-black text-sm leading-tight truncate">Game Setup</div>
-                        <div
-                          className={`text-[11px] font-bold truncate mt-0.5 ${
-                            deckSource === 'custom-setup' ? 'text-emerald-300' : 'text-slate-500'
-                          }`}
-                        >
-                          Create &amp; save questions
-                        </div>
-                      </div>
-                    </button>
+                        <Icon className="w-4 h-4" />
+                      </motion.span>
+                      <span>{item.label}</span>
+                    </motion.button>
+                  );
+                })}
+              </div>
 
-                    <button
-                      type="button"
-                      onClick={openGamesPickerModal}
-                      className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
-                        deckSource === 'my-games' || deckSource === 'loaded-game'
-                          ? 'bg-[#0c2d57] text-white border-amber-300 shadow-md ring-2 ring-amber-300/70'
-                          : 'bg-white text-[#0c2d57] border-sky-200 hover:border-indigo-400'
-                      }`}
-                    >
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                          deckSource === 'my-games' || deckSource === 'loaded-game'
-                            ? 'bg-sky-400 text-slate-950'
-                            : 'bg-indigo-100 text-indigo-700'
-                        }`}
-                      >
-                        <Library className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="font-black text-sm leading-tight truncate">
-                          My Games &amp; Quizzes
-                        </div>
-                        <div
-                          className={`text-[11px] font-bold truncate mt-0.5 ${
-                            deckSource === 'my-games' || deckSource === 'loaded-game'
-                              ? 'text-sky-300'
-                              : 'text-slate-500'
-                          }`}
-                        >
-                          {loadedDeckEntries.length > 1
-                            ? `${loadedDeckEntries.length} games merged`
-                            : 'Connect & merge games'}
-                        </div>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleSelectStarterPack}
-                      className={`p-3 rounded-2xl border-2 text-left transition cursor-pointer flex items-center gap-3 ${
-                        deckSource === 'starter'
-                          ? 'bg-[#0c2d57] text-white border-amber-300 shadow-md ring-2 ring-amber-300/70'
-                          : 'bg-white text-[#0c2d57] border-sky-200 hover:border-amber-400'
-                      }`}
-                    >
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                          deckSource === 'starter'
-                            ? 'bg-amber-300 text-slate-950'
-                            : 'bg-amber-100 text-amber-700'
-                        }`}
-                      >
-                        <Sparkles className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="font-black text-sm leading-tight truncate">Starter Pack</div>
-                        <div
-                          className={`text-[11px] font-bold truncate mt-0.5 ${
-                            deckSource === 'starter' ? 'text-amber-300' : 'text-slate-500'
-                          }`}
-                        >
-                          {STARTER_TREASURE_QUESTIONS.length} built-in questions
-                        </div>
-                      </div>
-                    </button>
-                  </div>
-
-                  {/* Active Loaded Game Summary Bar */}
-                  <div className="rounded-xl bg-sky-50/90 border border-sky-200 px-3 py-2 flex flex-col gap-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Gift className="w-4 h-4 text-[#0284c7] shrink-0" />
-                        <span className="font-black text-xs sm:text-sm text-[#0c2d57] truncate">
-                          {activeDeckTitle}
-                        </span>
-                        <span className="text-xs font-extrabold text-[#0369a1] shrink-0 tabular-nums">
-                          · {questions.length} {questions.length === 1 ? 'question' : 'questions'}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={openGamesPickerModal}
-                          className="px-2.5 py-1 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-black inline-flex items-center gap-1 cursor-pointer transition"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Merge</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={openGameSetupModal}
-                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-black inline-flex items-center gap-1 cursor-pointer transition"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setShowQuestionsModal(true)}
-                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-sky-100 text-[#0369a1] border border-sky-300 text-xs font-black inline-flex items-center gap-1 cursor-pointer transition"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>Preview</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {loadedDeckEntries.length > 1 && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-sky-200/80">
-                        {loadedDeckEntries.map((entry) => (
-                          <span
-                            key={entry.id}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-sky-300 text-[11px] font-black text-[#0c2d57] max-w-[200px]"
-                          >
-                            <span className="truncate">{entry.title}</span>
-                            <span className="text-[#0369a1] tabular-nums shrink-0">
-                              {entry.questions.length}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveLoadedDeckEntry(entry.id)}
-                              className="text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
-                              aria-label={`Remove ${entry.title}`}
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* ROW 1: FORMAT (Solo vs Teams) */}
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-6">
-                  <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
-                    <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
-                      <Users className="w-6 h-6 stroke-[2.6]" />
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-2xl sm:text-[26px] font-black text-[#0c2d57] tracking-tight uppercase leading-none drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
-                        FORMAT
-                      </span>
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#0284c7]/15 text-[#0369a1] border border-[#0284c7]/30 font-extrabold text-xs tracking-wide mt-1 w-fit">
-                        {matchFormat === 'solo'
-                          ? 'Solo Hunt'
-                          : `Teams · ${settings.teamCount} Squads`}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex-1 flex flex-col gap-2 px-2 sm:px-5">
-                    <div className="grid grid-cols-2 gap-3">
-                      {([
-                        { id: 'solo', label: 'Solo', icon: User },
-                        { id: 'teams', label: 'Teams', icon: Users },
-                      ] as const).map((item) => {
-                        const Icon = item.icon;
-                        const active = matchFormat === item.id;
+              {/* Inline Teams Count Pill Selector (only when Teams active) */}
+              <AnimatePresence initial={false}>
+                {matchFormat === 'teams' && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                    className="rounded-2xl bg-white/95 border border-sky-200 px-3.5 py-2 flex items-center justify-between gap-2 shadow-sm"
+                  >
+                    <span className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#0c2d57]">
+                      <Users className="w-4 h-4 text-sky-600" />
+                      TEAMS
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {[2, 3, 4].map((count) => {
+                        const selected = settings.teamCount === count;
                         return (
                           <button
-                            key={item.id}
+                            key={count}
                             type="button"
-                            onClick={() =>
-                              setSettings((prev) => ({
-                                ...prev,
-                                matchFormat: item.id,
-                                mode: item.id === 'teams' ? 'team-race' : 'classroom-hunt',
-                              }))
-                            }
-                            className={`py-2.5 px-4 rounded-2xl font-black text-sm sm:text-base border-[3px] flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
-                              active
-                                ? 'bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white border-white shadow-[0_5px_0_rgba(12,45,87,0.32),0_8px_16px_rgba(12,45,87,0.2)] -translate-y-0.5'
-                                : 'bg-white/90 hover:bg-white text-[#0c2d57] border-[#7dd3fc] shadow-[0_4px_0_#38bdf8]'
+                            onClick={() => setSettings((prev) => ({ ...prev, teamCount: count }))}
+                            className={`relative w-9 h-8 rounded-xl font-black text-xs transition-colors cursor-pointer ${
+                              selected ? 'text-white' : 'text-[#0c2d57] hover:bg-sky-50'
                             }`}
                           >
-                            <Icon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-                            <span>{item.label}</span>
+                            {selected && (
+                              <motion.span
+                                layoutId="treasurego-teamcount-pill"
+                                transition={LISTENUP_SPRING}
+                                className="absolute inset-0 rounded-xl bg-[#0c2d57] shadow-sm"
+                              />
+                            )}
+                            <span className="relative z-10">{count}</span>
                           </button>
                         );
                       })}
                     </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
 
-                    {matchFormat === 'teams' && (
-                      <div className="flex items-center gap-2 pt-0.5">
-                        <span className="text-xs font-extrabold text-[#0369a1] uppercase tracking-wide shrink-0">
-                          Squads:
-                        </span>
-                        {[2, 3, 4].map((count) => {
-                          const selected = settings.teamCount === count;
-                          return (
-                            <button
-                              key={count}
-                              type="button"
-                              onClick={() =>
-                                setSettings((prev) => ({ ...prev, teamCount: count }))
-                              }
-                              className={`px-3 py-1 rounded-xl text-xs font-black border-2 transition cursor-pointer whitespace-nowrap ${
-                                selected
-                                  ? 'bg-[#0284c7] text-white border-white shadow-sm'
-                                  : 'bg-white/85 hover:bg-white text-[#0c2d57] border-[#7dd3fc]'
-                              }`}
-                            >
-                              {count} Teams
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* ROW 2: QUESTIONS (Random Shuffle vs Ordered) */}
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-6">
-                  <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
-                    <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
-                      <Shuffle className="w-6 h-6 stroke-[2.6]" />
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-2xl sm:text-[26px] font-black text-[#0c2d57] tracking-tight uppercase leading-none drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
-                        QUESTIONS
-                      </span>
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#0284c7]/15 text-[#0369a1] border border-[#0284c7]/30 font-extrabold text-xs tracking-wide mt-1 w-fit">
-                        {questions.length} total
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex-1 grid grid-cols-2 gap-3 px-2 sm:px-5">
-                    {([
-                      { id: 'random', label: 'Random Shuffle', icon: Shuffle },
-                      { id: 'ordered', label: 'Ordered (1 → End)', icon: Check },
-                    ] as const).map((item) => {
-                      const Icon = item.icon;
-                      const active = questionOrder === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() =>
-                            setSettings((prev) => ({ ...prev, questionOrder: item.id }))
-                          }
-                          className={`py-2.5 px-4 rounded-2xl font-black text-sm sm:text-base border-[3px] flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
-                            active
-                              ? 'bg-gradient-to-b from-[#1e3a8a] to-[#0c2d57] text-white border-white shadow-[0_5px_0_rgba(12,45,87,0.32),0_8px_16px_rgba(12,45,87,0.2)] -translate-y-0.5'
-                              : 'bg-white/90 hover:bg-white text-[#0c2d57] border-[#7dd3fc] shadow-[0_4px_0_#38bdf8]'
-                          }`}
-                        >
-                          <Icon className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-                          <span>{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* ROW 3: TIME SLIDER */}
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6">
-                  <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
-                    <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
-                      <Clock className="w-6 h-6 stroke-[2.6]" />
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-2xl sm:text-[26px] font-black text-[#0c2d57] tracking-tight uppercase leading-none drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
-                        TIME
-                      </span>
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#0284c7]/15 text-[#0369a1] border border-[#0284c7]/30 font-extrabold text-xs tracking-wide mt-1 w-fit">
-                        {durationPaceLabel}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex-1 flex items-center gap-3">
-                    <BaamboozleSlider
-                      min={2}
-                      max={60}
-                      value={durationMinutes}
-                      displayValue={durationMinutes === 60 ? '1 hr' : `${durationMinutes} min`}
-                      onChange={(val) =>
-                        setSettings((prev) => ({ ...prev, durationSec: val * 60 }))
-                      }
-                    />
-                  </div>
-                </div>
-
-                {/* ROW 4: EXPLORATION MODE & 3D GRAPHICS (Host-Only Controls) */}
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-6">
-                  <div className="w-48 sm:w-56 flex items-center gap-3.5 shrink-0">
-                    <div className="w-11 h-11 rounded-2xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] border-2 border-white shadow-[0_4px_0_#0369a1,0_6px_10px_rgba(2,132,199,0.22)] flex items-center justify-center text-white shrink-0">
-                      <Settings className="w-6 h-6 stroke-[2.6]" />
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-xl sm:text-[22px] font-black text-[#0c2d57] tracking-tight uppercase leading-none drop-shadow-[0_2px_0_rgba(255,255,255,0.95)]">
-                        AR SETUP
-                      </span>
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#0284c7]/15 text-[#0369a1] border border-[#0284c7]/30 font-extrabold text-xs tracking-wide mt-1 w-fit">
-                        Host Controls
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3 px-2 sm:px-5">
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[11px] font-black uppercase tracking-wider text-[#0369a1]">
-                        Exploration Mode
-                      </label>
-                      <select
-                        value={settings.movementSafetyMode || 'indoor-walk'}
-                        onChange={(e) =>
-                          setSettings((prev) => ({
-                            ...prev,
-                            movementSafetyMode: e.target.value as MovementSafetyMode,
-                          }))
-                        }
-                        className="w-full px-3.5 py-2.5 rounded-2xl bg-white/95 border-[3px] border-[#7dd3fc] text-sm font-black text-[#0c2d57] shadow-[0_4px_0_#38bdf8] focus:outline-none focus:border-[#0284c7] cursor-pointer"
-                      >
-                        <option value="indoor-walk">Indoor Walk</option>
-                        <option value="stationary-desk">Seated Desk 360°</option>
-                      </select>
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[11px] font-black uppercase tracking-wider text-[#0369a1]">
-                        3D Graphics
-                      </label>
-                      <select
-                        value={settings.graphicsQuality || 'auto'}
-                        onChange={(e) =>
-                          setSettings((prev) => ({
-                            ...prev,
-                            graphicsQuality: e.target.value as GraphicsQualityPreset,
-                          }))
-                        }
-                        className="w-full px-3.5 py-2.5 rounded-2xl bg-white/95 border-[3px] border-[#7dd3fc] text-sm font-black text-[#0c2d57] shadow-[0_4px_0_#38bdf8] focus:outline-none focus:border-[#0284c7] cursor-pointer"
-                      >
-                        <option value="auto">Auto</option>
-                        <option value="low">Battery Saver</option>
-                        <option value="medium">Balanced</option>
-                        <option value="high">High Detail</option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
-
-                {/* BOTTOM "Host Now" CTA */}
-                <div className="flex items-center justify-center pt-2">
-                  <BaamboozleBlueButton
-                    onClick={handleHostNow}
-                    className="min-w-[230px] sm:min-w-[260px]"
-                  >
-                    <ArrowRight className="w-6 h-6 text-white drop-shadow-[0_2px_0_#035388] stroke-[3.2]" />
-                    <span className="text-2xl sm:text-3xl font-black text-white drop-shadow-[0_2px_0_#035388]">
-                      Host Now
-                    </span>
-                  </BaamboozleBlueButton>
-                </div>
+            {/* 2. QUESTION PACKS (3 VelocityTiltCards — zero unnecessary subtext) */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="text-xs font-black uppercase tracking-wider text-[#0c2d57]">
+                  QUESTIONS
+                </span>
+                <motion.button
+                  type="button"
+                  onClick={openQuestionsFromTrigger}
+                  whileHover={{ scale: 1.04 }}
+                  whileTap={{ scale: 0.94 }}
+                  transition={LISTENUP_SNAPPY}
+                  className="px-3 py-1 rounded-full bg-white/95 hover:bg-white border border-sky-200 text-[#0c2d57] font-black text-xs flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap"
+                >
+                  <Eye className="w-3.5 h-3.5 text-sky-600" />
+                  <span>
+                    Preview (<RollingNumber value={questions.length} />)
+                  </span>
+                </motion.button>
               </div>
-            </MainGamePanel>
-          </div>
-        </GameBackground>
 
-        {/* Questions Preview Modal from Setup Screen */}
-        {showQuestionsModal && (
-          <div
-            className="fixed inset-0 z-50 bg-[#0c2d57]/75 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={() => setShowQuestionsModal(false)}
-          >
-            <div
-              className="w-full max-w-2xl max-h-[82vh] rounded-[30px] bg-white border-[4px] border-[#38bdf8] shadow-2xl flex flex-col overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="px-6 py-4 bg-gradient-to-r from-[#0284c7] to-[#0369a1] text-white flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Trophy className="w-5 h-5 text-[#fde047] shrink-0" />
-                  <h2 className="text-lg font-black tracking-tight truncate">
-                    {activeDeckTitle} ({questions.length})
-                  </h2>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowQuestionsModal(false);
-                      openGameSetupModal();
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-black cursor-pointer inline-flex items-center gap-1"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Edit</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowQuestionsModal(false)}
-                    className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer"
-                    aria-label="Close questions preview"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-              </div>
-              <div className="flex-1 overflow-y-auto p-5 space-y-2.5 bg-sky-50/50">
-                {questions.map((q, idx) => (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <VelocityTiltCard
+                  active={deckSource === 'custom-setup'}
+                  onClick={openGameSetupModal}
+                  className={`p-3 rounded-2xl border-2 text-left transition-colors cursor-pointer flex items-center gap-3 ${
+                    deckSource === 'custom-setup'
+                      ? 'bg-gradient-to-r from-[#059669] to-[#047857] text-white border-emerald-200 shadow-[0_8px_20px_rgba(5,150,105,0.34)]'
+                      : 'bg-white/95 text-[#0c2d57] border-sky-200/90 hover:border-emerald-400 shadow-sm'
+                  }`}
+                >
                   <div
-                    key={q.id}
-                    className="p-3.5 rounded-2xl bg-white border-2 border-sky-200 flex items-start justify-between gap-3"
+                    className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                      deckSource === 'custom-setup'
+                        ? 'bg-emerald-300 text-[#064e3b]'
+                        : 'bg-emerald-100 text-emerald-700'
+                    }`}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-extrabold text-[#0284c7] uppercase tracking-wider">
-                        Q{idx + 1} · {q.category} · {q.difficulty}
-                      </div>
-                      <div className="text-sm font-bold text-[#0c2d57] mt-0.5">{q.prompt}</div>
-                      {q.imageUrl && (
-                        <img
-                          src={q.imageUrl}
-                          alt=""
-                          referrerPolicy="no-referrer"
-                          className="mt-2 h-20 rounded-xl object-cover border border-sky-200"
-                        />
-                      )}
-                      {Array.isArray(q.options) && q.options.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 mt-1.5">
-                          {q.options.map((opt, optIdx) => {
-                            const label = opt.split('|||')[0].trim() || `Option ${optIdx + 1}`;
-                            const isCorrect =
-                              opt === q.correctAnswer ||
-                              label.toLowerCase() ===
-                                q.correctAnswer.split('|||')[0].trim().toLowerCase();
-                            return (
-                              <span
-                                key={optIdx}
-                                className={`px-2 py-0.5 rounded-lg text-[11px] font-bold border ${
-                                  isCorrect
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                    : 'bg-slate-50 text-slate-600 border-slate-200'
-                                }`}
-                              >
-                                {isCorrect ? '✓ ' : ''}
-                                {label}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      )}
-                      <div className="text-xs font-semibold text-emerald-700 mt-1">
-                        Answer: {q.correctAnswer.split('|||')[0].trim() || q.correctAnswer}
-                      </div>
-                    </div>
-                    <span className="px-2.5 py-1 rounded-xl bg-amber-100 text-amber-800 text-xs font-black shrink-0 tabular-nums">
-                      +{q.rewardGold}g
+                    <FileQuestion className="w-4 h-4" />
+                  </div>
+                  <span className="font-black text-sm leading-tight truncate">Create</span>
+                </VelocityTiltCard>
+
+                <VelocityTiltCard
+                  active={deckSource === 'my-games' || deckSource === 'loaded-game'}
+                  onClick={() => openGamesPickerFromTrigger()}
+                  className={`p-3 rounded-2xl border-2 text-left transition-colors cursor-pointer flex items-center gap-3 ${
+                    deckSource === 'my-games' || deckSource === 'loaded-game'
+                      ? 'bg-gradient-to-r from-[#2563eb] to-[#1d4ed8] text-white border-sky-200 shadow-[0_8px_20px_rgba(37,99,235,0.34)]'
+                      : 'bg-white/95 text-[#0c2d57] border-sky-200/90 hover:border-sky-400 shadow-sm'
+                  }`}
+                >
+                  <div
+                    className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                      deckSource === 'my-games' || deckSource === 'loaded-game'
+                        ? 'bg-sky-300 text-[#0c2d57]'
+                        : 'bg-indigo-100 text-indigo-700'
+                    }`}
+                  >
+                    <Library className="w-4 h-4" />
+                  </div>
+                  <span className="font-black text-sm leading-tight truncate">
+                    My Games{loadedDeckEntries.length > 1 ? ` (${loadedDeckEntries.length})` : ''}
+                  </span>
+                </VelocityTiltCard>
+
+                <VelocityTiltCard
+                  active={deckSource === 'starter'}
+                  onClick={handleSelectStarterPack}
+                  className={`p-3 rounded-2xl border-2 text-left transition-colors cursor-pointer flex items-center gap-3 ${
+                    deckSource === 'starter'
+                      ? 'bg-gradient-to-r from-[#d97706] to-[#b45309] text-white border-amber-200 shadow-[0_8px_20px_rgba(217,119,6,0.34)]'
+                      : 'bg-white/95 text-[#0c2d57] border-sky-200/90 hover:border-amber-400 shadow-sm'
+                  }`}
+                >
+                  <div
+                    className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                      deckSource === 'starter'
+                        ? 'bg-amber-300 text-[#78350f]'
+                        : 'bg-amber-100 text-amber-700'
+                    }`}
+                  >
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <span className="font-black text-sm leading-tight truncate">Starter Pack</span>
+                </VelocityTiltCard>
+              </div>
+
+              {/* Active Loaded Deck Strip */}
+              <div className="rounded-2xl bg-white/90 border border-sky-200 px-3.5 py-2 flex flex-col gap-1.5 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Gift className="w-4 h-4 text-[#0284c7] shrink-0" />
+                    <span className="font-black text-xs sm:text-sm text-[#0c2d57] truncate">
+                      {activeDeckTitle}
+                    </span>
+                    <span className="text-xs font-extrabold text-[#0369a1] shrink-0 tabular-nums">
+                      · <RollingNumber value={questions.length} />
                     </span>
                   </div>
-                ))}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.94 }}
+                      onClick={openGamesPickerFromTrigger}
+                      className="px-2.5 py-1 rounded-lg bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-black inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Merge</span>
+                    </motion.button>
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.94 }}
+                      onClick={openGameSetupModal}
+                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 text-xs font-black inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </motion.button>
+                  </div>
+                </div>
+
+                {loadedDeckEntries.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-sky-200/80">
+                    {loadedDeckEntries.map((entry) => (
+                      <span
+                        key={entry.id}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] font-black text-[#0c2d57] max-w-[190px]"
+                      >
+                        <span className="truncate">{entry.title}</span>
+                        <span className="text-[#0369a1] tabular-nums shrink-0">
+                          {entry.questions.length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveLoadedDeckEntry(entry.id)}
+                          className="text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                          aria-label={`Remove ${entry.title}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
-          </div>
-        )}
 
-        {/* MY GAMES & QUIZZES PICKER MODAL (MULTI-GAME MERGE + AUTO-LOAD) */}
+            {/* 3. TIME & ORDER BAR (Clean slider + SquashToggleButton) */}
+            <div className="rounded-2xl bg-white/95 border border-sky-200 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+              <div className="flex items-center gap-3 flex-1 min-w-0">
+                <span className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#0c2d57] shrink-0">
+                  <Clock className="w-4 h-4 text-sky-600" />
+                  TIME
+                </span>
+                <input
+                  type="range"
+                  min={2}
+                  max={60}
+                  value={durationMinutes}
+                  onChange={(e) =>
+                    setSettings((prev) => ({ ...prev, durationSec: Number(e.target.value) * 60 }))
+                  }
+                  aria-label="Game duration in minutes"
+                  className="flex-1 h-2 rounded-full accent-[#0284c7] cursor-pointer"
+                />
+                <span className="min-w-[54px] text-right font-black text-xs sm:text-sm text-[#0c2d57] tabular-nums shrink-0">
+                  <RollingNumber value={durationMinutes === 60 ? '1 hr' : `${durationMinutes} min`} />
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 sm:pl-3 sm:border-l border-sky-100">
+                <SquashToggleButton
+                  active={questionOrder === 'random'}
+                  onClick={() =>
+                    setSettings((prev) => ({
+                      ...prev,
+                      questionOrder: questionOrder === 'random' ? 'ordered' : 'random',
+                    }))
+                  }
+                  className={`px-3.5 py-1.5 rounded-full font-black text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                    questionOrder === 'random'
+                      ? 'bg-[#0284c7] text-white shadow-sm'
+                      : 'bg-sky-50 text-[#0c2d57] border border-sky-200 hover:bg-sky-100'
+                  }`}
+                >
+                  {questionOrder === 'random' ? (
+                    <Shuffle className="w-3.5 h-3.5" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                  <span>{questionOrder === 'random' ? 'Shuffle' : 'Ordered'}</span>
+                </SquashToggleButton>
+              </div>
+            </div>
+
+            {/* 4. MODE & GRAPHICS BAR (Tap Pill Glide + Origin-Aware Menu) */}
+            <div className="rounded-2xl bg-white/95 border border-sky-200 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5 shadow-sm">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-black uppercase tracking-wider text-[#0c2d57]">
+                  MODE
+                </span>
+                <div className="flex items-center gap-1 bg-sky-50 p-0.5 rounded-full border border-sky-200">
+                  {([
+                    { id: 'indoor-walk', label: 'Walk' },
+                    { id: 'stationary-desk', label: 'Desk 360°' },
+                  ] as const).map((m) => {
+                    const active = currentMoveMode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() =>
+                          setSettings((prev) => ({
+                            ...prev,
+                            movementSafetyMode: m.id as MovementSafetyMode,
+                          }))
+                        }
+                        className={`relative px-3 py-1 rounded-full text-xs font-black cursor-pointer transition-colors whitespace-nowrap ${
+                          active ? 'text-white' : 'text-[#0c2d57] hover:text-sky-700'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="treasurego-move-pill"
+                            transition={LISTENUP_SPRING}
+                            className="absolute inset-0 rounded-full bg-[#0c2d57]"
+                          />
+                        )}
+                        <span className="relative z-10">{m.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="relative flex items-center gap-2" ref={graphicsMenuRef}>
+                <span className="text-xs font-black uppercase tracking-wider text-[#0c2d57]">
+                  GRAPHICS
+                </span>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  onClick={() => setShowGraphicsMenu((prev) => !prev)}
+                  className="px-3 py-1.5 rounded-full bg-sky-50 hover:bg-sky-100 border border-sky-200 text-[#0c2d57] text-xs font-black inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <span>{graphicsLabels[currentGraphics]}</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${showGraphicsMenu ? 'rotate-180' : ''}`}
+                  />
+                </motion.button>
+
+                <AnimatePresence>
+                  {showGraphicsMenu && (
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.72, y: 6 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.78, y: 4 }}
+                      transition={LISTENUP_SNAPPY}
+                      style={{ transformOrigin: 'bottom right' }}
+                      className="absolute right-0 bottom-full mb-2 w-36 rounded-2xl bg-white border-2 border-sky-200 shadow-xl p-1 z-40"
+                    >
+                      {(['auto', 'low', 'medium', 'high'] as GraphicsQualityPreset[]).map((preset) => {
+                        const active = currentGraphics === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => {
+                              setSettings((prev) => ({ ...prev, graphicsQuality: preset }));
+                              setShowGraphicsMenu(false);
+                            }}
+                            className={`w-full px-3 py-1.5 rounded-xl text-left text-xs font-black flex items-center justify-between cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[#0284c7] text-white'
+                                : 'text-[#0c2d57] hover:bg-sky-50'
+                            }`}
+                          >
+                            <span>{graphicsLabels[preset]}</span>
+                            {active && <Check className="w-3.5 h-3.5" />}
+                          </button>
+                        );
+                      })}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            </div>
+
+            {/* 5. PRIMARY CTA (Magnetic + Button-to-Progress Morph) */}
+            <div className="flex items-center justify-center pt-1">
+              <MorphActionButton
+                status={hostLaunchStatus}
+                loadingLabel="Starting..."
+                successLabel="Ready!"
+                onClick={triggerHostMorph}
+                idleContent={
+                  <>
+                    <ArrowRight className="w-5 h-5 stroke-[3]" />
+                    <span>Host Now</span>
+                  </>
+                }
+                className="min-w-[230px] sm:min-w-[260px] px-8 py-3 rounded-full bg-gradient-to-b from-[#3b82f6] via-[#1d4ed8] to-[#1e40af] text-white font-black text-base sm:text-lg border-[3px] border-[#fde047] shadow-[0_10px_28px_rgba(29,78,216,0.45),inset_0_2px_4px_rgba(255,255,255,0.4)] cursor-pointer"
+              />
+            </div>
+          </motion.div>
+        </div>
+
+        {/* Spacer for balanced vertical framing */}
+        <div className="h-1" />
+
+        {/* Questions Preview Modal (Origin-Aware + Search Expand + Liquid Hearts) */}
+        <AnimatePresence>
+          {showQuestionsModal && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="fixed inset-0 z-50 bg-[#0c2d57]/70 backdrop-blur-sm flex items-center justify-center p-4"
+              onClick={() => setShowQuestionsModal(false)}
+            >
+              <motion.div
+                initial={{
+                  opacity: 0,
+                  scale: 0.65,
+                  x: questionsModalOrigin.x * 0.45,
+                  y: questionsModalOrigin.y * 0.45,
+                }}
+                animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
+                exit={{
+                  opacity: 0,
+                  scale: 0.72,
+                  x: questionsModalOrigin.x * 0.35,
+                  y: questionsModalOrigin.y * 0.35,
+                }}
+                transition={LISTENUP_SPRING}
+                className="w-full max-w-2xl max-h-[82vh] rounded-[30px] bg-white border-[4px] border-[#38bdf8] shadow-2xl flex flex-col overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="px-5 py-3.5 bg-gradient-to-r from-[#0284c7] to-[#0369a1] text-white flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Trophy className="w-5 h-5 text-[#fde047] shrink-0" />
+                    <h2 className="text-base sm:text-lg font-black tracking-tight truncate">
+                      {activeDeckTitle} (<RollingNumber value={filteredPreviewQuestions.length} />)
+                    </h2>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowQuestionsModal(false);
+                        openGameSetupModal();
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-black cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowQuestionsModal(false)}
+                      className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+                      aria-label="Close questions preview"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Search Expand + Favorites Filter */}
+                <div className="px-5 py-3 bg-sky-50 border-b border-sky-200 flex items-center justify-between gap-2.5">
+                  <ExpandableSearchBar
+                    value={questionsSearch}
+                    onChange={setQuestionsSearch}
+                    placeholder="Search questions..."
+                  />
+                  <SquashToggleButton
+                    active={showFavoriteQuestionsOnly}
+                    onClick={() => setShowFavoriteQuestionsOnly((v) => !v)}
+                    className={`px-3 py-2 rounded-xl border-2 text-xs font-black inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                      showFavoriteQuestionsOnly
+                        ? 'bg-rose-500 border-rose-500 text-white shadow-sm'
+                        : 'bg-white border-sky-200 text-[#0c2d57] hover:border-rose-300'
+                    }`}
+                  >
+                    <Heart
+                      className={`w-3.5 h-3.5 ${showFavoriteQuestionsOnly ? 'fill-white' : 'text-rose-500'}`}
+                    />
+                    <span>Saved</span>
+                  </SquashToggleButton>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5 bg-sky-50/50">
+                  {filteredPreviewQuestions.length === 0 ? (
+                    <div className="py-12 text-center text-sm font-bold text-slate-500">
+                      No matching questions.
+                    </div>
+                  ) : (
+                    filteredPreviewQuestions.map((q, idx) => (
+                      <div
+                        key={q.id}
+                        className="p-3.5 rounded-2xl bg-white border-2 border-sky-200 flex items-start justify-between gap-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-extrabold text-[#0284c7]">
+                            Q{idx + 1} · {q.category}
+                          </div>
+                          <div className="text-sm font-bold text-[#0c2d57] mt-0.5">{q.prompt}</div>
+                          {q.imageUrl && (
+                            <img
+                              src={q.imageUrl}
+                              alt=""
+                              referrerPolicy="no-referrer"
+                              className="mt-2 h-20 rounded-xl object-cover border border-sky-200"
+                            />
+                          )}
+                          {Array.isArray(q.options) && q.options.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 mt-1.5">
+                              {q.options.map((opt, optIdx) => {
+                                const label = opt.split('|||')[0].trim() || `Option ${optIdx + 1}`;
+                                const isCorrect =
+                                  opt === q.correctAnswer ||
+                                  label.toLowerCase() ===
+                                    q.correctAnswer.split('|||')[0].trim().toLowerCase();
+                                return (
+                                  <span
+                                    key={optIdx}
+                                    className={`px-2 py-0.5 rounded-lg text-[11px] font-bold border ${
+                                      isCorrect
+                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                        : 'bg-slate-50 text-slate-600 border-slate-200'
+                                    }`}
+                                  >
+                                    {isCorrect ? '✓ ' : ''}
+                                    {label}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+                          <div className="text-xs font-semibold text-emerald-700 mt-1">
+                            Answer: {q.correctAnswer.split('|||')[0].trim() || q.correctAnswer}
+                          </div>
+                        </div>
+                        <div className="flex flex-col items-end gap-2 shrink-0">
+                          <LiquidHeartButton
+                            liked={favoriteQuestionIds.includes(q.id)}
+                            onToggle={() => toggleFavoriteQuestion(q.id)}
+                            className="w-8 h-8 rounded-full bg-slate-50 hover:bg-rose-50 border border-slate-200"
+                            title="Save question"
+                          />
+                          <span className="text-xs font-black text-amber-700 tabular-nums">
+                            +{q.rewardGold}g
+                          </span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* MY GAMES & QUIZZES PICKER MODAL (Origin-Aware + Tap Pill Glide + Search Expand) */}
+        <AnimatePresence>
         {showGamesPickerModal && (() => {
           const qTerm = gamesPickerSearch.trim().toLowerCase();
           const filteredGames = availableStudioGames.filter((g) => {
@@ -2835,23 +3107,31 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
             loadedDeckEntries.length > 0 ? mergeDeckEntries(loadedDeckEntries).length : questions.length;
 
           return (
-            <div
-              className="fixed inset-0 z-50 bg-[#0c2d57]/75 backdrop-blur-sm flex items-center justify-center p-4"
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="fixed inset-0 z-50 bg-[#0c2d57]/70 backdrop-blur-sm flex items-center justify-center p-4"
               onClick={() => setShowGamesPickerModal(false)}
             >
-              <div
+              <motion.div
+                initial={{
+                  opacity: 0,
+                  scale: 0.68,
+                  x: gamesPickerOrigin.x * 0.4,
+                  y: gamesPickerOrigin.y * 0.4,
+                }}
+                animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
+                exit={{ opacity: 0, scale: 0.74 }}
+                transition={LISTENUP_SPRING}
                 className="w-full max-w-3xl max-h-[86vh] rounded-[30px] bg-white border-[4px] border-[#38bdf8] shadow-2xl flex flex-col overflow-hidden"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="px-6 py-4 bg-gradient-to-r from-[#0284c7] to-[#1d4ed8] text-white flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
                     <Library className="w-5 h-5 text-[#fde047]" />
-                    <div>
-                      <h2 className="text-lg font-black tracking-tight">My Games &amp; Quizzes</h2>
-                      <p className="text-xs font-semibold text-sky-100">
-                        Click multiple games to merge and auto-load them together
-                      </p>
-                    </div>
+                    <h2 className="text-lg font-black tracking-tight">My Games</h2>
                   </div>
                   <button
                     type="button"
@@ -2863,47 +3143,51 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
                   </button>
                 </div>
 
-                {/* Filter + Search + Merge All Visible */}
+                {/* Filter (Tap Pill Glide) + Expandable Search + Merge All Visible */}
                 <div className="px-5 py-3 bg-sky-50 border-b border-sky-200 flex flex-wrap items-center gap-2.5">
                   <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-sky-200">
                     {([
-                      { id: 'all', label: 'All Games' },
-                      { id: 'mine', label: 'My Games' },
+                      { id: 'all', label: 'All' },
+                      { id: 'mine', label: 'Mine' },
                       { id: 'community', label: 'Community' },
-                    ] as const).map((tab) => (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setGamesPickerFilter(tab.id)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap ${
-                          gamesPickerFilter === tab.id
-                            ? 'bg-[#0284c7] text-white shadow-xs'
-                            : 'text-[#0c2d57] hover:bg-sky-50'
-                        }`}
-                      >
-                        {tab.label}
-                      </button>
-                    ))}
+                    ] as const).map((tab) => {
+                      const active = gamesPickerFilter === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setGamesPickerFilter(tab.id)}
+                          className={`relative px-3 py-1.5 rounded-lg text-xs font-black transition-colors cursor-pointer whitespace-nowrap ${
+                            active ? 'text-white' : 'text-[#0c2d57] hover:text-sky-700'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="treasurego-picker-tab"
+                              transition={LISTENUP_SPRING}
+                              className="absolute inset-0 rounded-lg bg-[#0284c7] shadow-xs"
+                            />
+                          )}
+                          <span className="relative z-10">{tab.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
-                  <div className="relative flex-1 min-w-[160px]">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={gamesPickerSearch}
-                      onChange={(e) => setGamesPickerSearch(e.target.value)}
-                      placeholder="Search saved games..."
-                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-white border border-sky-200 text-xs sm:text-sm font-bold text-[#0c2d57] focus:outline-none focus:border-[#0284c7]"
-                    />
-                  </div>
+                  <ExpandableSearchBar
+                    value={gamesPickerSearch}
+                    onChange={setGamesPickerSearch}
+                    placeholder="Search saved games..."
+                  />
                   {filteredGames.length > 0 && (
-                    <button
+                    <motion.button
                       type="button"
+                      whileTap={{ scale: 0.94 }}
                       onClick={() => handleMergeAllVisibleGames(filteredGames)}
                       className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <Plus className="w-3.5 h-3.5 stroke-[3]" />
                       <span>Merge All ({filteredGames.length})</span>
-                    </button>
+                    </motion.button>
                   )}
                 </div>
 
@@ -2912,17 +3196,16 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
                   <div className="px-5 py-2.5 bg-[#0c2d57]/5 border-b border-sky-200 flex flex-col gap-1.5">
                     <div className="flex items-center justify-between gap-2 text-xs font-black text-[#0c2d57]">
                       <span className="tabular-nums">
-                        Loaded ({loadedDeckEntries.length}{' '}
-                        {loadedDeckEntries.length === 1 ? 'game' : 'games'} · {mergedTotalQuestions}{' '}
-                        {mergedTotalQuestions === 1 ? 'question' : 'questions'})
+                        Loaded ({loadedDeckEntries.length} · <RollingNumber value={mergedTotalQuestions} /> Q)
                       </span>
-                      <button
-                        type="button"
-                        onClick={handleClearLoadedGames}
-                        className="text-rose-600 hover:text-rose-700 font-black cursor-pointer"
+                      <HoldToConfirmButton
+                        onConfirm={handleClearLoadedGames}
+                        hintText="Hold to clear"
+                        title="Hold to clear all loaded games"
+                        className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-black cursor-pointer"
                       >
-                        Clear All
-                      </button>
+                        <span>Clear All</span>
+                      </HoldToConfirmButton>
                     </div>
                     <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
                       {loadedDeckEntries.map((entry) => (
@@ -3080,30 +3363,35 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
                     </button>
                   </div>
                 </div>
-              </div>
-            </div>
+              </motion.div>
+            </motion.div>
           );
         })()}
+        </AnimatePresence>
 
-        {/* GAME SETUP / QUESTION BUILDER MODAL (HOME + MY GAMES SAVE) */}
+        {/* GAME SETUP / QUESTION BUILDER MODAL */}
+        <AnimatePresence>
         {showGameSetupModal && (
-          <div
-            className="fixed inset-0 z-50 bg-[#0c2d57]/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-50 bg-[#0c2d57]/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
             onClick={() => setShowGameSetupModal(false)}
           >
-            <div
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 10 }}
+              transition={LISTENUP_SPRING}
               className="w-full max-w-3xl max-h-[88vh] rounded-[30px] bg-white border-[4px] border-[#38bdf8] shadow-2xl flex flex-col overflow-hidden"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="px-5 sm:px-6 py-4 bg-gradient-to-r from-[#0284c7] to-[#0369a1] text-white flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <FileQuestion className="w-5 h-5 text-[#fde047]" />
-                  <div>
-                    <h2 className="text-lg font-black tracking-tight">TreasureGo Game Setup</h2>
-                    <p className="text-xs font-semibold text-sky-100">
-                      Build questions, save to My Games, or play across all connected games
-                    </p>
-                  </div>
+                  <h2 className="text-lg font-black tracking-tight">Game Setup</h2>
                 </div>
                 <button
                   type="button"
@@ -3322,9 +3610,10 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
                   <span>Use in TreasureGo</span>
                 </button>
               </div>
-            </div>
-          </div>
+            </motion.div>
+          </motion.div>
         )}
+        </AnimatePresence>
 
         {/* CONNECTED GAMES MODE SWITCHER MODAL */}
         {onViewChange && (
@@ -3350,6 +3639,7 @@ export const TreasureGoHostDashboard: React.FC<TreasureGoHostDashboardProps> = (
           />
         )}
       </div>
+      </MotionConfig>
     );
   }
 

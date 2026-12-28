@@ -97,6 +97,7 @@ export default defineConfig(() => {
         '@firebase/firestore',
         '@firebase/component',
         '@firebase/util',
+        'three',
       ],
     },
     esbuild: {
@@ -125,6 +126,7 @@ export default defineConfig(() => {
       holdUntilCrawlEnd: false,
       esbuildOptions: {
         target: 'es2022',
+        sourcemap: false,
       },
       include: [
         'react',
@@ -143,16 +145,6 @@ export default defineConfig(() => {
         'firebase/app',
         'firebase/auth',
         'firebase/firestore',
-        'three',
-        'three/addons/environments/RoomEnvironment.js',
-        'three/examples/jsm/utils/BufferGeometryUtils.js',
-        'three/examples/jsm/loaders/GLTFLoader.js',
-        'three/examples/jsm/utils/SkeletonUtils.js',
-        'three/examples/jsm/controls/OrbitControls.js',
-        'three/examples/jsm/environments/RoomEnvironment.js',
-        'three/examples/jsm/postprocessing/EffectComposer.js',
-        'three/examples/jsm/postprocessing/ShaderPass.js',
-        'three/examples/jsm/postprocessing/UnrealBloomPass.js',
       ],
     },
     server: {

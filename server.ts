@@ -180,8 +180,10 @@ async function startServer() {
     (Number.isFinite(envPort) && envPort > 0 && envPort !== nginxPort ? envPort : 0) ||
     3000;
 
+  let viteReady = process.env.NODE_ENV === "production";
+
   app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, status: "running" });
+    res.json({ ok: true, status: "running", viteReady });
   });
 
   app.use(express.json({ limit: "25mb" }));
@@ -11114,7 +11116,7 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
 
   // Vite middleware for development (bind port 3000 first, then load & initialize Vite asynchronously)
   let vitePromise: Promise<any> | null = null;
-  let viteReady = false;
+  let httpServerRef: ReturnType<typeof app.listen> | null = null;
   const getViteServer = () => {
     if (!vitePromise) {
       const disableHmr = process.env.DISABLE_HMR === "true";
@@ -11123,7 +11125,7 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
           createViteServer({
             server: {
               middlewareMode: true,
-              hmr: !disableHmr,
+              hmr: disableHmr ? false : httpServerRef ? { server: httpServerRef } : false,
               ws: disableHmr ? (false as const) : undefined,
               watch: disableHmr ? null : undefined,
             },
@@ -11144,9 +11146,48 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
   };
 
   if (process.env.NODE_ENV !== "production") {
+    const WARMUP_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="refresh" content="2" />
+    <title>Starting Studio...</title>
+  </head>
+  <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#f8fafc;">
+    <div style="text-align:center;padding:24px;">
+      <div style="font-size:18px;font-weight:700;margin-bottom:8px;">Starting dev server…</div>
+      <div style="font-size:13px;opacity:0.75;">Loading workspace automatically</div>
+    </div>
+    <script>
+      (function poll() {
+        fetch('/api/health', { cache: 'no-store' })
+          .then(function (r) { return r.json(); })
+          .then(function (d) { if (d && d.viteReady) { location.reload(); } else { setTimeout(poll, 400); } })
+          .catch(function () { setTimeout(poll, 600); });
+      })();
+    </script>
+  </body>
+</html>`;
+
     app.use(async (req, res, next) => {
-      if (req.method === "HEAD" && (req.path === "/" || req.path === "/index.html") && !viteReady) {
-        return res.status(200).end();
+      const isRootDoc = req.path === "/" || req.path === "/index.html";
+      if (!viteReady && isRootDoc) {
+        if (req.method === "HEAD") {
+          return res.status(200).end();
+        }
+        if (req.method === "GET") {
+          const viteOrTimeout = await Promise.race([
+            getViteServer().catch(() => null),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+          ]);
+          if (!viteOrTimeout) {
+            res.setHeader("Content-Type", "text/html; charset=utf-8");
+            res.setHeader("Cache-Control", "no-store");
+            return res.status(200).send(WARMUP_HTML);
+          }
+          return viteOrTimeout.middlewares(req, res, next);
+        }
       }
       try {
         const vite = await getViteServer();
@@ -11174,6 +11215,7 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
       });
     }
   });
+  httpServerRef = httpServer;
 
   // Attach ultra-low-latency WebSocket servers (perMessageDeflate: false + TCP_NODELAY)
   // for Hamster Paintball (/ws/paintball), Hamster Combat (/ws/sumo), and Tic-Tac-Toe (/ws/tictactoe)
@@ -12342,6 +12384,10 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     process.exit(1);
   });
 }
+
+process.on("unhandledRejection", (reason) => {
+  console.error("Unhandled promise rejection:", reason);
+});
 
 startServer().catch((err) => {
   console.error("Failed to start server:", err);

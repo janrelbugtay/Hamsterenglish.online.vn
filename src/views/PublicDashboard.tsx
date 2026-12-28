@@ -578,7 +578,7 @@ export function PublicDashboard({
     { id: "family-feud", title: "Family Feud", color: "text-yellow-600", icon: familyFeudCardImg },
     { id: "hamster-pop-quiz", title: "Video Quiz", color: "text-pink-600", icon: videoQuizCardImg },
     { id: "squid-game-picker", title: "Name Picker", color: "text-rose-600", icon: namePickerCardImg },
-    { id: "neon-chain", title: "Neon Chain", color: "text-cyan-600", icon: neonChainCardImg },
+    { id: "neon-chain", title: "Word Chain", color: "text-sky-600", icon: neonChainCardImg },
     { id: "tic-tac-toe", title: "Tic Tac Toe Battle", color: "text-gray-800", icon: ticTacToeCardImg },
     { id: "phonemic-master", title: "Phonemic Master", color: "text-emerald-600", icon: phonemicMasterCardImg },
     { id: "sleeping-hamster", title: "Noise Control", color: "text-purple-600", icon: noiseControlCardImg }

@@ -384,7 +384,7 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
               <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-300">
-                    Hold printed student cards facing the camera. Green boxes lock onto recognized cards automatically.
+                    Hold printed student cards facing the camera. Green = correct, red = incorrect.
                   </span>
                   <button
                     onClick={() =>
@@ -406,18 +406,32 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
                   />
                   <canvas ref={canvasRef} className="hidden" />
 
-                  {/* Live AR Detection Overlays */}
+                  {/* Live AR Detection Overlays (Green = Correct, Red = Incorrect) */}
                   {detections.map((det) => {
-                    const color =
+                    const correctUpper = String(activeQuestion.correctAnswer || "")
+                      .trim()
+                      .toUpperCase();
+                    const isCorrect =
+                      Boolean(correctUpper) &&
+                      String(det.answer || "").toUpperCase() === correctUpper;
+                    const boxColor =
                       det.status === "recognized"
-                        ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
+                        ? isCorrect
+                          ? "border-emerald-400 bg-emerald-500/20 shadow-[0_0_20px_rgba(16,185,129,0.5)]"
+                          : "border-rose-500 bg-rose-500/20 shadow-[0_0_20px_rgba(244,63,94,0.5)]"
                         : det.status === "low-confidence"
-                        ? "border-amber-400 bg-amber-500/20 text-amber-200"
-                        : "border-rose-500 bg-rose-500/20 text-rose-200";
+                        ? "border-amber-400 bg-amber-500/20"
+                        : "border-slate-500 bg-slate-500/20";
+                    const tagColor =
+                      det.status === "recognized"
+                        ? isCorrect
+                          ? "bg-emerald-600/95 border-emerald-300 text-white"
+                          : "bg-rose-600/95 border-rose-300 text-white"
+                        : "bg-amber-500/95 border-amber-200 text-slate-950";
                     return (
                       <div
                         key={det.cardNumber}
-                        className={`absolute border-2 rounded-lg p-1.5 pointer-events-none transition-all ${color}`}
+                        className={`absolute border-2 rounded-lg p-1.5 pointer-events-none transition-all ${boxColor}`}
                         style={{
                           left: `${det.x * 100}%`,
                           top: `${det.y * 100}%`,
@@ -425,12 +439,56 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
                           height: `${det.height * 100}%`,
                         }}
                       >
-                        <div className="text-[11px] font-mono font-black bg-slate-950/90 px-1.5 py-0.5 rounded-xs inline-block">
-                          #{det.cardNumber} {det.studentName} → {det.answer}
+                        <div
+                          className={`text-[11px] font-extrabold border px-2 py-0.5 rounded-md inline-flex items-center gap-1 whitespace-nowrap shadow-md ${tagColor}`}
+                        >
+                          <span>
+                            {det.status === "recognized" ? (isCorrect ? "✓" : "✗") : "•"}
+                          </span>
+                          <span>{det.studentName}</span>
+                          <span className="font-mono font-black px-1 rounded bg-black/25">
+                            {det.answer}
+                          </span>
                         </div>
                       </div>
                     );
                   })}
+
+                  {/* Scanned Student Names Strip inside Camera View */}
+                  {Object.keys(currentResponses).length > 0 && !cameraError && (
+                    <div className="absolute inset-x-2.5 bottom-2.5 z-10">
+                      <div className="bg-slate-950/75 backdrop-blur-md border border-white/15 rounded-xl p-2 max-h-24 overflow-y-auto flex flex-wrap gap-1.5">
+                        {Object.values(currentResponses)
+                          .slice()
+                          .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+                          .map((resp) => {
+                            const stu =
+                              students.find((s) => s.id === resp.studentId) ||
+                              students.find((s) => s.cardNumber === resp.cardNumber);
+                            const name = stu?.name || `Student #${resp.cardNumber}`;
+                            const isCorrect =
+                              String(resp.answer || "").toUpperCase() ===
+                              String(activeQuestion.correctAnswer || "").trim().toUpperCase();
+                            return (
+                              <span
+                                key={resp.studentId || resp.cardNumber}
+                                className={`px-2 py-0.5 rounded-lg border text-[11px] font-extrabold inline-flex items-center gap-1 ${
+                                  isCorrect
+                                    ? "bg-emerald-600/90 border-emerald-300/80 text-white"
+                                    : "bg-rose-600/90 border-rose-300/80 text-white"
+                                }`}
+                              >
+                                <span>{isCorrect ? "✓" : "✗"}</span>
+                                <span className="truncate max-w-[120px]">{name}</span>
+                                <span className="font-mono font-black px-1 rounded bg-black/25 text-[10px]">
+                                  {resp.answer}
+                                </span>
+                              </span>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
 
                   {cameraError && (
                     <div className="absolute inset-0 bg-slate-950/90 p-6 flex flex-col items-center justify-center text-center">
@@ -471,12 +529,18 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
             <div className="flex-1 overflow-y-auto space-y-2 pr-1">
               {students.map((student) => {
                 const resp = currentResponses[student.id];
+                const isRespCorrect =
+                  Boolean(resp) &&
+                  String(resp.answer || "").toUpperCase() ===
+                    String(activeQuestion.correctAnswer || "").trim().toUpperCase();
                 return (
                   <div
                     key={student.id}
                     className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 transition ${
                       resp
-                        ? "bg-emerald-950/25 border-emerald-500/40"
+                        ? isRespCorrect
+                          ? "bg-emerald-950/30 border-emerald-500/45"
+                          : "bg-rose-950/30 border-rose-500/45"
                         : "bg-slate-900/70 border-slate-800"
                     }`}
                   >
@@ -485,18 +549,35 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
                         <span className="text-[11px] font-mono font-bold text-slate-400 tabular-nums">
                           #{String(student.cardNumber).padStart(2, "0")}
                         </span>
-                        <span className="text-xs font-bold text-white truncate">
+                        <span
+                          className={`text-xs font-bold truncate ${
+                            resp
+                              ? isRespCorrect
+                                ? "text-emerald-400"
+                                : "text-rose-400"
+                              : "text-white"
+                          }`}
+                        >
                           {student.name}
                         </span>
                       </div>
                       <div className="text-[10px] text-slate-400 flex items-center gap-1.5 mt-0.5">
                         {resp ? (
-                          <>
-                            <CheckCircle2 size={11} className="text-emerald-400" />
-                            <span className="text-emerald-300 font-medium">
-                              Answer {resp.answer} Locked
-                            </span>
-                          </>
+                          isRespCorrect ? (
+                            <>
+                              <CheckCircle2 size={11} className="text-emerald-400" />
+                              <span className="text-emerald-300 font-medium">
+                                Answer {resp.answer} · Correct
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <XCircle size={11} className="text-rose-400" />
+                              <span className="text-rose-300 font-medium">
+                                Answer {resp.answer} · Incorrect
+                              </span>
+                            </>
+                          )
                         ) : (
                           <>
                             <XCircle size={11} className="text-slate-500" />
@@ -510,6 +591,8 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
                     <div className="flex items-center gap-1 shrink-0">
                       {(["A", "B", "C", "D"] as AnswerChoice[]).map((letter) => {
                         const isSelected = resp?.answer === letter;
+                        const letterIsCorrect =
+                          letter === String(activeQuestion.correctAnswer || "").trim().toUpperCase();
                         return (
                           <button
                             key={letter}
@@ -528,7 +611,9 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
                             }}
                             className={`w-7 h-7 rounded-md text-xs font-mono font-bold transition cursor-pointer ${
                               isSelected
-                                ? "bg-emerald-500 text-slate-950 font-black"
+                                ? letterIsCorrect
+                                  ? "bg-emerald-500 text-slate-950 font-black"
+                                  : "bg-rose-500 text-white font-black"
                                 : "bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-white"
                             }`}
                           >

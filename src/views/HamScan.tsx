@@ -4130,38 +4130,57 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [detections, setDetections] = useState<DetectedCardBox[]>([]);
+  const [stickyDetections, setStickyDetections] = useState<
+    Array<DetectedCardBox & { seenAt: number; resolvedName: string }>
+  >([]);
   const [showManualSheet, setShowManualSheet] = useState(false);
-  const [lastScannedBanner, setLastScannedBanner] = useState<string | null>(null);
+  const [lastScannedBanner, setLastScannedBanner] = useState<{
+    name: string;
+    cardNumber: number;
+    answer: AnswerChoice;
+    isCorrect: boolean;
+  } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const lastBeepRef = useRef<number>(0);
   const activeQuestionIdRef = useRef<string>("");
+  const stickyDetectionsMapRef = useRef<
+    Map<number, DetectedCardBox & { seenAt: number; resolvedName: string }>
+  >(new Map());
 
-  const playBeep = useCallback(() => {
-    if (!soundEnabled) return;
-    const now = Date.now();
-    if (now - lastBeepRef.current < 160) return;
-    lastBeepRef.current = now;
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new AudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(920, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(1380, ctx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.1, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.09);
-    } catch {}
-  }, [soundEnabled]);
+  const playBeep = useCallback(
+    (isCorrect = true) => {
+      if (!soundEnabled) return;
+      const now = Date.now();
+      if (now - lastBeepRef.current < 160) return;
+      lastBeepRef.current = now;
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        if (isCorrect) {
+          osc.frequency.setValueAtTime(920, ctx.currentTime);
+          osc.frequency.exponentialRampToValueAtTime(1380, ctx.currentTime + 0.08);
+        } else {
+          osc.frequency.setValueAtTime(460, ctx.currentTime);
+          osc.frequency.exponentialRampToValueAtTime(320, ctx.currentTime + 0.09);
+        }
+        gain.gain.setValueAtTime(0.1, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.1);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.1);
+      } catch {}
+    },
+    [soundEnabled]
+  );
 
   const applyIncomingRoomStateOnPhone = useCallback((incoming: CloudRoomState | null | undefined) => {
     if (!incoming) return;
@@ -4175,11 +4194,15 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     if (nextQId && activeQuestionIdRef.current && nextQId !== activeQuestionIdRef.current) {
       activeQuestionIdRef.current = nextQId;
       setLocalResponses(incoming.responses || {});
+      setLastScannedBanner(null);
+      stickyDetectionsMapRef.current.clear();
+      setStickyDetections([]);
     } else {
       if (nextQId) activeQuestionIdRef.current = nextQId;
       if (incoming.responses) {
         if (Object.keys(incoming.responses).length === 0 && incoming.revealed === false) {
           setLocalResponses({});
+          setLastScannedBanner(null);
         } else {
           setLocalResponses((prev) => ({
             ...prev,
@@ -4362,11 +4385,15 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     correctAnswer: fallbackQuestion.correctAnswer,
   };
 
+  const correctAnswerUpper = String(activeQ.correctAnswer || "").trim().toUpperCase();
+
   // Refs for zero-lag camera loop (avoids restarting setInterval whenever responses update)
   const activeStudentsRef = useRef<HamScanStudent[]>(activeStudents);
   activeStudentsRef.current = activeStudents;
   const activeResponsesRef = useRef<Record<string, ScannedResponse>>(activeResponses);
   activeResponsesRef.current = activeResponses;
+  const correctAnswerRef = useRef<string>(correctAnswerUpper);
+  correctAnswerRef.current = correctAnswerUpper;
   const playBeepRef = useRef(playBeep);
   playBeepRef.current = playBeep;
   const lastPhoneDetectionsSigRef = useRef<string>("");
@@ -4428,6 +4455,9 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     if (type === "reset") {
       setLocalResponses({});
       activeResponsesRef.current = {};
+      setLastScannedBanner(null);
+      stickyDetectionsMapRef.current.clear();
+      setStickyDetections([]);
     }
     const cmdPayload = {
       roomCode,
@@ -4465,8 +4495,13 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
       const canvas = canvasRef.current;
       if (!video || !canvas || video.readyState < 2) return;
 
-      const width = 480;
-      const height = 270;
+      // Preserve native portrait/landscape camera aspect ratio so square HamTag cards never distort
+      const vw = video.videoWidth || 1280;
+      const vh = video.videoHeight || 720;
+      const maxSide = 480;
+      const scale = maxSide / Math.max(vw, vh);
+      const width = Math.max(160, Math.round(vw * scale));
+      const height = Math.max(160, Math.round(vh * scale));
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -4475,31 +4510,77 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
       ctx.drawImage(video, 0, 0, width, height);
       const currentStudents = activeStudentsRef.current;
       const result = scanCanvasForHamTags(ctx, width, height, currentStudents);
+      const now = Date.now();
 
+      // Project video-frame normalized coordinates into object-cover viewport coordinates
+      const viewW = video.clientWidth || vw;
+      const viewH = video.clientHeight || vh;
+      const coverScale = Math.max(viewW / vw, viewH / vh);
+      const renderedW = vw * coverScale;
+      const renderedH = vh * coverScale;
+      const cropX = (renderedW - viewW) / 2;
+      const cropY = (renderedH - viewH) / 2;
+
+      const mappedDetections = result.detections.map((d) => {
+        const px = d.x * renderedW - cropX;
+        const py = d.y * renderedH - cropY;
+        const pw = d.width * renderedW;
+        const ph = d.height * renderedH;
+        return {
+          ...d,
+          x: Math.max(0.02, Math.min(0.88, px / viewW)),
+          y: Math.max(0.04, Math.min(0.84, py / viewH)),
+          width: Math.max(0.1, Math.min(0.92, pw / viewW)),
+          height: Math.max(0.08, Math.min(0.88, ph / viewH)),
+        };
+      });
+
+      // Update short-hold sticky map so student names don't flicker on a single dropped frame
+      const stickyMap = stickyDetectionsMapRef.current;
+      mappedDetections.forEach((d) => {
+        const matchedStu = currentStudents.find((s) => s.cardNumber === d.cardNumber);
+        const resolvedName = matchedStu?.name || d.studentName || `Card #${d.cardNumber}`;
+        stickyMap.set(d.cardNumber, {
+          ...d,
+          resolvedName,
+          seenAt: now,
+        });
+      });
+      stickyMap.forEach((entry, cardNum) => {
+        if (now - entry.seenAt > 900) {
+          stickyMap.delete(cardNum);
+        }
+      });
+
+      const activeStickyList = Array.from(stickyMap.values());
       const sig =
-        result.detections.length === 0
+        activeStickyList.length === 0
           ? ""
-          : result.detections
+          : activeStickyList
               .map(
                 (d) =>
-                  `${d.cardNumber}:${d.answer}:${Math.round(d.x * 20)},${Math.round(d.y * 20)}`
+                  `${d.cardNumber}:${d.answer}:${d.status}:${Math.round(d.x * 20)},${Math.round(d.y * 20)}`
               )
               .join("|");
       if (sig !== lastPhoneDetectionsSigRef.current) {
         lastPhoneDetectionsSigRef.current = sig;
-        setDetections(result.detections);
+        setDetections(mappedDetections);
+        setStickyDetections(activeStickyList);
       }
 
       if (result.detections.length > 0) {
         const validBatch: ScannedResponse[] = [];
-        const now = Date.now();
         const currentRespMap = activeResponsesRef.current;
+        const expectedCorrect = correctAnswerRef.current;
+        let lastBatchCorrect = true;
 
         result.detections.forEach((d) => {
           if (d.status === "recognized") {
             const matchedStu = currentStudents.find((s) => s.cardNumber === d.cardNumber);
             const targetId = matchedStu?.id || d.studentId || `card_${d.cardNumber}`;
             const targetName = matchedStu?.name || d.studentName || `Student #${d.cardNumber}`;
+            const isCorrect =
+              Boolean(expectedCorrect) && d.answer.toUpperCase() === expectedCorrect;
             const existing =
               currentRespMap[targetId] ||
               Object.values(currentRespMap).find((r) => r.cardNumber === d.cardNumber);
@@ -4512,14 +4593,18 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                 timestamp: now,
                 responseTimeMs: 1200,
               });
-              setLastScannedBanner(
-                `#${String(d.cardNumber).padStart(2, "0")} ${targetName} → ${d.answer}`
-              );
+              lastBatchCorrect = isCorrect;
+              setLastScannedBanner({
+                name: targetName,
+                cardNumber: d.cardNumber,
+                answer: d.answer,
+                isCorrect,
+              });
             }
           }
         });
         if (validBatch.length > 0) {
-          playBeepRef.current();
+          playBeepRef.current(lastBatchCorrect);
           pushResponsesToCloudRef.current(validBatch);
         }
       }
@@ -4528,7 +4613,36 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     return () => window.clearInterval(interval);
   }, []);
 
-  const scannedCount = Object.keys(activeResponses).length;
+  // Scanned students list sorted newest-first for live in-camera HUD display (green = correct, red = incorrect)
+  const scannedStudentBadges = useMemo(() => {
+    const byId = new Map<string, HamScanStudent>();
+    const byCard = new Map<number, HamScanStudent>();
+    activeStudents.forEach((s) => {
+      byId.set(s.id, s);
+      byCard.set(s.cardNumber, s);
+    });
+    return Object.values(activeResponses)
+      .map((resp) => {
+        const stu = byId.get(resp.studentId) || byCard.get(resp.cardNumber);
+        const name = stu?.name || `Student #${resp.cardNumber}`;
+        const isCorrect =
+          Boolean(correctAnswerUpper) &&
+          String(resp.answer || "").toUpperCase() === correctAnswerUpper;
+        return {
+          key: resp.studentId || `card_${resp.cardNumber}`,
+          cardNumber: resp.cardNumber,
+          name,
+          answer: resp.answer,
+          isCorrect,
+          timestamp: resp.timestamp || 0,
+        };
+      })
+      .sort((a, b) => b.timestamp - a.timestamp);
+  }, [activeResponses, activeStudents, correctAnswerUpper]);
+
+  const scannedCount = scannedStudentBadges.length;
+  const correctCount = scannedStudentBadges.filter((b) => b.isCorrect).length;
+  const incorrectCount = scannedCount - correctCount;
   const totalCount = activeStudents.length;
 
   return (
@@ -4560,8 +4674,15 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <div className="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 font-mono text-xs font-bold text-emerald-300 tabular-nums">
-            {scannedCount}/{totalCount}
+          <div className="px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 font-mono text-xs font-bold text-white tabular-nums flex items-center gap-1.5">
+            <span>{scannedCount}/{totalCount}</span>
+            {scannedCount > 0 && (
+              <>
+                <span className="text-slate-600">·</span>
+                <span className="text-emerald-400">{correctCount}✓</span>
+                <span className="text-rose-400">{incorrectCount}✗</span>
+              </>
+            )}
           </div>
           <button
             onClick={() => setSoundEnabled(!soundEnabled)}
@@ -4591,30 +4712,53 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
         />
         <canvas ref={canvasRef} className="hidden" />
 
-        {/* Aiming Reticle Overlay */}
-        <div className="pointer-events-none absolute inset-6 border-2 border-white/25 rounded-3xl flex flex-col justify-between p-4">
-          <div className="flex items-center justify-between">
-            <span className="px-2.5 py-1 rounded-lg bg-slate-950/80 text-[11px] font-mono text-slate-200">
-              Point camera at student HamTag cards
+        {/* Aiming Reticle & Top Status Overlay */}
+        <div className="pointer-events-none absolute inset-4 border-2 border-white/20 rounded-3xl flex flex-col justify-between p-3">
+          <div className="flex items-start justify-between gap-2">
+            <span className="px-2.5 py-1 rounded-lg bg-slate-950/75 backdrop-blur-xs text-[11px] font-mono text-slate-200">
+              Point camera at student cards
             </span>
             {lastScannedBanner && (
-              <span className="px-3 py-1 rounded-lg bg-emerald-500 text-slate-950 text-xs font-mono font-black shadow-lg">
-                ✓ {lastScannedBanner}
+              <span
+                className={`px-3 py-1 rounded-lg text-xs font-bold shadow-lg flex items-center gap-1.5 border ${
+                  lastScannedBanner.isCorrect
+                    ? "bg-emerald-600/95 border-emerald-300 text-white"
+                    : "bg-rose-600/95 border-rose-300 text-white"
+                }`}
+              >
+                <span>{lastScannedBanner.isCorrect ? "✓" : "✗"}</span>
+                <span className="truncate max-w-[150px]">{lastScannedBanner.name}</span>
+                <span className="font-mono font-black px-1.5 py-0.2 rounded bg-black/25">
+                  {lastScannedBanner.answer}
+                </span>
               </span>
             )}
           </div>
         </div>
 
-        {/* Live AR Bounding Boxes */}
-        {detections.map((det) => {
-          const color =
-            det.status === "recognized"
-              ? "border-emerald-400 bg-emerald-500/25 text-emerald-100"
-              : "border-amber-400 bg-amber-500/25 text-amber-100";
+        {/* Live AR Bounding Boxes & Floating Student Names (Green = Correct, Red = Incorrect) */}
+        {(stickyDetections.length > 0 ? stickyDetections : detections.map((d) => ({ ...d, seenAt: Date.now(), resolvedName: d.studentName }))).map((det) => {
+          const isRecognized = det.status === "recognized";
+          const isCorrect =
+            Boolean(correctAnswerUpper) &&
+            String(det.answer || "").toUpperCase() === correctAnswerUpper;
+
+          const boxStyle = isRecognized
+            ? isCorrect
+              ? "border-emerald-400 bg-emerald-500/20 shadow-[0_0_24px_rgba(16,185,129,0.55)]"
+              : "border-rose-500 bg-rose-500/20 shadow-[0_0_24px_rgba(244,63,94,0.55)]"
+            : "border-amber-400/85 bg-amber-500/15";
+
+          const nameTagStyle = isRecognized
+            ? isCorrect
+              ? "bg-emerald-600/95 border-emerald-300 text-white shadow-[0_4px_16px_rgba(16,185,129,0.5)]"
+              : "bg-rose-600/95 border-rose-300 text-white shadow-[0_4px_16px_rgba(244,63,94,0.5)]"
+            : "bg-amber-500/95 border-amber-200 text-slate-950";
+
           return (
             <div
               key={det.cardNumber}
-              className={`absolute border-2 rounded-xl p-1.5 pointer-events-none transition-all ${color}`}
+              className={`absolute border-2 rounded-xl pointer-events-none transition-all duration-100 ${boxStyle}`}
               style={{
                 left: `${det.x * 100}%`,
                 top: `${det.y * 100}%`,
@@ -4622,12 +4766,46 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                 height: `${det.height * 100}%`,
               }}
             >
-              <div className="text-xs font-mono font-black bg-slate-950/90 px-2 py-0.5 rounded inline-block">
-                #{det.cardNumber} {det.studentName} → {det.answer}
+              <div
+                className={`absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-1 rounded-lg border text-xs font-extrabold tracking-tight flex items-center gap-1.5 ${nameTagStyle}`}
+              >
+                <span className="font-black">
+                  {isRecognized ? (isCorrect ? "✓" : "✗") : "•"}
+                </span>
+                <span className="max-w-[160px] truncate">{det.resolvedName}</span>
+                <span className="font-mono font-black px-1.5 py-0.5 rounded bg-black/25 text-[11px] leading-none">
+                  {det.answer}
+                </span>
               </div>
             </div>
           );
         })}
+
+        {/* Live Scanned Student Names Overlay Inside Camera View (Green = Correct, Red = Incorrect) */}
+        {scannedStudentBadges.length > 0 && !cameraError && (
+          <div className="absolute inset-x-3 bottom-3 z-10 pointer-events-auto">
+            <div className="bg-slate-950/70 backdrop-blur-md border border-white/15 rounded-2xl p-2.5 max-h-[30vh] overflow-y-auto shadow-2xl">
+              <div className="flex flex-wrap gap-1.5">
+                {scannedStudentBadges.map((item) => (
+                  <div
+                    key={item.key}
+                    className={`px-2.5 py-1 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 shadow-sm ${
+                      item.isCorrect
+                        ? "bg-emerald-600/90 border-emerald-300/80 text-white"
+                        : "bg-rose-600/90 border-rose-300/80 text-white"
+                    }`}
+                  >
+                    <span className="font-black">{item.isCorrect ? "✓" : "✗"}</span>
+                    <span className="truncate max-w-[130px]">{item.name}</span>
+                    <span className="font-mono font-black px-1.5 py-0.5 rounded bg-black/25 text-[10px] leading-none">
+                      {item.answer}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
 
         {cameraError && (
           <div className="absolute inset-0 bg-slate-950/90 p-6 flex flex-col items-center justify-center text-center">
@@ -4706,27 +4884,53 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
           <div className="flex-1 overflow-y-auto p-3 space-y-2">
             {activeStudents.map((stu) => {
               const resp = activeResponses[stu.id];
+              const isRespCorrect =
+                resp &&
+                Boolean(correctAnswerUpper) &&
+                String(resp.answer || "").toUpperCase() === correctAnswerUpper;
               return (
                 <div
                   key={stu.id}
-                  className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2"
+                  className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
+                    resp
+                      ? isRespCorrect
+                        ? "bg-emerald-950/35 border-emerald-500/50"
+                        : "bg-rose-950/35 border-rose-500/50"
+                      : "bg-slate-950 border-slate-800"
+                  }`}
                 >
-                  <div className="min-w-0">
-                    <span className="font-mono text-xs font-bold text-slate-400 mr-2 tabular-nums">
+                  <div className="min-w-0 flex items-center gap-1.5">
+                    <span className="font-mono text-xs font-bold text-slate-400 tabular-nums shrink-0">
                       #{String(stu.cardNumber).padStart(2, "0")}
                     </span>
-                    <span className="text-xs font-bold text-white truncate">
+                    <span
+                      className={`text-xs font-bold truncate ${
+                        resp
+                          ? isRespCorrect
+                            ? "text-emerald-400"
+                            : "text-rose-400"
+                          : "text-white"
+                      }`}
+                    >
                       {stu.name}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {(["A", "B", "C", "D"] as AnswerChoice[]).map((letter) => {
                       const isSel = resp?.answer === letter;
+                      const letterIsCorrect =
+                        Boolean(correctAnswerUpper) && letter === correctAnswerUpper;
                       return (
                         <button
                           key={letter}
                           onClick={() => {
-                            playBeep();
+                            playBeep(letterIsCorrect);
+                            setLastScannedBanner({
+                              name: stu.name,
+                              cardNumber: stu.cardNumber,
+                              answer: letter,
+                              isCorrect: letterIsCorrect,
+                            });
                             pushResponsesToCloud([
                               {
                                 studentId: stu.id,
@@ -4741,7 +4945,9 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                           }}
                           className={`w-9 h-9 rounded-lg font-mono text-xs font-black cursor-pointer ${
                             isSel
-                              ? "bg-emerald-500 text-slate-950"
+                              ? letterIsCorrect
+                                ? "bg-emerald-500 text-slate-950"
+                                : "bg-rose-500 text-white"
                               : "bg-slate-800 text-slate-300"
                           }`}
                         >

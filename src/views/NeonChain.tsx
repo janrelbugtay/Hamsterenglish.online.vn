@@ -1,106 +1,398 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Play, RotateCcw, AlertOctagon, CheckCircle2, 
-  Timer, Trophy, ChevronRight, User, Zap, Sparkles, XCircle,
-  Crosshair, Settings, Users, Clock, ShieldAlert, ArrowLeft, Sun, Moon
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { motion, AnimatePresence, MotionConfig } from 'motion/react';
+import Confetti from 'react-confetti';
+import {
+  Play,
+  Pause,
+  RotateCcw,
+  Timer,
+  Trophy,
+  Send,
+  User,
+  Users,
+  Clock,
+  ArrowLeft,
+  Crown,
+  Link2,
+  Volume2,
+  VolumeX,
+  XCircle,
+  Loader2,
+  RefreshCw,
+  Settings,
+  Check,
 } from 'lucide-react';
-import { ViewState } from "../types";
-import { FullscreenButton } from "../components/FullscreenButton";
+import { ViewState } from '../types';
+import { FullscreenButton } from '../components/FullscreenButton';
+import {
+  HoldToConfirmButton,
+  LISTENUP_SNAPPY,
+  LISTENUP_SOFT,
+  LISTENUP_SPRING,
+  MagneticButton,
+  MorphActionButton,
+  RollingNumber,
+  SquashToggleButton,
+  VelocityTiltCard,
+} from '../components/ListenUpMotion';
+import wordChainStageBg from '../assets/images/word_chain_stage_bg_1798436136101.jpg';
+import wordChainArenaBg from '../assets/images/word_chain_arena_bg_1798436134115.jpg';
 
-const STARTING_WORDS = ['neon', 'cyber', 'pixel', 'matrix', 'laser', 'plasma', 'quantum', 'vector', 'holo', 'nexus'];
+const STARTING_WORDS = [
+  'apple',
+  'planet',
+  'garden',
+  'rocket',
+  'island',
+  'castle',
+  'guitar',
+  'forest',
+  'bridge',
+  'camera',
+  'dolphin',
+  'library',
+  'orange',
+  'summer',
+  'market',
+  'pencil',
+  'travel',
+  'window',
+];
+
 const CUSTOM_ALLOWED_WORDS = ['x-ray', 'xray', 'x-rays', 'xrays'];
-const API_TIMEOUT_MS = 2500; 
+const API_TIMEOUT_MS = 2500;
 
-// Audio Helper for synthetic sounds
-const playSound = (type: string) => {
+interface ChainItem {
+  id: string;
+  text: string;
+  team: number; // 0 = starter word
+  points: number;
+}
+
+interface ScorePopup {
+  id: number;
+  team: number;
+  points: number;
+}
+
+interface TeamTheme {
+  hex: string;
+  activeCard: string;
+  pillBg: string;
+  badgeBg: string;
+  text: string;
+  ring: string;
+  stroke: string;
+}
+
+const TEAM_THEMES: Record<number, TeamTheme> = {
+  1: {
+    hex: '#0284c7',
+    activeCard:
+      'bg-gradient-to-r from-[#0c5ed6] to-[#1d74f2] text-white shadow-[0_10px_24px_rgba(12,94,214,0.34)] ring-2 ring-white/90',
+    pillBg: 'bg-sky-100 text-sky-800 border-sky-300',
+    badgeBg: 'bg-sky-500 text-white',
+    text: 'text-sky-600',
+    ring: 'ring-sky-400',
+    stroke: '#0284c7',
+  },
+  2: {
+    hex: '#e11d48',
+    activeCard:
+      'bg-gradient-to-r from-[#e11d48] to-[#f43f5e] text-white shadow-[0_10px_24px_rgba(225,29,72,0.34)] ring-2 ring-white/90',
+    pillBg: 'bg-rose-100 text-rose-800 border-rose-300',
+    badgeBg: 'bg-rose-500 text-white',
+    text: 'text-rose-600',
+    ring: 'ring-rose-400',
+    stroke: '#e11d48',
+  },
+  3: {
+    hex: '#7c3aed',
+    activeCard:
+      'bg-gradient-to-r from-[#7c3aed] to-[#6d28d9] text-white shadow-[0_10px_24px_rgba(124,58,237,0.34)] ring-2 ring-white/90',
+    pillBg: 'bg-violet-100 text-violet-800 border-violet-300',
+    badgeBg: 'bg-violet-500 text-white',
+    text: 'text-violet-600',
+    ring: 'ring-violet-400',
+    stroke: '#7c3aed',
+  },
+  4: {
+    hex: '#059669',
+    activeCard:
+      'bg-gradient-to-r from-[#059669] to-[#10b981] text-white shadow-[0_10px_24px_rgba(5,150,105,0.34)] ring-2 ring-white/90',
+    pillBg: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+    badgeBg: 'bg-emerald-500 text-white',
+    text: 'text-emerald-600',
+    ring: 'ring-emerald-400',
+    stroke: '#059669',
+  },
+};
+
+// Reusable AudioContext to prevent browser context exhaustion
+let sharedAudioCtx: AudioContext | null = null;
+const getAudioContext = (): AudioContext | null => {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+    sharedAudioCtx = new AudioCtx();
+  }
+  if (sharedAudioCtx.state === 'suspended') {
+    void sharedAudioCtx.resume().catch(() => {});
+  }
+  return sharedAudioCtx;
+};
+
+const playTone = (type: 'success' | 'error' | 'start' | 'type' | 'tick' | 'victory', muted: boolean) => {
+  if (muted) return;
   try {
-    const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioContext) return;
-    const ctx = new AudioContext();
+    const ctx = getAudioContext();
+    if (!ctx) return;
     const osc = ctx.createOscillator();
     const gainNode = ctx.createGain();
-
     osc.connect(gainNode);
     gainNode.connect(ctx.destination);
+    const now = ctx.currentTime;
 
     if (type === 'success') {
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(523.25, ctx.currentTime); // C5
-      osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.1); // E5
-      osc.frequency.setValueAtTime(783.99, ctx.currentTime + 0.2); // G5
-      osc.frequency.setValueAtTime(1046.50, ctx.currentTime + 0.3); // C6
-      gainNode.gain.setValueAtTime(0.1, ctx.currentTime);
-      gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.5);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.5);
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.setValueAtTime(659.25, now + 0.08);
+      osc.frequency.setValueAtTime(783.99, now + 0.16);
+      osc.frequency.setValueAtTime(1046.5, now + 0.24);
+      gainNode.gain.setValueAtTime(0.11, now);
+      gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+      osc.start(now);
+      osc.stop(now + 0.45);
     } else if (type === 'error') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(300, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(100, ctx.currentTime + 0.3);
-      gainNode.gain.setValueAtTime(0.2, ctx.currentTime);
-      gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.3);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(280, now);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.25);
+      gainNode.gain.setValueAtTime(0.16, now);
+      gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.start(now);
+      osc.stop(now + 0.27);
     } else if (type === 'start') {
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(200, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(800, ctx.currentTime + 0.4);
-      gainNode.gain.setValueAtTime(0.1, ctx.currentTime);
-      gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.4);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(760, now + 0.28);
+      gainNode.gain.setValueAtTime(0.11, now);
+      gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+      osc.start(now);
+      osc.stop(now + 0.33);
     } else if (type === 'type') {
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(600, ctx.currentTime);
-      gainNode.gain.setValueAtTime(0.02, ctx.currentTime);
-      gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.05);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.05);
+      osc.frequency.setValueAtTime(640, now);
+      gainNode.gain.setValueAtTime(0.02, now);
+      gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+      osc.start(now);
+      osc.stop(now + 0.045);
     } else if (type === 'tick') {
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(800, ctx.currentTime);
-      gainNode.gain.setValueAtTime(0.05, ctx.currentTime);
-      gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.05);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.05);
-    } else if (type === 'gameover') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(300, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(50, ctx.currentTime + 0.6);
-      gainNode.gain.setValueAtTime(0.2, ctx.currentTime);
-      gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.6);
+      osc.frequency.setValueAtTime(860, now);
+      gainNode.gain.setValueAtTime(0.05, now);
+      gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+      osc.start(now);
+      osc.stop(now + 0.055);
     } else if (type === 'victory') {
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(440, ctx.currentTime);
-      osc.frequency.setValueAtTime(554.37, ctx.currentTime + 0.1);
-      osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.2);
-      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.3);
-      gainNode.gain.setValueAtTime(0.2, ctx.currentTime);
-      gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.8);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.8);
+      osc.frequency.setValueAtTime(523.25, now);
+      osc.frequency.setValueAtTime(659.25, now + 0.1);
+      osc.frequency.setValueAtTime(783.99, now + 0.2);
+      osc.frequency.setValueAtTime(1046.5, now + 0.32);
+      gainNode.gain.setValueAtTime(0.16, now);
+      gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+      osc.start(now);
+      osc.stop(now + 0.75);
     }
-  } catch (e) {
-    console.warn("Audio blocked or not supported", e);
+  } catch {
+    // Ignore audio policy blocks
   }
 };
 
+const WordChainLogo3D: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
+  <div className="relative inline-flex items-center justify-center select-none pointer-events-none">
+    <svg
+      viewBox="0 0 380 156"
+      className={
+        compact
+          ? 'w-[138px] sm:w-[160px] h-auto drop-shadow-[0_4px_10px_rgba(15,33,82,0.45)]'
+          : 'w-[235px] sm:w-[285px] h-auto drop-shadow-[0_8px_18px_rgba(15,33,82,0.5)]'
+      }
+      aria-label="WORD CHAIN"
+    >
+      <defs>
+        <linearGradient id="wcSkyGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#93f5ff" />
+          <stop offset="48%" stopColor="#38bdf8" />
+          <stop offset="100%" stopColor="#0284c7" />
+        </linearGradient>
+        <linearGradient id="wcPinkGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fde047" />
+          <stop offset="50%" stopColor="#fb923c" />
+          <stop offset="100%" stopColor="#f43f5e" />
+        </linearGradient>
+        <linearGradient id="wcShield" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#1d4ed8" />
+          <stop offset="100%" stopColor="#172554" />
+        </linearGradient>
+      </defs>
+
+      {/* Sunburst rays */}
+      <g stroke="#fde047" strokeWidth="3.5" strokeLinecap="round" opacity="0.92">
+        <line x1="88" y1="26" x2="70" y2="14" />
+        <line x1="292" y1="26" x2="310" y2="14" />
+        <line x1="58" y1="48" x2="38" y2="40" />
+        <line x1="322" y1="48" x2="342" y2="40" />
+        <line x1="130" y1="20" x2="122" y2="6" />
+        <line x1="250" y1="20" x2="258" y2="6" />
+      </g>
+
+      {/* Interlocking chain emblem on top */}
+      <g transform="translate(190, 26)">
+        <rect
+          x="-32"
+          y="-11"
+          width="34"
+          height="22"
+          rx="11"
+          fill="none"
+          stroke="#172554"
+          strokeWidth="12"
+        />
+        <rect
+          x="-2"
+          y="-11"
+          width="34"
+          height="22"
+          rx="11"
+          fill="none"
+          stroke="#172554"
+          strokeWidth="12"
+        />
+        <rect
+          x="-32"
+          y="-11"
+          width="34"
+          height="22"
+          rx="11"
+          fill="none"
+          stroke="#38bdf8"
+          strokeWidth="6.5"
+        />
+        <rect
+          x="-2"
+          y="-11"
+          width="34"
+          height="22"
+          rx="11"
+          fill="none"
+          stroke="#fde047"
+          strokeWidth="6.5"
+        />
+      </g>
+
+      {/* Backing ribbon shield */}
+      <path
+        d="M 44 62 Q 190 32 336 62 L 316 110 Q 190 146 64 110 Z"
+        fill="url(#wcShield)"
+        stroke="#facc15"
+        strokeWidth="5"
+        strokeLinejoin="round"
+      />
+
+      {/* Flanking stars */}
+      <polygon
+        points="42,68 47,78 58,79 50,87 52,98 42,92 32,98 34,87 26,79 37,78"
+        fill="#fde047"
+        stroke="#172554"
+        strokeWidth="3.2"
+        strokeLinejoin="round"
+      />
+      <polygon
+        points="338,68 343,78 354,79 346,87 348,98 338,92 328,98 330,87 322,79 333,78"
+        fill="#fde047"
+        stroke="#172554"
+        strokeWidth="3.2"
+        strokeLinejoin="round"
+      />
+
+      {/* WORD */}
+      <text
+        x="190"
+        y="86"
+        textAnchor="middle"
+        fontFamily="'Fredoka', 'Baloo 2', 'Nunito', sans-serif"
+        fontWeight="800"
+        fontSize="54"
+        letterSpacing="2"
+        stroke="#172554"
+        strokeWidth="13"
+        strokeLinejoin="round"
+        paintOrder="stroke"
+        fill="url(#wcSkyGrad)"
+      >
+        WORD
+      </text>
+
+      {/* CHAIN */}
+      <text
+        x="190"
+        y="134"
+        textAnchor="middle"
+        fontFamily="'Fredoka', 'Baloo 2', 'Nunito', sans-serif"
+        fontWeight="800"
+        fontSize="48"
+        letterSpacing="2"
+        stroke="#172554"
+        strokeWidth="13"
+        strokeLinejoin="round"
+        paintOrder="stroke"
+        fill="url(#wcPinkGrad)"
+      >
+        CHAIN
+      </text>
+    </svg>
+  </div>
+);
+
+const getNextTargetLetter = (word: string): string => {
+  const clean = word.trim().toLowerCase();
+  if (clean.length < 2) return clean.slice(-1) || 'a';
+  const lastChar = clean.slice(-1);
+  return lastChar === 'x' ? clean[clean.length - 2] : lastChar;
+};
+
+const pickStarterWord = (excludeWords: string[] = []): string => {
+  const excluded = new Set(excludeWords.map((w) => w.toLowerCase()));
+  const pool = STARTING_WORDS.filter((w) => !excluded.has(w));
+  const list = pool.length > 0 ? pool : STARTING_WORDS;
+  return list[Math.floor(Math.random() * list.length)];
+};
+
+const formatTime = (seconds: number): string => {
+  const safe = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+};
+
 export function NeonChain({ onViewChange }: { onViewChange: (view: ViewState) => void }) {
-  const [gameState, setGameState] = useState('lobby'); // 'lobby', 'playing', 'gameover'
-  const [theme, setTheme] = useState<'neon' | 'light'>('neon');
-  
-  // Lobby Config State
+  const [gameState, setGameState] = useState<'lobby' | 'playing' | 'gameover'>('lobby');
+  const [isPaused, setIsPaused] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [launchStatus, setLaunchStatus] = useState<'idle' | 'loading' | 'success'>('idle');
+
+  // Setup Configuration (Sliders + Team Names + Target Wins)
   const [config, setConfig] = useState({
     teamCount: 2,
     teamNames: ['Team 1', 'Team 2'],
-    globalTime: 120,
-    turnTime: 20,
-    targetWins: 3
+    globalTime: 120, // 60..600 sec (1..10 min)
+    turnTime: 20, // 5..60 sec
+    targetWins: 3,
   });
 
-  const [wordChain, setWordChain] = useState<any[]>([]);
+  const [wordChain, setWordChain] = useState<ChainItem[]>([]);
   const [currentInput, setCurrentInput] = useState('');
   const [targetLetter, setTargetLetter] = useState('');
   const [scores, setScores] = useState<Record<string, number>>({ t1: 0, t2: 0, t3: 0, t4: 0 });
@@ -110,1005 +402,1286 @@ export function NeonChain({ onViewChange }: { onViewChange: (view: ViewState) =>
   const [turnTimeLeft, setTurnTimeLeft] = useState(20);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [shake, setShake] = useState(false);
-  const [lastScorePopup, setLastScorePopup] = useState<any>(null);
+  const [shakeTrigger, setShakeTrigger] = useState(0);
+  const [lastScorePopup, setLastScorePopup] = useState<ScorePopup | null>(null);
   const [longestWord, setLongestWord] = useState('');
-
-  const getNextTargetLetter = (word: string) => {
-    if (word.length < 2) return word.slice(-1);
-    const lastChar = word.slice(-1);
-    return lastChar === 'x' ? word[word.length - 2] : lastChar;
-  };
+  const [endReason, setEndReason] = useState('');
+  const [viewportSize, setViewportSize] = useState({ width: 1200, height: 800 });
 
   const inputRef = useRef<HTMLInputElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const trailScrollRef = useRef<HTMLDivElement>(null);
+  const popupTimerRef = useRef<number | null>(null);
+  const errorTimerRef = useRef<number | null>(null);
 
-  // Global Game Timer
-  useEffect(() => {
-    let timer: any;
-    if (gameState === 'playing' && timeLeft > 0) {
-      if (timeLeft <= 10) playSound('tick');
-      timer = setInterval(() => setTimeLeft((prev) => prev - 1), 1000);
-    } else if (timeLeft === 0 && gameState === 'playing') {
-      endGame("Global Time Limit Reached!");
-    }
-    return () => clearInterval(timer);
-  }, [timeLeft, gameState]);
-
-  // Turn Timer with Penalty Engine
-  useEffect(() => {
-    let turnTimer: any;
-    if (gameState === 'playing' && turnTimeLeft > 0) {
-      if (turnTimeLeft <= 5) playSound('tick');
-      turnTimer = setInterval(() => setTurnTimeLeft((prev) => prev - 1), 1000);
-    } else if (turnTimeLeft === 0 && gameState === 'playing') {
-      // PENALTY ENGINE: Trigger failure if they run out of time
-      handleFailedTurn("Time's up!");
-    }
-    return () => clearInterval(turnTimer);
-  }, [turnTimeLeft, gameState, currentTeam, config.teamNames, wordChain, config.turnTime]);
-
-  const formatTime = (seconds: number) => {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return `${m}:${s.toString().padStart(2, '0')}`;
-  };
-
-  // Keep the most recent word perfectly visible above the timer
-  useEffect(() => {
-    if (bottomRef.current) {
-      bottomRef.current.scrollIntoView({
-        behavior: 'smooth',
-        block: 'end'
-      });
-    }
-  }, [wordChain, isLoading, error]);
+  // Latest state refs to eliminate stale-closure bugs inside timer intervals
+  const scoresRef = useRef(scores);
+  const wordChainRef = useRef(wordChain);
+  const currentTeamRef = useRef(currentTeam);
+  const configRef = useRef(config);
+  const isMutedRef = useRef(isMuted);
+  const isLoadingRef = useRef(isLoading);
+  const gameStateRef = useRef(gameState);
 
   useEffect(() => {
-    if (gameState === 'playing' && inputRef.current && !isLoading) {
-      setTimeout(() => inputRef.current?.focus(), 50);
-    }
-  }, [gameState, isLoading, currentTeam]);
+    scoresRef.current = scores;
+  }, [scores]);
+  useEffect(() => {
+    wordChainRef.current = wordChain;
+  }, [wordChain]);
+  useEffect(() => {
+    currentTeamRef.current = currentTeam;
+  }, [currentTeam]);
+  useEffect(() => {
+    configRef.current = config;
+  }, [config]);
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
+  useEffect(() => {
+    isLoadingRef.current = isLoading;
+  }, [isLoading]);
+  useEffect(() => {
+    gameStateRef.current = gameState;
+  }, [gameState]);
 
-  const startGame = () => {
-    playSound('start');
-    const randomStart = STARTING_WORDS[Math.floor(Math.random() * STARTING_WORDS.length)];
-    setWordChain([{ text: randomStart, team: 0, points: 0 }]); // 0 = system starting word
-    setTargetLetter(getNextTargetLetter(randomStart));
-    
-    // Reset based on lobby config
-    let initialScores: Record<string, number> = {};
-    let initialWins: Record<string, number> = {};
-    for(let i=1; i<=config.teamCount; i++) {
-      initialScores[`t${i}`] = 0;
-      initialWins[`t${i}`] = 0;
-    }
-    
-    setScores(initialScores);
-    setTeamWins(initialWins);
-    setCurrentTeam(1);
-    setTimeLeft(config.globalTime);
-    setTurnTimeLeft(config.turnTime);
-    setLongestWord('');
-    setGameState('playing');
-    setError('');
-    setCurrentInput('');
-    setLastScorePopup(null);
-  };
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const updateSize = () =>
+      setViewportSize({ width: window.innerWidth, height: window.innerHeight });
+    updateSize();
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
 
-  const continueGame = () => {
-    playSound('start');
-    const randomStart = STARTING_WORDS[Math.floor(Math.random() * STARTING_WORDS.length)];
-    setWordChain([{ text: randomStart, team: 0, points: 0 }]);
-    setTargetLetter(getNextTargetLetter(randomStart));
+  useEffect(() => {
+    return () => {
+      if (popupTimerRef.current) window.clearTimeout(popupTimerRef.current);
+      if (errorTimerRef.current) window.clearTimeout(errorTimerRef.current);
+    };
+  }, []);
 
-    let initialScores: Record<string, number> = {};
-    for(let i=1; i<=config.teamCount; i++) {
-      initialScores[`t${i}`] = 0;
-    }
-    
-    setScores(initialScores);
-    setCurrentTeam(1);
-    setTimeLeft(config.globalTime);
-    setTurnTimeLeft(config.turnTime);
-    setLongestWord('');
-    setGameState('playing');
-    setError('');
-    setCurrentInput('');
-    setLastScorePopup(null);
-  };
+  const showErrorToast = useCallback((msg: string) => {
+    playTone('error', isMutedRef.current);
+    setError(msg);
+    setShakeTrigger((c) => c + 1);
+    if (errorTimerRef.current) window.clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = window.setTimeout(() => setError(''), 2800);
+  }, []);
 
-  const endGame = (reason = '') => {
-    playSound('victory');
+  const showFloatingPoints = useCallback((team: number, points: number) => {
+    setLastScorePopup({ id: Date.now(), team, points });
+    if (popupTimerRef.current) window.clearTimeout(popupTimerRef.current);
+    popupTimerRef.current = window.setTimeout(() => setLastScorePopup(null), 1400);
+  }, []);
+
+  const endGame = useCallback((reason = '') => {
+    if (gameStateRef.current !== 'playing') return;
+    playTone('victory', isMutedRef.current);
+    setIsPaused(false);
+    setEndReason(reason);
     setGameState('gameover');
-    if (reason) triggerError(reason, true);
 
-    setTeamWins(prev => {
+    const latestScores = scoresRef.current;
+    const teamCount = configRef.current.teamCount;
+    setTeamWins((prev) => {
       let maxScore = -Infinity;
       let winnerIds: number[] = [];
-      for(let i=1; i<=config.teamCount; i++) {
-        if (scores[`t${i}`] > maxScore) {
-          maxScore = scores[`t${i}`];
+      for (let i = 1; i <= teamCount; i++) {
+        const sc = latestScores[`t${i}`] ?? 0;
+        if (sc > maxScore) {
+          maxScore = sc;
           winnerIds = [i];
-        } else if (scores[`t${i}`] === maxScore) {
+        } else if (sc === maxScore) {
           winnerIds.push(i);
         }
       }
-      const newWins = { ...prev };
+      const next = { ...prev };
       if (winnerIds.length === 1) {
-        // Only increment if not a tie, or could increment for all? Let's increment for all that tied just to be safe
-        winnerIds.forEach(id => {
-          newWins[`t${id}`] = (newWins[`t${id}`] || 0) + 1;
+        const w = winnerIds[0];
+        next[`t${w}`] = (next[`t${w}`] || 0) + 1;
+      }
+      return next;
+    });
+  }, []);
+
+  const handleFailedTurn = useCallback(
+    (reasonMsg: string) => {
+      const chain = wordChainRef.current;
+      const lastWordObj = chain[chain.length - 1];
+      const penalty = lastWordObj?.text ? lastWordObj.text.length : 0;
+      const teamIdx = currentTeamRef.current;
+      const teamCount = configRef.current.teamCount;
+      const nextTurnTime = configRef.current.turnTime;
+
+      setScores((prev) => ({
+        ...prev,
+        [`t${teamIdx}`]: (prev[`t${teamIdx}`] || 0) - penalty,
+      }));
+
+      showErrorToast(`${reasonMsg} (-${penalty} pts)`);
+      showFloatingPoints(teamIdx, -penalty);
+
+      const freshWord = pickStarterWord(chain.map((w) => w.text));
+      setWordChain((prev) => [
+        ...prev,
+        { id: `sys-${Date.now()}-${Math.random()}`, text: freshWord, team: 0, points: 0 },
+      ]);
+      setTargetLetter(getNextTargetLetter(freshWord));
+      setCurrentTeam((prev) => (prev >= teamCount ? 1 : prev + 1));
+      setTurnTimeLeft(nextTurnTime);
+      setCurrentInput('');
+    },
+    [showErrorToast, showFloatingPoints]
+  );
+
+  // Patch 1: Single stable 1-second interval driving BOTH Global Clock and Turn Clock (respects Pause & Loading)
+  useEffect(() => {
+    if (gameState !== 'playing' || isPaused) return;
+    const interval = window.setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          window.setTimeout(() => endGame("Time's up!"), 0);
+          return 0;
+        }
+        if (prev - 1 <= 10) playTone('tick', isMutedRef.current);
+        return prev - 1;
+      });
+
+      if (!isLoadingRef.current) {
+        setTurnTimeLeft((prev) => {
+          if (prev <= 1) {
+            window.setTimeout(() => handleFailedTurn("Time's up!"), 0);
+            return configRef.current.turnTime;
+          }
+          if (prev - 1 <= 5) playTone('tick', isMutedRef.current);
+          return prev - 1;
         });
       }
-      return newWins;
-    });
-  };
+    }, 1000);
 
-  const triggerError = (msg: string, keep = false) => {
-    playSound('error');
-    setError(msg);
-    setShake(true);
-    setTimeout(() => setShake(false), 500);
-    if (!keep) {
-      setTimeout(() => setError(''), 3000);
+    return () => window.clearInterval(interval);
+  }, [gameState, isPaused, endGame, handleFailedTurn]);
+
+  // Smoothly auto-scroll the horizontal chain ribbon to the newest word
+  useEffect(() => {
+    if (trailScrollRef.current) {
+      trailScrollRef.current.scrollTo({
+        left: trailScrollRef.current.scrollWidth,
+        behavior: 'smooth',
+      });
     }
+  }, [wordChain.length]);
+
+  // Keep input focused on turn switch / resume
+  useEffect(() => {
+    if (gameState === 'playing' && !isPaused && !isLoading) {
+      const id = window.setTimeout(() => inputRef.current?.focus(), 60);
+      return () => window.clearTimeout(id);
+    }
+  }, [gameState, isPaused, isLoading, currentTeam]);
+
+  const startFreshMatch = (resetWins: boolean) => {
+    playTone('start', isMuted);
+    const starter = pickStarterWord();
+    setWordChain([{ id: `start-${Date.now()}`, text: starter, team: 0, points: 0 }]);
+    setTargetLetter(getNextTargetLetter(starter));
+
+    const initialScores: Record<string, number> = { t1: 0, t2: 0, t3: 0, t4: 0 };
+    if (resetWins) {
+      setTeamWins({ t1: 0, t2: 0, t3: 0, t4: 0 });
+    }
+    setScores(initialScores);
+    setCurrentTeam(1);
+    setTimeLeft(config.globalTime);
+    setTurnTimeLeft(config.turnTime);
+    setLongestWord('');
+    setEndReason('');
+    setIsPaused(false);
+    setError('');
+    setCurrentInput('');
+    setLastScorePopup(null);
+    setGameState('playing');
   };
 
-  // PENALTY ENGINE: Deducts points, generates new word, skips turn
-  const handleFailedTurn = (reasonMsg: string) => {
-    // Find the length of the previous word to determine the penalty
-    const lastWordObj = wordChain[wordChain.length - 1];
-    const penalty = lastWordObj && lastWordObj.text ? lastWordObj.text.length : 0;
-    
-    // Deduct points
-    setScores(prev => ({
+  const triggerLaunchMorph = () => {
+    if (launchStatus !== 'idle') return;
+    setLaunchStatus('loading');
+    window.setTimeout(() => {
+      setLaunchStatus('success');
+      window.setTimeout(() => {
+        setLaunchStatus('idle');
+        startFreshMatch(true);
+      }, 220);
+    }, 160);
+  };
+
+  const dealNewStarterWord = () => {
+    if (gameState !== 'playing' || isLoading) return;
+    const freshWord = pickStarterWord(wordChain.map((w) => w.text));
+    playTone('start', isMuted);
+    setWordChain((prev) => [
       ...prev,
-      [`t${currentTeam}`]: (prev[`t${currentTeam}`] || 0) - penalty
-    }));
-
-    // Trigger visual error and negative score popup
-    triggerError(`${reasonMsg} (-${penalty} pts)`);
-    setLastScorePopup({ team: currentTeam, points: -penalty, bonus: false });
-
-    // Generate a fresh word and assign it to System (team: 0)
-    const randomStart = STARTING_WORDS[Math.floor(Math.random() * STARTING_WORDS.length)];
-    setWordChain(prev => [...prev, { text: randomStart, team: 0, points: 0 }]);
-    setTargetLetter(getNextTargetLetter(randomStart));
-    
-    // Move to the next player
-    setCurrentTeam(prev => prev === config.teamCount ? 1 : prev + 1);
+      { id: `deal-${Date.now()}`, text: freshWord, team: 0, points: 0 },
+    ]);
+    setTargetLetter(getNextTargetLetter(freshWord));
     setTurnTimeLeft(config.turnTime);
     setCurrentInput('');
+    setError('');
   };
 
   const fetchWithTimeout = async (url: string, ms: number) => {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), ms);
+    const timeoutId = window.setTimeout(() => controller.abort(), ms);
     try {
       const response = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
+      window.clearTimeout(timeoutId);
       return response;
-    } catch (error) {
-      clearTimeout(timeoutId);
-      throw error; 
+    } catch (err) {
+      window.clearTimeout(timeoutId);
+      throw err;
     }
   };
 
   const validateAndSubmitWord = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentInput.trim() || isLoading) return;
+    if (!currentInput.trim() || isLoading || isPaused || gameState !== 'playing') return;
 
     const word = currentInput.trim().toLowerCase().replace(/[^a-z-]/g, '');
 
-    // PENALTY ENGINE triggers on validation failure
-    if (word[0] !== targetLetter) {
+    if (!word || word[0] !== targetLetter) {
       handleFailedTurn(`Must start with "${targetLetter.toUpperCase()}"`);
       return;
     }
-    if (wordChain.some(item => item.text === word)) {
-      handleFailedTurn(`"${word.toUpperCase()}" was already used!`);
+    if (wordChain.some((item) => item.text === word)) {
+      handleFailedTurn(`"${word.toUpperCase()}" was already used`);
       return;
     }
     if (word.length < 2) {
-      handleFailedTurn('Too short!');
+      handleFailedTurn('Too short');
       return;
     }
 
     setIsLoading(true);
     setError('');
 
-    const handleSuccess = (validWord: string) => {
-      playSound('success');
-      // Exact letter count scoring
+    const acceptWord = (validWord: string) => {
+      playTone('success', isMutedRef.current);
       const totalPoints = validWord.length;
+      const activeTeam = currentTeamRef.current;
 
-      setScores(prev => ({
+      setScores((prev) => ({
         ...prev,
-        [`t${currentTeam}`]: (prev[`t${currentTeam}`] || 0) + totalPoints
+        [`t${activeTeam}`]: (prev[`t${activeTeam}`] || 0) + totalPoints,
       }));
-      
-      setWordChain(prev => [...prev, { 
-        text: validWord, 
-        team: currentTeam,
-        points: totalPoints,
-        isSpeedBonus: false
-      }]);
-      
+      setWordChain((prev) => [
+        ...prev,
+        {
+          id: `w-${Date.now()}-${Math.random()}`,
+          text: validWord,
+          team: activeTeam,
+          points: totalPoints,
+        },
+      ]);
       setTargetLetter(getNextTargetLetter(validWord));
-      setLastScorePopup({ team: currentTeam, points: totalPoints, bonus: false });
-      setTimeout(() => setLastScorePopup(null), 1500);
-
-      if (validWord.length > longestWord.length) setLongestWord(validWord);
-
-      setCurrentTeam(prev => prev === config.teamCount ? 1 : prev + 1);
-      setTurnTimeLeft(config.turnTime);
+      showFloatingPoints(activeTeam, totalPoints);
+      setLongestWord((prev) => (validWord.length > prev.length ? validWord : prev));
+      setCurrentTeam((prev) => (prev >= configRef.current.teamCount ? 1 : prev + 1));
+      setTurnTimeLeft(configRef.current.turnTime);
       setCurrentInput('');
     };
 
     if (CUSTOM_ALLOWED_WORDS.includes(word)) {
-      handleSuccess(word);
+      acceptWord(word);
       setIsLoading(false);
-      setTimeout(() => inputRef.current?.focus(), 10);
       return;
     }
 
     try {
-      const response = await fetchWithTimeout(`https://api.dictionaryapi.dev/api/v2/entries/en/${word}`, API_TIMEOUT_MS);
-      
+      const response = await fetchWithTimeout(
+        `https://api.dictionaryapi.dev/api/v2/entries/en/${word}`,
+        API_TIMEOUT_MS
+      );
       if (!response.ok) {
-        // Wiktionary fallback
         try {
-          const wikiResponse = await fetchWithTimeout(`https://en.wiktionary.org/api/rest_v1/page/definition/${word}`, API_TIMEOUT_MS);
+          const wikiResponse = await fetchWithTimeout(
+            `https://en.wiktionary.org/api/rest_v1/page/definition/${word}`,
+            API_TIMEOUT_MS
+          );
           if (!wikiResponse.ok) {
-            handleFailedTurn(`"${word}" is not recognized.`);
+            handleFailedTurn(`"${word.toUpperCase()}" not in dictionary`);
             setIsLoading(false);
             return;
           }
-        } catch (wikiErr) {
-          handleFailedTurn(`"${word}" is not recognized.`);
+        } catch {
+          handleFailedTurn(`"${word.toUpperCase()}" not in dictionary`);
           setIsLoading(false);
           return;
         }
       }
-      handleSuccess(word);
-    } catch (err) {
-      console.warn("Dictionary API failed or timed out, accepting locally.");
-      handleSuccess(word);
+      acceptWord(word);
+    } catch {
+      // Offline/API timeout fallback: accept valid-format English word
+      acceptWord(word);
     } finally {
       setIsLoading(false);
-      setTimeout(() => inputRef.current?.focus(), 10);
     }
   };
 
   const handleTeamNameChange = (index: number, newName: string) => {
-    const newNames = [...config.teamNames];
-    newNames[index] = newName;
-    setConfig(prev => ({ ...prev, teamNames: newNames }));
+    setConfig((prev) => {
+      const nextNames = [...prev.teamNames];
+      nextNames[index] = newName;
+      return { ...prev, teamNames: nextNames };
+    });
   };
 
   const updateTeamCount = (count: number) => {
-    const newNames = [...config.teamNames];
-    while(newNames.length < count) newNames.push(`Team ${newNames.length + 1}`);
-    setConfig(prev => ({ ...prev, teamCount: count, teamNames: newNames.slice(0, count) }));
+    setConfig((prev) => {
+      const nextNames = [...prev.teamNames];
+      while (nextNames.length < count) nextNames.push(`Team ${nextNames.length + 1}`);
+      return { ...prev, teamCount: count, teamNames: nextNames.slice(0, count) };
+    });
   };
 
-  const tColors: Record<number, any> = {
-    1: { colorHex: '#22D3EE', text: 'text-cyan-400', targetText: 'text-cyan-500', glow: 'from-cyan-400 to-blue-500', btn: 'bg-cyan-600 hover:bg-cyan-500 border-cyan-400/30 shadow-cyan-500/25', badge: 'bg-cyan-400', shadow: 'shadow-[0_0_20px_-5px_rgba(34,211,238,0.4)] shadow-cyan-500/20', border: 'border-cyan-500/50', activeBg: 'bg-cyan-950/50' },
-    2: { colorHex: '#EC4899', text: 'text-pink-400', targetText: 'text-pink-500', glow: 'from-pink-400 to-rose-500', btn: 'bg-pink-600 hover:bg-pink-500 border-pink-400/30 shadow-pink-500/25', badge: 'bg-pink-400', shadow: 'shadow-[0_0_20px_-5px_rgba(236,72,153,0.4)] shadow-pink-500/20', border: 'border-pink-500/50', activeBg: 'bg-pink-950/50' },
-    3: { colorHex: '#8B5CF6', text: 'text-purple-400', targetText: 'text-purple-500', glow: 'from-purple-400 to-indigo-500', btn: 'bg-purple-600 hover:bg-purple-500 border-purple-400/30 shadow-purple-500/25', badge: 'bg-purple-400', shadow: 'shadow-[0_0_20px_-5px_rgba(139,92,246,0.4)] shadow-purple-500/20', border: 'border-purple-500/50', activeBg: 'bg-purple-950/50' },
-    4: { colorHex: '#34D399', text: 'text-emerald-400', targetText: 'text-emerald-500', glow: 'from-emerald-400 to-green-500', btn: 'bg-emerald-600 hover:bg-emerald-500 border-emerald-400/30 shadow-emerald-500/25', badge: 'bg-emerald-400', shadow: 'shadow-[0_0_20px_-5px_rgba(52,211,153,0.4)] shadow-emerald-500/20', border: 'border-emerald-500/50', activeBg: 'bg-emerald-950/50' }
-  };
-  const activeStyle = tColors[currentTeam] || tColors[1];
+  const activeTheme = TEAM_THEMES[currentTeam] || TEAM_THEMES[1];
+  const latestItem = wordChain[wordChain.length - 1];
+  const cleanPreviewWord = currentInput.trim().toLowerCase().replace(/[^a-z-]/g, '');
+  const previewMatchesLetter = cleanPreviewWord.length >= 2 && cleanPreviewWord[0] === targetLetter;
+  const globalMinutes = Math.round(config.globalTime / 60);
 
-  const isLight = theme === 'light';
-  
-  // Theme Variables
-  const bgMain = isLight ? 'bg-slate-50' : 'bg-[#050816]';
-  const textMain = isLight ? 'text-slate-900' : 'text-slate-100';
-  const textMuted = isLight ? 'text-slate-500' : 'text-slate-400';
-  const bgPanel = isLight ? 'bg-white shadow-lg border-slate-200' : 'bg-[#0f1430]/60 border-slate-800 backdrop-blur-md shadow-2xl';
-  const inputBg = isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-900/80 border-slate-800';
-  const borderLight = isLight ? 'border-slate-200' : 'border-white/5';
-  
-  return (
-    <div id="game-container" className={`w-full min-h-full flex-1 ${bgMain} flex flex-col font-sans ${textMain} overflow-y-auto overflow-x-hidden relative selection:bg-cyan-500/30 rounded-xl transition-colors duration-500`}>
-      
-      {/* Immersive Background Effects */}
-      {!isLight && (
-        <div className="absolute inset-0 z-0 pointer-events-none overflow-hidden">
-          {/* Cyberpunk Grid */}
-          <div className="absolute inset-0 bg-[linear-gradient(to_right,#80808012_1px,transparent_1px),linear-gradient(to_bottom,#80808012_1px,transparent_1px)] bg-[size:40px_40px]"></div>
-          {/* Glowing Orbs */}
-          <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-cyan-500/20 rounded-full blur-[120px] animate-pulse"></div>
-          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-purple-500/20 rounded-full blur-[120px] animate-pulse" style={{ animationDelay: '1s' }}></div>
-        </div>
-      )}
-
-      {/* Back button */}
-      <button 
-        onClick={() => onViewChange("home")}
-        className={`absolute top-4 left-4 z-50 flex items-center gap-2 p-2 rounded-full transition-colors backdrop-blur-md border ${
-          isLight ? 'text-slate-500 hover:text-slate-800 bg-white/80 hover:bg-white border-slate-200' : 'text-white/50 hover:text-white bg-black/20 hover:bg-black/50 border-white/10'
-        }`}
-      >
-        <ArrowLeft size={24} />
-      </button>
-
-      {/* Top Right Controls */}
-      <div className="absolute top-4 right-4 z-50 flex flex-col gap-2 items-end">
-        {/* Theme Toggle Button */}
-        <button 
-          onClick={() => setTheme(prev => prev === 'neon' ? 'light' : 'neon')}
-          className={`flex items-center gap-2 p-2 px-4 rounded-full transition-colors backdrop-blur-md border ${
-            isLight ? 'bg-white/80 text-slate-800 hover:bg-white border-slate-200 shadow-sm' : 'bg-white/10 text-white hover:bg-white/20 border-white/20'
-          }`}
+  // ============================================================================
+  // STAGE 1: LISTENUP-STYLE WORD CHAIN SETUP SCREEN
+  // ============================================================================
+  if (gameState === 'lobby') {
+    return (
+      <MotionConfig reducedMotion="user">
+        <div
+          id="word-chain-container"
+          className="w-full min-h-screen flex-1 flex flex-col items-center justify-between py-3 sm:py-4 px-3 sm:px-6 bg-cover bg-center bg-no-repeat select-none relative overflow-x-hidden"
+          style={{
+            backgroundImage: `url(${wordChainStageBg})`,
+            fontFamily: '"Plus Jakarta Sans", "DM Sans", ui-sans-serif, sans-serif',
+          }}
         >
-          {isLight ? <Moon size={18} /> : <Sun size={18} />}
-          <span className="text-sm font-bold hidden sm:inline">{isLight ? 'Neon Mode' : 'Light Mode'}</span>        </button>
-        <FullscreenButton targetId="game-container" className={`p-2 rounded-full transition-colors backdrop-blur-md border ${isLight ? "bg-white/80 text-slate-800 hover:bg-white border-slate-200 shadow-sm" : "bg-white/10 text-white hover:bg-white/20 border-white/20"}`} />
+          {/* Subtle top/bottom ambient scrim */}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-sky-900/15 via-transparent to-amber-950/20" />
 
-        {/* End Game / Return to Lobby Button */}
-        {gameState !== 'lobby' && (
-          <button 
-            onClick={() => setGameState('lobby')}
-            className={`flex items-center gap-2 p-2 px-4 rounded-full transition-colors backdrop-blur-md border ${
-              isLight ? 'bg-white/80 text-red-600 hover:bg-red-50 border-red-200 shadow-sm' : 'bg-red-950/50 text-red-400 hover:bg-red-900/50 border-red-900/50'
+          {/* Floating Top Controls Bar */}
+          <div className="relative z-30 w-full max-w-[1260px] flex items-center justify-between gap-2">
+            <MagneticButton
+              type="button"
+              onClick={() => onViewChange('home')}
+              className="px-4 py-2 rounded-full bg-white/95 hover:bg-white text-[#0f295c] font-black text-xs sm:text-sm shadow-[0_6px_18px_rgba(12,45,87,0.22)] border-2 border-white flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <ArrowLeft size={15} strokeWidth={2.8} />
+              <span>Back</span>
+            </MagneticButton>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <SquashToggleButton
+                active={!isMuted}
+                onClick={() => setIsMuted((m) => !m)}
+                title={isMuted ? 'Unmute sound effects' : 'Mute sound effects'}
+                className="px-3.5 py-2 rounded-full bg-white/95 hover:bg-white text-[#0f295c] font-black text-xs sm:text-sm shadow-[0_6px_18px_rgba(12,45,87,0.22)] border-2 border-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                {isMuted ? (
+                  <VolumeX size={15} className="text-rose-500" />
+                ) : (
+                  <Volume2 size={15} className="text-sky-600" />
+                )}
+                <span className="hidden sm:inline">{isMuted ? 'Muted' : 'Sound'}</span>
+              </SquashToggleButton>
+
+              <FullscreenButton
+                targetId="word-chain-container"
+                className="!p-2 !rounded-full !bg-white/95 hover:!bg-white !text-[#0f295c] !border-2 !border-white !shadow-[0_6px_18px_rgba(12,45,87,0.22)]"
+              />
+            </div>
+          </div>
+
+          {/* Center Stage: Overlapping 3D WORD CHAIN Logo + Frosted Sky-Blue Glass Panel */}
+          <div className="relative z-20 w-full max-w-[770px] xl:max-w-[820px] mx-auto my-auto pt-1 pb-2 flex flex-col items-center">
+            <motion.div
+              initial={{ opacity: 0, y: -16, scale: 0.92 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={LISTENUP_SPRING}
+              className="relative z-30 -mb-8 sm:-mb-10"
+            >
+              <WordChainLogo3D />
+            </motion.div>
+
+            <motion.div
+              initial={{ opacity: 0, y: 18, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={LISTENUP_SOFT}
+              className="w-full rounded-[32px] border-[3px] border-white/95 ring-4 ring-sky-300/80 shadow-[0_24px_64px_rgba(12,45,87,0.42),inset_0_2px_12px_rgba(255,255,255,0.88)] bg-gradient-to-b from-[#6ec6ff]/92 via-[#dff3ff]/94 to-[#b6e3ff]/95 backdrop-blur-md px-4 sm:px-6 pt-10 sm:pt-12 pb-5 space-y-3.5"
+            >
+              {/* 1. Segmented Teams Capsule (Tap Pill Glide) */}
+              <div className="relative rounded-full p-1 bg-white/95 border-2 border-sky-200 shadow-[inset_0_2px_6px_rgba(14,165,233,0.18)] grid grid-cols-3 gap-1.5">
+                {[2, 3, 4].map((count) => {
+                  const isActive = config.teamCount === count;
+                  return (
+                    <motion.button
+                      key={count}
+                      type="button"
+                      onClick={() => updateTeamCount(count)}
+                      whileTap={{ scaleX: 1.04, scaleY: 0.94 }}
+                      className={`relative z-10 px-3 py-2 rounded-full font-black text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+                        isActive ? 'text-white' : 'text-[#0c2d57] hover:text-[#1e3a8a]'
+                      }`}
+                    >
+                      {isActive && (
+                        <motion.span
+                          layoutId="wordchain-teamcount-pill"
+                          transition={LISTENUP_SPRING}
+                          className="absolute inset-0 rounded-full -z-10 bg-gradient-to-b from-[#0f4596] via-[#0c357a] to-[#082458] shadow-[0_4px_14px_rgba(8,36,88,0.42)]"
+                        />
+                      )}
+                      <Users size={15} className={isActive ? 'text-amber-300' : 'text-sky-600'} />
+                      <span>{count} Teams</span>
+                    </motion.button>
+                  );
+                })}
+              </div>
+
+              {/* 2. Editable Team Name Cards (VelocityTiltCard) */}
+              <div className="space-y-1.5">
+                <span className="text-xs font-black uppercase tracking-wider text-[#0c2d57] px-0.5 block">
+                  TEAMS
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {Array.from({ length: config.teamCount }).map((_, idx) => {
+                    const theme = TEAM_THEMES[idx + 1] || TEAM_THEMES[1];
+                    return (
+                      <VelocityTiltCard
+                        key={idx}
+                        asButton={false}
+                        maxTilt={5}
+                        className="rounded-2xl bg-white/95 border-2 border-sky-200/90 focus-within:border-[#0284c7] px-3 py-2 flex items-center gap-2.5 shadow-sm transition-colors"
+                      >
+                        <div
+                          className="w-8 h-8 rounded-full flex items-center justify-center text-white shrink-0 shadow-xs"
+                          style={{ backgroundColor: theme.hex }}
+                        >
+                          <User size={15} strokeWidth={2.6} />
+                        </div>
+                        <input
+                          type="text"
+                          value={config.teamNames[idx] || ''}
+                          onChange={(e) => handleTeamNameChange(idx, e.target.value)}
+                          placeholder={`Team ${idx + 1}`}
+                          maxLength={16}
+                          className="w-full bg-transparent text-sm font-black text-[#0c2d57] placeholder:text-slate-400 focus:outline-none"
+                        />
+                      </VelocityTiltCard>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3. MATCH TIME SLIDER */}
+              <div className="rounded-2xl bg-white/95 border border-sky-200 px-3.5 py-2.5 flex items-center gap-3 shadow-sm">
+                <span className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#0c2d57] w-28 shrink-0">
+                  <Clock size={15} className="text-sky-600" />
+                  MATCH TIME
+                </span>
+                <input
+                  type="range"
+                  min={1}
+                  max={10}
+                  step={1}
+                  value={globalMinutes}
+                  onChange={(e) =>
+                    setConfig((prev) => ({ ...prev, globalTime: Number(e.target.value) * 60 }))
+                  }
+                  aria-label="Match duration in minutes"
+                  className="flex-1 h-2 rounded-full accent-[#0284c7] cursor-pointer"
+                />
+                <span className="min-w-[54px] text-right font-black text-sm text-[#0c2d57] tabular-nums shrink-0">
+                  <RollingNumber value={`${globalMinutes} min`} />
+                </span>
+              </div>
+
+              {/* 4. TURN TIME SLIDER */}
+              <div className="rounded-2xl bg-white/95 border border-sky-200 px-3.5 py-2.5 flex items-center gap-3 shadow-sm">
+                <span className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#0c2d57] w-28 shrink-0">
+                  <Timer size={15} className="text-rose-500" />
+                  TURN TIME
+                </span>
+                <input
+                  type="range"
+                  min={5}
+                  max={60}
+                  step={5}
+                  value={config.turnTime}
+                  onChange={(e) =>
+                    setConfig((prev) => ({ ...prev, turnTime: Number(e.target.value) }))
+                  }
+                  aria-label="Seconds per turn"
+                  className="flex-1 h-2 rounded-full accent-[#e11d48] cursor-pointer"
+                />
+                <span className="min-w-[54px] text-right font-black text-sm text-[#0c2d57] tabular-nums shrink-0">
+                  <RollingNumber value={`${config.turnTime}s`} />
+                </span>
+              </div>
+
+              {/* 5. TARGET WINS (Tap Pill Glide) */}
+              <div className="rounded-2xl bg-white/95 border border-sky-200 px-3.5 py-2 flex items-center justify-between gap-2 shadow-sm">
+                <span className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-[#0c2d57]">
+                  <Trophy size={15} className="text-amber-500" />
+                  WINS
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {[1, 3, 5, 10].map((wins) => {
+                    const selected = config.targetWins === wins;
+                    return (
+                      <button
+                        key={wins}
+                        type="button"
+                        onClick={() => setConfig((prev) => ({ ...prev, targetWins: wins }))}
+                        className={`relative px-3.5 py-1.5 rounded-xl font-black text-xs cursor-pointer transition-colors ${
+                          selected ? 'text-white' : 'text-[#0c2d57] hover:bg-sky-50'
+                        }`}
+                      >
+                        {selected && (
+                          <motion.span
+                            layoutId="wordchain-wins-pill"
+                            transition={LISTENUP_SPRING}
+                            className="absolute inset-0 rounded-xl bg-[#0c2d57] shadow-sm"
+                          />
+                        )}
+                        <span className="relative z-10 tabular-nums">{wins}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 6. PRIMARY CTA (Magnetic + Button-to-Progress Morph) */}
+              <div className="flex items-center justify-center pt-1">
+                <MorphActionButton
+                  status={launchStatus}
+                  loadingLabel="Starting..."
+                  successLabel="Ready!"
+                  onClick={triggerLaunchMorph}
+                  idleContent={
+                    <>
+                      <Play size={18} className="fill-current" />
+                      <span>Play Now</span>
+                    </>
+                  }
+                  className="min-w-[220px] sm:min-w-[250px] px-8 py-3 rounded-full bg-gradient-to-b from-[#3b82f6] via-[#1d4ed8] to-[#1e40af] text-white font-black text-base sm:text-lg border-[3px] border-[#fde047] shadow-[0_10px_28px_rgba(29,78,216,0.45),inset_0_2px_4px_rgba(255,255,255,0.4)] cursor-pointer"
+                />
+              </div>
+            </motion.div>
+          </div>
+
+          <div className="h-1" />
+        </div>
+      </MotionConfig>
+    );
+  }
+
+  // ============================================================================
+  // STAGE 2 & 3: BRIGHT CLASSROOM IN-GAME ARENA + PODIUM VICTORY SCREEN
+  // ============================================================================
+  const turnProgress = Math.max(0, Math.min(1, turnTimeLeft / Math.max(1, config.turnTime)));
+  const ringRadius = 34;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference * (1 - turnProgress);
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div
+        id="word-chain-container"
+        className="w-full min-h-screen flex-1 flex flex-col select-none relative overflow-x-hidden bg-cover bg-center bg-no-repeat"
+        style={{
+          backgroundImage: `url(${wordChainArenaBg})`,
+          fontFamily: '"Plus Jakarta Sans", "DM Sans", ui-sans-serif, sans-serif',
+        }}
+      >
+        {/* TOP NAVY CLASSROOM HEADER BAR (Matching ListenUp! Single Device) */}
+        <header className="relative z-30 w-full bg-gradient-to-r from-[#081f4d] via-[#0e2f70] to-[#081f4d] border-b border-white/15 shadow-[0_6px_22px_rgba(8,31,77,0.28)] px-3 sm:px-6 py-2.5">
+          <div className="max-w-[1260px] mx-auto flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+              <MagneticButton
+                type="button"
+                onClick={() => {
+                  setIsPaused(false);
+                  setGameState('lobby');
+                }}
+                className="px-3.5 py-2 rounded-full bg-white/12 hover:bg-white/22 text-white font-black text-xs sm:text-sm border border-white/20 flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <ArrowLeft size={15} strokeWidth={2.8} />
+                <span>Setup</span>
+              </MagneticButton>
+
+              <div className="hidden md:flex items-center gap-2 text-white min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-400 to-blue-600 flex items-center justify-center shadow-sm shrink-0">
+                  <Link2 size={16} className="text-white" />
+                </div>
+                <span
+                  className="font-extrabold text-base tracking-tight whitespace-nowrap"
+                  style={{ fontFamily: '"Fredoka", "Baloo 2", sans-serif' }}
+                >
+                  Word Chain
+                </span>
+                <span className="text-xs font-bold text-sky-200/80 whitespace-nowrap">
+                  · <RollingNumber value={Math.max(0, wordChain.length - 1)} /> linked
+                </span>
+              </div>
+            </div>
+
+            {/* Center Global Clock */}
+            <div
+              className={`px-4 sm:px-5 py-1.5 rounded-full border-2 flex items-center gap-2 font-black text-sm sm:text-lg tabular-nums transition-colors ${
+                timeLeft <= 10 && gameState === 'playing'
+                  ? 'bg-rose-500/25 border-rose-300 text-rose-100 animate-pulse'
+                  : 'bg-white/12 border-white/25 text-white'
+              }`}
+              style={{ fontFamily: '"Fredoka", "Plus Jakarta Sans", sans-serif' }}
+            >
+              <Clock size={16} className={timeLeft <= 10 ? 'text-rose-200' : 'text-amber-300'} />
+              <RollingNumber value={formatTime(timeLeft)} />
+            </div>
+
+            {/* Right Controls */}
+            <div className="flex items-center gap-2 shrink-0">
+              {gameState === 'playing' && (
+                <SquashToggleButton
+                  active={isPaused}
+                  onClick={() => setIsPaused((p) => !p)}
+                  title={isPaused ? 'Resume game' : 'Pause timers'}
+                  className={`px-3 sm:px-3.5 py-2 rounded-full font-black text-xs sm:text-sm border flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                    isPaused
+                      ? 'bg-amber-400 text-[#0c2d57] border-amber-200 shadow-sm'
+                      : 'bg-white/12 hover:bg-white/22 text-white border-white/20'
+                  }`}
+                >
+                  {isPaused ? <Play size={14} className="fill-current" /> : <Pause size={14} />}
+                  <span className="hidden sm:inline">{isPaused ? 'Resume' : 'Pause'}</span>
+                </SquashToggleButton>
+              )}
+
+              <SquashToggleButton
+                active={!isMuted}
+                onClick={() => setIsMuted((m) => !m)}
+                title={isMuted ? 'Unmute sounds' : 'Mute sounds'}
+                className="p-2 rounded-full bg-white/12 hover:bg-white/22 text-white border border-white/20 cursor-pointer"
+              >
+                {isMuted ? <VolumeX size={16} className="text-rose-300" /> : <Volume2 size={16} />}
+              </SquashToggleButton>
+
+              {gameState === 'playing' && (
+                <HoldToConfirmButton
+                  onConfirm={() => endGame('Round ended by host')}
+                  hintText="Hold to end"
+                  title="Hold to end round"
+                  className="px-3 py-2 rounded-full bg-rose-500/85 hover:bg-rose-500 text-white font-black text-xs sm:text-sm border border-rose-300/60 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCcw size={14} />
+                  <span className="hidden sm:inline">End</span>
+                </HoldToConfirmButton>
+              )}
+
+              <FullscreenButton
+                targetId="word-chain-container"
+                className="!p-2 !rounded-full !bg-white/12 hover:!bg-white/22 !text-white !border !border-white/20"
+              />
+            </div>
+          </div>
+        </header>
+
+        {/* TEAM SCOREBOARD BAR */}
+        <div className="relative z-20 w-full max-w-[1100px] mx-auto px-3 sm:px-6 pt-3 sm:pt-4">
+          <div
+            className={`grid gap-2.5 sm:gap-3.5 ${
+              config.teamCount === 2
+                ? 'grid-cols-2 max-w-[680px] mx-auto'
+                : config.teamCount === 3
+                  ? 'grid-cols-3'
+                  : 'grid-cols-2 sm:grid-cols-4'
             }`}
           >
-            <RotateCcw size={18} />
-            <span className="text-sm font-bold hidden sm:inline">End Game</span>
-          </button>
-        )}
-      </div>
+            {Array.from({ length: config.teamCount }).map((_, idx) => {
+              const tId = idx + 1;
+              const tTheme = TEAM_THEMES[tId] || TEAM_THEMES[1];
+              const isActive = currentTeam === tId && gameState === 'playing';
+              const score = scores[`t${tId}`] ?? 0;
+              const wins = teamWins[`t${tId}`] ?? 0;
 
-      {/* Dynamic Background */}
-      <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-         <div className={`absolute top-[-20%] left-[-10%] w-[60%] h-[60%] ${isLight ? 'bg-cyan-300/20' : 'bg-cyan-600/10'} rounded-full blur-[150px] transition-colors`} />
-         <div className={`absolute bottom-[-20%] right-[-10%] w-[60%] h-[60%] ${isLight ? 'bg-pink-300/20' : 'bg-pink-600/10'} rounded-full blur-[150px] transition-colors`} />
-         <div className={`absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjAiIGhlaWdodD0iNjAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGRlZnM+PHBhdHRlcm4gaWQ9ImdyaWQiIHdpZHRoPSI2MCIgaGVpZ2h0PSI2MCIgcGF0dGVyblVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+PHBhdGggZD0iTSAwIDMwIEwgNjAgMzAgTSAzMCAwIEwgMzAgNjAiIGZpbGw9Im5vbmUiIHN0cm9rZT0icmdiYSgyNTUsIDI1NSwgMjU1LCAwLjAzKSIgc3Ryb2tlLXdpZHRoPSIxIi8+PC9wYXR0ZXJuPjwvZGVmcz48cmVjdCB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIiBmaWxsPSJ1cmwoI2dyaWQpIi8+PC9zdmc+')] ${isLight ? 'opacity-10 invert' : 'opacity-50'} transition-opacity`}></div>
-      </div>
+              return (
+                <motion.div
+                  key={tId}
+                  layout
+                  transition={LISTENUP_SPRING}
+                  animate={{ scale: isActive ? 1.03 : 1 }}
+                  className={`relative rounded-2xl px-3.5 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2 transition-colors ${
+                    isActive
+                      ? tTheme.activeCard
+                      : 'bg-white/90 text-[#0c2d57] border border-sky-200/90 shadow-sm'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <motion.div
+                      animate={
+                        isActive
+                          ? { rotate: [0, -10, 8, 0], scale: [1, 1.15, 1] }
+                          : { rotate: 0, scale: 1 }
+                      }
+                      transition={{ type: 'tween', duration: 0.4 }}
+                      className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                        isActive ? 'bg-white/20 text-amber-300' : 'bg-sky-100 text-sky-700'
+                      }`}
+                    >
+                      {isActive ? (
+                        <Crown size={19} className="fill-amber-300 text-amber-300" />
+                      ) : (
+                        <User size={17} />
+                      )}
+                    </motion.div>
 
-      <style dangerouslySetInnerHTML={{__html: `
-        @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700;800;900&family=Inter:wght@400;500;700&display=swap');
-        .font-space { font-family: 'Space Grotesk', sans-serif; }
-        
-        @keyframes shake {
-          0%, 100% { transform: translateX(0); }
-          25% { transform: translateX(-8px); }
-          50% { transform: translateX(8px); }
-          75% { transform: translateX(-8px); }
-        }
-        .animate-shake { animation: shake 0.3s ease-in-out; }
-        
-        @keyframes floatUp {
-          0% { opacity: 0; transform: translateY(10px) scale(0.9); }
-          20% { opacity: 1; transform: translateY(-5px) scale(1.1); }
-          100% { opacity: 0; transform: translateY(-30px) scale(1); }
-        }
-        .animate-float-up { animation: floatUp 1.5s ease-out forwards; }
-
-        @keyframes popIn {
-          0% { opacity: 0; transform: scale(0.8); }
-          70% { transform: scale(1.05); }
-          100% { opacity: 1; transform: scale(1); }
-        }
-        .animate-pop-in { animation: popIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
-      `}} />
-
-      <div ref={containerRef} className="w-full h-full flex flex-col relative z-10 overflow-hidden pt-12">
-        
-        {/* === LOBBY SCREEN === */}
-        {gameState === 'lobby' && (
-          <div className={`absolute inset-0 z-50 ${isLight ? 'bg-slate-50/90' : 'bg-[#050816]/90'} backdrop-blur-xl overflow-y-auto custom-scrollbar animate-in fade-in zoom-in-95 duration-500`}>
-            <div className="w-full min-h-full flex flex-col items-center p-4 sm:p-8 pt-16">
-            <div className="w-full max-w-5xl flex flex-col items-center mt-2 sm:mt-8 mb-12">
-               <Sparkles size={48} className="text-cyan-400 mb-4 animate-pulse" />
-               <h1 className="text-4xl sm:text-6xl font-space font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 via-pink-400 to-purple-400 uppercase drop-shadow-lg text-center">
-                 Neon <br className="sm:hidden" />Chain
-               </h1>
-               <div className="h-1 w-32 bg-gradient-to-r from-cyan-400 to-transparent mt-4 rounded-full"></div>
-            </div>
-
-            <div className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-8 mb-20">
-               {/* Left Column: Settings */}
-               <div className="lg:col-span-7 flex flex-col gap-6">
-                  
-                  {/* Teams Configuration */}
-                  <div className={`${bgPanel} border rounded-3xl p-6 sm:p-8 relative overflow-hidden group transition-colors`}>
-                     <div className="absolute top-0 left-0 w-1 h-full bg-cyan-500"></div>
-                     <h2 className={`text-xl font-space font-bold ${textMain} mb-6 flex items-center`}><Users className="mr-3 text-cyan-400"/> Team Configuration</h2>
-                     
-                     <div className="flex flex-wrap gap-3 mb-8">
-                       {[2, 3, 4].map(num => (
-                         <button 
-                           key={num}
-                           onClick={() => updateTeamCount(num)}
-                           className={`px-6 py-3 rounded-xl font-bold transition-all border ${config.teamCount === num ? 'bg-cyan-500/20 border-cyan-400 text-cyan-600 dark:text-cyan-300 shadow-[0_0_15px_rgba(34,211,238,0.2)]' : (isLight ? 'bg-white border-slate-300 text-slate-600 hover:border-cyan-400' : 'bg-slate-900 border-slate-700 text-slate-400 hover:border-slate-500')}`}
-                         >
-                           {num} Teams
-                         </button>
-                       ))}
-                     </div>
-
-                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                       {Array.from({length: config.teamCount}).map((_, idx) => (
-                         <div key={idx} className={`flex items-center ${inputBg} border rounded-xl p-2 focus-within:border-cyan-500 transition-colors`}>
-                           <div className="w-8 h-8 rounded-lg flex items-center justify-center mr-3 shrink-0" style={{backgroundColor: tColors[idx+1].colorHex + '40', border: `1px solid ${tColors[idx+1].colorHex}`}}>
-                              <User size={16} color={tColors[idx+1].colorHex} />
-                           </div>
-                           <input 
-                             type="text" 
-                             value={config.teamNames[idx]}
-                             onChange={(e) => handleTeamNameChange(idx, e.target.value)}
-                             className={`bg-transparent border-none ${textMain} font-bold w-full focus:outline-none focus:ring-0 ${isLight ? 'placeholder-slate-400' : 'placeholder-slate-600'}`}
-                             maxLength={15}
-                           />
-                         </div>
-                       ))}
-                     </div>
-                  </div>
-
-                  {/* Timer Configuration */}
-                  <div className={`${bgPanel} border rounded-3xl p-6 sm:p-8 relative overflow-hidden group transition-colors`}>
-                     <div className="absolute top-0 left-0 w-1 h-full bg-pink-500"></div>
-                     <h2 className={`text-xl font-space font-bold ${textMain} mb-6 flex items-center`}><Clock className="mr-3 text-pink-400"/> Chrono Parameters</h2>
-                     
-                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
-                       <div>
-                         <label className={`block text-sm font-bold ${textMuted} uppercase tracking-wider mb-3`}>Global Match Time</label>
-                         <div className="flex flex-wrap gap-2">
-                           {[60, 120, 180, 300].map(time => (
-                             <button key={time} onClick={() => setConfig(prev => ({...prev, globalTime: time}))}
-                               className={`px-4 py-2 rounded-lg font-bold text-sm transition-all border ${config.globalTime === time ? 'bg-pink-500/20 border-pink-400 text-pink-600 dark:text-pink-300' : (isLight ? 'bg-white border-slate-300 text-slate-600 hover:border-pink-400' : 'bg-slate-900 border-slate-700 text-slate-400 hover:border-slate-500')}`}
-                             >{time / 60} Min</button>
-                           ))}
-                         </div>
-                       </div>
-                       
-                       <div>
-                         <label className={`block text-sm font-bold ${textMuted} uppercase tracking-wider mb-3`}>Response Window</label>
-                         <div className="flex flex-wrap gap-2">
-                           {[10, 15, 20, 30].map(time => (
-                             <button key={time} onClick={() => setConfig(prev => ({...prev, turnTime: time}))}
-                               className={`px-4 py-2 rounded-lg font-bold text-sm transition-all border ${config.turnTime === time ? 'bg-pink-500/20 border-pink-400 text-pink-600 dark:text-pink-300' : (isLight ? 'bg-white border-slate-300 text-slate-600 hover:border-pink-400' : 'bg-slate-900 border-slate-700 text-slate-400 hover:border-slate-500')}`}
-                             >{time} Sec</button>
-                           ))}
-                         </div>
-                       </div>
-
-                       <div>
-                         <label className={`block text-sm font-bold ${textMuted} uppercase tracking-wider mb-3`}>Target Wins</label>
-                         <div className="flex flex-wrap gap-2">
-                           {[1, 3, 5, 10].map(wins => (
-                             <button key={wins} onClick={() => setConfig(prev => ({...prev, targetWins: wins}))}
-                               className={`px-4 py-2 rounded-lg font-bold text-sm transition-all border flex items-center gap-2 ${config.targetWins === wins ? 'bg-purple-500/20 border-purple-400 text-purple-600 dark:text-purple-300' : (isLight ? 'bg-white border-slate-300 text-slate-600 hover:border-purple-400' : 'bg-slate-900 border-slate-700 text-slate-400 hover:border-slate-500')}`}
-                             >
-                               <Trophy size={14} className={config.targetWins === wins ? 'text-purple-500' : 'opacity-50'} />
-                               {wins}
-                             </button>
-                           ))}
-                         </div>
-                       </div>
-                     </div>
-                  </div>
-
-               </div>
-
-               {/* Right Column: Preview & Launch */}
-               <div className="lg:col-span-5 flex flex-col gap-6">
-                 
-                 {/* Live Preview Card */}
-                 <div className={`${isLight ? 'bg-white border-slate-200 shadow-xl' : 'bg-gradient-to-br from-[#101530] to-[#0a0d20] border-slate-700/50 shadow-2xl'} border rounded-3xl p-8 relative overflow-hidden flex-1 flex flex-col transition-colors`}>
-                    <h3 className={`text-sm font-bold ${textMuted} uppercase tracking-widest mb-6 flex justify-between items-center`}>
-                      <span>Live Blueprint</span>
-                      <ShieldAlert size={16} />
-                    </h3>
-                    
-                    <div className={`flex justify-between items-center mb-10 pb-6 border-b ${borderLight}`}>
-                      <div className="text-center">
-                        <p className={`text-3xl font-space font-black ${textMain}`}>{formatTime(config.globalTime)}</p>
-                        <p className={`text-[10px] ${textMuted} uppercase tracking-widest`}>Global Time</p>
+                    <div className="min-w-0">
+                      <div className="font-black text-xs sm:text-sm truncate leading-tight">
+                        {config.teamNames[idx] || `Team ${tId}`}
                       </div>
-                      <div className={`w-px h-12 ${isLight ? 'bg-slate-200' : 'bg-white/10'}`}></div>
-                      <div className="text-center">
-                        <p className="text-3xl font-space font-black text-pink-500 dark:text-pink-400">{config.turnTime}s</p>
-                        <p className={`text-[10px] ${textMuted} uppercase tracking-widest`}>Per Turn</p>
+                      <div className="flex items-center gap-1 mt-1">
+                        {Array.from({ length: Math.min(config.targetWins, 10) }).map((_, wIdx) => (
+                          <Trophy
+                            key={wIdx}
+                            size={11}
+                            className={
+                              wIdx < wins
+                                ? isActive
+                                  ? 'text-amber-300 fill-amber-300'
+                                  : 'text-amber-500 fill-amber-400'
+                                : isActive
+                                  ? 'text-white/30'
+                                  : 'text-slate-300'
+                            }
+                          />
+                        ))}
                       </div>
                     </div>
+                  </div>
 
-                    <div className="space-y-4 mb-8">
-                       {Array.from({length: config.teamCount}).map((_, idx) => (
-                         <div key={idx} className={`flex justify-between items-center ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-black/40 border-white/5'} px-4 py-3 rounded-xl border`}>
-                           <span className="font-bold flex items-center gap-3">
-                             <div className="w-2 h-2 rounded-full shadow-[0_0_8px_currentColor]" style={{backgroundColor: tColors[idx+1].colorHex, color: tColors[idx+1].colorHex}}></div>
-                             <span className={isLight ? 'text-slate-700' : 'text-slate-200'}>{config.teamNames[idx]}</span>
-                           </span>
-                           <span className={`font-space ${isLight ? 'text-slate-400' : 'text-slate-600'} font-bold`}>0</span>
-                         </div>
-                       ))}
-                    </div>
-                    
-                    <div className={`mt-auto ${isLight ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-blue-500/10 border-blue-500/20 text-blue-300'} border text-xs p-4 rounded-xl flex items-start gap-3`}>
-                      <Settings size={16} className="shrink-0 mt-0.5" />
-                      <p>Standard dictionary enforced. Missing a word penalizes the team by the length of the previous word.</p>
-                    </div>
-                 </div>
+                  <div
+                    className="text-2xl sm:text-3xl font-black tabular-nums shrink-0 leading-none"
+                    style={{ fontFamily: '"Fredoka", "Plus Jakarta Sans", sans-serif' }}
+                  >
+                    <RollingNumber value={score} />
+                  </div>
 
-                 {/* Launch Button */}
-                 <button 
-                   onClick={startGame}
-                   className="group relative w-full px-8 py-6 bg-gradient-to-r from-cyan-500 to-purple-500 hover:from-cyan-400 hover:to-purple-400 text-white font-space font-black rounded-3xl shadow-[0_0_40px_-10px_rgba(34,211,238,0.5)] transition-all hover:scale-[1.02] active:scale-95 text-2xl flex items-center justify-center overflow-hidden border border-white/20"
-                 >
-                   <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 to-purple-400 opacity-0 group-hover:opacity-20 transition-opacity"></div>
-                   <div className="absolute -left-full top-0 w-1/2 h-full bg-white/20 skew-x-12 group-hover:left-[200%] transition-all duration-1000 ease-in-out"></div>
-                   <Play size={28} className="mr-4 fill-current drop-shadow-md" /> INITIALIZE SYSTEM
-                 </button>
-               </div>
+                  {/* Floating +N / -N popup */}
+                  <AnimatePresence>
+                    {lastScorePopup?.team === tId && (
+                      <motion.div
+                        key={lastScorePopup.id}
+                        initial={{ opacity: 0, y: 8, scale: 0.7 }}
+                        animate={{ opacity: 1, y: -22, scale: 1.1 }}
+                        exit={{ opacity: 0, y: -38, scale: 0.9 }}
+                        transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                        className={`pointer-events-none absolute -top-2 right-3 px-2.5 py-0.5 rounded-full text-xs sm:text-sm font-black shadow-md ${
+                          lastScorePopup.points < 0
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-emerald-500 text-white'
+                        }`}
+                      >
+                        {lastScorePopup.points > 0 ? '+' : ''}
+                        {lastScorePopup.points}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </motion.div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* MAIN WHITE STAGE CARD */}
+        <main className="relative z-20 flex-1 w-full max-w-[960px] mx-auto px-3 sm:px-6 py-4 sm:py-5 flex flex-col justify-center">
+          <motion.div
+            initial={{ opacity: 0, y: 16, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={LISTENUP_SOFT}
+            className="relative w-full rounded-[30px] bg-white/95 backdrop-blur-md border-2 border-white shadow-[0_22px_55px_rgba(14,45,105,0.14)] p-4 sm:p-7 flex flex-col gap-5 sm:gap-6 overflow-hidden"
+          >
+            {/* 1. Horizontal Word Chain Trail */}
+            <div className="flex items-center gap-2.5 border-b border-sky-100 pb-3.5">
+              <div className="flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-sky-700 shrink-0">
+                <Link2 size={14} />
+                <span>Chain</span>
+                <span className="text-slate-400 tabular-nums">
+                  (<RollingNumber value={Math.max(0, wordChain.length - 1)} />)
+                </span>
+              </div>
+
+              <div
+                ref={trailScrollRef}
+                className="flex-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
+              >
+                {wordChain.slice(0, -1).length === 0 ? (
+                  <span className="text-xs font-semibold text-slate-400">
+                    Link words by matching the highlighted letter
+                  </span>
+                ) : (
+                  wordChain.slice(0, -1).map((item) => {
+                    const chipTheme = item.team === 0 ? null : TEAM_THEMES[item.team];
+                    return (
+                      <motion.div
+                        key={item.id}
+                        initial={{ opacity: 0, scale: 0.8 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        transition={LISTENUP_SNAPPY}
+                        className="flex items-center gap-1.5 shrink-0"
+                      >
+                        <span
+                          className={`px-2.5 py-1 rounded-xl border text-xs font-extrabold uppercase tracking-wide ${
+                            chipTheme
+                              ? chipTheme.pillBg
+                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {item.text}
+                          {item.points > 0 && (
+                            <span className="ml-1 opacity-70 tabular-nums">+{item.points}</span>
+                          )}
+                        </span>
+                        <span className="text-sky-300 font-black text-xs">→</span>
+                      </motion.div>
+                    );
+                  })
+                )}
+              </div>
+
+              <MagneticButton
+                type="button"
+                onClick={dealNewStarterWord}
+                disabled={isPaused || isLoading}
+                title="Deal a fresh starting word"
+                className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-700 text-xs font-black flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-50"
+              >
+                <RefreshCw size={13} />
+                <span className="hidden sm:inline">New Word</span>
+              </MagneticButton>
             </div>
-          </div>
-          </div>
-        )}
 
-        {/* === GAME HUD === */}
-        {gameState !== 'lobby' && (
-          <>
-            {/* TOP HEADER: Dynamic Scoreboard */}
-            <div className={`${isLight ? 'bg-white/90 border-slate-200 shadow-sm' : 'bg-slate-950/80 border-white/5 shadow-2xl'} border-b flex flex-col items-center justify-center p-4 sm:p-6 lg:p-8 z-20 relative shrink-0 backdrop-blur-xl transition-colors`}>
-              
-              {/* Dynamic Grid Layout based on Team Count */}
-              <div className="flex w-full max-w-7xl justify-center items-center gap-4 sm:gap-6 lg:gap-8">
-                
-                {/* Team 1 Score (Always present) */}
-                <div className={`flex flex-col items-center p-4 sm:p-6 lg:p-8 rounded-[2rem] transition-all duration-300 flex-1 max-w-[280px] lg:max-w-[340px] border-2 
-                  ${currentTeam === 1 && gameState === 'playing' ? `${isLight ? 'bg-cyan-50 border-cyan-300 shadow-[0_0_20px_-5px_rgba(34,211,238,0.3)]' : `${tColors[1].activeBg} ${tColors[1].shadow} ${tColors[1].border}`} scale-105` : `${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-900 border-slate-800'} opacity-60 hover:opacity-80`}`}>
-                   <div className="flex flex-col items-center w-full relative">
-                     <span className={`text-xs sm:text-sm lg:text-lg ${isLight && currentTeam === 1 && gameState === 'playing' ? 'text-cyan-600' : tColors[1].text} font-black uppercase tracking-widest mb-1 sm:mb-2 flex items-center truncate max-w-full`}>
-                       <User size={16} className="mr-2 shrink-0"/> 
-                       <span className="truncate">{config.teamNames[0]}</span>
-                     </span>
-                     <span className={`text-4xl sm:text-6xl lg:text-[5rem] font-space font-black ${textMain} drop-shadow-2xl leading-none`}>{scores.t1}</span>
-                     <div className="flex gap-1 mt-3">
-                       {Array.from({length: config.targetWins}).map((_, i) => (
-                         <Trophy key={i} size={14} className={i < teamWins.t1 ? tColors[1].text : 'text-slate-500 opacity-30'} />
-                       ))}
-                     </div>
-                     {lastScorePopup?.team === 1 && (
-                       <div className={`absolute -right-2 top-0 ${lastScorePopup.points < 0 ? 'text-red-500' : tColors[1].text} font-bold text-xl sm:text-2xl animate-float-up pointer-events-none drop-shadow-md whitespace-nowrap`}>
-                         {lastScorePopup.points > 0 ? '+' : ''}{lastScorePopup.points}
-                       </div>
-                     )}
-                   </div>
+            {/* 2. Hero Current Word Showcase + Circular Turn Timer */}
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-5 py-2 sm:py-4">
+              {/* Left / Center: Active Word Card */}
+              <div className="flex-1 flex flex-col items-center sm:items-start text-center sm:text-left min-w-0">
+                <div className="flex items-center gap-2 mb-2">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: activeTheme.hex }}
+                  />
+                  <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-500">
+                    {config.teamNames[currentTeam - 1] || `Team ${currentTeam}`}&apos;s Turn
+                  </span>
                 </div>
 
-                {/* Team 3 (If playing) */}
-                {config.teamCount >= 3 && (
-                  <div className={`flex flex-col items-center p-4 sm:p-6 lg:p-8 rounded-[2rem] transition-all duration-300 flex-1 max-w-[280px] lg:max-w-[340px] border-2 hidden md:flex
-                    ${currentTeam === 3 && gameState === 'playing' ? `${isLight ? 'bg-purple-50 border-purple-300 shadow-[0_0_20px_-5px_rgba(139,92,246,0.3)]' : `${tColors[3].activeBg} ${tColors[3].shadow} ${tColors[3].border}`} scale-105` : `${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-900 border-slate-800'} opacity-60 hover:opacity-80`}`}>
-                     <div className="flex flex-col items-center w-full relative">
-                       <span className={`text-xs sm:text-sm lg:text-lg ${isLight && currentTeam === 3 && gameState === 'playing' ? 'text-purple-600' : tColors[3].text} font-black uppercase tracking-widest mb-1 sm:mb-2 flex items-center truncate max-w-full`}>
-                         <User size={16} className="mr-2 shrink-0"/> 
-                         <span className="truncate">{config.teamNames[2]}</span>
-                       </span>
-                       <span className={`text-4xl sm:text-6xl lg:text-[5rem] font-space font-black ${textMain} drop-shadow-2xl leading-none`}>{scores.t3}</span>
-                       <div className="flex gap-1 mt-3">
-                         {Array.from({length: config.targetWins}).map((_, i) => (
-                           <Trophy key={i} size={14} className={i < teamWins.t3 ? tColors[3].text : 'text-slate-500 opacity-30'} />
-                         ))}
-                       </div>
-                       {lastScorePopup?.team === 3 && (
-                         <div className={`absolute -right-2 top-0 ${lastScorePopup.points < 0 ? 'text-red-500' : tColors[3].text} font-bold text-xl sm:text-2xl animate-float-up pointer-events-none drop-shadow-md whitespace-nowrap`}>
-                           {lastScorePopup.points > 0 ? '+' : ''}{lastScorePopup.points}
-                         </div>
-                       )}
-                     </div>
-                  </div>
-                )}
+                <AnimatePresence mode="popLayout" initial={false}>
+                  {latestItem && (
+                    <motion.div
+                      key={latestItem.id}
+                      initial={{ opacity: 0, y: 18, scale: 0.9 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -16, scale: 0.92 }}
+                      transition={LISTENUP_SPRING}
+                      className="flex flex-wrap items-baseline justify-center sm:justify-start gap-1 max-w-full"
+                    >
+                      {(() => {
+                        const word = latestItem.text.toUpperCase();
+                        const isX = word.length >= 2 && word.endsWith('X');
+                        const highlightIdx = isX ? word.length - 2 : word.length - 1;
+                        return (
+                          <div
+                            className="text-4xl sm:text-6xl md:text-7xl font-bold tracking-wide text-[#0c2d57] leading-none break-all"
+                            style={{ fontFamily: '"Fredoka", "Baloo 2", sans-serif' }}
+                          >
+                            <span>{word.slice(0, highlightIdx)}</span>
+                            <motion.span
+                              initial={{ scale: 0.75 }}
+                              animate={{ scale: 1 }}
+                              transition={LISTENUP_SNAPPY}
+                              className="inline-flex items-center justify-center px-2.5 sm:px-3.5 py-0.5 mx-0.5 rounded-2xl bg-gradient-to-b from-[#fde047] to-[#f59e0b] text-[#0c2d57] shadow-[0_6px_18px_rgba(245,158,11,0.38)] border-2 border-white align-baseline"
+                            >
+                              {word[highlightIdx]}
+                            </motion.span>
+                            {isX && <span className="opacity-45">{word.slice(-1)}</span>}
+                          </div>
+                        );
+                      })()}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
-                {/* Desktop Global Timer (Center) */}
-                <div className="hidden sm:flex flex-col items-center justify-center shrink-0 w-48 lg:w-56 mx-auto order-first sm:order-none absolute sm:relative top-0 left-0 right-0 sm:top-auto mb-4 sm:mb-0">
-                   <h1 className={`text-lg lg:text-xl font-space font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-r ${isLight ? 'from-slate-600 to-slate-800' : 'from-slate-300 to-slate-500'} drop-shadow-sm uppercase mb-2 lg:mb-3 flex items-center gap-2`}>
-                     <Timer size={18} /> GLOBAL
-                   </h1>
-                   <div className={`px-6 lg:px-8 py-2 lg:py-3 rounded-2xl flex items-center space-x-3 transition-colors border shadow-inner backdrop-blur-md w-full justify-center
-                     ${timeLeft <= 10 && gameState === 'playing' ? 'bg-red-500/10 border-red-500/50 animate-pulse text-red-500 dark:text-red-400' : `${isLight ? 'bg-slate-100 border-slate-200 text-slate-700' : 'bg-slate-900/50 border-white/10 text-slate-300'}`}`}>
-                      <span className="text-2xl lg:text-4xl font-bold font-space tracking-widest">{formatTime(timeLeft)}</span>
-                   </div>
-                </div>
-
-                {/* Team 4 (If playing) */}
-                {config.teamCount >= 4 && (
-                  <div className={`flex flex-col items-center p-4 sm:p-6 lg:p-8 rounded-[2rem] transition-all duration-300 flex-1 max-w-[280px] lg:max-w-[340px] border-2 hidden md:flex
-                    ${currentTeam === 4 && gameState === 'playing' ? `${isLight ? 'bg-emerald-50 border-emerald-300 shadow-[0_0_20px_-5px_rgba(52,211,153,0.3)]' : `${tColors[4].activeBg} ${tColors[4].shadow} ${tColors[4].border}`} scale-105` : `${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-900 border-slate-800'} opacity-60 hover:opacity-80`}`}>
-                     <div className="flex flex-col items-center w-full relative">
-                       <span className={`text-xs sm:text-sm lg:text-lg ${isLight && currentTeam === 4 && gameState === 'playing' ? 'text-emerald-600' : tColors[4].text} font-black uppercase tracking-widest mb-1 sm:mb-2 flex items-center truncate max-w-full`}>
-                         <User size={16} className="mr-2 shrink-0"/> 
-                         <span className="truncate">{config.teamNames[3]}</span>
-                       </span>
-                       <span className={`text-4xl sm:text-6xl lg:text-[5rem] font-space font-black ${textMain} drop-shadow-2xl leading-none`}>{scores.t4}</span>
-                       <div className="flex gap-1 mt-3">
-                         {Array.from({length: config.targetWins}).map((_, i) => (
-                           <Trophy key={i} size={14} className={i < teamWins.t4 ? tColors[4].text : 'text-slate-500 opacity-30'} />
-                         ))}
-                       </div>
-                       {lastScorePopup?.team === 4 && (
-                         <div className={`absolute -left-2 top-0 ${lastScorePopup.points < 0 ? 'text-red-500' : tColors[4].text} font-bold text-xl sm:text-2xl animate-float-up pointer-events-none drop-shadow-md whitespace-nowrap`}>
-                           {lastScorePopup.points > 0 ? '+' : ''}{lastScorePopup.points}
-                         </div>
-                       )}
-                     </div>
-                  </div>
-                )}
-
-                {/* Team 2 Score (Always present) */}
-                <div className={`flex flex-col items-center p-4 sm:p-6 lg:p-8 rounded-[2rem] transition-all duration-300 flex-1 max-w-[280px] lg:max-w-[340px] border-2 
-                  ${currentTeam === 2 && gameState === 'playing' ? `${isLight ? 'bg-pink-50 border-pink-300 shadow-[0_0_20px_-5px_rgba(236,72,153,0.3)]' : `${tColors[2].activeBg} ${tColors[2].shadow} ${tColors[2].border}`} scale-105` : `${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-900 border-slate-800'} opacity-60 hover:opacity-80`}`}>
-                   <div className="flex flex-col items-center w-full relative">
-                     <span className={`text-xs sm:text-sm lg:text-lg ${isLight && currentTeam === 2 && gameState === 'playing' ? 'text-pink-600' : tColors[2].text} font-black uppercase tracking-widest mb-1 sm:mb-2 flex items-center truncate max-w-full`}>
-                       <span className="truncate">{config.teamNames[1]}</span>
-                       <User size={16} className="ml-2 shrink-0"/>
-                     </span>
-                     <span className={`text-4xl sm:text-6xl lg:text-[5rem] font-space font-black ${textMain} drop-shadow-2xl leading-none`}>{scores.t2}</span>
-                     <div className="flex gap-1 mt-3">
-                       {Array.from({length: config.targetWins}).map((_, i) => (
-                         <Trophy key={i} size={14} className={i < teamWins.t2 ? tColors[2].text : 'text-slate-500 opacity-30'} />
-                       ))}
-                     </div>
-                     {lastScorePopup?.team === 2 && (
-                       <div className={`absolute -left-2 top-0 ${lastScorePopup.points < 0 ? 'text-red-500' : tColors[2].text} font-bold text-xl sm:text-2xl animate-float-up pointer-events-none drop-shadow-md whitespace-nowrap`}>
-                         {lastScorePopup.points > 0 ? '+' : ''}{lastScorePopup.points}
-                       </div>
-                     )}
-                   </div>
-                </div>
-
-              </div>
-              
-              {/* Mobile Global Timer Row (Fallback) */}
-              <div className="sm:hidden mt-4 w-full flex justify-center">
-                 <div className={`px-6 py-2 rounded-xl flex items-center space-x-2 transition-colors border shadow-inner backdrop-blur-md
-                   ${timeLeft <= 10 && gameState === 'playing' ? 'bg-red-500/10 border-red-500/50 animate-pulse text-red-500 dark:text-red-400' : `${isLight ? 'bg-slate-100 border-slate-200 text-slate-700' : 'bg-slate-900/50 border-white/10 text-slate-300'}`}`}>
-                    <Timer size={16} />
-                    <span className="text-xl font-bold font-space tracking-widest">{formatTime(timeLeft)}</span>
-                 </div>
+                <p className="text-xs sm:text-sm font-bold text-slate-500 mt-3">
+                  Next word starts with{' '}
+                  <span className="font-black text-[#0284c7] uppercase">
+                    &ldquo;{targetLetter.toUpperCase()}&rdquo;
+                  </span>
+                  {latestItem?.text.toLowerCase().endsWith('x') && (
+                    <span className="text-slate-400"> (X skipped)</span>
+                  )}
+                </p>
               </div>
 
-              {/* Mobile overflow teams (3 and 4) if playing */}
-              {config.teamCount >= 3 && (
-                <div className="flex md:hidden w-full justify-center items-center gap-4 mt-4">
-                  <div className={`flex flex-col items-center p-3 rounded-2xl transition-all duration-300 flex-1 border-2 
-                    ${currentTeam === 3 && gameState === 'playing' ? (isLight ? 'bg-purple-50 border-purple-300' : `${tColors[3].activeBg} ${tColors[3].shadow} ${tColors[3].border}`) : (isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-900 border-slate-800 opacity-60')}`}>
-                     <span className={`text-[10px] ${tColors[3].text} font-black uppercase truncate max-w-[80px]`}>{config.teamNames[2]}</span>
-                     <span className={`text-2xl font-space font-black ${textMain}`}>{scores.t3}</span>
-                  </div>
-                  {config.teamCount >= 4 && (
-                    <div className={`flex flex-col items-center p-3 rounded-2xl transition-all duration-300 flex-1 border-2 
-                      ${currentTeam === 4 && gameState === 'playing' ? (isLight ? 'bg-emerald-50 border-emerald-300' : `${tColors[4].activeBg} ${tColors[4].shadow} ${tColors[4].border}`) : (isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-900 border-slate-800 opacity-60')}`}>
-                       <span className={`text-[10px] ${tColors[4].text} font-black uppercase truncate max-w-[80px]`}>{config.teamNames[3]}</span>
-                       <span className={`text-2xl font-space font-black ${textMain}`}>{scores.t4}</span>
+              {/* Right: SVG Circular Turn Countdown Ring */}
+              <div className="relative w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center shrink-0 rounded-full bg-sky-50/90 border-2 border-sky-100 shadow-inner">
+                <svg className="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 80 80">
+                  <circle
+                    cx="40"
+                    cy="40"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="#e0f2fe"
+                    strokeWidth="6"
+                  />
+                  <circle
+                    cx="40"
+                    cy="40"
+                    r={ringRadius}
+                    fill="none"
+                    stroke={
+                      turnTimeLeft <= 5
+                        ? '#e11d48'
+                        : turnTimeLeft <= 10
+                          ? '#f59e0b'
+                          : activeTheme.stroke
+                    }
+                    strokeWidth="6.5"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCircumference}
+                    strokeDashoffset={ringOffset}
+                    className="transition-[stroke-dashoffset,stroke] duration-500 ease-linear"
+                  />
+                </svg>
+                <div className="flex flex-col items-center leading-none">
+                  <span
+                    className={`text-3xl sm:text-4xl font-bold tabular-nums ${
+                      turnTimeLeft <= 5 ? 'text-rose-600' : 'text-[#0c2d57]'
+                    }`}
+                    style={{ fontFamily: '"Fredoka", "Plus Jakarta Sans", sans-serif' }}
+                  >
+                    <RollingNumber value={turnTimeLeft} />
+                  </span>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mt-0.5">
+                    sec
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Word Input Form + Spring Error Toast */}
+            <div className="relative pt-1">
+              <AnimatePresence>
+                {error && gameState === 'playing' && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 10, scale: 0.94 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 6, scale: 0.94 }}
+                    transition={LISTENUP_SNAPPY}
+                    className="mb-3 px-4 py-2 rounded-2xl bg-rose-50 border-2 border-rose-200 text-rose-700 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-xs"
+                  >
+                    <XCircle size={16} className="text-rose-500 shrink-0" />
+                    <span>{error}</span>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <motion.form
+                onSubmit={validateAndSubmitWord}
+                key={shakeTrigger}
+                animate={shakeTrigger > 0 ? { x: [0, -10, 10, -7, 7, 0] } : { x: 0 }}
+                transition={{ type: 'tween', duration: 0.36 }}
+                className="flex items-stretch gap-2.5 sm:gap-3"
+              >
+                <div className="flex-1 flex items-center rounded-2xl bg-sky-50/75 border-2 border-sky-200 focus-within:border-[#0284c7] focus-within:bg-white focus-within:shadow-[0_0_0_4px_rgba(2,132,199,0.14)] transition-all overflow-hidden">
+                  {/* Animated Target Letter Tile */}
+                  <motion.div
+                    key={targetLetter}
+                    initial={{ scale: 0.72, rotate: -8 }}
+                    animate={{ scale: 1, rotate: 0 }}
+                    transition={LISTENUP_SNAPPY}
+                    className="m-1.5 w-12 h-12 sm:w-14 sm:h-14 rounded-xl flex items-center justify-center text-white text-2xl sm:text-3xl font-bold uppercase shadow-sm shrink-0"
+                    style={{
+                      backgroundColor: activeTheme.hex,
+                      fontFamily: '"Fredoka", "Baloo 2", sans-serif',
+                    }}
+                  >
+                    {targetLetter}
+                  </motion.div>
+
+                  <input
+                    ref={inputRef}
+                    type="text"
+                    value={currentInput}
+                    onChange={(e) => {
+                      playTone('type', isMutedRef.current);
+                      setCurrentInput(e.target.value);
+                      if (error) setError('');
+                    }}
+                    disabled={gameState !== 'playing' || isPaused || isLoading}
+                    placeholder={`Type a word starting with "${targetLetter.toUpperCase()}"...`}
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={30}
+                    className="w-full bg-transparent px-2 sm:px-3 py-3.5 text-lg sm:text-2xl font-extrabold text-[#0c2d57] placeholder:text-slate-400 placeholder:font-semibold focus:outline-none disabled:opacity-50"
+                    style={{ fontFamily: '"Fredoka", "Plus Jakarta Sans", sans-serif' }}
+                  />
+
+                  {/* Live +N pts preview */}
+                  <AnimatePresence>
+                    {previewMatchesLetter && !isLoading && (
+                      <motion.span
+                        initial={{ opacity: 0, scale: 0.8 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.8 }}
+                        className="mr-3 px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-700 font-black text-xs tabular-nums shrink-0"
+                      >
+                        +{cleanPreviewWord.length} pts
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
+
+                  {isLoading && (
+                    <div className="mr-3.5 text-sky-600 shrink-0">
+                      <Loader2 size={22} className="animate-spin" />
                     </div>
                   )}
                 </div>
-              )}
+
+                <MagneticButton
+                  type="submit"
+                  disabled={
+                    gameState !== 'playing' || isPaused || isLoading || !currentInput.trim()
+                  }
+                  className="px-5 sm:px-8 rounded-2xl bg-gradient-to-b from-[#2563eb] to-[#1d4ed8] hover:brightness-105 disabled:from-slate-200 disabled:to-slate-200 disabled:text-slate-400 text-white font-black text-sm sm:text-base shadow-[0_8px_20px_rgba(37,99,235,0.32)] disabled:shadow-none flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
+                >
+                  <Send size={17} />
+                  <span className="hidden sm:inline">Submit</span>
+                </MagneticButton>
+              </motion.form>
             </div>
 
-            {/* GAME AREA */}
-            <div className={`flex-1 w-full max-w-5xl mx-auto flex flex-col relative mt-6 sm:mt-8 rounded-t-3xl border-t border-x ${borderLight} ${isLight ? 'bg-slate-50/80' : 'bg-[#050816]/40'} backdrop-blur-sm overflow-hidden`}>
-              
-              {/* Scrollable Word Area */}
-              <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 sm:p-8 pt-10 pb-[40vh] custom-scrollbar flex flex-col relative">
-                
-                {wordChain.length === 0 && gameState === 'playing' ? (
-                  <div className={`m-auto flex flex-col items-center justify-center ${isLight ? 'text-slate-400' : 'text-slate-500'}`}>
-                    <Crosshair size={48} className="mb-4 animate-spin-slow opacity-20" />
-                    <p className="font-space text-lg tracking-widest uppercase">Awaiting Terminal Input</p>
+            {/* PAUSE OVERLAY */}
+            <AnimatePresence>
+              {isPaused && gameState === 'playing' && (
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.18 }}
+                  className="absolute inset-0 z-30 bg-white/88 backdrop-blur-md flex flex-col items-center justify-center gap-4 p-6"
+                >
+                  <div
+                    className="text-3xl sm:text-4xl font-bold text-[#0c2d57]"
+                    style={{ fontFamily: '"Fredoka", "Baloo 2", sans-serif' }}
+                  >
+                    Game Paused
                   </div>
-                ) : (
-                  <div className="flex flex-col items-center w-full max-w-3xl mx-auto">
-                    {wordChain.map((item, index) => {
-                      const isSystem = item.team === 0;
-                      const isLast = index === wordChain.length - 1;
-                      const teamData = tColors[item.team] || tColors[1];
-                      
+                  <MagneticButton
+                    type="button"
+                    onClick={() => setIsPaused(false)}
+                    className="px-7 py-3 rounded-full bg-gradient-to-b from-[#3b82f6] to-[#1d4ed8] text-white font-black text-base border-2 border-[#fde047] shadow-lg flex items-center gap-2 cursor-pointer"
+                  >
+                    <Play size={18} className="fill-current" />
+                    <span>Resume</span>
+                  </MagneticButton>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.div>
+        </main>
+
+        {/* STAGE 3: ROUND RESULT / VICTORY MODAL */}
+        <AnimatePresence>
+          {gameState === 'gameover' && (() => {
+            let maxScore = -Infinity;
+            let winnerIds: number[] = [];
+            for (let i = 1; i <= config.teamCount; i++) {
+              const sc = scores[`t${i}`] ?? 0;
+              if (sc > maxScore) {
+                maxScore = sc;
+                winnerIds = [i];
+              } else if (sc === maxScore) {
+                winnerIds.push(i);
+              }
+            }
+            const isTie = winnerIds.length > 1;
+            const wId = winnerIds[0] || 1;
+            const wTheme = TEAM_THEMES[wId] || TEAM_THEMES[1];
+            const hasGrandChampion = Object.values(teamWins).some(
+              (wins) => wins >= config.targetWins
+            );
+
+            return (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="fixed inset-0 z-50 bg-[#081f4d]/65 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
+              >
+                {!isTie && (
+                  <Confetti
+                    width={viewportSize.width}
+                    height={viewportSize.height}
+                    recycle={false}
+                    numberOfPieces={220}
+                  />
+                )}
+
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.88, y: 20 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.92 }}
+                  transition={LISTENUP_SPRING}
+                  className="relative w-full max-w-2xl rounded-[32px] bg-white border-[4px] border-sky-200 shadow-[0_28px_70px_rgba(8,31,77,0.45)] p-6 sm:p-8 flex flex-col items-center text-center gap-5"
+                >
+                  <div className="flex flex-col items-center gap-1">
+                    <span className="text-xs font-black uppercase tracking-widest text-sky-600">
+                      {hasGrandChampion
+                        ? 'Grand Champion'
+                        : endReason || 'Round Complete'}
+                    </span>
+                    <div
+                      className="w-16 h-16 rounded-2xl flex items-center justify-center text-white shadow-lg mt-1"
+                      style={{ backgroundColor: isTie ? '#64748b' : wTheme.hex }}
+                    >
+                      <Trophy size={34} className="text-amber-300" />
+                    </div>
+                    <h2
+                      className="text-3xl sm:text-5xl font-bold text-[#0c2d57] mt-2"
+                      style={{ fontFamily: '"Fredoka", "Baloo 2", sans-serif' }}
+                    >
+                      {isTie ? "It's a Tie!" : `${config.teamNames[wId - 1]} Wins!`}
+                    </h2>
+                    <div
+                      className="text-4xl sm:text-5xl font-black tabular-nums"
+                      style={{
+                        color: isTie ? '#475569' : wTheme.hex,
+                        fontFamily: '"Fredoka", "Plus Jakarta Sans", sans-serif',
+                      }}
+                    >
+                      <RollingNumber value={maxScore} />{' '}
+                      <span className="text-base font-extrabold text-slate-400">pts</span>
+                    </div>
+                  </div>
+
+                  {/* Team Scores Grid */}
+                  <div className="w-full grid grid-cols-2 gap-2.5">
+                    {Array.from({ length: config.teamCount }).map((_, idx) => {
+                      const tId = idx + 1;
+                      const tTheme = TEAM_THEMES[tId] || TEAM_THEMES[1];
+                      const isWinner = winnerIds.includes(tId);
                       return (
-                        <div key={index} className={`flex flex-col items-center animate-pop-in relative group
-                          ${index !== 0 ? 'mt-8 sm:mt-12' : ''}
-                        `}>
-                          
-                          {/* Vertical Connector Line */}
-                          {index !== 0 && (
-                            <div className={`absolute -top-12 sm:-top-16 left-1/2 -translate-x-1/2 w-0.5 h-12 sm:h-16
-                              ${isLast ? teamData.glow.replace('from-', 'bg-') : (isLight ? 'bg-slate-200' : 'bg-slate-800')}
-                            `}></div>
-                          )}
-
-                          {/* Word Box */}
-                          <div className={`relative px-6 sm:px-10 py-6 sm:py-8 rounded-xl border-2 shadow-2xl flex flex-col items-center transition-all duration-500
-                            ${isSystem ? (isLight ? 'bg-white border-slate-300' : 'bg-slate-900 border-slate-700') : (isLight ? 'bg-white' : 'bg-[#0a0d20]')}
-                            ${!isSystem ? (isLight && !isLast ? 'border-slate-200' : teamData.border) : ''}
-                            ${isLast ? `scale-110 shadow-[0_0_40px_-5px_rgba(255,255,255,0.15)] ${!isSystem && !isLight ? teamData.shadow + ' animate-pulse ring-2 ring-white/20' : ''} ${!isSystem && isLight ? `shadow-[0_0_20px_-5px_${teamData.colorHex}40] ring-4 ring-cyan-400/20` : ''}` : 'opacity-70 hover:opacity-100 hover:scale-100'}
-                          `}>
-                            {/* Team Header inside Box */}
-                            {!isSystem && (
-                              <div className={`absolute -top-3 left-4 ${isLight ? 'bg-slate-100' : 'bg-slate-900'} px-3 py-0.5 rounded-full text-[10px] sm:text-xs font-bold uppercase tracking-widest border ${isLight ? 'border-slate-300' : teamData.border} ${isLight ? 'text-slate-600' : teamData.text} shadow-md`}>
-                                {config.teamNames[item.team - 1]}
-                              </div>
-                            )}
-
-                            {/* Points Indicator */}
-                            {!isSystem && item.points > 0 && (
-                              <div className={`absolute -top-3 right-4 ${isLight ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-800 border-slate-600 text-white'} px-2 py-0.5 rounded-full text-[10px] sm:text-xs font-bold flex items-center`}>
-                                +{item.points}
-                              </div>
-                            )}
-
-                            <span className={`font-space text-3xl sm:text-5xl md:text-6xl font-black uppercase tracking-widest mt-1
-                              ${isLast && !isSystem && !isLight ? 'text-white drop-shadow-[0_0_15px_rgba(255,255,255,0.5)]' : textMain}
-                              ${isLast && !isSystem && isLight ? 'text-slate-900 drop-shadow-sm' : ''}
-                            `}>
-                              {(() => {
-                                if (item.text.length < 2) return item.text;
-                                const isX = item.text.slice(-1) === 'x';
-                                if (!isX) {
-                                  return (
-                                    <>
-                                      {item.text.slice(0, -1)}
-                                      <span className={`${isLast ? (isLight ? 'text-orange-500 font-black' : 'text-yellow-400 drop-shadow-[0_0_15px_rgba(250,204,21,1)]') + ' relative' : 'opacity-80'}`}>
-                                        {item.text.slice(-1)}
-                                        {isLast && <span className={`absolute -bottom-3 left-0 w-full h-[4px] rounded-full ${isLight ? 'bg-orange-500 shadow-sm' : 'bg-yellow-400 shadow-[0_0_10px_#facc15]'} animate-pulse`}></span>}
-                                      </span>
-                                    </>
-                                  );
-                                } else {
-                                  return (
-                                    <>
-                                      {item.text.slice(0, -2)}
-                                      <span className={`${isLast ? (isLight ? 'text-orange-500 font-black' : 'text-yellow-400 drop-shadow-[0_0_15px_rgba(250,204,21,1)]') + ' relative' : 'opacity-80'}`}>
-                                        {item.text.slice(-2, -1)}
-                                        {isLast && <span className={`absolute -bottom-3 left-0 w-full h-[4px] rounded-full ${isLight ? 'bg-orange-500 shadow-sm' : 'bg-yellow-400 shadow-[0_0_10px_#facc15]'} animate-pulse`}></span>}
-                                      </span>
-                                      <span>x</span>
-                                    </>
-                                  );
-                                }
-                              })()}
-                            </span>
+                        <div
+                          key={tId}
+                          className={`rounded-2xl p-3.5 border-2 flex items-center justify-between gap-2 ${
+                            isWinner
+                              ? 'bg-sky-50 border-sky-300'
+                              : 'bg-slate-50 border-slate-200'
+                          }`}
+                        >
+                          <div className="text-left min-w-0">
+                            <div className="text-xs font-black text-[#0c2d57] truncate">
+                              {config.teamNames[idx]}
+                            </div>
+                            <div className="flex items-center gap-1 mt-1">
+                              {Array.from({ length: Math.min(config.targetWins, 10) }).map(
+                                (_, wIdx) => (
+                                  <Trophy
+                                    key={wIdx}
+                                    size={11}
+                                    className={
+                                      wIdx < (teamWins[`t${tId}`] || 0)
+                                        ? 'text-amber-500 fill-amber-400'
+                                        : 'text-slate-300'
+                                    }
+                                  />
+                                )
+                              )}
+                            </div>
                           </div>
+                          <span
+                            className="text-2xl font-black tabular-nums"
+                            style={{
+                              color: tTheme.hex,
+                              fontFamily: '"Fredoka", "Plus Jakarta Sans", sans-serif',
+                            }}
+                          >
+                            {scores[`t${tId}`] ?? 0}
+                          </span>
                         </div>
                       );
                     })}
-                    {/* Spacer block to push the newest word up above the timer */}
-                    <div ref={bottomRef} className="h-[35vh] sm:h-[40vh] w-full opacity-0 pointer-events-none shrink-0"></div>
                   </div>
-                )}
-              </div>
 
-              {/* INPUT TERMINAL */}
-              <div className={`absolute bottom-0 left-0 w-full p-4 sm:p-6 bg-gradient-to-t ${isLight ? 'from-slate-100 via-slate-50/95 to-transparent' : 'from-[#050816] via-[#050816]/95 to-transparent'} z-30`}>
-                <div className="max-w-4xl mx-auto relative">
-                  
-                  {gameState === 'playing' && (
-                     <div className="absolute -top-24 sm:-top-32 left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-none z-40">
-                       
-                       {/* SVG Circular Timer */}
-                       <div className="relative w-20 h-20 sm:w-28 sm:h-28 flex items-center justify-center pointer-events-auto bg-white/5 rounded-full backdrop-blur-sm shadow-xl">
-                          <svg className="absolute inset-0 w-full h-full -rotate-90">
-                            <circle cx="50%" cy="50%" r="45%" className={`fill-none ${isLight ? 'stroke-slate-200' : 'stroke-slate-800'} stroke-[4]`} />
-                            <circle cx="50%" cy="50%" r="45%" 
-                              className={`fill-none stroke-[4] transition-all duration-1000 ease-linear
-                                ${turnTimeLeft <= 5 ? 'stroke-red-500 animate-pulse' : (turnTimeLeft <= 10 ? 'stroke-orange-500' : (isLight ? activeStyle.text.replace('text-', 'stroke-').replace('400', '500') : activeStyle.text.replace('text-', 'stroke-')))}
-                              `}
-                              style={{
-                                strokeDasharray: 283, // 2 * pi * 45 (approx)
-                                strokeDashoffset: 283 - (283 * (turnTimeLeft / config.turnTime)),
-                                strokeLinecap: 'round'
-                              }}
-                            />
-                          </svg>
-                          <span className={`font-space font-black text-3xl sm:text-4xl drop-shadow-lg
-                            ${turnTimeLeft <= 5 ? 'text-red-500 animate-pulse' : textMain}
-                          `}>{turnTimeLeft}</span>
-                       </div>
-                     </div>
-                  )}
-
-                  <form onSubmit={validateAndSubmitWord} className="relative w-full flex items-center mt-2 group">
-                    
-                    {/* Error Banner */}
-                    <div className={`absolute -top-14 sm:-top-16 left-1/2 -translate-x-1/2 ${isLight ? 'bg-red-100 border-red-300 text-red-700' : 'bg-red-950/90 border-red-500 text-red-200'} border-x border-t px-6 py-2 rounded-t-xl font-bold text-sm sm:text-base whitespace-nowrap shadow-[0_0_20px_rgba(239,68,68,0.3)] flex items-center transition-all duration-200 z-50
-                      ${error && gameState === 'playing' ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'}`}>
-                      <XCircle size={18} className={`mr-2 ${isLight ? 'text-red-500' : 'text-red-400'}`} /> {error}
-                    </div>
-
-                    <div className={`relative flex-1 ${shake ? 'animate-shake' : ''} flex`}>
-                      <div className={`absolute -inset-0.5 bg-gradient-to-r rounded-l-2xl blur opacity-30 group-focus-within:opacity-100 transition duration-500
-                        ${gameState === 'playing' ? activeStyle.glow : (isLight ? 'from-slate-300 to-slate-200' : 'from-slate-600 to-slate-500')}`}>
+                  {/* Clean Stats Row */}
+                  <div className="w-full rounded-2xl bg-sky-50/80 border border-sky-200 px-5 py-3 flex items-center justify-around gap-4">
+                    <div>
+                      <div className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                        Words Linked
                       </div>
-
-                      <div className={`relative flex items-center w-full ${isLight ? 'bg-white border-slate-300' : 'bg-[#0a0d20] border-slate-700'} border-2 border-r-0 rounded-l-2xl overflow-hidden shadow-inner focus-within:border-transparent transition-colors`}>
-                        
-                        {/* Terminal Target Letter Box */}
-                        {gameState === 'playing' && (
-                          <div className={`px-4 sm:px-8 py-4 sm:py-6 border-r ${isLight ? 'border-slate-200 bg-slate-50' : 'border-slate-800 bg-slate-900/80'} flex flex-col items-center justify-center
-                            ${isLight ? activeStyle.text.replace('400', '600') : activeStyle.text}`}>
-                            <span className={`font-space text-4xl sm:text-6xl font-black uppercase ${!isLight ? 'drop-shadow-[0_0_15px_currentColor]' : 'drop-shadow-md'}`}>{targetLetter}</span>
-                          </div>
-                        )}
-
-                        <input
-                          ref={inputRef}
-                          type="text"
-                          value={currentInput}
-                          onChange={(e) => {
-                            playSound('type');
-                            setCurrentInput(e.target.value);
-                            if (error && gameState === 'playing') setError(''); 
-                          }}
-                          disabled={gameState !== 'playing' || isLoading}
-                          placeholder={gameState === 'playing' ? `AWAITING INPUT...` : "SYSTEM OFFLINE"}
-                          className={`w-full bg-transparent px-4 sm:px-6 py-4 sm:py-6 text-2xl sm:text-4xl font-space font-black ${textMain} ${isLight ? 'placeholder-slate-500' : 'placeholder-slate-600'} focus:outline-none transition-all
-                            disabled:text-slate-400 dark:disabled:text-slate-500 disabled:cursor-not-allowed uppercase tracking-widest ${isLight ? '' : 'drop-shadow-md'}
-                          `}
-                          autoComplete="off"
-                          spellCheck="false"
-                          maxLength={30}
-                        />
-                        
-                        {isLoading && (
-                          <div className="absolute right-4 top-1/2 -translate-y-1/2">
-                            <div className={`w-6 h-6 sm:w-8 sm:h-8 border-4 ${isLight ? 'border-slate-200 border-t-slate-800' : 'border-slate-600 border-t-white'} rounded-full animate-spin`}></div>
-                          </div>
-                        )}
+                      <div
+                        className="text-2xl font-bold text-[#0284c7] tabular-nums"
+                        style={{ fontFamily: '"Fredoka", sans-serif' }}
+                      >
+                        {Math.max(0, wordChain.length - 1)}
                       </div>
                     </div>
+                    <div className="w-px h-9 bg-sky-200" />
+                    <div>
+                      <div className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                        Longest Word
+                      </div>
+                      <div
+                        className="text-xl font-bold text-rose-600 uppercase"
+                        style={{ fontFamily: '"Fredoka", sans-serif' }}
+                      >
+                        {longestWord || '—'}
+                      </div>
+                    </div>
+                  </div>
 
-                    <button 
-                      type="submit"
-                      disabled={gameState !== 'playing' || isLoading || !currentInput.trim()}
-                      className={`shrink-0 text-white px-6 sm:px-12 py-4 sm:py-[1.6rem] rounded-r-2xl font-space font-black tracking-widest transition-all text-lg sm:text-xl border-2 border-l-0 border-transparent relative overflow-hidden
-                        disabled:bg-slate-300 dark:disabled:bg-slate-800 disabled:text-slate-500 dark:disabled:text-slate-600 disabled:border-slate-300 dark:disabled:border-slate-700
-                        ${gameState === 'playing' ? activeStyle.btn : (isLight ? 'bg-slate-400' : 'bg-slate-700')}
-                      `}
-                      style={{ clipPath: 'polygon(0 0, 100% 0, 100% 80%, 90% 100%, 0 100%)' }} // Futuristic cut corner
+                  {/* Action Buttons */}
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                    <MagneticButton
+                      type="button"
+                      onClick={() => setGameState('lobby')}
+                      className="px-5 py-2.5 rounded-full bg-slate-100 hover:bg-slate-200 text-[#0c2d57] font-black text-sm flex items-center gap-1.5 cursor-pointer"
                     >
-                      <span className="hidden sm:inline relative z-10">EXECUTE</span>
-                      <ChevronRight className="sm:hidden relative z-10" size={28} />
-                    </button>
-                  </form>
-                </div>
-              </div>
-            </div>
-          </>
-        )}
+                      <Settings size={16} />
+                      <span>Setup</span>
+                    </MagneticButton>
 
-        {/* === MATCH RESULT CINEMATIC SCREEN === */}
-        {gameState === 'gameover' && (() => {
-          
-          // Determine winner safely
-          let maxScore = -Infinity;
-          let winnerIds: number[] = [];
-          
-          for(let i=1; i<=config.teamCount; i++) {
-            if (scores[`t${i}`] > maxScore) {
-              maxScore = scores[`t${i}`];
-              winnerIds = [i];
-            } else if (scores[`t${i}`] === maxScore) {
-              winnerIds.push(i);
-            }
-          }
+                    {!hasGrandChampion && (
+                      <MagneticButton
+                        type="button"
+                        onClick={() => startFreshMatch(false)}
+                        className="px-6 py-2.5 rounded-full bg-gradient-to-b from-[#3b82f6] to-[#1d4ed8] text-white font-black text-sm border-2 border-[#fde047] shadow-md flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Play size={16} className="fill-current" />
+                        <span>Next Round</span>
+                      </MagneticButton>
+                    )}
 
-          const isTie = winnerIds.length > 1;
-          const wId = winnerIds[0];
-          const wColor = tColors[wId];
-          
-          // Check for grand champion
-          const hasGrandChampion = Object.values(teamWins).some(wins => wins >= config.targetWins);
-
-          return (
-            <div className={`absolute inset-0 z-50 ${isLight ? 'bg-slate-50/95' : 'bg-[#050816]/95'} backdrop-blur-2xl overflow-y-auto custom-scrollbar animate-in zoom-in-95 duration-700`}>
-              <div className="w-full min-h-full flex flex-col items-center p-4 sm:p-8 pt-16">
-               
-               <div className="absolute top-0 left-0 w-full h-full pointer-events-none overflow-hidden">
-                 {/* Winner Ambient Glow */}
-                 {!isTie && <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[80%] h-[80%] rounded-full blur-[200px] opacity-30" style={{backgroundColor: wColor.colorHex}}></div>}
-               </div>
-
-               <div className="relative z-10 w-full max-w-4xl flex flex-col items-center mt-8 sm:mt-12">
-                 <h2 className={`text-xl sm:text-2xl font-bold tracking-[0.5em] ${hasGrandChampion ? 'text-purple-400' : textMuted} uppercase mb-4`}>
-                   {hasGrandChampion ? "Grand Champion Crowned" : "Match Terminated"}
-                 </h2>
-                 
-                 {error && (
-                   <p className="text-red-500 dark:text-red-400 font-bold mb-8 text-sm sm:text-lg bg-red-100 dark:bg-red-500/10 px-6 py-2 rounded-full border border-red-300 dark:border-red-500/30 backdrop-blur-md flex items-center gap-2">
-                     <AlertOctagon size={18} /> {error}
-                   </p>
-                 )}
-                 
-                 {/* Cinematic Winner Card */}
-                 <div className={`w-full ${isLight ? 'bg-white shadow-xl' : 'bg-[#0a0d20]/80 shadow-2xl'} p-8 sm:p-12 rounded-[3rem] border flex flex-col items-center relative overflow-hidden mb-12
-                   ${isTie ? (isLight ? 'border-slate-300' : 'border-slate-700') : `${wColor.border} shadow-[0_0_80px_-20px_currentColor]`}
-                 `} style={{ color: isTie ? (isLight ? '#64748b' : '#94a3b8') : wColor.colorHex }}>
-                    
-                    {!isTie && <div className="absolute top-0 left-0 w-full h-2" style={{backgroundColor: wColor.colorHex}}></div>}
-                    
-                    <Trophy size={80} className={`mb-6 ${isTie ? 'text-slate-400 dark:text-slate-500' : wColor.text} drop-shadow-2xl`} />
-                    
-                    <h3 className={`text-5xl sm:text-7xl font-space font-black ${textMain} text-center drop-shadow-lg mb-2`}>
-                      {isTie ? "DRAW DETECTED" : `${config.teamNames[wId - 1]} WINS`}
-                    </h3>
-                    
-                    <div className="text-7xl sm:text-9xl font-black font-space mt-4 drop-shadow-[0_0_30px_currentColor]">
-                       {maxScore} <span className="text-2xl text-slate-400 dark:text-white/50 tracking-widest">PTS</span>
-                    </div>
-                 </div>
-                 
-                 {/* Detailed Match Statistics */}
-                 <div className="w-full grid grid-cols-2 gap-4 sm:gap-6 mb-12">
-                   {/* Remaining Teams Scores */}
-                   {Array.from({length: config.teamCount}).map((_, idx) => {
-                     const tId = idx + 1;
-                     const tData = tColors[tId];
-                     const isW = winnerIds.includes(tId);
-                     return (
-                       <div key={tId} className={`p-4 sm:p-6 rounded-2xl relative overflow-hidden border ${isW ? `${tData.border} ${isLight ? 'bg-slate-50' : 'bg-slate-900'}` : (isLight ? 'bg-white border-slate-200' : 'bg-slate-900/50 border-white/5')} backdrop-blur-sm flex flex-col items-center sm:items-start transition-colors`}>
-                         <p className={`${isLight ? tData.text.replace('400', '600') : tData.text} text-[10px] sm:text-xs font-bold uppercase tracking-widest mb-1 sm:mb-2`}>{config.teamNames[idx]}</p>
-                         <div className="flex items-end gap-4">
-                           <p className={`text-3xl sm:text-4xl font-space font-black ${textMain}`}>{scores[`t${tId}`]}</p>
-                           <div className="flex gap-1 mb-2">
-                             {Array.from({length: config.targetWins}).map((_, i) => (
-                               <Trophy key={i} size={14} className={i < teamWins[`t${tId}`] ? tData.text : 'text-slate-500 opacity-30'} />
-                             ))}
-                           </div>
-                         </div>
-                       </div>
-                     )
-                   })}
-                 </div>
-
-                 <div className={`w-full ${isLight ? 'bg-white border-slate-200' : 'bg-slate-900/50 border-white/10'} rounded-2xl p-6 sm:p-8 flex flex-col sm:flex-row justify-around items-center gap-8 mb-12 backdrop-blur-md transition-colors`}>
-                    <div className="text-center">
-                      <p className={`${textMuted} text-xs font-bold uppercase tracking-widest mb-2`}>Total Links</p>
-                      <p className="text-4xl font-space font-black text-cyan-500 dark:text-cyan-400">{Math.max(0, wordChain.length - 1)}</p>
-                    </div>
-                    <div className={`w-px h-16 ${isLight ? 'bg-slate-200' : 'bg-white/10'} hidden sm:block`}></div>
-                    <div className="text-center">
-                      <p className={`${textMuted} text-xs font-bold uppercase tracking-widest mb-2`}>Longest Word</p>
-                      <p className="text-2xl sm:text-3xl font-space font-black text-pink-500 dark:text-pink-400 uppercase tracking-wider">{longestWord || 'N/A'}</p>
-                      <p className={`${textMuted} text-xs mt-1`}>{longestWord.length} Letters</p>
-                    </div>
-                 </div>
-
-                 <div className="flex flex-wrap gap-4 sm:gap-8 w-full justify-center">
-                   <button 
-                     onClick={() => setGameState('lobby')}
-                     className={`px-6 py-4 ${isLight ? 'bg-slate-100 text-slate-700 hover:bg-slate-200 border-slate-300' : 'bg-slate-800 text-white hover:bg-slate-700 border-slate-600'} font-bold rounded-2xl transition-all hover:-translate-y-1 text-sm sm:text-base flex items-center justify-center border`}
-                   >
-                     <Settings size={20} className="mr-2" /> Lobby
-                   </button>
-                   {!hasGrandChampion && (
-                     <button 
-                       onClick={continueGame}
-                       className={`px-8 py-4 ${isLight ? 'bg-cyan-500 text-white hover:bg-cyan-600 shadow-lg shadow-cyan-500/30' : 'bg-cyan-500 text-white hover:bg-cyan-400 shadow-[0_0_30px_-5px_rgba(34,211,238,0.5)]'} font-space font-black rounded-2xl transition-all hover:scale-105 active:scale-95 text-sm sm:text-lg flex items-center justify-center`}
-                     >
-                       <Play size={24} className="mr-3" /> CONTINUE CHAIN
-                     </button>
-                   )}
-                   <button 
-                     onClick={startGame}
-                     className={`px-8 sm:px-12 py-4 ${isLight ? 'bg-slate-900 text-white hover:bg-slate-800 shadow-xl' : 'bg-white text-[#050816] hover:bg-slate-200 shadow-[0_0_30px_-5px_rgba(255,255,255,0.4)]'} font-space font-black rounded-2xl transition-all hover:scale-105 active:scale-95 text-sm sm:text-lg flex items-center justify-center`}
-                   >
-                     <RotateCcw size={24} className="mr-3" /> REBOOT
-                   </button>
-                 </div>
-               </div>
-            </div>
-            </div>
-          );
-        })()}
-
+                    <MagneticButton
+                      type="button"
+                      onClick={() => startFreshMatch(true)}
+                      className="px-6 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm shadow-md flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Check size={16} strokeWidth={3} />
+                      <span>New Match</span>
+                    </MagneticButton>
+                  </div>
+                </motion.div>
+              </motion.div>
+            );
+          })()}
+        </AnimatePresence>
       </div>
-    </div>
+    </MotionConfig>
   );
 }

@@ -1357,7 +1357,7 @@ export const GameThumbnail = React.memo(({
     return (
       <div className="absolute inset-0 w-full h-full bg-slate-950 flex flex-col justify-between p-3 pointer-events-none select-none overflow-hidden">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] font-black text-cyan-400 uppercase tracking-widest">⚡ Neon Chain</span>
+          <span className="text-[10px] font-black text-sky-400 uppercase tracking-widest">🔗 Word Chain</span>
           <span className="text-xs">{emojis[0]}</span>
         </div>
         <div data-quiz-question="true" className="flex flex-col items-center gap-1.5 my-auto">

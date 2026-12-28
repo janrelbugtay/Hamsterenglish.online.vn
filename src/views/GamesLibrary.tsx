@@ -302,7 +302,7 @@ export const GamesLibrary = ({
     { id: "sumo", title: "Hamster Combat", icon: hamsterCombatCardImg, color: "bg-red-100 text-red-600", category: "board-trivia" },
     { id: "push-wars", title: "Push Wars", icon: pushWarsCardImg, color: "bg-pink-100 text-pink-600", category: "board-trivia" },
     { id: "mystery-box", title: "Mystery Box", icon: mysteryBoxCardImg, color: "bg-orange-100 text-orange-600", category: "board-trivia" },
-    { id: "neon-chain", title: "Neon Chain", icon: neonChainCardImg, color: "bg-cyan-100 text-cyan-600", category: "board-trivia" },
+    { id: "neon-chain", title: "Word Chain", icon: neonChainCardImg, color: "bg-sky-100 text-sky-600", category: "board-trivia" },
     { id: "bubble-sentence-pro", title: "Bubble Island", icon: bubbleIslandCardImg, color: "bg-sky-100 text-sky-600", category: "board-trivia" },
     { id: "shark-attack", title: "Shark Attack", icon: sharkAttackCardImg, color: "bg-cyan-100 text-cyan-600", category: "board-trivia" },
     { id: "family-feud", title: "Family Feud", icon: familyFeudCardImg, color: "bg-yellow-100 text-yellow-600", category: "board-trivia" },
