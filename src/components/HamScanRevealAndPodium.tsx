@@ -20,113 +20,12 @@ import {
   QuestionSessionResult,
   ScannedResponse,
 } from "../utils/hamscanEngine";
-
-// Shared Web Audio synthesizer for crisp classroom reward chimes, wrong tones, and podium fanfare
-let sharedRevealAudioCtx: AudioContext | null = null;
-
-function getRevealAudioCtx(): AudioContext | null {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return null;
-    if (!sharedRevealAudioCtx) {
-      sharedRevealAudioCtx = new AudioCtx();
-    }
-    if (sharedRevealAudioCtx.state === "suspended") {
-      sharedRevealAudioCtx.resume().catch(() => {});
-    }
-    return sharedRevealAudioCtx;
-  } catch {
-    return null;
-  }
-}
-
-function playRevealStudentSound(isCorrect: boolean, correctStreak: number) {
-  const ctx = getRevealAudioCtx();
-  if (!ctx) return;
-  try {
-    const now = ctx.currentTime;
-    if (isCorrect) {
-      // Bright reward chime that climbs subtly with consecutive correct answers
-      const pitchBoost = Math.pow(1.045, Math.min(correctStreak, 10));
-      const f1 = 659.25 * pitchBoost; // E5+
-      const f2 = 987.77 * pitchBoost; // B5+
-
-      const osc1 = ctx.createOscillator();
-      const gain1 = ctx.createGain();
-      osc1.type = "triangle";
-      osc1.frequency.setValueAtTime(f1, now);
-      osc1.frequency.exponentialRampToValueAtTime(f2, now + 0.085);
-      gain1.gain.setValueAtTime(0.001, now);
-      gain1.gain.linearRampToValueAtTime(0.14, now + 0.015);
-      gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-      osc1.connect(gain1);
-      gain1.connect(ctx.destination);
-      osc1.start(now);
-      osc1.stop(now + 0.25);
-
-      // Soft sparkle overtone
-      const osc2 = ctx.createOscillator();
-      const gain2 = ctx.createGain();
-      osc2.type = "sine";
-      osc2.frequency.setValueAtTime(f2 * 1.5, now + 0.04);
-      gain2.gain.setValueAtTime(0.001, now + 0.04);
-      gain2.gain.linearRampToValueAtTime(0.07, now + 0.06);
-      gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-      osc2.connect(gain2);
-      gain2.connect(ctx.destination);
-      osc2.start(now + 0.04);
-      osc2.stop(now + 0.23);
-    } else {
-      // Distinct, friendly low wrong buzz (two short descending tones)
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sawtooth";
-      osc.frequency.setValueAtTime(240, now);
-      osc.frequency.linearRampToValueAtTime(165, now + 0.16);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.085, now + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-
-      // Low-pass filter so wrong sound stays warm & non-harsh on classroom speakers
-      const filter = ctx.createBiquadFilter();
-      filter.type = "lowpass";
-      filter.frequency.setValueAtTime(620, now);
-
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.21);
-    }
-  } catch {
-    // Ignore autoplay / audio context restrictions
-  }
-}
-
-function playPodiumFanfareSound() {
-  const ctx = getRevealAudioCtx();
-  if (!ctx) return;
-  try {
-    const now = ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99, 1046.5]; // C5 - E5 - G5 - C6
-    notes.forEach((freq, idx) => {
-      const start = now + idx * 0.085;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.13, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.45);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 0.46);
-    });
-  } catch {}
-}
+import {
+  playPodiumVictoryFanfareSound,
+  playRevealCompleteSound,
+  playRevealCorrectSound,
+  playRevealWrongSound,
+} from "../utils/hamscanAudio";
 
 /* ============================================================================
  * 1. FULL-SCREEN SEQUENTIAL REVEAL ANSWER OVERLAY (First Student -> Last Student)
@@ -143,6 +42,8 @@ interface HamScanRevealOverlayProps {
   onClose: () => void;
   onSequenceComplete?: (hadCorrect: boolean) => void;
   hasNextQuestion: boolean;
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
 }
 
 export const HamScanRevealOverlay: React.FC<HamScanRevealOverlayProps> = ({
@@ -157,11 +58,18 @@ export const HamScanRevealOverlay: React.FC<HamScanRevealOverlayProps> = ({
   onClose,
   onSequenceComplete,
   hasNextQuestion,
+  soundEnabled: soundEnabledProp,
+  onToggleSound,
 }) => {
   const [revealedCount, setRevealedCount] = useState<number>(0);
   const [activeIndex, setActiveIndex] = useState<number>(-1);
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
-  const soundEnabledRef = useRef<boolean>(true);
+  const [localSoundEnabled, setLocalSoundEnabled] = useState<boolean>(true);
+  const soundEnabled = soundEnabledProp !== undefined ? soundEnabledProp : localSoundEnabled;
+  const toggleSound = () => {
+    if (onToggleSound) onToggleSound();
+    else setLocalSoundEnabled((s) => !s);
+  };
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
   soundEnabledRef.current = soundEnabled;
   const completedRef = useRef<boolean>(false);
   const streakRef = useRef<number>(0);
@@ -209,6 +117,7 @@ export const HamScanRevealOverlay: React.FC<HamScanRevealOverlayProps> = ({
         if (!completedRef.current) {
           completedRef.current = true;
           const anyCorrect = orderedEntries.some((e) => e.isCorrect);
+          playRevealCompleteSound(anyCorrect, soundEnabledRef.current);
           onSequenceComplete?.(anyCorrect);
         }
         return;
@@ -221,11 +130,10 @@ export const HamScanRevealOverlay: React.FC<HamScanRevealOverlayProps> = ({
       if (entry.answer !== null) {
         if (entry.isCorrect) {
           streakRef.current += 1;
+          playRevealCorrectSound(streakRef.current, soundEnabledRef.current);
         } else {
           streakRef.current = 0;
-        }
-        if (soundEnabledRef.current) {
-          playRevealStudentSound(entry.isCorrect, streakRef.current);
+          playRevealWrongSound(soundEnabledRef.current);
         }
       }
 
@@ -311,9 +219,9 @@ export const HamScanRevealOverlay: React.FC<HamScanRevealOverlayProps> = ({
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setSoundEnabled((s) => !s)}
+            onClick={toggleSound}
             className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 transition cursor-pointer"
-            title={soundEnabled ? "Mute reveal sound effects" : "Enable reveal sound effects"}
+            title={soundEnabled ? "Mute sound effects" : "Enable sound effects"}
           >
             {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
           </button>
@@ -475,6 +383,8 @@ interface HamScanPodiumOverlayProps {
   onContinue: () => void;
   onClose: () => void;
   hasNextQuestion: boolean;
+  isQuizEnded?: boolean;
+  soundEnabled?: boolean;
 }
 
 export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
@@ -485,10 +395,12 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
   onContinue,
   onClose,
   hasNextQuestion,
+  isQuizEnded = false,
+  soundEnabled = true,
 }) => {
   useEffect(() => {
-    playPodiumFanfareSound();
-  }, []);
+    playPodiumVictoryFanfareSound(soundEnabled);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { rankedScores, totalScoredQuestions } = useMemo(() => {
     // Include every question that has been revealed or has at least 1 recorded response
@@ -540,56 +452,91 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
   }, [students, questions, sessionResults]);
 
   const top3 = rankedScores.slice(0, 3);
+  const totalStu = rankedScores.length;
   const podiumOrder = [
-    { slot: 2, entry: top3[1], heightClass: "h-36 sm:h-44", medalBg: "from-slate-300 to-slate-400 text-slate-900", ring: "border-slate-300/60" },
-    { slot: 1, entry: top3[0], heightClass: "h-44 sm:h-52", medalBg: "from-amber-300 via-yellow-400 to-amber-500 text-slate-950", ring: "border-amber-300 shadow-[0_0_40px_rgba(251,191,36,0.45)]" },
-    { slot: 3, entry: top3[2], heightClass: "h-32 sm:h-36", medalBg: "from-orange-300 to-amber-600 text-white", ring: "border-orange-300/60" },
+    {
+      slot: 2,
+      entry: top3[1],
+      heightClass: totalStu > 20 ? "h-20 sm:h-24" : "h-28 sm:h-32",
+      medalBg: "from-slate-300 to-slate-400 text-slate-900",
+      ring: "border-slate-300/60",
+    },
+    {
+      slot: 1,
+      entry: top3[0],
+      heightClass: totalStu > 20 ? "h-24 sm:h-28" : "h-32 sm:h-40",
+      medalBg: "from-amber-300 via-yellow-400 to-amber-500 text-slate-950",
+      ring: "border-amber-300 shadow-[0_0_32px_rgba(251,191,36,0.45)]",
+    },
+    {
+      slot: 3,
+      entry: top3[2],
+      heightClass: totalStu > 20 ? "h-16 sm:h-20" : "h-24 sm:h-28",
+      medalBg: "from-orange-300 to-amber-600 text-white",
+      ring: "border-orange-300/60",
+    },
   ];
 
+  // Dynamically pick dense grid columns so ALL students (up to 40+) fit on one screen simultaneously
+  const allStudentsGridCols =
+    totalStu <= 8
+      ? "grid-cols-2 md:grid-cols-4"
+      : totalStu <= 15
+      ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
+      : totalStu <= 24
+      ? "grid-cols-2 sm:grid-cols-4 lg:grid-cols-6"
+      : totalStu <= 36
+      ? "grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
+      : "grid-cols-3 sm:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7";
+
+  const isUltraDense = totalStu > 24;
+
   return (
-    <div className="fixed inset-0 z-50 bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 text-white flex flex-col overflow-hidden">
-      {/* Top Podium Bar */}
-      <div className="px-5 sm:px-8 py-4 border-b border-white/10 bg-slate-950/60 backdrop-blur-md flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg">
-            <Trophy size={22} />
+    <div className="fixed inset-0 z-50 h-screen bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 text-white flex flex-col overflow-hidden">
+      {/* Compact Top Podium Bar */}
+      <div className="px-4 sm:px-6 py-2.5 border-b border-white/10 bg-slate-950/60 backdrop-blur-md flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg shrink-0">
+            <Trophy size={18} />
           </div>
           <div>
-            <h2 className="text-lg sm:text-xl font-black tracking-tight text-white">
+            <h2 className="text-base sm:text-lg font-black tracking-tight text-white leading-tight">
               Class Podium · {classNameLabel}
             </h2>
-            <p className="text-xs font-semibold text-indigo-200 tabular-nums">
+            <p className="text-[11px] font-semibold text-indigo-200 tabular-nums">
               {totalScoredQuestions}{" "}
               {totalScoredQuestions === 1 ? "Question" : "Questions"} Scored · {students.length} Students
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer"
+            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
           >
-            <ChevronLeft size={16} />
+            <ChevronLeft size={15} />
             <span>Back</span>
           </button>
           <button
             type="button"
             onClick={onContinue}
-            className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs sm:text-sm font-black flex items-center gap-1.5 shadow-lg transition cursor-pointer"
+            className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center gap-1.5 shadow-lg transition cursor-pointer"
           >
-            <span>{hasNextQuestion ? "Continue Quiz" : "Finish"}</span>
-            <ArrowRight size={16} />
+            <span>
+              {isQuizEnded ? "Done · Setup" : hasNextQuestion ? "Continue Quiz" : "Finish"}
+            </span>
+            <ArrowRight size={15} />
           </button>
         </div>
       </div>
 
-      {/* Main Scrollable Podium + Full Class Scores */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 space-y-8">
-        {/* Top 3 Stage */}
+      {/* Single-Screen Fit Podium + All Student Scores */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-3 flex flex-col justify-between gap-3">
+        {/* Compact Top 3 Stage */}
         {top3.length > 0 && (
-          <div className="max-w-4xl mx-auto grid grid-cols-3 items-end gap-3 sm:gap-5 pt-6">
+          <div className="w-full max-w-4xl mx-auto grid grid-cols-3 items-end gap-3 sm:gap-4 shrink-0 pt-1">
             {podiumOrder.map(({ slot, entry, heightClass, medalBg, ring }) => {
               if (!entry) {
                 return <div key={slot} />;
@@ -597,49 +544,49 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
               return (
                 <motion.div
                   key={entry.student.id}
-                  initial={{ y: 40, opacity: 0 }}
+                  initial={{ y: 24, opacity: 0 }}
                   animate={{ y: 0, opacity: 1 }}
                   transition={{
-                    duration: 0.45,
-                    delay: slot === 1 ? 0.18 : slot === 2 ? 0.08 : 0.28,
+                    duration: 0.4,
+                    delay: slot === 1 ? 0.14 : slot === 2 ? 0.06 : 0.22,
                     ease: "easeOut",
                   }}
-                  className="flex flex-col items-center"
+                  className="flex flex-col items-center min-w-0"
                 >
                   {slot === 1 && (
                     <motion.div
-                      animate={{ y: [0, -6, 0] }}
+                      animate={{ y: [0, -4, 0] }}
                       transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
-                      className="mb-2 text-amber-300"
+                      className="mb-0.5 text-amber-300"
                     >
-                      <Crown size={34} />
+                      <Crown size={24} />
                     </motion.div>
                   )}
 
-                  <div className="text-center mb-2.5 px-1 max-w-full">
-                    <div className="text-sm sm:text-lg font-black text-white leading-tight break-words">
+                  <div className="text-center mb-1.5 px-1 max-w-full">
+                    <div className="text-xs sm:text-sm font-black text-white leading-tight truncate max-w-full">
                       {entry.student.name}
                     </div>
-                    <div className="text-[11px] sm:text-xs font-bold text-indigo-200 mt-0.5 tabular-nums">
+                    <div className="text-[10px] sm:text-[11px] font-bold text-indigo-200 tabular-nums">
                       {entry.correctCount}/{entry.totalScoredQuestions} correct
                     </div>
                   </div>
 
                   <div
-                    className={`w-full ${heightClass} rounded-t-3xl bg-white/10 backdrop-blur-md border-2 ${ring} p-3 sm:p-4 flex flex-col items-center justify-between`}
+                    className={`w-full ${heightClass} rounded-t-2xl bg-white/10 backdrop-blur-md border-2 ${ring} px-3 py-2 flex flex-row items-center justify-center gap-3`}
                   >
                     <span
-                      className={`w-9 h-9 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br ${medalBg} font-black text-base sm:text-xl flex items-center justify-center shadow-md`}
+                      className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br ${medalBg} font-black text-sm sm:text-base flex items-center justify-center shadow-md shrink-0`}
                     >
                       {slot}
                     </span>
 
-                    <div className="text-center">
-                      <div className="text-2xl sm:text-4xl font-black tracking-tight tabular-nums text-white">
+                    <div className="text-left leading-none">
+                      <div className="text-xl sm:text-3xl font-black tracking-tight tabular-nums text-white">
                         {entry.percentage}%
                       </div>
-                      <div className="text-[10px] sm:text-xs font-bold uppercase tracking-wider text-emerald-300 flex items-center justify-center gap-1">
-                        <Award size={12} />
+                      <div className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-0.5 mt-0.5">
+                        <Award size={10} />
                         <span>Score</span>
                       </div>
                     </div>
@@ -650,18 +597,18 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
           </div>
         )}
 
-        {/* Full Class Scores Grid (All Students with Name + Percentage) */}
-        <div className="max-w-6xl mx-auto space-y-3">
-          <div className="flex items-center justify-between px-1">
-            <h3 className="text-sm font-extrabold uppercase tracking-wider text-indigo-200">
-              All Student Scores
+        {/* All Students Grid Fitted On-Screen */}
+        <div className="w-full max-w-[1680px] mx-auto flex-1 min-h-0 flex flex-col gap-2">
+          <div className="flex items-center justify-between px-1 shrink-0">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-indigo-200">
+              All Student Scores ({rankedScores.length})
             </h3>
             <span className="text-xs font-semibold text-indigo-300 tabular-nums">
-              {rankedScores.filter((s) => s.percentage === 100).length} at 100%
+              {rankedScores.filter((s) => s.percentage === 100 && s.totalScoredQuestions > 0).length} at 100%
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          <div className={`grid ${allStudentsGridCols} gap-1.5 sm:gap-2 flex-1 content-start`}>
             {rankedScores.map((item, idx) => {
               const rank = idx + 1;
               const isPerfect = item.percentage === 100 && item.totalScoredQuestions > 0;
@@ -669,18 +616,21 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
               return (
                 <motion.div
                   key={item.student.id}
-                  initial={{ opacity: 0, y: 10 }}
+                  initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.25, delay: Math.min(idx * 0.025, 0.45) }}
-                  className={`rounded-2xl border px-4 py-3 flex items-center justify-between gap-3 ${
+                  transition={{ duration: 0.2, delay: Math.min(idx * 0.015, 0.3) }}
+                  title={`${item.student.name} — ${item.correctCount}/${item.totalScoredQuestions} (${item.percentage}%)`}
+                  className={`rounded-xl border ${
+                    isUltraDense ? "px-2.5 py-1.5" : "px-3 py-2"
+                  } flex items-center justify-between gap-2 min-w-0 ${
                     isPerfect
                       ? "bg-emerald-500/15 border-emerald-400/50"
                       : "bg-white/6 border-white/10"
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
                     <span
-                      className={`w-7 h-7 rounded-lg font-mono text-xs font-black flex items-center justify-center shrink-0 tabular-nums ${
+                      className={`w-6 h-6 rounded-md font-mono text-[11px] font-black flex items-center justify-center shrink-0 tabular-nums ${
                         rank === 1
                           ? "bg-amber-400 text-slate-950"
                           : rank === 2
@@ -693,11 +643,15 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
                       {rank}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="text-sm font-extrabold text-white truncate">
+                      <div
+                        className={`${
+                          isUltraDense ? "text-[11px] sm:text-xs" : "text-xs sm:text-sm"
+                        } font-extrabold text-white truncate leading-tight`}
+                      >
                         {item.student.name}
                       </div>
-                      <div className="mt-1 flex items-center gap-2">
-                        <div className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
+                      <div className="mt-0.5 flex items-center gap-1.5">
+                        <div className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
                           <div
                             className={`h-full rounded-full transition-all duration-500 ${
                               isPerfect
@@ -709,7 +663,7 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
                             style={{ width: `${item.percentage}%` }}
                           />
                         </div>
-                        <span className="text-[11px] font-mono font-bold text-indigo-200 tabular-nums shrink-0">
+                        <span className="text-[10px] font-mono font-bold text-indigo-200 tabular-nums shrink-0">
                           {item.correctCount}/{item.totalScoredQuestions}
                         </span>
                       </div>
@@ -717,7 +671,7 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
                   </div>
 
                   <div
-                    className={`px-3 py-1.5 rounded-xl font-mono text-sm font-black tabular-nums shrink-0 flex items-center gap-1 ${
+                    className={`px-2 py-1 rounded-lg font-mono text-xs font-black tabular-nums shrink-0 flex items-center gap-0.5 ${
                       isPerfect
                         ? "bg-emerald-500 text-slate-950"
                         : isStrong
@@ -725,7 +679,7 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
                         : "bg-white/10 text-white"
                     }`}
                   >
-                    {isPerfect && <Check size={13} />}
+                    {isPerfect && <Check size={11} />}
                     <span>{item.percentage}%</span>
                   </div>
                 </motion.div>

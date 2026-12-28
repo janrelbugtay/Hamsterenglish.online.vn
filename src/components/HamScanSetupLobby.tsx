@@ -42,7 +42,8 @@ import {
   SquashToggleButton,
   VelocityTiltCard,
 } from "./ListenUpMotion";
-import hamscanStageBg from "../assets/images/hamscan_stage_bg_1798476790911.jpg";
+
+import hamscanSetupWideBg from "../assets/images/hamscan_setup_wide_bg.jpg";
 
 export type HamScanMatchFormat = "solo" | "teams";
 export type HamScanQuestionOrder = "random" | "ordered";
@@ -77,30 +78,7 @@ interface HamScanSetupLobbyProps {
   hasInitialGame?: boolean;
 }
 
-const AUTOLOAD_STORAGE_KEY = "hamscan_autoload_games_v1";
-
-function readAutoLoadPrefs(): { enabled: boolean; gameIds: string[] } {
-  try {
-    const raw = localStorage.getItem(AUTOLOAD_STORAGE_KEY);
-    if (!raw) return { enabled: true, gameIds: [] };
-    const parsed = JSON.parse(raw);
-    return {
-      enabled: parsed?.enabled !== false,
-      gameIds: Array.isArray(parsed?.gameIds) ? parsed.gameIds.map(String) : [],
-    };
-  } catch {
-    return { enabled: true, gameIds: [] };
-  }
-}
-
-function writeAutoLoadPrefs(enabled: boolean, gameIds: string[]) {
-  try {
-    localStorage.setItem(
-      AUTOLOAD_STORAGE_KEY,
-      JSON.stringify({ enabled, gameIds })
-    );
-  } catch {}
-}
+const HAMSCAN_SETUP_WIDE_BG = hamscanSetupWideBg;
 
 function isMediaUrlValue(val: string): boolean {
   const s = (val || "").trim();
@@ -425,13 +403,11 @@ export const HamScanSetupLobby: React.FC<HamScanSetupLobbyProps> = ({
   const [availableStudioGames, setAvailableStudioGames] = useState<any[]>([]);
   const [loadingStudioGames, setLoadingStudioGames] = useState(false);
   const [loadedDeckEntries, setLoadedDeckEntries] = useState<LoadedHamScanDeckEntry[]>([]);
-  const [autoLoadEnabled, setAutoLoadEnabled] = useState<boolean>(() => readAutoLoadPrefs().enabled);
   const [statusNotice, setStatusNotice] = useState<string>("");
   const [launchStatus, setLaunchStatus] = useState<"idle" | "loading" | "success">("idle");
   const [pickerOrigin, setPickerOrigin] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [previewOrigin, setPreviewOrigin] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  const autoLoadedOnceRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
   const classPickerRef = useRef<HTMLDivElement | null>(null);
 
@@ -591,14 +567,8 @@ export const HamScanSetupLobby: React.FC<HamScanSetupLobbyProps> = ({
   }, [user]);
 
   const applyMergedDeckEntries = useCallback(
-    (nextEntries: LoadedHamScanDeckEntry[], persistPrefs = true) => {
+    (nextEntries: LoadedHamScanDeckEntry[]) => {
       setLoadedDeckEntries(nextEntries);
-      if (persistPrefs) {
-        writeAutoLoadPrefs(
-          autoLoadEnabled,
-          nextEntries.map((e) => e.id).filter(Boolean)
-        );
-      }
       if (nextEntries.length === 0) {
         onChangeQuestions([]);
         return;
@@ -606,57 +576,11 @@ export const HamScanSetupLobby: React.FC<HamScanSetupLobbyProps> = ({
       const merged = mergeHamScanDeckEntries(nextEntries);
       onChangeQuestions(merged);
     },
-    [autoLoadEnabled, onChangeQuestions]
+    [onChangeQuestions]
   );
 
-  // Auto-load previously selected My Games when opening HamScan without a specific initialGame
-  useEffect(() => {
-    if (autoLoadedOnceRef.current) return;
-    if (hasInitialGame) {
-      autoLoadedOnceRef.current = true;
-      return;
-    }
-    const prefs = readAutoLoadPrefs();
-    if (!prefs.enabled || prefs.gameIds.length === 0) {
-      autoLoadedOnceRef.current = true;
-      return;
-    }
-    autoLoadedOnceRef.current = true;
-
-    const wantedIds = new Set(prefs.gameIds);
-    const resolveAndApply = (gamesList: any[]) => {
-      const matched: LoadedHamScanDeckEntry[] = [];
-      prefs.gameIds.forEach((id) => {
-        const found = gamesList.find((g) => String(g.id) === String(id));
-        if (!found) return;
-        const adapted = adaptStudioGameToHamScanQuestions(found);
-        if (adapted.length === 0) return;
-        matched.push({
-          id: String(found.id),
-          title: String(found.topic || found.title || found.name || "Saved Game").trim(),
-          questions: adapted,
-          rawGame: found,
-        });
-      });
-      if (matched.length > 0) {
-        setLoadedDeckEntries(matched);
-        const merged = mergeHamScanDeckEntries(matched);
-        onChangeQuestions(merged);
-      }
-    };
-
-    const localGames = getAllLocalUserGames(user) || [];
-    const localMatches = localGames.filter((g) => wantedIds.has(String(g.id))).length;
-    if (localMatches === prefs.gameIds.length) {
-      resolveAndApply(localGames);
-      return;
-    }
-    void loadStudioGamesForPicker().then((fetched) => {
-      if (Array.isArray(fetched) && fetched.length > 0) {
-        resolveAndApply(fetched);
-      }
-    });
-  }, [hasInitialGame, loadStudioGamesForPicker, onChangeQuestions, user]);
+  // Do not preload previous games when opening HamScan — start clean unless launched with an initialGame
+  void hasInitialGame;
 
   const computeOriginOffset = (e?: React.MouseEvent<HTMLElement>) => {
     if (!e || typeof window === "undefined") return { x: 0, y: 0 };
@@ -727,15 +651,6 @@ export const HamScanSetupLobby: React.FC<HamScanSetupLobbyProps> = ({
     showToast("Cleared selected games.");
   };
 
-  const handleToggleAutoLoad = () => {
-    const next = !autoLoadEnabled;
-    setAutoLoadEnabled(next);
-    writeAutoLoadPrefs(
-      next,
-      next ? loadedDeckEntries.map((e) => e.id).filter(Boolean) : []
-    );
-  };
-
   const handleConnectClick = () => {
     if (questions.length === 0) {
       showToast("Select a game from My Games first.");
@@ -774,15 +689,15 @@ export const HamScanSetupLobby: React.FC<HamScanSetupLobbyProps> = ({
       <div
         className="relative flex-1 w-full min-h-[calc(100vh-58px)] flex flex-col items-center justify-center p-3 sm:p-5 overflow-hidden bg-cover bg-center select-none"
         style={{
-          backgroundImage: `url(${hamscanStageBg})`,
+          backgroundImage: `url(${HAMSCAN_SETUP_WIDE_BG})`,
           backgroundColor: "#b8e1ff",
         }}
       >
         {/* Subtle ambient scrim for crisp contrast over sunlit classroom backdrop */}
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-sky-900/15 via-transparent to-amber-950/20" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-sky-900/12 via-transparent to-amber-950/15" />
 
-        {/* Center Stage: Overlapping 3D HAMSCAN! Emblem + Frosted Sky-Blue Control Panel */}
-        <div className="relative z-20 w-full max-w-[740px] xl:max-w-[790px] mx-auto my-auto pt-1 pb-3 flex flex-col items-center">
+        {/* Center Stage: Overlapping 3D HAMSCAN! Emblem + Bigger Frosted Sky-Blue Control Panel */}
+        <div className="relative z-20 w-full max-w-[920px] xl:max-w-[1040px] mx-auto my-auto pt-1 pb-3 flex flex-col items-center">
           <motion.div
             initial={{ opacity: 0, y: -16, scale: 0.92 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -811,7 +726,7 @@ export const HamScanSetupLobby: React.FC<HamScanSetupLobbyProps> = ({
             initial={{ opacity: 0, y: 18, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={LISTENUP_SOFT}
-            className="w-full rounded-[32px] border-[3px] border-white/95 ring-4 ring-sky-300/80 shadow-[0_24px_64px_rgba(12,45,87,0.42),inset_0_2px_12px_rgba(255,255,255,0.88)] bg-gradient-to-b from-[#6ec6ff]/92 via-[#dff3ff]/94 to-[#b6e3ff]/95 backdrop-blur-md px-4 sm:px-6 pt-10 sm:pt-11 pb-5 space-y-3.5"
+            className="w-full rounded-[34px] border-[3px] border-white/95 ring-4 ring-sky-300/80 shadow-[0_24px_64px_rgba(12,45,87,0.38),inset_0_2px_12px_rgba(255,255,255,0.88)] bg-gradient-to-b from-[#6ec6ff]/92 via-[#dff3ff]/94 to-[#b6e3ff]/95 backdrop-blur-md px-5 sm:px-8 pt-11 sm:pt-12 pb-6 space-y-4"
           >
             {/* 1. FORMAT CAPSULE (Solo | Teams) + CHOOSE A CLASS */}
             <div className="space-y-2.5">
@@ -972,9 +887,9 @@ export const HamScanSetupLobby: React.FC<HamScanSetupLobbyProps> = ({
                       exit={{ opacity: 0, scale: 0.94, y: -6 }}
                       transition={LISTENUP_SNAPPY}
                       style={{ transformOrigin: "top center" }}
-                      className="rounded-2xl bg-white/98 border-2 border-sky-300 shadow-xl p-2.5 max-h-[165px] overflow-y-auto"
+                      className="rounded-2xl bg-white/98 border-2 border-sky-300 shadow-xl p-3 max-h-[210px] overflow-y-auto"
                     >
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2">
                         {classes.map((cls) => {
                           const isSelected = activeClass?.id === cls.id;
                           const stuCount = studentCountByClass.get(cls.id) || 0;
@@ -1060,7 +975,7 @@ export const HamScanSetupLobby: React.FC<HamScanSetupLobbyProps> = ({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-[150px] overflow-y-auto pr-0.5">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 max-h-[245px] overflow-y-auto pr-0.5">
                           {activeClassStudents.map((stu) => {
                             const isIncluded = !excludedStudentSet.has(stu.id);
                             return (
@@ -1645,15 +1560,13 @@ export const HamScanSetupLobby: React.FC<HamScanSetupLobbyProps> = ({
 
                     {/* Footer */}
                     <div className="px-5 py-3.5 bg-white border-t border-sky-200 flex flex-wrap items-center justify-between gap-3">
-                      <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs font-extrabold text-[#0c2d57]">
-                        <input
-                          type="checkbox"
-                          checked={autoLoadEnabled}
-                          onChange={handleToggleAutoLoad}
-                          className="w-4 h-4 rounded accent-[#0284c7] cursor-pointer"
-                        />
-                        <span>Auto-load next time</span>
-                      </label>
+                      <span className="text-xs font-extrabold text-[#0c2d57]">
+                        {loadedDeckEntries.length > 0
+                          ? `${loadedDeckEntries.length} ${
+                              loadedDeckEntries.length === 1 ? "game" : "games"
+                            } selected`
+                          : "Select one or more games"}
+                      </span>
 
                       <button
                         type="button"

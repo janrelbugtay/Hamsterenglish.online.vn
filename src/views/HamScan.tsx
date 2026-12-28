@@ -33,6 +33,10 @@ import {
   Clock,
   Check,
   X,
+  History,
+  Minus,
+  Pause,
+  Flag,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import Confetti from "react-confetti";
@@ -84,6 +88,19 @@ import {
   HamScanPodiumOverlay,
 } from "../components/HamScanRevealAndPodium";
 import {
+  HamScanHistoryModal,
+  saveHamScanQuizHistorySession,
+  HamScanQuizHistorySession,
+} from "../components/HamScanHistoryModal";
+import {
+  playCardScannedPopSound,
+  playCardsUpBellSound,
+  playQuestionChangeSound,
+  playTimerStartSound,
+  playTimerTickSound,
+  unlockHamScanAudio,
+} from "../utils/hamscanAudio";
+import {
   CAMERA_ZOOM_PRESETS,
   DEFAULT_CAMERA_ZOOM,
   HardwareZoomCaps,
@@ -97,12 +114,20 @@ import {
   sliderPosToZoom,
   zoomToSliderPos,
 } from "../utils/cameraZoom";
+import cardsUpGirlImg from "../assets/images/hamscan_cards_up_girl.jpg";
 
 type NavSection = "live-session" | "classes" | "answer-cards";
 type HostFlowStage = "setup" | "qr-lobby" | "live-quiz";
 
+interface HamScanNavSnapshot {
+  activeNav: NavSection;
+  hostStage: HostFlowStage;
+  classesSubView: "list" | "roster";
+  activeFolderId: string | null;
+}
+
 interface HamScanProps {
-  onViewChange: (view: ViewState) => void;
+  onViewChange: (view: ViewState, data?: any) => void;
   initialGame?: any;
 }
 
@@ -460,6 +485,19 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const [questionOrder, setQuestionOrder] = useState<HamScanQuestionOrder>("ordered");
   const [remainingTimeSec, setRemainingTimeSec] = useState<number | null>(null);
 
+  // Per-Question Countdown Timer & "Cards Up!" Notice State
+  const [questionTimerDurationSec, setQuestionTimerDurationSec] = useState<number>(20);
+  const [questionTimerRemainingSec, setQuestionTimerRemainingSec] = useState<number>(20);
+  const [isQuestionTimerRunning, setIsQuestionTimerRunning] = useState<boolean>(false);
+  const [isCardsUpNoticeVisible, setIsCardsUpNoticeVisible] = useState<boolean>(false);
+
+  // Class Quiz History Modal & Active Live Session Tracking
+  const [showClassHistoryModal, setShowClassHistoryModal] = useState<boolean>(false);
+  const liveQuizSessionIdRef = useRef<string>(
+    `hs_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+  );
+  const liveQuizSessionCreatedAtRef = useRef<number>(Date.now());
+
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isRosterFullscreenOverlay, setIsRosterFullscreenOverlay] = useState<boolean>(false);
   const [isPhoneScannerMode, setIsPhoneScannerMode] = useState<boolean>(Boolean(initialUrlRoom));
@@ -488,6 +526,45 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   });
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [classSearchQuery, setClassSearchQuery] = useState<string>("");
+
+  // Internal step-back navigation history stack so the Back arrow returns to the previous HamScan action instead of exiting out
+  const navHistoryStackRef = useRef<HamScanNavSnapshot[]>([]);
+  const lastNavSnapshotRef = useRef<HamScanNavSnapshot>({
+    activeNav: "live-session",
+    hostStage: "setup",
+    classesSubView: "list",
+    activeFolderId: null,
+  });
+  const isRestoringNavBackRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const nextSnap: HamScanNavSnapshot = {
+      activeNav,
+      hostStage,
+      classesSubView,
+      activeFolderId,
+    };
+    const prevSnap = lastNavSnapshotRef.current;
+    const same =
+      prevSnap.activeNav === nextSnap.activeNav &&
+      prevSnap.hostStage === nextSnap.hostStage &&
+      prevSnap.classesSubView === nextSnap.classesSubView &&
+      prevSnap.activeFolderId === nextSnap.activeFolderId;
+
+    if (same) return;
+
+    if (isRestoringNavBackRef.current) {
+      isRestoringNavBackRef.current = false;
+      lastNavSnapshotRef.current = nextSnap;
+      return;
+    }
+
+    navHistoryStackRef.current.push(prevSnap);
+    if (navHistoryStackRef.current.length > 30) {
+      navHistoryStackRef.current.shift();
+    }
+    lastNavSnapshotRef.current = nextSnap;
+  }, [activeNav, hostStage, classesSubView, activeFolderId]);
   const [showFolderModal, setShowFolderModal] = useState<boolean>(false);
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [folderNameInput, setFolderNameInput] = useState<string>("");
@@ -864,30 +941,19 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     };
   }, [isDraggingSplit]);
 
-  const [questions, setQuestions] = useState<HamScanQuestion[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.questions);
-      const loaded = saved ? JSON.parse(saved) : INITIAL_HAMSCAN_QUESTIONS;
-      if (!Array.isArray(loaded)) return INITIAL_HAMSCAN_QUESTIONS;
-      return loaded.filter(
-        (q: any) => q && typeof q.id === "string" && !PREMADE_QUESTION_IDS.has(q.id)
-      );
-    } catch {
-      return INITIAL_HAMSCAN_QUESTIONS;
-    }
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.questions, JSON.stringify(questions));
-    } catch {}
-  }, [questions]);
+  // Do not preload previous quiz questions when opening HamScan (start fresh unless launched with initialGame)
+  const [questions, setQuestions] = useState<HamScanQuestion[]>([]);
 
   // Host Live Session State
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState<number>(0);
   const [hideStudentAnswers, setHideStudentAnswers] = useState<boolean>(true);
   const [showRevealOverlay, setShowRevealOverlay] = useState<boolean>(false);
   const [showPodiumOverlay, setShowPodiumOverlay] = useState<boolean>(false);
+  const [isQuizEndedForPodium, setIsQuizEndedForPodium] = useState<boolean>(false);
+  const [isQuestionOnlyFullScreen, setIsQuestionOnlyFullScreen] = useState<boolean>(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const soundEnabledRef = useRef<boolean>(true);
+  soundEnabledRef.current = soundEnabled;
   const [excludedStudentIds, setExcludedStudentIds] = useState<string[]>([]);
   const [allowRescanUpdate] = useState<boolean>(true);
   const [isScannerModalOpen, setIsScannerModalOpen] = useState<boolean>(false);
@@ -925,7 +991,64 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const [bulkStudentsText, setBulkStudentsText] = useState("");
   const [showBulkAddStudents, setShowBulkAddStudents] = useState(false);
 
-  // Live Quiz Countdown Timer (runs when timeLimitMinutes > 0 and quiz is live)
+  // Reset per-question timer cleanly whenever switching questions or leaving Live Quiz
+  useEffect(() => {
+    setIsQuestionTimerRunning(false);
+    setQuestionTimerRemainingSec(questionTimerDurationSec);
+    setIsCardsUpNoticeVisible(false);
+  }, [currentQuestionIndex, hostStage, activeNav]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Per-Question Countdown Loop -> ticks on final 5s and plays bell + shows "Cards Up!" notice at 00:00
+  useEffect(() => {
+    if (
+      activeNav !== "live-session" ||
+      hostStage !== "live-quiz" ||
+      !isQuestionTimerRunning
+    ) {
+      return;
+    }
+    const timerId = window.setInterval(() => {
+      setQuestionTimerRemainingSec((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(timerId);
+          setIsQuestionTimerRunning(false);
+          setIsCardsUpNoticeVisible(true);
+          playCardsUpBellSound(soundEnabledRef.current);
+          return 0;
+        }
+        const nextSec = prev - 1;
+        if (nextSec <= 5) {
+          playTimerTickSound(nextSec, soundEnabledRef.current);
+        }
+        return nextSec;
+      });
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [activeNav, hostStage, isQuestionTimerRunning]);
+
+  // Adjust timer via Host + / - controls (works before, during, or after countdown)
+  const handleAdjustQuestionTimer = useCallback(
+    (deltaSec: number) => {
+      if (isQuestionTimerRunning) {
+        setQuestionTimerRemainingSec((prev) => Math.max(1, Math.min(600, prev + deltaSec)));
+        if (deltaSec > 0) setIsCardsUpNoticeVisible(false);
+        return;
+      }
+      if (isCardsUpNoticeVisible && deltaSec > 0) {
+        setIsCardsUpNoticeVisible(false);
+        setQuestionTimerRemainingSec(deltaSec);
+        return;
+      }
+      setQuestionTimerDurationSec((prevDur) => {
+        const nextDur = Math.max(5, Math.min(600, prevDur + deltaSec));
+        setQuestionTimerRemainingSec(nextDur);
+        return nextDur;
+      });
+    },
+    [isQuestionTimerRunning, isCardsUpNoticeVisible]
+  );
+
+  // Live Quiz Session Timer (kept for compatibility if timeLimitMinutes is ever set)
   useEffect(() => {
     if (activeNav !== "live-session" || hostStage !== "live-quiz" || timeLimitMinutes <= 0) {
       return;
@@ -1111,6 +1234,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const handleRecordScannedResponses = useCallback(
     (batch: ScannedResponse[]) => {
       if (!activeQuestion) return;
+      let playedPop = false;
       setSessionResults((prev) => {
         const existing = prev[activeQuestion.id] || {
           questionId: activeQuestion.id,
@@ -1119,14 +1243,24 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           startedAt: Date.now(),
         };
         const nextResponses = { ...existing.responses };
+        let changed = false;
         batch.forEach((item) => {
           const matchedStu = classStudents.find((s) => s.cardNumber === item.cardNumber);
           const targetId = matchedStu ? matchedStu.id : item.studentId || `card_${item.cardNumber}`;
+          const curr = nextResponses[targetId];
+          if (!curr || curr.answer !== item.answer) {
+            changed = true;
+          }
           nextResponses[targetId] = {
             ...item,
             studentId: targetId,
           };
         });
+
+        if (changed && !playedPop) {
+          playedPop = true;
+          playCardScannedPopSound(soundEnabledRef.current);
+        }
 
         return {
           ...prev,
@@ -1140,12 +1274,71 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     [activeQuestion, classStudents]
   );
 
+  // Persist scored quiz session into the selected class's Quiz History (Firestore + localStorage)
+  const persistCurrentQuizHistorySnapshot = useCallback(
+    (resultsOverride?: Record<string, QuestionSessionResult>) => {
+      if (!activeClass || classStudents.length === 0) return;
+      const resultsMap = resultsOverride || sessionResults;
+
+      const scoredQuestions = effectiveQuestions
+        .map((q, idx) => ({ q, idx }))
+        .filter(({ q }) => {
+          const r = resultsMap[q.id];
+          if (!r) return false;
+          return r.revealed || Object.keys(r.responses || {}).length > 0;
+        });
+
+      if (scoredQuestions.length === 0) return;
+
+      const quizTitle =
+        (typeof initialGame?.title === "string" && initialGame.title.trim()) ||
+        (effectiveQuestions[0]?.type
+          ? `${effectiveQuestions[0].type} Quiz`
+          : "Live Quiz");
+
+      const historySession: HamScanQuizHistorySession = {
+        id: liveQuizSessionIdRef.current,
+        classId: activeClass.id,
+        className: activeClass.name,
+        quizTitle,
+        createdAt: liveQuizSessionCreatedAtRef.current,
+        updatedAt: Date.now(),
+        questions: scoredQuestions.map(({ q, idx }) => ({
+          id: q.id,
+          index: idx,
+          text: q.text || `Question ${idx + 1}`,
+          correctAnswer: q.correctAnswer,
+        })),
+        students: classStudents.map((stu) => {
+          const answers: Record<string, AnswerChoice | null> = {};
+          scoredQuestions.forEach(({ q }) => {
+            const respMap = resultsMap[q.id]?.responses || {};
+            const resp =
+              respMap[stu.id] ||
+              Object.values(respMap).find((r) => r.cardNumber === stu.cardNumber);
+            answers[q.id] = resp ? resp.answer : null;
+          });
+          return {
+            studentId: stu.id,
+            studentName: stu.name,
+            cardNumber: stu.cardNumber,
+            answers,
+          };
+        }),
+      };
+
+      void saveHamScanQuizHistorySession(user?.uid, historySession);
+    },
+    [activeClass, classStudents, effectiveQuestions, initialGame?.title, sessionResults, user?.uid]
+  );
+
   const handleToggleReveal = useCallback(
     (forceState?: boolean) => {
       if (!activeQuestion) return;
       const nextRevealed =
         typeof forceState === "boolean" ? forceState : !currentQuestionResult.revealed;
 
+      let updatedResultsSnapshot: Record<string, QuestionSessionResult> | null = null;
       setSessionResults((prev) => {
         const existing = prev[activeQuestion.id] || {
           questionId: activeQuestion.id,
@@ -1153,40 +1346,62 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           revealed: false,
           startedAt: Date.now(),
         };
-        return {
+        const nextMap = {
           ...prev,
           [activeQuestion.id]: {
             ...existing,
             revealed: nextRevealed,
           },
         };
+        updatedResultsSnapshot = nextMap;
+        return nextMap;
       });
 
       if (nextRevealed) {
+        setIsQuestionTimerRunning(false);
+        setIsCardsUpNoticeVisible(false);
         setShowPodiumOverlay(false);
+        setIsQuizEndedForPodium(false);
         setShowRevealOverlay(true);
+        // Save quiz history table snapshot immediately on reveal
+        window.setTimeout(() => {
+          persistCurrentQuizHistorySnapshot(updatedResultsSnapshot || undefined);
+        }, 50);
       } else {
         setShowRevealOverlay(false);
         setShowPodiumOverlay(false);
       }
     },
-    [activeQuestion, currentQuestionResult.revealed]
+    [activeQuestion, currentQuestionResult.revealed, persistCurrentQuizHistorySnapshot]
   );
 
   const handleOpenPodiumOverlay = useCallback(() => {
     setShowRevealOverlay(false);
     setShowPodiumOverlay(true);
     setShowConfetti(true);
+    persistCurrentQuizHistorySnapshot();
     window.setTimeout(() => setShowConfetti(false), 3800);
-  }, []);
+  }, [persistCurrentQuizHistorySnapshot]);
+
+  const handleEndQuizToPodium = useCallback(() => {
+    unlockHamScanAudio();
+    setIsQuestionTimerRunning(false);
+    setIsCardsUpNoticeVisible(false);
+    setIsQuizEndedForPodium(true);
+    handleOpenPodiumOverlay();
+  }, [handleOpenPodiumOverlay]);
 
   const handleContinueToNextQuestion = useCallback(() => {
+    persistCurrentQuizHistorySnapshot();
     setShowRevealOverlay(false);
     setShowPodiumOverlay(false);
+    setIsQuizEndedForPodium(false);
+    setIsCardsUpNoticeVisible(false);
+    playQuestionChangeSound(soundEnabledRef.current);
     setCurrentQuestionIndex((prev) =>
       Math.min(effectiveQuestions.length - 1, prev + 1)
     );
-  }, [effectiveQuestions.length]);
+  }, [effectiveQuestions.length, persistCurrentQuizHistorySnapshot]);
 
   const hostRealtimeRef = useRef<ClassroomRealtimeClient | null>(null);
   const hostPeerIdRef = useRef<string>(
@@ -1377,6 +1592,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           }
         }
         if (!changed) return prev;
+        playCardScannedPopSound(soundEnabledRef.current);
         return {
           ...prev,
           [activeQ.id]: {
@@ -2342,12 +2558,109 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
       {/* FULL-WIDTH 3-ZONE TOP BAR */}
       <header className="bg-white border-b border-slate-200 px-5 sm:px-8 py-3 flex items-center justify-between gap-4 print:hidden shrink-0">
-        {/* Zone 1: Brand Title */}
+        {/* Zone 1: Brand Title + Smart Step-Back Button */}
         <div className="flex items-center gap-3 shrink-0">
           {!(activeNav === "classes" && classesSubView === "roster" && isRosterFullscreenOverlay) && (
             <button
-              onClick={() => onViewChange("home")}
-              title="Back to Home"
+              type="button"
+              onClick={() => {
+                // 1. Close any open overlay / modal / focused mode first
+                if (showPodiumOverlay) {
+                  setShowPodiumOverlay(false);
+                  setIsQuizEndedForPodium(false);
+                  return;
+                }
+                if (showRevealOverlay) {
+                  setShowRevealOverlay(false);
+                  return;
+                }
+                if (isScannerModalOpen) {
+                  setIsScannerModalOpen(false);
+                  return;
+                }
+                if (showJoinPhoneModal) {
+                  setShowJoinPhoneModal(false);
+                  return;
+                }
+                if (showClassHistoryModal) {
+                  setShowClassHistoryModal(false);
+                  return;
+                }
+                if (showAddClassModal) {
+                  setShowAddClassModal(false);
+                  return;
+                }
+                if (showFolderModal) {
+                  setShowFolderModal(false);
+                  setEditingFolderId(null);
+                  return;
+                }
+                if (classToDelete) {
+                  setClassToDelete(null);
+                  return;
+                }
+                if (isRosterFullscreenOverlay) {
+                  setIsRosterFullscreenOverlay(false);
+                  return;
+                }
+                if (isCardsUpNoticeVisible) {
+                  setIsCardsUpNoticeVisible(false);
+                  return;
+                }
+                if (isQuestionOnlyFullScreen) {
+                  setIsQuestionOnlyFullScreen(false);
+                  return;
+                }
+
+                // 2. Pop previous internal HamScan step if available
+                const prevSnap = navHistoryStackRef.current.pop();
+                if (prevSnap) {
+                  isRestoringNavBackRef.current = true;
+                  setIsQuestionTimerRunning(false);
+                  setIsCardsUpNoticeVisible(false);
+                  setIsQuestionOnlyFullScreen(false);
+                  setActiveNav(prevSnap.activeNav);
+                  setHostStage(prevSnap.hostStage);
+                  setClassesSubView(prevSnap.classesSubView);
+                  setActiveFolderId(prevSnap.activeFolderId);
+                  return;
+                }
+
+                // 3. Fallback logical parent step inside HamScan
+                if (activeNav === "live-session" && hostStage === "live-quiz") {
+                  setIsQuestionTimerRunning(false);
+                  setIsCardsUpNoticeVisible(false);
+                  setIsQuestionOnlyFullScreen(false);
+                  setHostStage("setup");
+                  return;
+                }
+                if (activeNav === "live-session" && hostStage === "qr-lobby") {
+                  setHostStage("setup");
+                  return;
+                }
+                if (activeNav === "classes" && classesSubView === "roster") {
+                  setClassesSubView("list");
+                  return;
+                }
+                if (activeNav === "classes" && activeFolderId !== null) {
+                  setActiveFolderId(null);
+                  return;
+                }
+                if (activeNav === "classes" || activeNav === "answer-cards") {
+                  setActiveNav("live-session");
+                  return;
+                }
+
+                // 4. At HamScan root -> step back to previous app view
+                onViewChange("home", { __stepBack: true });
+              }}
+              title={
+                activeNav === "live-session" &&
+                hostStage === "setup" &&
+                navHistoryStackRef.current.length === 0
+                  ? "Back to previous page"
+                  : "Back to previous step"
+              }
               className="p-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer"
             >
               <ArrowLeft size={18} />
@@ -2355,7 +2668,17 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           )}
           <button
             type="button"
-            onClick={() => onViewChange("home")}
+            onClick={() => {
+              if (activeNav !== "live-session" || hostStage !== "setup") {
+                setIsQuestionTimerRunning(false);
+                setIsCardsUpNoticeVisible(false);
+                setIsQuestionOnlyFullScreen(false);
+                setActiveNav("live-session");
+                setHostStage("setup");
+              } else {
+                onViewChange("home", { __stepBack: true });
+              }
+            }}
             className="text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
           >
             HamScan
@@ -2477,11 +2800,18 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
             questionOrder={questionOrder}
             onChangeQuestionOrder={setQuestionOrder}
             onConnectToScanner={(preparedQuestions) => {
+              liveQuizSessionIdRef.current = `hs_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+              liveQuizSessionCreatedAtRef.current = Date.now();
               setQuestions(preparedQuestions);
               setCurrentQuestionIndex(0);
               setSessionResults({});
               setShowRevealOverlay(false);
               setShowPodiumOverlay(false);
+              setIsQuizEndedForPodium(false);
+              setIsQuestionOnlyFullScreen(false);
+              setIsCardsUpNoticeVisible(false);
+              setIsQuestionTimerRunning(false);
+              setQuestionTimerRemainingSec(questionTimerDurationSec);
               setRemainingTimeSec(null);
               handleOpenQrLobby();
             }}
@@ -3114,20 +3444,12 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
                   <button
                     type="button"
-                    onClick={() => {
-                      setIsRosterFullscreenOverlay(false);
-                      setActiveNav("live-session");
-                      if (questions.length > 0) {
-                        setRemainingTimeSec(null);
-                        handleOpenQrLobby();
-                      } else {
-                        setHostStage("setup");
-                      }
-                    }}
-                    className="px-7 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+                    onClick={() => setShowClassHistoryModal(true)}
+                    className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-extrabold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+                    title="View saved quiz history table for this class"
                   >
-                    <Play size={16} />
-                    <span>Live Quiz</span>
+                    <History size={16} />
+                    <span>History</span>
                   </button>
                 </div>
               </div>
@@ -3364,13 +3686,15 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           const visibleLetters =
             nonEmptyLetters.length > 0 ? nonEmptyLetters : allLetters;
 
-          // Calculate dynamic scaling based on middle slider position (questionSplitPct: 32..78)
+          // Calculate dynamic scaling based on middle slider position (or boosted scale in Full Screen mode)
           const studentPanelPct = 100 - questionSplitPct; // 22..68
-          // questionScale: 0.76 at 32%, ~1.0 at 62%, up to 1.28 at 78%
-          const questionScale = Math.max(
-            0.76,
-            Math.min(1.28, 0.76 + ((questionSplitPct - 32) / 46) * 0.52)
-          );
+          // questionScale: 0.76 at 32%, ~1.0 at 62%, up to 1.28 at 78% (and 1.22 in Full Screen)
+          const questionScale = isQuestionOnlyFullScreen
+            ? 1.22
+            : Math.max(
+                0.76,
+                Math.min(1.28, 0.76 + ((questionSplitPct - 32) / 46) * 0.52)
+              );
           // studentScale: 0.72 at 22% width, ~1.0 at 38% width, up to 1.48 at 68% width
           const studentScale = Math.max(
             0.72,
@@ -3427,7 +3751,10 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setHostStage("setup")}
+                    onClick={() => {
+                      setIsQuestionOnlyFullScreen(false);
+                      setHostStage("setup");
+                    }}
                     className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
                     title="Back to Live Quiz setup"
                   >
@@ -3445,52 +3772,121 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     <span>QR & Code ({roomCode})</span>
                   </button>
 
-                  {timeLimitMinutes > 0 && remainingTimeSec !== null && (
-                    <div
-                      className={`px-3 py-2 rounded-xl border text-xs font-extrabold tabular-nums flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                        remainingTimeSec === 0
-                          ? "bg-rose-50 border-rose-300 text-rose-700"
-                          : remainingTimeSec <= 60
-                          ? "bg-amber-50 border-amber-300 text-amber-800"
-                          : "bg-sky-50 border-sky-200 text-sky-800"
-                      }`}
-                      title="Quiz countdown timer"
-                    >
-                      <Clock size={14} />
-                      <span>
-                        {String(Math.floor(remainingTimeSec / 60)).padStart(2, "0")}:
-                        {String(remainingTimeSec % 60).padStart(2, "0")}
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Quick Size Balance Slider synced with the Middle Divider */}
-                  <div className="hidden md:flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-1.5">
-                    <span className="text-[11px] font-bold text-slate-600 whitespace-nowrap">
-                      Students Bigger
-                    </span>
-                    <input
-                      type="range"
-                      min={32}
-                      max={78}
-                      step={1}
-                      value={questionSplitPct}
-                      onChange={(e) => setQuestionSplitPct(Number(e.target.value))}
-                      className="w-28 accent-blue-600 cursor-pointer"
-                      title="Slide left to make Student Names bigger, or slide right to make Questions bigger"
+                  {/* Interactive Host Question Timer (Add / Minus + Start/Pause -> Triggers Cards Up Notice at 00:00) */}
+                  <div
+                    className={`flex items-center gap-1.5 rounded-xl border-2 px-2.5 py-1 transition shadow-2xs ${
+                      isCardsUpNoticeVisible || questionTimerRemainingSec === 0
+                        ? "bg-rose-50 border-rose-400 text-rose-800"
+                        : isQuestionTimerRunning && questionTimerRemainingSec <= 5
+                        ? "bg-amber-50 border-amber-400 text-amber-900"
+                        : "bg-indigo-50/80 border-indigo-200 text-slate-800"
+                    }`}
+                  >
+                    <Clock
+                      size={15}
+                      className={
+                        isCardsUpNoticeVisible || questionTimerRemainingSec === 0
+                          ? "text-rose-600 animate-pulse shrink-0"
+                          : isQuestionTimerRunning
+                          ? "text-indigo-600 shrink-0"
+                          : "text-indigo-500 shrink-0"
+                      }
                     />
-                    <span className="text-[11px] font-bold text-slate-600 whitespace-nowrap">
-                      Questions Bigger
+                    <button
+                      type="button"
+                      onClick={() => handleAdjustQuestionTimer(-5)}
+                      title="Subtract 5 seconds"
+                      className="w-6 h-6 rounded-lg bg-white hover:bg-indigo-100 border border-indigo-200 text-slate-700 flex items-center justify-center transition cursor-pointer shrink-0"
+                    >
+                      <Minus size={12} />
+                    </button>
+
+                    <span className="min-w-[50px] text-center font-mono text-xs sm:text-sm font-black tabular-nums">
+                      {String(Math.floor(questionTimerRemainingSec / 60)).padStart(2, "0")}:
+                      {String(questionTimerRemainingSec % 60).padStart(2, "0")}
                     </span>
+
+                    <button
+                      type="button"
+                      onClick={() => handleAdjustQuestionTimer(5)}
+                      title="Add 5 seconds"
+                      className="w-6 h-6 rounded-lg bg-white hover:bg-indigo-100 border border-indigo-200 text-slate-700 flex items-center justify-center transition cursor-pointer shrink-0"
+                    >
+                      <Plus size={12} />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        unlockHamScanAudio();
+                        if (isQuestionTimerRunning) {
+                          setIsQuestionTimerRunning(false);
+                        } else {
+                          if (questionTimerRemainingSec <= 0) {
+                            setQuestionTimerRemainingSec(questionTimerDurationSec);
+                          }
+                          setIsCardsUpNoticeVisible(false);
+                          setIsQuestionTimerRunning(true);
+                          playTimerStartSound(soundEnabled);
+                        }
+                      }}
+                      title={isQuestionTimerRunning ? "Pause timer" : "Start countdown timer"}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                        isQuestionTimerRunning
+                          ? "bg-amber-500 hover:bg-amber-400 text-slate-950"
+                          : "bg-indigo-600 hover:bg-indigo-500 text-white"
+                      }`}
+                    >
+                      {isQuestionTimerRunning ? <Pause size={12} /> : <Play size={12} />}
+                      <span>{isQuestionTimerRunning ? "Pause" : "Start"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsQuestionTimerRunning(false);
+                        setIsCardsUpNoticeVisible(false);
+                        setQuestionTimerRemainingSec(questionTimerDurationSec);
+                      }}
+                      title="Reset question timer"
+                      className="w-6 h-6 rounded-lg hover:bg-indigo-200/70 text-slate-500 hover:text-slate-800 flex items-center justify-center transition cursor-pointer shrink-0"
+                    >
+                      <RotateCcw size={12} />
+                    </button>
                   </div>
+
+                  {/* Sound Effects On / Off Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockHamScanAudio();
+                      setSoundEnabled((prev) => {
+                        const next = !prev;
+                        if (next) playCardScannedPopSound(true);
+                        return next;
+                      });
+                    }}
+                    title={soundEnabled ? "Mute quiz sound effects" : "Enable quiz sound effects"}
+                    className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                      soundEnabled
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100"
+                        : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100"
+                    }`}
+                  >
+                    {soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+                    <span>{soundEnabled ? "Sound On" : "Muted"}</span>
+                  </button>
                 </div>
 
-                {/* Question Navigation & Reveal Controls */}
+                {/* Question Navigation, Reveal & End Quiz Controls */}
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={() => {
+                      persistCurrentQuizHistorySnapshot();
                       setShowRevealOverlay(false);
                       setShowPodiumOverlay(false);
+                      setIsQuizEndedForPodium(false);
+                      playQuestionChangeSound(soundEnabled);
                       setCurrentQuestionIndex((p) => Math.max(0, p - 1));
                     }}
                     disabled={currentQuestionIndex === 0}
@@ -3506,8 +3902,11 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
                   <button
                     onClick={() => {
+                      persistCurrentQuizHistorySnapshot();
                       setShowRevealOverlay(false);
                       setShowPodiumOverlay(false);
+                      setIsQuizEndedForPodium(false);
+                      playQuestionChangeSound(soundEnabled);
                       setCurrentQuestionIndex((p) => Math.min(effectiveQuestions.length - 1, p + 1));
                     }}
                     disabled={currentQuestionIndex >= effectiveQuestions.length - 1}
@@ -3519,9 +3918,11 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
                   <button
                     onClick={() => {
+                      unlockHamScanAudio();
                       if (currentQuestionResult.revealed && !showRevealOverlay) {
                         setShowRevealOverlay(true);
                         setShowPodiumOverlay(false);
+                        setIsQuizEndedForPodium(false);
                       } else {
                         handleToggleReveal(true);
                       }
@@ -3540,7 +3941,10 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
                   {currentQuestionResult.revealed && (
                     <button
-                      onClick={handleOpenPodiumOverlay}
+                      onClick={() => {
+                        setIsQuizEndedForPodium(false);
+                        handleOpenPodiumOverlay();
+                      }}
                       className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
                     >
                       <Trophy size={15} />
@@ -3548,12 +3952,15 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     </button>
                   )}
 
+                  {/* End Quiz Button (Replaces Reset Scan icon -> Shows Final Podium) */}
                   <button
-                    onClick={handleClearCurrentQuestionResponses}
-                    title="Reset scanned answers for this question"
-                    className="p-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
+                    type="button"
+                    onClick={handleEndQuizToPodium}
+                    title="End quiz now and show class podium"
+                    className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
                   >
-                    <RotateCcw size={15} />
+                    <Flag size={14} />
+                    <span>End Quiz</span>
                   </button>
                 </div>
               </div>
@@ -3565,12 +3972,12 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   isDraggingSplit ? "select-none cursor-col-resize" : ""
                 }`}
               >
-                {/* Left Panel: Dynamically Scaled Projector Question & Answer Stage */}
+                {/* Left Panel: Dynamically Scaled Projector Question & Answer Stage (Expands 100% in Full Screen) */}
                 <div
-                  style={{ width: `${questionSplitPct}%` }}
-                  className="max-xl:!w-full bg-white border border-slate-200 rounded-3xl p-5 sm:p-7 lg:p-9 shadow-2xs flex flex-col justify-between gap-6 transition-[padding] duration-150 min-w-0"
+                  style={{ width: isQuestionOnlyFullScreen ? "100%" : `${questionSplitPct}%` }}
+                  className="max-xl:!w-full bg-white border border-slate-200 rounded-3xl p-5 sm:p-7 lg:p-9 shadow-2xs flex flex-col justify-between gap-6 transition-[padding,width] duration-150 min-w-0"
                 >
-                  <div className="space-y-4">
+                  <div className="flex-1 flex flex-col justify-between gap-6">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5">
                         <span className="px-3.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 font-mono text-xs sm:text-sm font-bold uppercase tracking-wider">
@@ -3578,194 +3985,270 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-2 px-4 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 font-mono text-sm sm:text-base font-bold text-slate-800 tabular-nums">
-                        <span>Scanned:</span>
-                        <span className="text-emerald-700 font-black">
-                          {totalLiveResponses} / {classStudents.length}
-                        </span>
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 px-4 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 font-mono text-sm sm:text-base font-bold text-slate-800 tabular-nums">
+                          <span>Scanned:</span>
+                          <span className="text-emerald-700 font-black">
+                            {totalLiveResponses} / {classStudents.length}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setIsQuestionOnlyFullScreen((prev) => !prev)}
+                          title={
+                            isQuestionOnlyFullScreen
+                              ? "Exit Full Screen and show student list"
+                              : "Full Screen questions & options (hide student list)"
+                          }
+                          className={`px-3.5 py-1.5 rounded-xl border text-xs sm:text-sm font-extrabold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                            isQuestionOnlyFullScreen
+                              ? "bg-blue-600 hover:bg-blue-500 border-blue-600 text-white shadow-xs"
+                              : "bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700"
+                          }`}
+                        >
+                          {isQuestionOnlyFullScreen ? (
+                            <Minimize2 size={15} />
+                          ) : (
+                            <Maximize2 size={15} />
+                          )}
+                          <span>
+                            {isQuestionOnlyFullScreen ? "Show Students" : "Full Screen"}
+                          </span>
+                        </button>
                       </div>
                     </div>
 
-                    {/* Dynamically Scaled Question Prompt + Image/GIF Support */}
-                    <div className="py-2 sm:py-3 px-1 space-y-4">
-                      {questionImgUrl && (
-                        <div className="flex justify-center">
+                    {/* Question & Options — Replaced with "CARDS UP!" Notice & Girl Illustration when Timer Hits 00:00 */}
+                    {isCardsUpNoticeVisible ? (
+                      <div className="flex-1 flex flex-col items-center justify-center text-center py-4 sm:py-6 px-3 gap-5">
+                        <div className="relative max-w-[460px] w-full rounded-3xl overflow-hidden border-4 border-amber-400 shadow-[0_14px_40px_rgba(245,158,11,0.28)] bg-amber-50">
                           <img
-                            src={questionImgUrl}
-                            alt={questionPromptText || `Question ${currentQuestionIndex + 1}`}
-                            style={{ maxHeight: `${Math.round(250 * questionScale)}px` }}
-                            className="max-w-full object-contain rounded-2xl border border-slate-100 bg-slate-50/60 p-2 shadow-2xs select-none"
+                            src={cardsUpGirlImg}
+                            alt="Girl holding answer card up"
+                            className="w-full h-auto max-h-[340px] object-cover block select-none"
                           />
                         </div>
-                      )}
-                      {questionPromptText && (
-                        <h2
-                          style={{
-                            fontSize: `clamp(1.35rem, ${promptFontPx}px, 3.6rem)`,
-                            lineHeight: 1.18,
-                          }}
-                          className="font-extrabold text-slate-900 tracking-tight break-words"
-                        >
-                          {questionPromptText}
-                        </h2>
-                      )}
-                    </div>
-                  </div>
 
-                  {/* Dynamically Scaled Classroom Answer Choices Grid */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-5 my-auto">
-                    {visibleLetters.map((letter) => {
-                      const isCorrect = activeQuestion.correctAnswer === letter;
-                      const count = liveAnswerDistribution[letter] || 0;
-                      const pct =
-                        totalLiveResponses > 0
-                          ? Math.round((count / totalLiveResponses) * 100)
-                          : 0;
+                        <div className="space-y-1.5">
+                          <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-amber-600 uppercase">
+                            Cards Up!
+                          </h2>
+                          <p className="text-base sm:text-xl font-extrabold text-slate-700">
+                            Time&apos;s up — hold your answer cards high for scanning!
+                          </p>
+                        </div>
 
-                      const rawOptVal = (activeQuestion.options[letter] || "").trim();
-                      const parsedOpt = splitEmbeddedMediaString(rawOptVal);
-                      const optImageUrl =
-                        (activeQuestion.optionImages?.[letter] || "").trim() ||
-                        (isMediaUrlValue(rawOptVal) ? rawOptVal : parsedOpt.media);
-                      const optDisplayText = isMediaUrlValue(rawOptVal)
-                        ? ""
-                        : parsedOpt.media
-                        ? parsedOpt.text
-                        : rawOptVal;
-
-                      const badgeColor =
-                        currentQuestionResult.revealed && isCorrect
-                          ? "bg-emerald-600 text-white"
-                          : letter === "A"
-                          ? "bg-blue-600 text-white"
-                          : letter === "B"
-                          ? "bg-violet-600 text-white"
-                          : letter === "C"
-                          ? "bg-teal-600 text-white"
-                          : "bg-amber-600 text-white";
-
-                      const cardStyle = currentQuestionResult.revealed
-                        ? isCorrect
-                          ? "border-emerald-500 bg-emerald-50/80 ring-2 ring-emerald-500/20"
-                          : "border-slate-200 bg-slate-50/70 opacity-75"
-                        : "border-slate-200 bg-slate-50/50 hover:bg-white hover:border-blue-300";
-
-                      return (
-                        <div
-                          key={letter}
-                          style={{
-                            padding: `${optionCardPadPx}px`,
-                            minHeight: `${optionCardMinHeightPx}px`,
-                          }}
-                          className={`rounded-2xl border-2 transition flex flex-col justify-center gap-3.5 ${cardStyle}`}
-                        >
-                          <div className="flex items-center justify-between gap-3.5">
-                            <div className="flex items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
-                              <span
-                                style={{
-                                  width: `${optionBadgeSizePx}px`,
-                                  height: `${optionBadgeSizePx}px`,
-                                  fontSize: `${optionBadgeFontPx}px`,
-                                }}
-                                className={`rounded-2xl font-mono font-black flex items-center justify-center shrink-0 shadow-2xs ${badgeColor}`}
-                              >
-                                {letter}
-                              </span>
-
-                              <div className="flex-1 min-w-0 flex flex-col sm:flex-row items-center gap-3">
-                                {optImageUrl && (
-                                  <div className="flex items-center justify-center bg-white/90 border border-slate-200/80 rounded-2xl p-2 shadow-2xs shrink-0">
-                                    <img
-                                      src={optImageUrl}
-                                      alt={optDisplayText || `Option ${letter}`}
-                                      style={{
-                                        height: `${Math.round(112 * questionScale)}px`,
-                                        width: `${Math.round(112 * questionScale)}px`,
-                                      }}
-                                      className="object-contain select-none"
-                                    />
-                                  </div>
-                                )}
-                                {optDisplayText && (
-                                  <div
-                                    style={{
-                                      fontSize: `clamp(1.15rem, ${optionFontPx}px, 2.75rem)`,
-                                      lineHeight: 1.22,
-                                    }}
-                                    className="font-extrabold text-slate-900 break-words"
-                                  >
-                                    {optDisplayText}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-
-                            {currentQuestionResult.revealed && (
-                              <div className="text-right font-mono shrink-0 tabular-nums">
-                                <div className="text-lg sm:text-xl font-black text-slate-900">
-                                  {count} ({pct}%)
-                                </div>
-                                {isCorrect && (
-                                  <div className="text-xs font-bold text-emerald-700">
-                                    ✓ Correct
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-
-                          {currentQuestionResult.revealed && (
-                            <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
-                              <div
-                                className={`h-full transition-all duration-500 ${
-                                  isCorrect ? "bg-emerald-500" : "bg-slate-400"
-                                }`}
-                                style={{ width: `${pct}%` }}
+                        <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setIsCardsUpNoticeVisible(false)}
+                            className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-extrabold flex items-center gap-2 shadow-sm transition cursor-pointer"
+                          >
+                            <Eye size={16} />
+                            <span>Show Question</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsCardsUpNoticeVisible(false);
+                              setQuestionTimerRemainingSec(10);
+                              setIsQuestionTimerRunning(true);
+                            }}
+                            className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-extrabold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                          >
+                            <Plus size={16} />
+                            <span>+10s More Time</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        {/* Dynamically Scaled Question Prompt + Image/GIF Support */}
+                        <div className="py-2 sm:py-3 px-1 space-y-4">
+                          {questionImgUrl && (
+                            <div className="flex justify-center">
+                              <img
+                                src={questionImgUrl}
+                                alt={questionPromptText || `Question ${currentQuestionIndex + 1}`}
+                                style={{ maxHeight: `${Math.round(250 * questionScale)}px` }}
+                                className="max-w-full object-contain rounded-2xl border border-slate-100 bg-slate-50/60 p-2 shadow-2xs select-none"
                               />
                             </div>
                           )}
+                          {questionPromptText && (
+                            <h2
+                              style={{
+                                fontSize: `clamp(1.35rem, ${promptFontPx}px, 3.6rem)`,
+                                lineHeight: 1.18,
+                              }}
+                              className="font-extrabold text-slate-900 tracking-tight break-words"
+                            >
+                              {questionPromptText}
+                            </h2>
+                          )}
                         </div>
-                      );
-                    })}
+
+                        {/* Dynamically Scaled Classroom Answer Choices Grid */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-5 my-auto">
+                          {visibleLetters.map((letter) => {
+                            const isCorrect = activeQuestion.correctAnswer === letter;
+                            const count = liveAnswerDistribution[letter] || 0;
+                            const pct =
+                              totalLiveResponses > 0
+                                ? Math.round((count / totalLiveResponses) * 100)
+                                : 0;
+
+                            const rawOptVal = (activeQuestion.options[letter] || "").trim();
+                            const parsedOpt = splitEmbeddedMediaString(rawOptVal);
+                            const optImageUrl =
+                              (activeQuestion.optionImages?.[letter] || "").trim() ||
+                              (isMediaUrlValue(rawOptVal) ? rawOptVal : parsedOpt.media);
+                            const optDisplayText = isMediaUrlValue(rawOptVal)
+                              ? ""
+                              : parsedOpt.media
+                              ? parsedOpt.text
+                              : rawOptVal;
+
+                            const badgeColor =
+                              currentQuestionResult.revealed && isCorrect
+                                ? "bg-emerald-600 text-white"
+                                : letter === "A"
+                                ? "bg-blue-600 text-white"
+                                : letter === "B"
+                                ? "bg-violet-600 text-white"
+                                : letter === "C"
+                                ? "bg-teal-600 text-white"
+                                : "bg-amber-600 text-white";
+
+                            const cardStyle = currentQuestionResult.revealed
+                              ? isCorrect
+                                ? "border-emerald-500 bg-emerald-50/80 ring-2 ring-emerald-500/20"
+                                : "border-slate-200 bg-slate-50/70 opacity-75"
+                              : "border-slate-200 bg-slate-50/50 hover:bg-white hover:border-blue-300";
+
+                            return (
+                              <div
+                                key={letter}
+                                style={{
+                                  padding: `${optionCardPadPx}px`,
+                                  minHeight: `${optionCardMinHeightPx}px`,
+                                }}
+                                className={`rounded-2xl border-2 transition flex flex-col justify-center gap-3.5 ${cardStyle}`}
+                              >
+                                <div className="flex items-center justify-between gap-3.5">
+                                  <div className="flex items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
+                                    <span
+                                      style={{
+                                        width: `${optionBadgeSizePx}px`,
+                                        height: `${optionBadgeSizePx}px`,
+                                        fontSize: `${optionBadgeFontPx}px`,
+                                      }}
+                                      className={`rounded-2xl font-mono font-black flex items-center justify-center shrink-0 shadow-2xs ${badgeColor}`}
+                                    >
+                                      {letter}
+                                    </span>
+
+                                    <div className="flex-1 min-w-0 flex flex-col sm:flex-row items-center gap-3">
+                                      {optImageUrl && (
+                                        <div className="flex items-center justify-center bg-white/90 border border-slate-200/80 rounded-2xl p-2 shadow-2xs shrink-0">
+                                          <img
+                                            src={optImageUrl}
+                                            alt={optDisplayText || `Option ${letter}`}
+                                            style={{
+                                              height: `${Math.round(112 * questionScale)}px`,
+                                              width: `${Math.round(112 * questionScale)}px`,
+                                            }}
+                                            className="object-contain select-none"
+                                          />
+                                        </div>
+                                      )}
+                                      {optDisplayText && (
+                                        <div
+                                          style={{
+                                            fontSize: `clamp(1.15rem, ${optionFontPx}px, 2.75rem)`,
+                                            lineHeight: 1.22,
+                                          }}
+                                          className="font-extrabold text-slate-900 break-words"
+                                        >
+                                          {optDisplayText}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {currentQuestionResult.revealed && (
+                                    <div className="text-right font-mono shrink-0 tabular-nums">
+                                      <div className="text-lg sm:text-xl font-black text-slate-900">
+                                        {count} ({pct}%)
+                                      </div>
+                                      {isCorrect && (
+                                        <div className="text-xs font-bold text-emerald-700">
+                                          ✓ Correct
+                                        </div>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+
+                                {currentQuestionResult.revealed && (
+                                  <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+                                    <div
+                                      className={`h-full transition-all duration-500 ${
+                                        isCorrect ? "bg-emerald-500" : "bg-slate-400"
+                                      }`}
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
 
-                {/* MIDDLE INTERACTIVE SLIDER DIVIDER (Slide Left/Right to Resize Questions vs Student Names) */}
-                <div
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    setIsDraggingSplit(true);
-                  }}
-                  onDoubleClick={() => setQuestionSplitPct(62)}
-                  title="Drag left or right to make Questions bigger or Student Names bigger (Double-click to reset)"
-                  className="hidden xl:flex w-6 shrink-0 flex-col items-center justify-center cursor-col-resize group select-none relative"
-                >
+                {/* MIDDLE INTERACTIVE SLIDER DIVIDER (Hidden in Question Full Screen mode) */}
+                {!isQuestionOnlyFullScreen && (
                   <div
-                    className={`w-1.5 h-full rounded-full transition-colors ${
-                      isDraggingSplit
-                        ? "bg-blue-500"
-                        : "bg-slate-200/80 group-hover:bg-blue-400/70"
-                    }`}
-                  />
-                  <div
-                    className={`absolute top-1/2 -translate-y-1/2 w-6 h-16 rounded-full border shadow-sm flex flex-col items-center justify-center gap-0.5 transition-all ${
-                      isDraggingSplit
-                        ? "bg-blue-600 border-blue-600 text-white scale-110"
-                        : "bg-white border-slate-300 text-slate-500 group-hover:border-blue-500 group-hover:text-blue-600"
-                    }`}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      setIsDraggingSplit(true);
+                    }}
+                    onDoubleClick={() => setQuestionSplitPct(62)}
+                    title="Drag left or right to make Questions bigger or Student Names bigger (Double-click to reset)"
+                    className="hidden xl:flex w-6 shrink-0 flex-col items-center justify-center cursor-col-resize group select-none relative"
                   >
-                    <div className="flex items-center -space-x-1">
-                      <ChevronLeft size={12} />
-                      <ChevronRight size={12} />
+                    <div
+                      className={`w-1.5 h-full rounded-full transition-colors ${
+                        isDraggingSplit
+                          ? "bg-blue-500"
+                          : "bg-slate-200/80 group-hover:bg-blue-400/70"
+                      }`}
+                    />
+                    <div
+                      className={`absolute top-1/2 -translate-y-1/2 w-6 h-16 rounded-full border shadow-sm flex flex-col items-center justify-center gap-0.5 transition-all ${
+                        isDraggingSplit
+                          ? "bg-blue-600 border-blue-600 text-white scale-110"
+                          : "bg-white border-slate-300 text-slate-500 group-hover:border-blue-500 group-hover:text-blue-600"
+                      }`}
+                    >
+                      <div className="flex items-center -space-x-1">
+                        <ChevronLeft size={12} />
+                        <ChevronRight size={12} />
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
 
-                {/* Right Panel: Locked Selected Class Header + All Included Students */}
-                <div
-                  style={{ width: `${studentPanelPct}%` }}
-                  className="max-xl:!w-full bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-2xs flex flex-col justify-between gap-3.5 min-w-0"
-                >
+                {/* Right Panel: Locked Selected Class Header + All Included Students (Hidden in Question Full Screen mode) */}
+                {!isQuestionOnlyFullScreen && (
+                  <div
+                    style={{ width: `${studentPanelPct}%` }}
+                    className="max-xl:!w-full bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-2xs flex flex-col justify-between gap-3.5 min-w-0"
+                  >
                   <div className="space-y-3 flex-1 flex flex-col">
                     {/* LOCKED SELECTED CLASS HEADER (Cannot be changed during Live Quiz) + HIDE / SHOW ANSWERS */}
                     {(() => {
@@ -3889,7 +4372,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                               </div>
 
                               <div className="flex items-center gap-1 shrink-0">
-                                {resp && (
+                                {resp && (currentQuestionResult.revealed || !hideStudentAnswers) && (
                                   <span
                                     style={{ fontSize: `${studentCardNumFontPx}px` }}
                                     className={`font-mono font-extrabold px-1.5 py-0.5 rounded border shadow-2xs ${
@@ -3897,14 +4380,10 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                                         ? isCorrect
                                           ? "bg-emerald-600 text-white border-emerald-500"
                                           : "bg-rose-600 text-white border-rose-500"
-                                        : !hideStudentAnswers
-                                        ? "bg-amber-400 text-slate-950 border-amber-500"
-                                        : "bg-amber-300/85 text-amber-950 border-amber-400"
+                                        : "bg-amber-400 text-slate-950 border-amber-500"
                                     }`}
                                   >
-                                    {currentQuestionResult.revealed || !hideStudentAnswers
-                                      ? resp.answer
-                                      : "✓"}
+                                    {resp.answer}
                                   </span>
                                 )}
                                 <span
@@ -3921,6 +4400,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     )}
                   </div>
                 </div>
+                )}
               </div>
 
               {/* FULL-SCREEN SEQUENTIAL REVEAL ANSWER OVERLAY (First -> Last Student Glow + Sound FX) */}
@@ -3932,7 +4412,10 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   question={activeQuestion}
                   students={classStudents}
                   getStudentResponse={getStudentResponse}
-                  onShowPodium={handleOpenPodiumOverlay}
+                  onShowPodium={() => {
+                    setIsQuizEndedForPodium(false);
+                    handleOpenPodiumOverlay();
+                  }}
                   onContinue={handleContinueToNextQuestion}
                   onClose={() => setShowRevealOverlay(false)}
                   onSequenceComplete={(hadCorrect) => {
@@ -3942,6 +4425,8 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     }
                   }}
                   hasNextQuestion={currentQuestionIndex < effectiveQuestions.length - 1}
+                  soundEnabled={soundEnabled}
+                  onToggleSound={() => setSoundEnabled((prev) => !prev)}
                 />
               )}
 
@@ -3952,9 +4437,26 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   students={classStudents}
                   questions={effectiveQuestions}
                   sessionResults={sessionResults}
-                  onContinue={handleContinueToNextQuestion}
-                  onClose={() => setShowPodiumOverlay(false)}
-                  hasNextQuestion={currentQuestionIndex < effectiveQuestions.length - 1}
+                  onContinue={() => {
+                    if (isQuizEndedForPodium) {
+                      setShowPodiumOverlay(false);
+                      setIsQuizEndedForPodium(false);
+                      setIsQuestionOnlyFullScreen(false);
+                      setHostStage("setup");
+                    } else {
+                      handleContinueToNextQuestion();
+                    }
+                  }}
+                  onClose={() => {
+                    setShowPodiumOverlay(false);
+                    setIsQuizEndedForPodium(false);
+                  }}
+                  hasNextQuestion={
+                    !isQuizEndedForPodium &&
+                    currentQuestionIndex < effectiveQuestions.length - 1
+                  }
+                  isQuizEnded={isQuizEndedForPodium}
+                  soundEnabled={soundEnabled}
                 />
               )}
             </div>
@@ -3970,6 +4472,16 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
             students={students}
             selectedClassId={selectedClassId}
             onSelectClassId={setSelectedClassId}
+          />
+        )}
+
+        {/* CLASS QUIZ HISTORY TABLE MODAL */}
+        {showClassHistoryModal && activeClass && (
+          <HamScanHistoryModal
+            classId={activeClass.id}
+            className={activeClass.name}
+            uid={user?.uid}
+            onClose={() => setShowClassHistoryModal(false)}
           />
         )}
       </main>

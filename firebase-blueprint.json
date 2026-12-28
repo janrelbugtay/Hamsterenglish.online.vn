@@ -312,6 +312,22 @@
         "createdAt": { "type": "number" }
       },
       "required": ["id", "threadId", "senderUid", "senderName", "senderRole", "text", "createdAt"]
+    },
+    "HamScanQuizHistorySession": {
+      "title": "HamScan Class Quiz History Session",
+      "description": "Per-class quiz history record storing questions, student names, and each student's answer choices for table review",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "className": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "quizTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" },
+        "questions": { "type": "array" },
+        "students": { "type": "array" }
+      },
+      "required": ["id", "classId", "className", "quizTitle", "createdAt", "updatedAt", "questions", "students"]
     }
   },
   "firestore": {
@@ -332,6 +348,12 @@
         "$ref": "#/entities/UserClassData"
       },
       "description": "User classroom data"
+    },
+    "users/{userId}/hamscanQuizHistory/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/HamScanQuizHistorySession"
+      },
+      "description": "Per-class HamScan Live Quiz history sessions owned by the teacher"
     },
     "mySlides/{slideId}": {
       "schema": {
