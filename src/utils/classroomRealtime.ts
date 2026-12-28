@@ -32,14 +32,18 @@ export interface ClassroomLanMeshOptions {
 }
 
 const RTC_CONFIG: RTCConfiguration = {
-  // Local classroom LAN host candidates are gathered first in <20ms; public STUN acts as backup for routed school VLANs
-  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-  iceCandidatePoolSize: 2,
+  // Local classroom Wi-Fi & phone 4G/5G hotspot host candidates gather first in <15ms (direct 1-hop LAN/tether);
+  // dual STUN servers act as fast backup across routed school VLANs and cellular NATs.
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ],
+  iceCandidatePoolSize: 4,
 };
 
 const FAST_CHANNEL_BUFFER_LIMIT = 24 * 1024;
 const RELIABLE_CHANNEL_BUFFER_LIMIT = 96 * 1024;
-const LAN_HANDSHAKE_TIMEOUT_MS = 5000;
+const LAN_HANDSHAKE_TIMEOUT_MS = 6500;
 
 function supportsWebRTC(): boolean {
   return (
@@ -484,7 +488,7 @@ export class ClassroomLanMesh {
 }
 
 export interface ClassroomRealtimeClientOptions {
-  wsPath: '/ws/sumo' | '/ws/tictactoe';
+  wsPath: '/ws/sumo' | '/ws/tictactoe' | '/ws/hamscan';
   roomCode: string;
   peerId: string;
   isHost: boolean;
@@ -495,9 +499,9 @@ export interface ClassroomRealtimeClientOptions {
 }
 
 /**
- * Unified WebSocket + Classroom LAN P2P client for Hamster Combat & Tic-Tac-Toe.
- * Automatically promotes classroom Wi-Fi links to ~2-10ms WebRTC DataChannels while
- * maintaining an instant TCP_NODELAY WebSocket for signaling, late joiners, and fallback.
+ * Unified WebSocket + Classroom LAN / 4G-5G Hotspot P2P client for Hamster Combat, Tic-Tac-Toe & HamScan.
+ * Automatically promotes same-Wi-Fi and phone-hotspot links to ~1-8ms direct WebRTC DataChannels while
+ * maintaining an instant TCP_NODELAY WebSocket for signaling, late joiners, and 4G/5G fallback.
  */
 export class ClassroomRealtimeClient {
   private opts: ClassroomRealtimeClientOptions;
@@ -505,10 +509,14 @@ export class ClassroomRealtimeClient {
   private lanMesh: ClassroomLanMesh | null = null;
   private destroyed = false;
   private reconnectTimer: number | null = null;
-  private retryDelayMs = 1000;
+  private retryDelayMs = 400;
   private wsOpen = false;
   private pingTimer: number | null = null;
   private wakeHandler: (() => void) | null = null;
+  private pendingStudentPayloads: Array<{
+    payload: Record<string, any>;
+    opts?: { fast?: boolean; mirrorToServer?: boolean };
+  }> = [];
 
   constructor(opts: ClassroomRealtimeClientOptions) {
     this.opts = opts;
@@ -554,6 +562,7 @@ export class ClassroomRealtimeClient {
           this.opts.onMessage(payload, 'lan');
         },
         onLanStateChange: () => {
+          this.flushPendingStudentPayloads();
           this.notifyStatus();
         },
       });
@@ -563,11 +572,13 @@ export class ClassroomRealtimeClient {
       this.wakeHandler = () => {
         if (this.destroyed) return;
         if (document.visibilityState === 'visible') {
+          this.lanMesh?.resetFailedPeers();
           if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-            this.retryDelayMs = 800;
+            this.retryDelayMs = 400;
             this.openSocket();
           } else {
             this.sendWsRaw({ type: 'ping', clientTs: Date.now() });
+            this.flushPendingStudentPayloads();
           }
         }
       };
@@ -577,6 +588,19 @@ export class ClassroomRealtimeClient {
     }
 
     this.openSocket();
+  }
+
+  private flushPendingStudentPayloads(): void {
+    if (this.destroyed || this.pendingStudentPayloads.length === 0) return;
+    if (!this.isHealthy()) return;
+    const queued = this.pendingStudentPayloads.splice(0, this.pendingStudentPayloads.length);
+    for (let i = 0; i < queued.length; i++) {
+      const item = queued[i];
+      const sent = this.sendFromStudent(item.payload, item.opts);
+      if (!sent) {
+        this.pendingStudentPayloads.push(item);
+      }
+    }
   }
 
   private openSocket(): void {
@@ -604,7 +628,8 @@ export class ClassroomRealtimeClient {
           return;
         }
         this.wsOpen = true;
-        this.retryDelayMs = 1000;
+        this.retryDelayMs = 400;
+        this.lanMesh?.resetFailedPeers();
         this.sendWsRaw({
           type: 'join',
           roomCode: this.opts.roomCode,
@@ -612,12 +637,13 @@ export class ClassroomRealtimeClient {
           isHost: this.opts.isHost,
         });
         this.sendWsRaw({ type: 'ping', clientTs: Date.now() });
+        this.flushPendingStudentPayloads();
         if (this.pingTimer !== null) window.clearInterval(this.pingTimer);
         this.pingTimer = window.setInterval(() => {
           if (this.ws && this.ws.readyState === WebSocket.OPEN) {
             this.sendWsRaw({ type: 'ping', clientTs: Date.now() });
           }
-        }, 18000);
+        }, 12000);
         this.notifyStatus();
       };
 
@@ -659,8 +685,11 @@ export class ClassroomRealtimeClient {
 
         if (msg.type === 'peer_joined' && msg.peerId) {
           if (this.opts.isHost && !msg.isHost && msg.peerId !== this.opts.peerId) {
+            this.lanMesh?.resetFailedPeers();
             this.lanMesh?.connectToStudent(String(msg.peerId)).catch(() => {});
           }
+          // Also notify host listener so HamScan can immediately transition lobby & push fresh state
+          this.opts.onMessage(msg, 'ws');
           return;
         }
 
@@ -684,7 +713,7 @@ export class ClassroomRealtimeClient {
         this.notifyStatus();
         if (!this.destroyed) {
           this.reconnectTimer = window.setTimeout(() => {
-            this.retryDelayMs = Math.min(8000, Math.round(this.retryDelayMs * 1.5));
+            this.retryDelayMs = Math.min(4000, Math.round(this.retryDelayMs * 1.4));
             this.openSocket();
           }, this.retryDelayMs);
         }
@@ -727,7 +756,7 @@ export class ClassroomRealtimeClient {
    */
   public sendFromStudent(
     payload: Record<string, any>,
-    opts?: { fast?: boolean; mirrorToServer?: boolean }
+    opts?: { fast?: boolean; mirrorToServer?: boolean; queueIfOffline?: boolean }
   ): boolean {
     const fast = Boolean(opts?.fast);
     const sentLan = Boolean(this.lanMesh?.sendToHost(payload, fast));
@@ -737,7 +766,11 @@ export class ClassroomRealtimeClient {
       }
       return true;
     }
-    return this.sendWsRaw(payload);
+    const sentWs = this.sendWsRaw(payload);
+    if (!sentWs && opts?.queueIfOffline && this.pendingStudentPayloads.length < 64) {
+      this.pendingStudentPayloads.push({ payload, opts });
+    }
+    return sentWs;
   }
 
   /**

@@ -22,6 +22,20 @@ import {
   ScannedResponse,
   scanCanvasForHamTags,
 } from "../utils/hamscanEngine";
+import {
+  CAMERA_ZOOM_PRESETS,
+  DEFAULT_CAMERA_ZOOM,
+  HardwareZoomCaps,
+  applyHardwareZoomConstraint,
+  clampCameraZoom,
+  computeZoomSplit,
+  computeZoomViewportGeometry,
+  formatCameraZoom,
+  projectCanvasBoxToViewport,
+  readHardwareZoomCaps,
+  sliderPosToZoom,
+  zoomToSliderPos,
+} from "../utils/cameraZoom";
 
 interface HamScanCameraModalProps {
   isOpen: boolean;
@@ -53,11 +67,30 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   const [detections, setDetections] = useState<DetectedCardBox[]>([]);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [cameraZoom, setCameraZoom] = useState<number>(DEFAULT_CAMERA_ZOOM);
+  const [hwZoomCaps, setHwZoomCaps] = useState<HardwareZoomCaps>({
+    supported: false,
+    min: 1,
+    max: 1,
+    step: 0.1,
+  });
+  const [videoDims, setVideoDims] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
+  const [viewportDims, setViewportDims] = useState<{ w: number; h: number }>({ w: 640, h: 360 });
 
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const lastAudioBeepRef = useRef<number>(0);
+  const cameraZoomRef = useRef<number>(DEFAULT_CAMERA_ZOOM);
+  cameraZoomRef.current = cameraZoom;
+  const hwZoomCapsRef = useRef<HardwareZoomCaps>(hwZoomCaps);
+  hwZoomCapsRef.current = hwZoomCaps;
+  const pinchStateRef = useRef<{ active: boolean; startDist: number; startZoom: number }>({
+    active: false,
+    startDist: 0,
+    startZoom: DEFAULT_CAMERA_ZOOM,
+  });
 
   const playScanBeep = useCallback(() => {
     if (!soundEnabled) return;
@@ -97,13 +130,14 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
 
     let cancelled = false;
     setCameraError(null);
+    setCameraZoom(DEFAULT_CAMERA_ZOOM);
 
     navigator.mediaDevices
       ?.getUserMedia({
         video: {
           facingMode,
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
         },
         audio: false,
       })
@@ -113,6 +147,29 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
           return;
         }
         streamRef.current = stream;
+        // Request continuous autofocus when supported so distant classroom cards stay sharp
+        try {
+          const videoTrack = stream.getVideoTracks()[0];
+          const trackCaps = videoTrack?.getCapabilities?.() as Record<string, unknown> | undefined;
+          if (
+            videoTrack &&
+            trackCaps &&
+            Array.isArray(trackCaps.focusMode) &&
+            trackCaps.focusMode.includes("continuous")
+          ) {
+            void videoTrack
+              .applyConstraints({
+                advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet],
+              })
+              .catch(() => {});
+          }
+        } catch {}
+        const caps = readHardwareZoomCaps(stream);
+        setHwZoomCaps(caps);
+        if (caps.supported) {
+          const split = computeZoomSplit(DEFAULT_CAMERA_ZOOM, caps);
+          void applyHardwareZoomConstraint(stream, split.hwZoom);
+        }
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           videoRef.current.play().catch(() => {});
@@ -136,6 +193,33 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
     };
   }, [isOpen, scanSource, facingMode]);
 
+  useEffect(() => {
+    const split = computeZoomSplit(cameraZoom, hwZoomCaps);
+    if (split.hwZoom !== null && streamRef.current) {
+      void applyHardwareZoomConstraint(streamRef.current, split.hwZoom);
+    }
+  }, [cameraZoom, hwZoomCaps]);
+
+  useEffect(() => {
+    if (!isOpen || scanSource !== "webcam") return;
+    const el = viewportRef.current;
+    if (!el) return;
+    const syncSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setViewportDims({ w: rect.width, h: rect.height });
+      }
+    };
+    syncSize();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(syncSize);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener("resize", syncSize);
+    return () => window.removeEventListener("resize", syncSize);
+  }, [isOpen, scanSource]);
+
   const studentsRef = useRef(students);
   studentsRef.current = students;
   const currentResponsesRef = useRef(currentResponses);
@@ -147,72 +231,162 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
   const playScanBeepRef = useRef(playScanBeep);
   playScanBeepRef.current = playScanBeep;
   const lastDetectionsSigRef = useRef<string>("");
+  const confirmBufferRef = useRef<
+    Map<number, { answer: AnswerChoice; count: number; seenAt: number }>
+  >(new Map());
 
-  // Live Webcam Computer Vision Processing Loop (Zero-reallocation, ref-backed for lag-free scanning)
+  useEffect(() => {
+    confirmBufferRef.current.clear();
+    setDetections([]);
+    lastDetectionsSigRef.current = "";
+  }, [activeQuestion.id]);
+
+  // Live Webcam Computer Vision Processing Loop (Non-overlapping rAF-paced fast scanner)
   useEffect(() => {
     if (!isOpen || scanSource !== "webcam") return;
 
-    const interval = window.setInterval(() => {
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      if (!video || !canvas || video.readyState < 2) return;
+    let cancelled = false;
+    let rafId = 0;
+    let lastScanTs = 0;
+    const MIN_SCAN_INTERVAL_MS = 85;
 
-      const width = 480;
-      const height = 270;
-      if (canvas.width !== width) canvas.width = width;
-      if (canvas.height !== height) canvas.height = height;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) return;
+    const tick = (ts: number) => {
+      if (cancelled) return;
+      if (ts - lastScanTs >= MIN_SCAN_INTERVAL_MS) {
+        lastScanTs = ts;
+        const video = videoRef.current;
+        const canvas = canvasRef.current;
+        const viewportEl = viewportRef.current;
+        if (video && canvas && video.readyState >= 2) {
+          const vw = video.videoWidth || 1280;
+          const vh = video.videoHeight || 720;
+          const viewW = viewportEl?.clientWidth || video.clientWidth || vw;
+          const viewH = viewportEl?.clientHeight || video.clientHeight || vh;
+          const zoomSplit = computeZoomSplit(cameraZoomRef.current, hwZoomCapsRef.current);
+          const geom = computeZoomViewportGeometry(
+            vw,
+            vh,
+            viewW,
+            viewH,
+            zoomSplit.digitalScale,
+            zoomSplit.wideFactor
+          );
 
-      ctx.drawImage(video, 0, 0, width, height);
-      const currentStudents = studentsRef.current;
-      const result = scanCanvasForHamTags(ctx, width, height, currentStudents);
+          const srcMax = Math.max(geom.srcW, geom.srcH);
+          const maxSide = Math.min(960, Math.max(520, srcMax));
+          const scale = maxSide / srcMax;
+          const width = Math.max(160, Math.round(geom.srcW * scale));
+          const height = Math.max(160, Math.round(geom.srcH * scale));
+          if (canvas.width !== width) canvas.width = width;
+          if (canvas.height !== height) canvas.height = height;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          if (ctx) {
+            ctx.drawImage(
+              video,
+              geom.srcX,
+              geom.srcY,
+              geom.srcW,
+              geom.srcH,
+              0,
+              0,
+              width,
+              height
+            );
+            const currentStudents = studentsRef.current;
+            const result = scanCanvasForHamTags(ctx, width, height, currentStudents, {
+              skipDiagnostics: true,
+            });
+            const now = Date.now();
 
-      const sig =
-        result.detections.length === 0
-          ? ""
-          : result.detections
-              .map(
-                (d) =>
-                  `${d.cardNumber}:${d.answer}:${Math.round(d.x * 20)},${Math.round(d.y * 20)}`
-              )
-              .join("|");
-      if (sig !== lastDetectionsSigRef.current) {
-        lastDetectionsSigRef.current = sig;
-        setDetections(result.detections);
-      }
+            // Temporal confirmation: exact 36/36 bit match confirms immediately on frame 1;
+            // 1-2 bit error matches on distant cards require 2 consistent frames within 900ms
+            const confirmBuf = confirmBufferRef.current;
+            const confirmedDetections: DetectedCardBox[] = [];
+            for (let i = 0; i < result.detections.length; i++) {
+              const d = result.detections[i];
+              if (d.status !== "recognized") continue;
+              if (
+                currentStudents.length > 0 &&
+                !currentStudents.some((s) => s.cardNumber === d.cardNumber)
+              ) {
+                continue;
+              }
+              if (d.confidence >= 0.999) {
+                confirmBuf.set(d.cardNumber, { answer: d.answer, count: 2, seenAt: now });
+                confirmedDetections.push(d);
+              } else {
+                const prev = confirmBuf.get(d.cardNumber);
+                if (prev && prev.answer === d.answer && now - prev.seenAt <= 900) {
+                  const nextCount = prev.count + 1;
+                  confirmBuf.set(d.cardNumber, { answer: d.answer, count: nextCount, seenAt: now });
+                  if (nextCount >= 2) {
+                    confirmedDetections.push(d);
+                  }
+                } else {
+                  confirmBuf.set(d.cardNumber, { answer: d.answer, count: 1, seenAt: now });
+                }
+              }
+            }
+            confirmBuf.forEach((entry, cardNum) => {
+              if (now - entry.seenAt > 1000) confirmBuf.delete(cardNum);
+            });
 
-      if (result.detections.length > 0) {
-        const validBatch: ScannedResponse[] = [];
-        const now = Date.now();
-        const responsesMap = currentResponsesRef.current;
-        result.detections.forEach((d) => {
-          if (d.status === "recognized") {
-            const matchedStu = currentStudents.find((s) => s.cardNumber === d.cardNumber);
-            const targetId = matchedStu?.id || d.studentId || `card_${d.cardNumber}`;
-            const existing =
-              responsesMap[targetId] ||
-              Object.values(responsesMap).find((r) => r.cardNumber === d.cardNumber);
-            if (!existing || (allowRescanUpdateRef.current && existing.answer !== d.answer)) {
-              validBatch.push({
-                studentId: targetId,
-                cardNumber: d.cardNumber,
-                answer: d.answer,
-                confidence: d.confidence,
-                timestamp: now,
-                responseTimeMs: 1200,
+            const projectedDetections = confirmedDetections.map((d) => {
+              const p = projectCanvasBoxToViewport(d, vw, vh, viewW, viewH, geom);
+              return { ...d, x: p.x, y: p.y, width: p.width, height: p.height };
+            });
+
+            const sig =
+              projectedDetections.length === 0
+                ? ""
+                : projectedDetections
+                    .map(
+                      (d) =>
+                        `${d.cardNumber}:${d.answer}:${Math.round(d.x * 20)},${Math.round(d.y * 20)}`
+                    )
+                    .join("|");
+            if (sig !== lastDetectionsSigRef.current) {
+              lastDetectionsSigRef.current = sig;
+              setDetections(projectedDetections);
+            }
+
+            if (confirmedDetections.length > 0) {
+              const validBatch: ScannedResponse[] = [];
+              const responsesMap = currentResponsesRef.current;
+              confirmedDetections.forEach((d) => {
+                const matchedStu = currentStudents.find((s) => s.cardNumber === d.cardNumber);
+                if (currentStudents.length > 0 && !matchedStu) return;
+                const targetId = matchedStu?.id || d.studentId || `card_${d.cardNumber}`;
+                const existing =
+                  responsesMap[targetId] ||
+                  Object.values(responsesMap).find((r) => r.cardNumber === d.cardNumber);
+                if (!existing || (allowRescanUpdateRef.current && existing.answer !== d.answer)) {
+                  validBatch.push({
+                    studentId: targetId,
+                    cardNumber: d.cardNumber,
+                    answer: d.answer,
+                    confidence: d.confidence,
+                    timestamp: now,
+                    responseTimeMs: 1200,
+                  });
+                }
               });
+              if (validBatch.length > 0) {
+                playScanBeepRef.current();
+                onRecordResponsesRef.current(validBatch);
+              }
             }
           }
-        });
-        if (validBatch.length > 0) {
-          playScanBeepRef.current();
-          onRecordResponsesRef.current(validBatch);
         }
       }
-    }, 140);
+      rafId = window.requestAnimationFrame(tick);
+    };
 
-    return () => window.clearInterval(interval);
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
   }, [isOpen, scanSource]);
 
   const [copiedCode, setCopiedCode] = useState(false);
@@ -380,133 +554,182 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
               </div>
             )}
 
-            {scanSource === "webcam" && (
-              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-300">
-                    Hold printed student cards facing the camera. Green = correct, red = incorrect.
-                  </span>
-                  <button
-                    onClick={() =>
-                      setFacingMode(facingMode === "environment" ? "user" : "environment")
-                    }
-                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            {scanSource === "webcam" && (() => {
+              const zoomSplit = computeZoomSplit(cameraZoom, hwZoomCaps);
+              const renderGeom = computeZoomViewportGeometry(
+                videoDims.w,
+                videoDims.h,
+                viewportDims.w,
+                viewportDims.h,
+                zoomSplit.digitalScale,
+                zoomSplit.wideFactor
+              );
+
+              return (
+                <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-300">
+                      Hold printed student cards facing the camera. Pinch or slide to zoom 0.5×–24×.
+                    </span>
+                    <button
+                      onClick={() =>
+                        setFacingMode(facingMode === "environment" ? "user" : "environment")
+                      }
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <RefreshCw size={13} />
+                      <span>Flip Camera</span>
+                    </button>
+                  </div>
+
+                  <div
+                    ref={viewportRef}
+                    onTouchStart={(e) => {
+                      if (e.touches.length === 2) {
+                        const dx = e.touches[0].clientX - e.touches[1].clientX;
+                        const dy = e.touches[0].clientY - e.touches[1].clientY;
+                        pinchStateRef.current = {
+                          active: true,
+                          startDist: Math.max(12, Math.hypot(dx, dy)),
+                          startZoom: cameraZoomRef.current,
+                        };
+                      }
+                    }}
+                    onTouchMove={(e) => {
+                      if (e.touches.length === 2 && pinchStateRef.current.active) {
+                        const dx = e.touches[0].clientX - e.touches[1].clientX;
+                        const dy = e.touches[0].clientY - e.touches[1].clientY;
+                        const ratio =
+                          Math.hypot(dx, dy) / Math.max(12, pinchStateRef.current.startDist);
+                        setCameraZoom(clampCameraZoom(pinchStateRef.current.startZoom * ratio));
+                      }
+                    }}
+                    onTouchEnd={(e) => {
+                      if (e.touches.length < 2) pinchStateRef.current.active = false;
+                    }}
+                    onWheel={(e) => {
+                      if (Math.abs(e.deltaY) < 1) return;
+                      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+                      setCameraZoom(clampCameraZoom(cameraZoomRef.current * factor));
+                    }}
+                    className="relative aspect-video bg-black rounded-xl overflow-hidden border border-slate-800 flex items-center justify-center touch-none"
                   >
-                    <RefreshCw size={13} />
-                    <span>Flip Camera</span>
-                  </button>
-                </div>
+                    <video
+                      ref={videoRef}
+                      playsInline
+                      muted
+                      onLoadedMetadata={(e) => {
+                        const v = e.currentTarget;
+                        if (v.videoWidth > 0 && v.videoHeight > 0) {
+                          setVideoDims({ w: v.videoWidth, h: v.videoHeight });
+                        }
+                      }}
+                      className="w-full h-full object-contain origin-center will-change-transform"
+                      style={{
+                        transform: `scale(${renderGeom.cssScale})`,
+                      }}
+                    />
+                    <canvas ref={canvasRef} className="hidden" />
 
-                <div className="relative aspect-video bg-black rounded-xl overflow-hidden border border-slate-800 flex items-center justify-center">
-                  <video
-                    ref={videoRef}
-                    playsInline
-                    muted
-                    className="w-full h-full object-cover"
-                  />
-                  <canvas ref={canvasRef} className="hidden" />
-
-                  {/* Live AR Detection Overlays (Green = Correct, Red = Incorrect) */}
-                  {detections.map((det) => {
-                    const correctUpper = String(activeQuestion.correctAnswer || "")
-                      .trim()
-                      .toUpperCase();
-                    const isCorrect =
-                      Boolean(correctUpper) &&
-                      String(det.answer || "").toUpperCase() === correctUpper;
-                    const boxColor =
-                      det.status === "recognized"
-                        ? isCorrect
-                          ? "border-emerald-400 bg-emerald-500/20 shadow-[0_0_20px_rgba(16,185,129,0.5)]"
-                          : "border-rose-500 bg-rose-500/20 shadow-[0_0_20px_rgba(244,63,94,0.5)]"
-                        : det.status === "low-confidence"
-                        ? "border-amber-400 bg-amber-500/20"
-                        : "border-slate-500 bg-slate-500/20";
-                    const tagColor =
-                      det.status === "recognized"
-                        ? isCorrect
-                          ? "bg-emerald-600/95 border-emerald-300 text-white"
-                          : "bg-rose-600/95 border-rose-300 text-white"
-                        : "bg-amber-500/95 border-amber-200 text-slate-950";
-                    return (
-                      <div
-                        key={det.cardNumber}
-                        className={`absolute border-2 rounded-lg p-1.5 pointer-events-none transition-all ${boxColor}`}
-                        style={{
-                          left: `${det.x * 100}%`,
-                          top: `${det.y * 100}%`,
-                          width: `${det.width * 100}%`,
-                          height: `${det.height * 100}%`,
-                        }}
-                      >
+                    {/* Live AR Detection Overlays (ONLY Student Name + Answer: Green = Correct, Red = Incorrect, No Card Numbers) */}
+                    {detections.map((det) => {
+                      const matchedStu = students.find((s) => s.cardNumber === det.cardNumber);
+                      if (students.length > 0 && !matchedStu) return null;
+                      const displayName = matchedStu?.name || "Student";
+                      const correctUpper = String(activeQuestion.correctAnswer || "")
+                        .trim()
+                        .toUpperCase();
+                      const isCorrect =
+                        Boolean(correctUpper) &&
+                        String(det.answer || "").toUpperCase() === correctUpper;
+                      const boxColor = isCorrect
+                        ? "border-emerald-400 bg-emerald-500/20 shadow-[0_0_20px_rgba(16,185,129,0.5)]"
+                        : "border-rose-500 bg-rose-500/20 shadow-[0_0_20px_rgba(244,63,94,0.5)]";
+                      const tagColor = isCorrect
+                        ? "bg-emerald-600/95 border-emerald-300 text-white"
+                        : "bg-rose-600/95 border-rose-300 text-white";
+                      return (
                         <div
-                          className={`text-[11px] font-extrabold border px-2 py-0.5 rounded-md inline-flex items-center gap-1 whitespace-nowrap shadow-md ${tagColor}`}
+                          key={det.cardNumber}
+                          className={`absolute border-2 rounded-lg p-1.5 pointer-events-none transition-all ${boxColor}`}
+                          style={{
+                            left: `${det.x * 100}%`,
+                            top: `${det.y * 100}%`,
+                            width: `${det.width * 100}%`,
+                            height: `${det.height * 100}%`,
+                          }}
                         >
-                          <span>
-                            {det.status === "recognized" ? (isCorrect ? "✓" : "✗") : "•"}
-                          </span>
-                          <span>{det.studentName}</span>
-                          <span className="font-mono font-black px-1 rounded bg-black/25">
-                            {det.answer}
-                          </span>
+                          <div
+                            className={`text-[11px] font-extrabold border px-2 py-0.5 rounded-md inline-flex items-center gap-1 whitespace-nowrap shadow-md ${tagColor}`}
+                          >
+                            <span>{isCorrect ? "✓" : "✗"}</span>
+                            <span>{displayName}</span>
+                            <span className="font-mono font-black px-1 rounded bg-black/25">
+                              {det.answer}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
 
-                  {/* Scanned Student Names Strip inside Camera View */}
-                  {Object.keys(currentResponses).length > 0 && !cameraError && (
-                    <div className="absolute inset-x-2.5 bottom-2.5 z-10">
-                      <div className="bg-slate-950/75 backdrop-blur-md border border-white/15 rounded-xl p-2 max-h-24 overflow-y-auto flex flex-wrap gap-1.5">
-                        {Object.values(currentResponses)
-                          .slice()
-                          .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-                          .map((resp) => {
-                            const stu =
-                              students.find((s) => s.id === resp.studentId) ||
-                              students.find((s) => s.cardNumber === resp.cardNumber);
-                            const name = stu?.name || `Student #${resp.cardNumber}`;
-                            const isCorrect =
-                              String(resp.answer || "").toUpperCase() ===
-                              String(activeQuestion.correctAnswer || "").trim().toUpperCase();
-                            return (
-                              <span
-                                key={resp.studentId || resp.cardNumber}
-                                className={`px-2 py-0.5 rounded-lg border text-[11px] font-extrabold inline-flex items-center gap-1 ${
-                                  isCorrect
-                                    ? "bg-emerald-600/90 border-emerald-300/80 text-white"
-                                    : "bg-rose-600/90 border-rose-300/80 text-white"
-                                }`}
-                              >
-                                <span>{isCorrect ? "✓" : "✗"}</span>
-                                <span className="truncate max-w-[120px]">{name}</span>
-                                <span className="font-mono font-black px-1 rounded bg-black/25 text-[10px]">
-                                  {resp.answer}
-                                </span>
-                              </span>
-                            );
-                          })}
+                    {cameraError && (
+                      <div className="absolute inset-0 bg-slate-950/90 p-6 flex flex-col items-center justify-center text-center">
+                        <AlertTriangle size={36} className="text-amber-400 mb-3" />
+                        <p className="text-sm font-semibold text-white max-w-md mb-4">
+                          {cameraError}
+                        </p>
+                        <button
+                          onClick={() => setScanSource("phone-pair")}
+                          className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white cursor-pointer"
+                        >
+                          Connect Phone Scanner via QR Code
+                        </button>
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
 
-                  {cameraError && (
-                    <div className="absolute inset-0 bg-slate-950/90 p-6 flex flex-col items-center justify-center text-center">
-                      <AlertTriangle size={36} className="text-amber-400 mb-3" />
-                      <p className="text-sm font-semibold text-white max-w-md mb-4">
-                        {cameraError}
-                      </p>
-                      <button
-                        onClick={() => setScanSource("phone-pair")}
-                        className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold text-white cursor-pointer"
-                      >
-                        Connect Phone Scanner via QR Code
-                      </button>
+                  {/* Camera Zoom Bar (0.5x – 24x, Default 1x) */}
+                  {!cameraError && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
+                      <div className="flex items-center gap-1">
+                        {CAMERA_ZOOM_PRESETS.map((preset) => {
+                          const isActive = Math.abs(cameraZoom - preset) < 0.08;
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setCameraZoom(preset)}
+                              className={`px-2 py-1 rounded-lg font-mono text-[11px] font-bold transition cursor-pointer tabular-nums ${
+                                isActive
+                                  ? "bg-amber-400 text-slate-950 font-black"
+                                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                              }`}
+                            >
+                              {preset}×
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="flex items-center gap-2 flex-1 min-w-[140px]">
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={0.5}
+                          value={zoomToSliderPos(cameraZoom)}
+                          onChange={(e) => setCameraZoom(sliderPosToZoom(Number(e.target.value)))}
+                          aria-label="Camera Zoom Level"
+                          className="flex-1 accent-amber-400 cursor-pointer h-1.5"
+                        />
+                        <span className="font-mono text-xs font-black text-amber-300 w-11 text-right tabular-nums">
+                          {formatCameraZoom(cameraZoom)}
+                        </span>
+                      </div>
                     </div>
                   )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
 
           {/* Right 5 cols: Live Student Responses & Quick Tap Override */}

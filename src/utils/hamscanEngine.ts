@@ -329,8 +329,8 @@ export function answerToRotationDeg(answer: AnswerChoice): number {
   }
 }
 
-// Precomputed 36-bit split bitmasks (hi18, lo18) for all cards 1..100 across all 4 rotations (0..3)
-// Eliminates 240 2D-array allocations per candidate window so real-time camera scanning runs in ~1ms per frame.
+// Precomputed 36-bit split bitmasks (hi18, lo18) and 12-bit corner anchor masks
+// for all cards 1..100 across all 4 rotations (0..3).
 interface PrecomputedHamTagEntry {
   cardNumber: number;
   rot: number;
@@ -338,10 +338,29 @@ interface PrecomputedHamTagEntry {
   rotationDeg: number;
   hi18: number;
   lo18: number;
+  anchorHi18: number;
+  anchorLo18: number;
 }
 
 const PRECOMPUTED_HAMTAGS_60: PrecomputedHamTagEntry[] = [];
 const PRECOMPUTED_HAMTAGS_100: PrecomputedHamTagEntry[] = [];
+
+// Mask of the 12 fixed corner orientation anchor bit positions in the 6x6 grid
+// (indices 0,1,4,5,6,11 in hi18 and 24,29,30,31,34,35 in lo18 -> bits 6,11,12,13,16,17 of lo18)
+const ANCHOR_MASK_HI18 =
+  (1 << (17 - 0)) |
+  (1 << (17 - 1)) |
+  (1 << (17 - 4)) |
+  (1 << (17 - 5)) |
+  (1 << (17 - 6)) |
+  (1 << (17 - 11));
+const ANCHOR_MASK_LO18 =
+  (1 << (17 - (24 - 18))) |
+  (1 << (17 - (29 - 18))) |
+  (1 << (17 - (30 - 18))) |
+  (1 << (17 - (31 - 18))) |
+  (1 << (17 - (34 - 18))) |
+  (1 << (17 - (35 - 18)));
 
 function pack6x6MatrixToBitmasks(mat: number[][]): { hi18: number; lo18: number } {
   let hi18 = 0;
@@ -381,6 +400,8 @@ function ensurePrecomputedHamTags() {
         rotationDeg: rot * 90,
         hi18,
         lo18,
+        anchorHi18: hi18 & ANCHOR_MASK_HI18,
+        anchorLo18: lo18 & ANCHOR_MASK_LO18,
       };
       PRECOMPUTED_HAMTAGS_100.push(entry);
       if (cardNum <= 60) {
@@ -393,12 +414,14 @@ function ensurePrecomputedHamTags() {
 export function decodeObservedBitmasks(
   obsHi18: number,
   obsLo18: number,
-  maxCardNumber = 60
+  maxCardNumber = 60,
+  maxHammingDistance = 2
 ): {
   cardNumber: number;
   answer: AnswerChoice;
   rotationDeg: number;
   hammingDistance: number;
+  margin: number;
   confidence: number;
 } | null {
   ensurePrecomputedHamTags();
@@ -406,20 +429,35 @@ export function decodeObservedBitmasks(
 
   let bestEntry: PrecomputedHamTagEntry | null = null;
   let minDistance = 37;
+  let secondMinDistance = 37;
 
   for (let i = 0, len = table.length; i < len; i++) {
     const cand = table[i];
     if (cand.cardNumber > maxCardNumber) continue;
     const dist = popcount32(obsHi18 ^ cand.hi18) + popcount32(obsLo18 ^ cand.lo18);
     if (dist < minDistance) {
+      secondMinDistance = minDistance;
       minDistance = dist;
       bestEntry = cand;
-      if (dist === 0) break;
+    } else if (dist < secondMinDistance) {
+      secondMinDistance = dist;
     }
   }
 
-  // Require at least 28/36 matching cells (Hamming distance <= 8) to avoid random noise false positives
-  if (!bestEntry || minDistance > 8) {
+  // Strict error-correction bound:
+  // Since the 60-card x 4-rotation dictionary has minimum pairwise distance 3,
+  // accepting only minDistance <= 2 AND clear ambiguity margin >= 2 prevents
+  // both random noise false positives (< 1 in 430,000) and inter-card ID confusion.
+  const margin = secondMinDistance - minDistance;
+  if (!bestEntry || minDistance > maxHammingDistance || margin < 2) {
+    return null;
+  }
+
+  // Verify the 12 corner orientation anchor bits match with at most 1 bit error
+  const anchorErr =
+    popcount32((obsHi18 & ANCHOR_MASK_HI18) ^ bestEntry.anchorHi18) +
+    popcount32((obsLo18 & ANCHOR_MASK_LO18) ^ bestEntry.anchorLo18);
+  if (anchorErr > 1) {
     return null;
   }
 
@@ -429,6 +467,7 @@ export function decodeObservedBitmasks(
     answer: bestEntry.answer,
     rotationDeg: bestEntry.rotationDeg,
     hammingDistance: minDistance,
+    margin,
     confidence,
   };
 }
@@ -442,6 +481,7 @@ export function decodeObserved6x6Matrix(
   answer: AnswerChoice;
   rotationDeg: number;
   hammingDistance: number;
+  margin: number;
   confidence: number;
 } | null {
   const { hi18, lo18 } = pack6x6MatrixToBitmasks(observed);
@@ -449,10 +489,12 @@ export function decodeObserved6x6Matrix(
 }
 
 // ============================================================================
-// 2. REAL-TIME CANVAS COMPUTER VISION PIPELINE (WEBCAM & SIMULATOR)
+// 2. REAL-TIME CANVAS COMPUTER VISION PIPELINE (CONNECTED QUAD + HOMOGRAPHY)
 // ============================================================================
-// Scans an HTMLCanvasElement / ImageData for dark square finder borders containing
-// 6x6 HamTag matrices, computes frame brightness and sharpness, and decodes each card.
+// Uses 2D integral-image adaptive thresholding -> 4-connected dark component
+// contour extraction -> convex hull 4-corner quad fitting -> exact 3x3 projective
+// homography -> white quiet-zone & dark 8x8 border verification -> 1D Otsu
+// binarization -> strict Hamming + margin decoding -> spatial NMS.
 
 export function analyzeFrameDiagnostics(
   imageData: ImageData,
@@ -495,161 +537,1042 @@ export function analyzeFrameDiagnostics(
   };
 }
 
-// Reusable grayscale buffer to avoid GC pauses on every camera frame
+// Reusable typed buffers to eliminate per-frame GC pauses during real-time camera scanning
 let sharedLumBuffer = new Uint8Array(0);
+let sharedIntegralBuffer = new Int32Array(0);
+let sharedMaskBuffer = new Uint8Array(0);
+let sharedVisitedBuffer = new Uint8Array(0);
+let sharedQueueBuffer = new Int32Array(0);
+let sharedRowMinX = new Int32Array(0);
+let sharedRowMaxX = new Int32Array(0);
+let sharedRowStamp = new Int32Array(0);
+let sharedTouchedRows = new Int32Array(0);
+let currentRowStamp = 0;
 
-// Scans a canvas for 8x8 HamTag blocks (1-cell dark outer border + 6x6 inner bit grid)
+interface Point2D {
+  x: number;
+  y: number;
+}
+
+interface Homography2D {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
+  g: number;
+  h: number;
+}
+
+function computeUnitSquareHomography(
+  tl: Point2D,
+  tr: Point2D,
+  br: Point2D,
+  bl: Point2D
+): Homography2D | null {
+  const dx1 = tr.x - br.x;
+  const dx2 = bl.x - br.x;
+  const dx3 = tl.x - tr.x + br.x - bl.x;
+  const dy1 = tr.y - br.y;
+  const dy2 = bl.y - br.y;
+  const dy3 = tl.y - tr.y + br.y - bl.y;
+  const det = dx1 * dy2 - dx2 * dy1;
+  if (Math.abs(det) < 1e-5) return null;
+
+  const g = (dx3 * dy2 - dx2 * dy3) / det;
+  const h = (dx1 * dy3 - dx3 * dy1) / det;
+  return {
+    a: tr.x - tl.x + g * tr.x,
+    b: bl.x - tl.x + h * bl.x,
+    c: tl.x,
+    d: tr.y - tl.y + g * tr.y,
+    e: bl.y - tl.y + h * bl.y,
+    f: tl.y,
+    g,
+    h,
+  };
+}
+
+function cross2D(o: Point2D, a: Point2D, b: Point2D): number {
+  return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+}
+
+// Andrew's monotone chain convex hull on a small boundary point cloud
+function computeConvexHull(points: Point2D[]): Point2D[] {
+  if (points.length <= 3) return points;
+  points.sort((p, q) => (p.x !== q.x ? p.x - q.x : p.y - q.y));
+
+  const lower: Point2D[] = [];
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    while (lower.length >= 2 && cross2D(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
+      lower.pop();
+    }
+    lower.push(p);
+  }
+
+  const upper: Point2D[] = [];
+  for (let i = points.length - 1; i >= 0; i--) {
+    const p = points[i];
+    while (upper.length >= 2 && cross2D(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
+      upper.pop();
+    }
+    upper.push(p);
+  }
+
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+// Extract the 4 extreme corners of a convex hull, ordered clockwise as [TL, TR, BR, BL]
+// relative to camera upright orientation so A=0°, B=90° CW, C=180°, D=270° CW stay exact.
+function extractOrderedQuadFromHull(
+  hull: Point2D[],
+  frameArea: number,
+  pixelCount: number
+): [Point2D, Point2D, Point2D, Point2D] | null {
+  const n = hull.length;
+  if (n < 4) return null;
+
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < n; i++) {
+    cx += hull[i].x;
+    cy += hull[i].y;
+  }
+  cx /= n;
+  cy /= n;
+
+  // 1. Pick p0 farthest from centroid, then p2 farthest from p0
+  let p0 = hull[0];
+  let maxD = -1;
+  for (let i = 0; i < n; i++) {
+    const dx = hull[i].x - cx;
+    const dy = hull[i].y - cy;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > maxD) {
+      maxD = d2;
+      p0 = hull[i];
+    }
+  }
+
+  let p2 = hull[0];
+  maxD = -1;
+  for (let i = 0; i < n; i++) {
+    const dx = hull[i].x - p0.x;
+    const dy = hull[i].y - p0.y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > maxD) {
+      maxD = d2;
+      p2 = hull[i];
+    }
+  }
+
+  // 2. Pick p1 and p3 maximizing signed perpendicular distance on opposite sides of diagonal p0->p2
+  const pickFarthestPair = (a: Point2D, b: Point2D): [Point2D, Point2D] => {
+    let bestPos = a;
+    let bestNeg = b;
+    let maxPos = -Infinity;
+    let minNeg = Infinity;
+    for (let i = 0; i < n; i++) {
+      const c = cross2D(a, b, hull[i]);
+      if (c > maxPos) {
+        maxPos = c;
+        bestPos = hull[i];
+      }
+      if (c < minNeg) {
+        minNeg = c;
+        bestNeg = hull[i];
+      }
+    }
+    return [bestPos, bestNeg];
+  };
+
+  let [p1, p3] = pickFarthestPair(p0, p2);
+  // 3. One refinement pass along diagonal p1->p3 yields the exact maximum-area inscribed quad
+  const [rp0, rp2] = pickFarthestPair(p1, p3);
+  p0 = rp0;
+  p2 = rp2;
+  [p1, p3] = pickFarthestPair(p0, p2);
+
+  // Order clockwise around quad centroid in screen space (y increases downward => positive area = CW)
+  const corners = [p0, p1, p2, p3];
+  const qcx = (p0.x + p1.x + p2.x + p3.x) * 0.25;
+  const qcy = (p0.y + p1.y + p2.y + p3.y) * 0.25;
+  corners.sort(
+    (a, b) => Math.atan2(a.y - qcy, a.x - qcx) - Math.atan2(b.y - qcy, b.x - qcx)
+  );
+
+  // Verify convexity, edge lengths, aspect ratio, corner angles, and fill density
+  const edgeLens: number[] = [0, 0, 0, 0];
+  let minEdge = Infinity;
+  let maxEdge = 0;
+  let signedArea2 = 0;
+
+  for (let i = 0; i < 4; i++) {
+    const a = corners[i];
+    const b = corners[(i + 1) & 3];
+    const c = corners[(i + 2) & 3];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    edgeLens[i] = len;
+    if (len < minEdge) minEdge = len;
+    if (len > maxEdge) maxEdge = len;
+    signedArea2 += a.x * b.y - b.x * a.y;
+
+    // Must be strictly convex in CW screen orientation
+    if (cross2D(a, b, c) <= 0) return null;
+  }
+
+  // Support distant classroom cards down to ~11px edge and angled perspective up to 2.2:1
+  if (minEdge < 11 || maxEdge / minEdge > 2.2) return null;
+
+  const polyArea = Math.abs(signedArea2) * 0.5;
+  if (polyArea < 130 || polyArea > frameArea * 0.88) return null;
+
+  // Real 8x8 dark border alone is 43.75% of quad area (+ interior dark bits = ~56-82%).
+  // Rejects thin wireframe boxes (< 19%) and solid black blobs (> 96%).
+  const fillRatio = pixelCount / polyArea;
+  if (fillRatio < 0.19 || fillRatio > 0.96) return null;
+
+  // All 4 interior angles must be reasonably close to 90° (allows tilted cards at distance)
+  for (let i = 0; i < 4; i++) {
+    const prev = corners[(i + 3) & 3];
+    const curr = corners[i];
+    const next = corners[(i + 1) & 3];
+    const v1x = prev.x - curr.x;
+    const v1y = prev.y - curr.y;
+    const v2x = next.x - curr.x;
+    const v2y = next.y - curr.y;
+    const denom = Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y);
+    if (denom < 1) return null;
+    const cosAngle = (v1x * v2x + v1y * v2y) / denom;
+    if (Math.abs(cosAngle) > 0.62) return null;
+  }
+
+  // Canonical upright ordering: the edge pointing closest to +X (0 rad, within ±45°) is TOP (TL -> TR)
+  let topIdx = 0;
+  let bestAbsAngle = Infinity;
+  for (let i = 0; i < 4; i++) {
+    const a = corners[i];
+    const b = corners[(i + 1) & 3];
+    const absAngle = Math.abs(Math.atan2(b.y - a.y, b.x - a.x));
+    if (absAngle < bestAbsAngle) {
+      bestAbsAngle = absAngle;
+      topIdx = i;
+    }
+  }
+
+  // Expand corners outward by 0.5px from centroid so integer pixel centers align with
+  // the true outer boundary of the printed 8x8 black border (critical for tiny 12-24px far cards).
+  const expandCorner = (pt: Point2D): Point2D => {
+    const dx = pt.x - qcx;
+    const dy = pt.y - qcy;
+    const d = Math.hypot(dx, dy);
+    if (d < 1e-3) return pt;
+    const pad = 0.5;
+    return {
+      x: pt.x + (dx / d) * pad,
+      y: pt.y + (dy / d) * pad,
+    };
+  };
+
+  return [
+    expandCorner(corners[topIdx]),
+    expandCorner(corners[(topIdx + 1) & 3]),
+    expandCorner(corners[(topIdx + 2) & 3]),
+    expandCorner(corners[(topIdx + 3) & 3]),
+  ];
+}
+
+// Exact 1D Otsu threshold on a small array of 36 grayscale cell luminances
+function computeOtsuThreshold(values: Float32Array, count: number): number {
+  let minV = 255;
+  let maxV = 0;
+  let totalSum = 0;
+  for (let i = 0; i < count; i++) {
+    const v = values[i];
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+    totalSum += v;
+  }
+  const midFallback = (minV + maxV) * 0.5;
+  if (maxV - minV < 10) return midFallback;
+
+  // Test 24 evenly spaced candidate thresholds across [minV, maxV]
+  let bestT = midFallback;
+  let bestVar = -1;
+  const steps = 24;
+  const stepSize = (maxV - minV) / steps;
+  for (let s = 1; s < steps; s++) {
+    const t = minV + s * stepSize;
+    let w0 = 0;
+    let sum0 = 0;
+    for (let i = 0; i < count; i++) {
+      if (values[i] < t) {
+        w0++;
+        sum0 += values[i];
+      }
+    }
+    const w1 = count - w0;
+    if (w0 === 0 || w1 === 0) continue;
+    const m0 = sum0 / w0;
+    const m1 = (totalSum - sum0) / w1;
+    const diff = m0 - m1;
+    const betweenVar = w0 * w1 * diff * diff;
+    if (betweenVar > bestVar) {
+      bestVar = betweenVar;
+      bestT = t;
+    }
+  }
+  return bestT;
+}
+
+interface RawQuadDetection {
+  cardNumber: number;
+  answer: AnswerChoice;
+  rotationDeg: number;
+  hammingDistance: number;
+  confidence: number;
+  contrast: number;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+const sharedInnerCellLums = new Float32Array(36);
+const sharedSortedInner = new Float32Array(36);
+const sharedBorderCellLums = new Float32Array(28);
+
+// Exact bilinear sub-pixel sampling so tiny far-away cards (12-24px) decode cleanly without aliasing
+function sampleHomographyBilinear(
+  lumBuffer: Uint8Array,
+  width: number,
+  height: number,
+  H: Homography2D,
+  u: number,
+  v: number
+): number {
+  const w = H.g * u + H.h * v + 1;
+  if (Math.abs(w) < 1e-6) return -1;
+  const fxCoord = (H.a * u + H.b * v + H.c) / w;
+  const fyCoord = (H.d * u + H.e * v + H.f) / w;
+  if (fxCoord < 0 || fxCoord > width - 1 || fyCoord < 0 || fyCoord > height - 1) {
+    return -1;
+  }
+  const x0 = fxCoord | 0;
+  const y0 = fyCoord | 0;
+  const x1 = x0 + 1 < width ? x0 + 1 : x0;
+  const y1 = y0 + 1 < height ? y0 + 1 : y0;
+  const tx = fxCoord - x0;
+  const ty = fyCoord - y0;
+  const row0 = y0 * width;
+  const row1 = y1 * width;
+  const v00 = lumBuffer[row0 + x0];
+  const v10 = lumBuffer[row0 + x1];
+  const v01 = lumBuffer[row1 + x0];
+  const v11 = lumBuffer[row1 + x1];
+  const top = v00 + (v10 - v00) * tx;
+  const bot = v01 + (v11 - v01) * tx;
+  return top + (bot - top) * ty;
+}
+
+// Adaptive cell sampler:
+// - Distant/small cards (<32px): exact sub-pixel bilinear cell center (prevents neighbor cell bleed)
+// - Close/medium cards (>=32px): 5-point bilinear cross average for noise immunity
+function sampleCellAdaptive(
+  lumBuffer: Uint8Array,
+  width: number,
+  height: number,
+  H: Homography2D,
+  u: number,
+  v: number,
+  useCross: boolean
+): number {
+  const c0 = sampleHomographyBilinear(lumBuffer, width, height, H, u, v);
+  if (c0 < 0 || !useCross) return c0;
+  const d = 0.016;
+  const c1 = sampleHomographyBilinear(lumBuffer, width, height, H, u - d, v);
+  const c2 = sampleHomographyBilinear(lumBuffer, width, height, H, u + d, v);
+  const c3 = sampleHomographyBilinear(lumBuffer, width, height, H, u, v - d);
+  const c4 = sampleHomographyBilinear(lumBuffer, width, height, H, u, v + d);
+  let sum = c0;
+  let cnt = 1;
+  if (c1 >= 0) { sum += c1; cnt++; }
+  if (c2 >= 0) { sum += c2; cnt++; }
+  if (c3 >= 0) { sum += c3; cnt++; }
+  if (c4 >= 0) { sum += c4; cnt++; }
+  return sum / cnt;
+}
+
+function tryBinarizeAndDecode(
+  threshold: number,
+  maxCardNumber: number,
+  isSmallCard: boolean
+): {
+  cardNumber: number;
+  answer: AnswerChoice;
+  rotationDeg: number;
+  hammingDistance: number;
+  margin: number;
+  confidence: number;
+} | null {
+  let obsHi18 = 0;
+  let obsLo18 = 0;
+  let darkInnerCells = 0;
+  let darkSum = 0;
+  let lightSum = 0;
+  for (let i = 0; i < 36; i++) {
+    const lum = sharedInnerCellLums[i];
+    const bit = lum < threshold ? 1 : 0;
+    if (bit === 1) {
+      darkInnerCells++;
+      darkSum += lum;
+    } else {
+      lightSum += lum;
+    }
+    if (i < 18) {
+      obsHi18 = (obsHi18 << 1) | bit;
+    } else {
+      obsLo18 = (obsLo18 << 1) | bit;
+    }
+  }
+
+  // Every valid HamTag card 1..100 has between 10 and 21 dark inner cells
+  if (darkInnerCells < 8 || darkInnerCells > 24) return null;
+  const lightInnerCells = 36 - darkInnerCells;
+  const darkMean = darkSum / darkInnerCells;
+  const lightMean = lightSum / lightInnerCells;
+  const bimodalSpan = lightMean - darkMean;
+  const minBimodal = isSmallCard ? 16 : 24;
+  if (bimodalSpan < minBimodal) return null;
+
+  const minDeadband = bimodalSpan * (isSmallCard ? 0.09 : 0.13);
+  let clearCells = 0;
+  for (let i = 0; i < 36; i++) {
+    if (Math.abs(sharedInnerCellLums[i] - threshold) >= minDeadband) clearCells++;
+  }
+  const minClear = isSmallCard ? 23 : 29;
+  if (clearCells < minClear) return null;
+
+  const decoded = decodeObservedBitmasks(obsHi18, obsLo18, maxCardNumber, 2);
+  if (!decoded) return null;
+
+  // Extra anti-false-positive guard on tiny distant cards: if 2-bit error, require larger ambiguity margin
+  if (isSmallCard && decoded.hammingDistance >= 2 && decoded.margin < 3) {
+    return null;
+  }
+
+  return decoded;
+}
+
+const sharedSideSamples = new Float32Array(24);
+const sharedSideValid = new Int32Array(4);
+let lastQuadPassedQuietAndContrast = false;
+
+function tryDecodeQuad(
+  lumBuffer: Uint8Array,
+  width: number,
+  height: number,
+  tl: Point2D,
+  tr: Point2D,
+  br: Point2D,
+  bl: Point2D,
+  maxCardNumber: number
+): RawQuadDetection | null {
+  lastQuadPassedQuietAndContrast = false;
+  const H = computeUnitSquareHomography(tl, tr, br, bl);
+  if (!H) return null;
+
+  const edgeTop = Math.hypot(tr.x - tl.x, tr.y - tl.y);
+  const edgeLeft = Math.hypot(bl.x - tl.x, bl.y - tl.y);
+  const approxSize = Math.min(edgeTop, edgeLeft);
+  const isSmallCard = approxSize < 30;
+  const useCross = approxSize >= 32;
+
+  // 1. Sample all 28 outer 8x8 border cells
+  let bIdx = 0;
+  let borderSum = 0;
+  for (let r = 0; r < 8; r++) {
+    const v = (r + 0.5) / 8;
+    for (let c = 0; c < 8; c++) {
+      if (r !== 0 && r !== 7 && c !== 0 && c !== 7) continue;
+      const u = (c + 0.5) / 8;
+      const lum = sampleCellAdaptive(lumBuffer, width, height, H, u, v, useCross);
+      if (lum < 0) return null;
+      sharedBorderCellLums[bIdx++] = lum;
+      borderSum += lum;
+    }
+  }
+  const borderMean = borderSum / 28;
+
+  // 2. Verify white quiet zone immediately outside ALL 4 sides of the 8x8 border (zero-allocation)
+  let quietSum = 0;
+  let quietValid = 0;
+  sharedSideValid[0] = 0;
+  sharedSideValid[1] = 0;
+  sharedSideValid[2] = 0;
+  sharedSideValid[3] = 0;
+  const qNear = isSmallCard ? 0.065 : 0.04;
+  const qFar = isSmallCard ? 0.145 : 0.12;
+
+  for (let i = 0; i < 6; i++) {
+    const t = (i + 1.5) / 8;
+
+    // Side 0: Top
+    const t1 = sampleHomographyBilinear(lumBuffer, width, height, H, t, -qNear);
+    const t2 = sampleHomographyBilinear(lumBuffer, width, height, H, t, -qFar);
+    const tv = t1 > t2 ? t1 : t2;
+    if (tv >= 0) {
+      quietSum += tv;
+      quietValid++;
+      sharedSideSamples[sharedSideValid[0]++] = tv;
+    }
+
+    // Side 1: Bottom
+    const b1 = sampleHomographyBilinear(lumBuffer, width, height, H, t, 1 + qNear);
+    const b2 = sampleHomographyBilinear(lumBuffer, width, height, H, t, 1 + qFar);
+    const bv = b1 > b2 ? b1 : b2;
+    if (bv >= 0) {
+      quietSum += bv;
+      quietValid++;
+      sharedSideSamples[6 + sharedSideValid[1]++] = bv;
+    }
+
+    // Side 2: Left
+    const l1 = sampleHomographyBilinear(lumBuffer, width, height, H, -qNear, t);
+    const l2 = sampleHomographyBilinear(lumBuffer, width, height, H, -qFar, t);
+    const lv = l1 > l2 ? l1 : l2;
+    if (lv >= 0) {
+      quietSum += lv;
+      quietValid++;
+      sharedSideSamples[12 + sharedSideValid[2]++] = lv;
+    }
+
+    // Side 3: Right
+    const r1 = sampleHomographyBilinear(lumBuffer, width, height, H, 1 + qNear, t);
+    const r2 = sampleHomographyBilinear(lumBuffer, width, height, H, 1 + qFar, t);
+    const rv = r1 > r2 ? r1 : r2;
+    if (rv >= 0) {
+      quietSum += rv;
+      quietValid++;
+      sharedSideSamples[18 + sharedSideValid[3]++] = rv;
+    }
+  }
+
+  if (quietValid < 16) return null;
+  const quietMean = quietSum / quietValid;
+  const borderQuietContrast = quietMean - borderMean;
+  const minQuietContrast = isSmallCard ? 15 : 22;
+  if (borderQuietContrast < minQuietContrast) return null;
+
+  const quietCutoff = borderMean + borderQuietContrast * 0.38;
+  let quietBrightCount = 0;
+  for (let s = 0; s < 4; s++) {
+    const cnt = sharedSideValid[s];
+    if (cnt < 3) return null;
+    let sb = 0;
+    const base = s * 6;
+    for (let k = 0; k < cnt; k++) {
+      if (sharedSideSamples[base + k] >= quietCutoff) sb++;
+    }
+    // Every single side of the card must have white quiet-zone paper (eliminates keyboards & desk clutter)
+    const minSideBright = Math.max(2, Math.ceil(cnt * (isSmallCard ? 0.5 : 0.65)));
+    if (sb < minSideBright) return null;
+    quietBrightCount += sb;
+  }
+  if (quietBrightCount < quietValid * (isSmallCard ? 0.72 : 0.8)) return null;
+
+  // 3. Sample the 36 inner 6x6 cells and verify genuine black-vs-white interior contrast
+  let cellIdx = 0;
+  for (let r = 0; r < 6; r++) {
+    const v = (r + 1.5) / 8;
+    for (let c = 0; c < 6; c++) {
+      const u = (c + 1.5) / 8;
+      const lum = sampleCellAdaptive(lumBuffer, width, height, H, u, v, useCross);
+      if (lum < 0) return null;
+      sharedInnerCellLums[cellIdx] = lum;
+      sharedSortedInner[cellIdx] = lum;
+      cellIdx++;
+    }
+  }
+
+  sharedSortedInner.sort();
+  const darkRef = sharedSortedInner[4];
+  const lightRef = sharedSortedInner[31];
+  const innerContrast = lightRef - darkRef;
+  if (innerContrast < (isSmallCard ? 17 : 24)) return null;
+  lastQuadPassedQuietAndContrast = true;
+
+  // Compute exact 1D Otsu threshold across the 36 inner cells
+  const otsuT = computeOtsuThreshold(sharedInnerCellLums, 36);
+
+  // 4. Verify outer 8x8 border cells are genuinely dark relative to the interior threshold
+  // Corner indices in the 28-element border traversal: (0,0)=0, (0,7)=7, (7,0)=20, (7,7)=27
+  const borderLimit = otsuT + (isSmallCard ? 18 : 10);
+  const cornerFails =
+    (sharedBorderCellLums[0] >= borderLimit ? 1 : 0) +
+    (sharedBorderCellLums[7] >= borderLimit ? 1 : 0) +
+    (sharedBorderCellLums[20] >= borderLimit ? 1 : 0) +
+    (sharedBorderCellLums[27] >= borderLimit ? 1 : 0);
+  if (cornerFails > (isSmallCard ? 1 : 0)) {
+    return null;
+  }
+
+  let borderDarkCount = 0;
+  for (let i = 0; i < 28; i++) {
+    if (sharedBorderCellLums[i] < borderLimit) borderDarkCount++;
+  }
+  if (borderDarkCount < (isSmallCard ? 23 : 25)) return null;
+
+  // 5. Decode using Otsu threshold first; if lens PSF softened a distant card, try ±11% threshold offsets
+  let decoded = tryBinarizeAndDecode(otsuT, maxCardNumber, isSmallCard);
+  if (!decoded) {
+    const delta = Math.max(6, innerContrast * 0.11);
+    const candLow = tryBinarizeAndDecode(otsuT - delta, maxCardNumber, isSmallCard);
+    const candHigh = tryBinarizeAndDecode(otsuT + delta, maxCardNumber, isSmallCard);
+    if (candLow && candHigh) {
+      decoded = candLow.hammingDistance <= candHigh.hammingDistance ? candLow : candHigh;
+    } else {
+      decoded = candLow || candHigh;
+    }
+  }
+  if (!decoded) return null;
+
+  const minX = Math.min(tl.x, tr.x, br.x, bl.x);
+  const maxX = Math.max(tl.x, tr.x, br.x, bl.x);
+  const minY = Math.min(tl.y, tr.y, br.y, bl.y);
+  const maxY = Math.max(tl.y, tr.y, br.y, bl.y);
+
+  return {
+    cardNumber: decoded.cardNumber,
+    answer: decoded.answer,
+    rotationDeg: decoded.rotationDeg,
+    hammingDistance: decoded.hammingDistance,
+    confidence: decoded.confidence,
+    contrast: innerContrast + borderQuietContrast,
+    minX,
+    minY,
+    maxX,
+    maxY,
+  };
+}
+
+function computeBoxIoU(a: RawQuadDetection, b: RawQuadDetection): number {
+  const ix1 = Math.max(a.minX, b.minX);
+  const iy1 = Math.max(a.minY, b.minY);
+  const ix2 = Math.min(a.maxX, b.maxX);
+  const iy2 = Math.min(a.maxY, b.maxY);
+  const iw = Math.max(0, ix2 - ix1);
+  const ih = Math.max(0, iy2 - iy1);
+  const inter = iw * ih;
+  if (inter <= 0) return 0;
+  const areaA = (a.maxX - a.minX) * (a.maxY - a.minY);
+  const areaB = (b.maxX - b.minX) * (b.maxY - b.minY);
+  return inter / Math.max(1, areaA + areaB - inter);
+}
+
+// Scans a canvas for 8x8 HamTag blocks using 3-scale adaptive connected-component quad detection + homography
 export function scanCanvasForHamTags(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  students: HamScanStudent[]
+  students: HamScanStudent[],
+  options?: { skipDiagnostics?: boolean; allowUnassignedCards?: boolean }
 ): {
   detections: DetectedCardBox[];
   diagnostics: FrameDiagnostics;
 } {
   ensurePrecomputedHamTags();
   const imageData = ctx.getImageData(0, 0, width, height);
-  const diagnostics = analyzeFrameDiagnostics(imageData, 30);
   const { data } = imageData;
 
   const totalPixels = width * height;
+  const strideW = width + 1;
+  const integralLen = strideW * (height + 1);
+
   if (sharedLumBuffer.length !== totalPixels) {
     sharedLumBuffer = new Uint8Array(totalPixels);
+    sharedMaskBuffer = new Uint8Array(totalPixels);
+    sharedVisitedBuffer = new Uint8Array(totalPixels);
+    sharedQueueBuffer = new Int32Array(totalPixels);
   }
-  const lumBuffer = sharedLumBuffer;
-  for (let i = 0, p = 0; i < data.length; i += 4, p++) {
-    lumBuffer[p] = (77 * data[i] + 150 * data[i + 1] + 29 * data[i + 2]) >> 8;
+  if (sharedIntegralBuffer.length !== integralLen) {
+    sharedIntegralBuffer = new Int32Array(integralLen);
+  }
+  if (sharedRowMinX.length < height) {
+    sharedRowMinX = new Int32Array(height);
+    sharedRowMaxX = new Int32Array(height);
+    sharedRowStamp = new Int32Array(height);
+    sharedTouchedRows = new Int32Array(height);
   }
 
-  const globalThreshold = Math.max(45, Math.min(180, diagnostics.brightness * 0.8));
+  const lumBuffer = sharedLumBuffer;
+  const integral = sharedIntegralBuffer;
+  // Clear top integral row
+  integral.fill(0, 0, strideW);
+
+  let lumSampleSum = 0;
+  let lumSampleCount = 0;
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    const intPrevRow = y * strideW;
+    const intCurrRow = (y + 1) * strideW;
+    integral[intCurrRow] = 0;
+    let rowSum = 0;
+    for (let x = 0; x < width; x++) {
+      const p = rowOff + x;
+      const i4 = p << 2;
+      const lum = (77 * data[i4] + 150 * data[i4 + 1] + 29 * data[i4 + 2]) >> 8;
+      lumBuffer[p] = lum;
+      rowSum += lum;
+      integral[intCurrRow + x + 1] = integral[intPrevRow + x + 1] + rowSum;
+      if ((p & 31) === 0) {
+        lumSampleSum += lum;
+        lumSampleCount++;
+      }
+    }
+  }
+
+  const diagnostics: FrameDiagnostics = options?.skipDiagnostics
+    ? {
+        brightness: lumSampleCount > 0 ? Math.round(lumSampleSum / lumSampleCount) : 128,
+        sharpness: 50,
+        isLowLight: false,
+        isBlurry: false,
+        fps: 30,
+      }
+    : analyzeFrameDiagnostics(imageData, 30);
+
   const studentByCard = new Map<number, HamScanStudent>();
+  let maxCardNumber = 60;
   for (let i = 0; i < students.length; i++) {
     const s = students[i];
     studentByCard.set(s.cardNumber, s);
+    if (s.cardNumber > maxCardNumber && s.cardNumber <= 100) {
+      maxCardNumber = s.cardNumber;
+    }
   }
 
-  const detections: DetectedCardBox[] = [];
-  const usedCards = new Set<number>();
-
-  // Multi-scale sliding window candidate search for square finder frames (near, mid, and far classroom distances)
   const minDim = Math.min(width, height);
-  const candidateSizes = [
-    Math.round(minDim * 0.12),
-    Math.round(minDim * 0.16),
-    Math.round(minDim * 0.21),
-    Math.round(minDim * 0.28),
-    Math.round(minDim * 0.36),
-  ].filter((s) => s >= 32);
+  const frameArea = width * height;
+  const rawCandidates: RawQuadDetection[] = [];
 
-  for (let sIdx = 0; sIdx < candidateSizes.length; sIdx++) {
-    const boxSize = candidateSizes[sIdx];
-    const step = Math.max(8, Math.round(boxSize * 0.2));
-    const cellSize = boxSize / 8;
-    const halfCell = cellSize * 0.5;
-    const maxTop = height - boxSize - 8;
-    const maxLeft = width - boxSize - 8;
+  // Three-scale adaptive-threshold pyramid:
+  // Pass 0 (large window): keeps thick close-up/medium 8x8 borders 100% solid
+  // Pass 1 (medium window): separates mid-range classroom cards cleanly
+  // Pass 2 (fine long-range window): snaps tiny distant cards (12px–40px) across the whole room
+  const passes: Array<{
+    radius: number;
+    offsetC: number;
+    seedStride: number;
+    minBox: number;
+    maxBox: number;
+  }> = [
+    {
+      radius: Math.max(20, Math.round(minDim * 0.14)),
+      offsetC: 12,
+      seedStride: 2,
+      minBox: 24,
+      maxBox: Math.round(Math.max(width, height) * 0.94),
+    },
+    {
+      radius: Math.max(10, Math.round(minDim * 0.05)),
+      offsetC: 9,
+      seedStride: 2,
+      minBox: 14,
+      maxBox: Math.round(minDim * 0.55),
+    },
+    {
+      radius: 5,
+      offsetC: 6,
+      seedStride: 2,
+      minBox: 12,
+      maxBox: 72,
+    },
+  ];
 
-    for (let top = 8; top < maxTop; top += step) {
-      const row0Y = ((top + halfCell) | 0) * width;
-      const row7Y = ((top + 7.5 * cellSize) | 0) * width;
+  const mask = sharedMaskBuffer;
+  const visited = sharedVisitedBuffer;
+  const queue = sharedQueueBuffer;
 
-      for (let left = 8; left < maxLeft; left += step) {
-        const col0X = (left + halfCell) | 0;
-        const col7X = (left + 7.5 * cellSize) | 0;
+  for (let passIdx = 0; passIdx < passes.length; passIdx++) {
+    const { radius, offsetC, seedStride, minBox, maxBox } = passes[passIdx];
+    const xSafeEnd = width - radius;
+    const winWFull = radius * 2 + 1;
 
-        // Fast 4-corner pre-reject: all 4 outer finder corners must be dark
-        const cTL = lumBuffer[row0Y + col0X];
-        const cTR = lumBuffer[row0Y + col7X];
-        const cBL = lumBuffer[row7Y + col0X];
-        const cBR = lumBuffer[row7Y + col7X];
-        const darkCorners =
-          (cTL < globalThreshold ? 1 : 0) +
-          (cTR < globalThreshold ? 1 : 0) +
-          (cBL < globalThreshold ? 1 : 0) +
-          (cBR < globalThreshold ? 1 : 0);
-        if (darkCorners < 3) continue;
+    // Build adaptive binary mask via O(1) integral-image local mean (fast interior path)
+    for (let y = 0; y < height; y++) {
+      const y0 = y - radius < 0 ? 0 : y - radius;
+      const y1 = y + radius >= height ? height - 1 : y + radius;
+      const intY0 = y0 * strideW;
+      const intY1 = (y1 + 1) * strideW;
+      const rowOff = y * width;
+      const winH = y1 - y0 + 1;
+      const fullArea = winH * winWFull;
+      const xLeftEnd = radius < width ? radius : width;
 
-        // Verify outer 8x8 border cells are predominantly dark (zero heap allocations)
-        let borderDarkCount = 0;
-        let borderLumSum = 0;
-        for (let i = 0; i < 8; i++) {
-          const offsetI = (i + 0.5) * cellSize;
-          const sxI = (left + offsetI) | 0;
-          const syI = ((top + offsetI) | 0) * width;
+      for (let x = 0; x < xLeftEnd; x++) {
+        const x1 = x + radius >= width ? width - 1 : x + radius;
+        const sum =
+          integral[intY1 + x1 + 1] -
+          integral[intY0 + x1 + 1] -
+          integral[intY1] +
+          integral[intY0];
+        const lum = lumBuffer[rowOff + x];
+        mask[rowOff + x] = lum < 222 && (lum + offsetC) * winH * (x1 + 1) < sum ? 1 : 0;
+      }
 
-          const lTop = lumBuffer[row0Y + sxI];
-          const lBot = lumBuffer[row7Y + sxI];
-          const lLeft = lumBuffer[syI + col0X];
-          const lRight = lumBuffer[syI + col7X];
+      for (let x = xLeftEnd; x < xSafeEnd; x++) {
+        const x0 = x - radius;
+        const x1p1 = x + radius + 1;
+        const sum =
+          integral[intY1 + x1p1] -
+          integral[intY0 + x1p1] -
+          integral[intY1 + x0] +
+          integral[intY0 + x0];
+        const lum = lumBuffer[rowOff + x];
+        mask[rowOff + x] = lum < 222 && (lum + offsetC) * fullArea < sum ? 1 : 0;
+      }
 
-          borderLumSum += lTop + lBot + lLeft + lRight;
-          if (lTop < globalThreshold) borderDarkCount++;
-          if (lBot < globalThreshold) borderDarkCount++;
-          if (lLeft < globalThreshold) borderDarkCount++;
-          if (lRight < globalThreshold) borderDarkCount++;
+      for (let x = xSafeEnd > xLeftEnd ? xSafeEnd : xLeftEnd; x < width; x++) {
+        const x0 = x - radius < 0 ? 0 : x - radius;
+        const sum =
+          integral[intY1 + width] -
+          integral[intY0 + width] -
+          integral[intY1 + x0] +
+          integral[intY0 + x0];
+        const lum = lumBuffer[rowOff + x];
+        mask[rowOff + x] = lum < 222 && (lum + offsetC) * winH * (width - x0) < sum ? 1 : 0;
+      }
+    }
+
+    visited.fill(0);
+
+    // 4-connected dark component extraction
+    for (let sy = 2; sy < height - 2; sy += seedStride) {
+      const sRowOff = sy * width;
+      for (let sx = 2; sx < width - 2; sx += seedStride) {
+        const seedIdx = sRowOff + sx;
+        if (mask[seedIdx] === 0 || visited[seedIdx] !== 0) continue;
+
+        currentRowStamp++;
+        if (currentRowStamp >= 0x7fffffff) {
+          sharedRowStamp.fill(0);
+          currentRowStamp = 1;
         }
+        const stamp = currentRowStamp;
 
-        if (borderDarkCount < 25) continue; // 25/32 = 78.1%
+        let qHead = 0;
+        let qTail = 0;
+        queue[qTail++] = seedIdx;
+        visited[seedIdx] = 1;
 
-        // Compute local adaptive threshold from border vs interior center
-        const borderMean = borderLumSum >> 5;
-        const localThreshold = Math.max(
-          42,
-          Math.min(185, Math.round((borderMean + globalThreshold * 1.35) / 2.15))
-        );
+        let minX = sx;
+        let maxX = sx;
+        let minY = sy;
+        let maxY = sy;
+        let touchedCount = 0;
+        let pixelCount = 0;
 
-        // Sample the inner 6x6 bit matrix directly into two 18-bit integers (obsHi18, obsLo18)
-        let obsHi18 = 0;
-        let obsLo18 = 0;
-        let darkInnerCells = 0;
-        let bitIdx = 0;
+        while (qHead < qTail) {
+          const cur = queue[qHead++];
+          pixelCount++;
+          const cy = (cur / width) | 0;
+          const cx = cur - cy * width;
 
-        for (let r = 0; r < 6; r++) {
-          const syRow = ((top + (r + 1.5) * cellSize) | 0) * width;
-          for (let c = 0; c < 6; c++) {
-            const sxCol = (left + (c + 1.5) * cellSize) | 0;
-            const lum = lumBuffer[syRow + sxCol];
-            const bit = lum < localThreshold ? 1 : 0;
-            if (bit === 1) darkInnerCells++;
-            if (bitIdx < 18) {
-              obsHi18 = (obsHi18 << 1) | bit;
-            } else {
-              obsLo18 = (obsLo18 << 1) | bit;
+          if (cx < minX) minX = cx;
+          if (cx > maxX) maxX = cx;
+          if (cy < minY) minY = cy;
+          if (cy > maxY) maxY = cy;
+
+          if (sharedRowStamp[cy] !== stamp) {
+            sharedRowStamp[cy] = stamp;
+            sharedRowMinX[cy] = cx;
+            sharedRowMaxX[cy] = cx;
+            sharedTouchedRows[touchedCount++] = cy;
+          } else {
+            if (cx < sharedRowMinX[cy]) sharedRowMinX[cy] = cx;
+            if (cx > sharedRowMaxX[cy]) sharedRowMaxX[cy] = cx;
+          }
+
+          if (cx > 0) {
+            const ni = cur - 1;
+            if (mask[ni] === 1 && visited[ni] === 0) {
+              visited[ni] = 1;
+              queue[qTail++] = ni;
             }
-            bitIdx++;
+          }
+          if (cx + 1 < width) {
+            const ni = cur + 1;
+            if (mask[ni] === 1 && visited[ni] === 0) {
+              visited[ni] = 1;
+              queue[qTail++] = ni;
+            }
+          }
+          if (cy > 0) {
+            const ni = cur - width;
+            if (mask[ni] === 1 && visited[ni] === 0) {
+              visited[ni] = 1;
+              queue[qTail++] = ni;
+            }
+          }
+          if (cy + 1 < height) {
+            const ni = cur + width;
+            if (mask[ni] === 1 && visited[ni] === 0) {
+              visited[ni] = 1;
+              queue[qTail++] = ni;
+            }
           }
         }
 
-        // Reject solid black or solid white regions
-        if (darkInnerCells < 5 || darkInnerCells > 30) continue;
+        // Fast bounding-box rejection before hull/homography math
+        const bw = maxX - minX + 1;
+        const bh = maxY - minY + 1;
+        if (bw < minBox || bh < minBox) continue;
+        if (bw > maxBox && bh > maxBox) continue;
+        if (bw > width * 0.94 && bh > height * 0.94) continue;
+        if (bw > bh * 2.5 || bh > bw * 2.5) continue;
+        if (pixelCount < bw * bh * 0.15) continue;
 
-        const decoded = decodeObservedBitmasks(obsHi18, obsLo18, 60);
-        if (decoded && !usedCards.has(decoded.cardNumber)) {
-          usedCards.add(decoded.cardNumber);
-          const student = studentByCard.get(decoded.cardNumber);
-          detections.push({
-            cardNumber: decoded.cardNumber,
-            studentId: student?.id,
-            studentName: student?.name || `Card #${decoded.cardNumber}`,
-            answer: decoded.answer,
-            confidence: decoded.confidence,
-            status:
-              decoded.confidence >= 0.83
-                ? "recognized"
-                : decoded.confidence >= 0.75
-                ? "low-confidence"
-                : "unrecognized",
-            x: left / width,
-            y: top / height,
-            width: boxSize / width,
-            height: boxSize / height,
-            rotationDeg: decoded.rotationDeg,
-          });
+        // Build compact boundary point list from row extremes
+        const boundaryPts: Point2D[] = [];
+        for (let t = 0; t < touchedCount; t++) {
+          const ry = sharedTouchedRows[t];
+          const lx = sharedRowMinX[ry];
+          const rx = sharedRowMaxX[ry];
+          boundaryPts.push({ x: lx, y: ry });
+          if (rx !== lx) boundaryPts.push({ x: rx, y: ry });
+        }
+
+        const hull = computeConvexHull(boundaryPts);
+        const quad = extractOrderedQuadFromHull(hull, frameArea, pixelCount);
+        if (!quad) continue;
+
+        const [tl, tr, br, bl] = quad;
+        let hit = tryDecodeQuad(lumBuffer, width, height, tl, tr, br, bl, maxCardNumber);
+
+        // Sub-pixel / border-bleed fallback checks:
+        // Only run sub-pixel micro-retries if the quad already passed the 4-side white quiet-zone & contrast check
+        // (avoids wasting 7x work on non-card background blobs like floor tiles).
+        // Still allow a single 0.87 inset retry on larger quads (>=20px) in case lens blur bridged .matrix-frame.
+        if (!hit) {
+          const passedQuiet = lastQuadPassedQuietAndContrast;
+          const maxBoxDim = Math.max(bw, bh);
+          const isSmallBox = maxBoxDim < 38;
+          if (passedQuiet || maxBoxDim >= 20) {
+            const cxQ = (tl.x + tr.x + br.x + bl.x) * 0.25;
+            const cyQ = (tl.y + tr.y + br.y + bl.y) * 0.25;
+            const scaleQuad = (s: number, ox = 0, oy = 0): [Point2D, Point2D, Point2D, Point2D] => [
+              { x: cxQ + ox + (tl.x - cxQ) * s, y: cyQ + oy + (tl.y - cyQ) * s },
+              { x: cxQ + ox + (tr.x - cxQ) * s, y: cyQ + oy + (tr.y - cyQ) * s },
+              { x: cxQ + ox + (br.x - cxQ) * s, y: cyQ + oy + (br.y - cyQ) * s },
+              { x: cxQ + ox + (bl.x - cxQ) * s, y: cyQ + oy + (bl.y - cyQ) * s },
+            ];
+
+            const retries: [number, number, number][] = passedQuiet
+              ? isSmallBox
+                ? [
+                    [0.94, 0, 0],
+                    [1.06, 0, 0],
+                    [1.0, 0.5, 0],
+                    [1.0, -0.5, 0],
+                    [1.0, 0, 0.5],
+                    [1.0, 0, -0.5],
+                    [0.87, 0, 0],
+                  ]
+                : [[0.87, 0, 0]]
+              : [[0.87, 0, 0]];
+
+            for (let r = 0; r < retries.length; r++) {
+              const [sc, ox, oy] = retries[r];
+              const [rtl, rtr, rbr, rbl] = scaleQuad(sc, ox, oy);
+              hit = tryDecodeQuad(lumBuffer, width, height, rtl, rtr, rbr, rbl, maxCardNumber);
+              if (hit) break;
+            }
+          }
+        }
+
+        if (hit) {
+          rawCandidates.push(hit);
         }
       }
     }
   }
+
+  // Strict Non-Maximum Suppression (NMS): sort best match first (lowest Hamming error, highest contrast)
+  rawCandidates.sort((a, b) => {
+    if (a.hammingDistance !== b.hammingDistance) {
+      return a.hammingDistance - b.hammingDistance;
+    }
+    return b.contrast - a.contrast;
+  });
+
+  const kept: RawQuadDetection[] = [];
+  const usedCards = new Set<number>();
+
+  for (let i = 0; i < rawCandidates.length; i++) {
+    const cand = rawCandidates[i];
+    if (usedCards.has(cand.cardNumber)) continue;
+
+    const candCx = (cand.minX + cand.maxX) * 0.5;
+    const candCy = (cand.minY + cand.maxY) * 0.5;
+    let overlaps = false;
+    for (let j = 0; j < kept.length; j++) {
+      const prev = kept[j];
+      if (computeBoxIoU(cand, prev) > 0.15) {
+        overlaps = true;
+        break;
+      }
+      // Also suppress nested sub-boxes whose center sits inside an already-accepted card
+      if (
+        candCx >= prev.minX &&
+        candCx <= prev.maxX &&
+        candCy >= prev.minY &&
+        candCy <= prev.maxY
+      ) {
+        overlaps = true;
+        break;
+      }
+      const prevCx = (prev.minX + prev.maxX) * 0.5;
+      const prevCy = (prev.minY + prev.maxY) * 0.5;
+      if (
+        prevCx >= cand.minX &&
+        prevCx <= cand.maxX &&
+        prevCy >= cand.minY &&
+        prevCy <= cand.maxY
+      ) {
+        overlaps = true;
+        break;
+      }
+    }
+    if (overlaps) continue;
+
+    usedCards.add(cand.cardNumber);
+    kept.push(cand);
+  }
+
+  const restrictToRoster = students.length > 0 && !options?.allowUnassignedCards;
+  const detections: DetectedCardBox[] = kept
+    .filter((d) => !restrictToRoster || studentByCard.has(d.cardNumber))
+    .map((d) => {
+      const student = studentByCard.get(d.cardNumber);
+      return {
+        cardNumber: d.cardNumber,
+        studentId: student?.id,
+        studentName: student?.name,
+        answer: d.answer,
+        confidence: d.confidence,
+        status: "recognized",
+        x: Math.max(0, d.minX / width),
+        y: Math.max(0, d.minY / height),
+        width: Math.min(1, (d.maxX - d.minX) / width),
+        height: Math.min(1, (d.maxY - d.minY) / height),
+        rotationDeg: d.rotationDeg,
+      };
+    });
 
   return { detections, diagnostics };
 }

@@ -7848,6 +7848,7 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
 
   const sumoWsRooms = new Map<string, Set<GenericRoomWsClient>>();
   const tttWsRooms = new Map<string, Set<GenericRoomWsClient>>();
+  const hamscanWsRooms = new Map<string, Set<GenericRoomWsClient>>();
 
   function broadcastRoomWs(
     roomMap: Map<string, Set<GenericRoomWsClient>>,
@@ -8028,6 +8029,24 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
     delete nextEntry.forceEmptyResponses;
 
     hamscanRoomsMemory.set(cleanCode, nextEntry);
+
+    // Bridge HTTP fallback updates immediately to any connected /ws/hamscan peers
+    if (incoming.isHostSnapshot) {
+      broadcastRoomWs(
+        hamscanWsRooms,
+        cleanCode,
+        { type: "host_state", room: nextEntry, serverNow: Date.now() },
+        { onlyStudents: true }
+      );
+    } else if (incoming.responses || incoming.remoteCommand || incoming.phoneConnected) {
+      broadcastRoomWs(
+        hamscanWsRooms,
+        cleanCode,
+        { type: "phone_update", room: nextEntry, serverNow: Date.now() },
+        { onlyHost: true }
+      );
+    }
+
     return res.json({ exists: true, roomCode: cleanCode, room: nextEntry });
   });
 
@@ -11200,9 +11219,20 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     const distPath = fs.existsSync(path.join(process.cwd(), "dist"))
       ? path.join(process.cwd(), "dist")
       : SERVER_DIR;
-    app.use(express.static(distPath, { maxAge: "7d" }));
+    app.use(
+      express.static(distPath, {
+        index: false,
+        maxAge: "7d",
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith(".html")) {
+            res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+          }
+        },
+      })
+    );
     app.use(express.static(PUBLIC_DIR, { maxAge: "1d" }));
     app.get("*", (req, res) => {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
@@ -11244,6 +11274,11 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     maxPayload: 512 * 1024,
     perMessageDeflate: false,
   });
+  const hamscanWss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 512 * 1024,
+    perMessageDeflate: false,
+  });
   const hammyLiveWss = new WebSocketServer({
     noServer: true,
     maxPayload: 2 * 1024 * 1024,
@@ -11275,6 +11310,10 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
       } else if (reqUrl.pathname === "/ws/magic-ball") {
         magicBallWss.handleUpgrade(request, socket, head, (ws) => {
           magicBallWss.emit("connection", ws, request, reqUrl);
+        });
+      } else if (reqUrl.pathname === "/ws/hamscan") {
+        hamscanWss.handleUpgrade(request, socket, head, (ws) => {
+          hamscanWss.emit("connection", ws, request, reqUrl);
         });
       } else if (reqUrl.pathname === "/ws/hammy-live") {
         hammyLiveWss.handleUpgrade(request, socket, head, (ws) => {
@@ -11318,6 +11357,7 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     sweepRoomMap(tttWsRooms);
     sweepRoomMap(treasureGoWsRooms);
     sweepRoomMap(magicBallWsRooms);
+    sweepRoomMap(hamscanWsRooms);
   }, 25000);
   allWsHeartbeat.unref?.();
 
@@ -12377,6 +12417,334 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
 
     ws.on("close", detach);
     ws.on("error", detach);
+  });
+
+  // ============================================================================
+  // REAL-TIME WEBSOCKET + LAN/HOTSPOT WEBRTC SIGNALING HUB: HAMSCAN (/ws/hamscan)
+  // ============================================================================
+  hamscanWss.on("connection", (ws: WebSocket, _req: any, reqUrl?: URL) => {
+    const client: GenericRoomWsClient = {
+      ws,
+      roomCode: "",
+      peerId: "",
+      isHost: false,
+      isAlive: true,
+    };
+
+    const detachClient = () => {
+      if (!client.roomCode) return;
+      const leftRoom = client.roomCode;
+      const leftId = client.peerId;
+      const set = hamscanWsRooms.get(leftRoom);
+      if (set) {
+        set.delete(client);
+        if (set.size === 0) {
+          hamscanWsRooms.delete(leftRoom);
+        } else if (leftId) {
+          broadcastRoomWs(
+            hamscanWsRooms,
+            leftRoom,
+            { type: "peer_left", peerId: leftId, isHost: client.isHost },
+            { excludeWs: ws }
+          );
+        }
+      }
+      client.roomCode = "";
+    };
+
+    const sendSnapshot = (cleanCode: string) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const entry = hamscanRoomsMemory.get(cleanCode);
+      const isFresh =
+        entry && !entry.closed && Date.now() - (entry.updatedAt || 0) < ROOM_ACTIVE_TTL_MS;
+      try {
+        ws.send(
+          JSON.stringify({
+            type: "snapshot",
+            exists: Boolean(isFresh),
+            serverNow: Date.now(),
+            room: isFresh ? entry : null,
+          })
+        );
+      } catch {}
+    };
+
+    const attachClient = (rawCode: string, peerId: string, isHost: boolean) => {
+      const cleanCode = normalizeRoomCodeParam(rawCode);
+      if (!cleanCode) return null;
+      if (client.roomCode && client.roomCode !== cleanCode) {
+        detachClient();
+      }
+      client.roomCode = cleanCode;
+      client.peerId = String(peerId || "").trim();
+      client.isHost = Boolean(isHost);
+      let set = hamscanWsRooms.get(cleanCode);
+      if (!set) {
+        set = new Set();
+        hamscanWsRooms.set(cleanCode, set);
+      }
+      set.add(client);
+
+      if (client.isHost) {
+        const phonePeerIds: string[] = [];
+        set.forEach((c) => {
+          if (!c.isHost && c.peerId && c.peerId !== client.peerId) {
+            phonePeerIds.push(c.peerId);
+          }
+        });
+        if (phonePeerIds.length > 0 && ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: "peer_list", peerIds: phonePeerIds }));
+          } catch {}
+        }
+      } else {
+        // Mark phone connected immediately in authoritative room state
+        const now = Date.now();
+        const prev = hamscanRoomsMemory.get(cleanCode) || {
+          roomCode: cleanCode,
+          questionIndex: 0,
+          totalQuestions: 1,
+          revealed: false,
+          students: [],
+          responses: {},
+        };
+        const updated = {
+          ...prev,
+          roomCode: cleanCode,
+          phoneConnected: true,
+          gameStarted: true,
+          phoneJoinedAt: prev.phoneJoinedAt || now,
+          lastPhonePingAt: now,
+          updatedAt: now,
+        };
+        hamscanRoomsMemory.set(cleanCode, updated);
+
+        if (client.peerId) {
+          broadcastRoomWs(
+            hamscanWsRooms,
+            cleanCode,
+            {
+              type: "peer_joined",
+              peerId: client.peerId,
+              isHost: false,
+              phoneConnected: true,
+              gameStarted: true,
+              phoneJoinedAt: now,
+              lastPhonePingAt: now,
+            },
+            { onlyHost: true, excludeWs: ws }
+          );
+        }
+      }
+      return cleanCode;
+    };
+
+    if (reqUrl) {
+      const qRoom = reqUrl.searchParams.get("room") || "";
+      const qPeerId = reqUrl.searchParams.get("peerId") || "";
+      const qIsHost = reqUrl.searchParams.get("isHost") === "1";
+      const attached = attachClient(qRoom, qPeerId, qIsHost);
+      if (attached) {
+        sendSnapshot(attached);
+      }
+    }
+
+    ws.on("pong", () => {
+      client.isAlive = true;
+    });
+
+    ws.on("message", (raw) => {
+      client.isAlive = true;
+      let msg: any = null;
+      try {
+        msg = JSON.parse(typeof raw === "string" ? raw : raw.toString("utf8"));
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== "object") return;
+      const now = Date.now();
+      const msgType = String(msg.type || "");
+
+      if (msgType === "ping") {
+        if (ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({ type: "pong", serverNow: now, clientTs: msg.clientTs || 0 }));
+          } catch {}
+        }
+        return;
+      }
+
+      if (msgType === "join") {
+        const cleanCode = attachClient(msg.roomCode, msg.peerId, Boolean(msg.isHost));
+        if (cleanCode) {
+          sendSnapshot(cleanCode);
+        }
+        return;
+      }
+
+      const activeCode = normalizeRoomCodeParam(msg.roomCode || client.roomCode);
+      if (!activeCode) return;
+
+      if (msgType === "rtc_offer" || msgType === "rtc_answer" || msgType === "rtc_ice") {
+        relayRoomRtcSignal(
+          hamscanWsRooms,
+          activeCode,
+          String(msg.targetPeerId || "").trim(),
+          { ...msg, roomCode: activeCode, fromPeerId: client.peerId || msg.fromPeerId || "" },
+          ws
+        );
+        return;
+      }
+
+      if (msgType === "request_snapshot") {
+        sendSnapshot(activeCode);
+        return;
+      }
+
+      if (msgType === "host_state") {
+        const incoming = msg.room || {};
+        if (incoming.closed) {
+          hamscanRoomsMemory.delete(activeCode);
+          return;
+        }
+        const prev = hamscanRoomsMemory.get(activeCode) || {
+          roomCode: activeCode,
+          questionIndex: 0,
+          totalQuestions: 1,
+          revealed: false,
+          students: [],
+          responses: {},
+          phoneConnected: false,
+        };
+        const incomingQId = incoming.activeQuestion?.id;
+        const prevQId = prev.activeQuestion?.id;
+        const questionChanged = Boolean(incomingQId && prevQId && incomingQId !== prevQId);
+
+        let mergedResponses = prev.responses || {};
+        if (msg.clearResponses || incoming.clearResponses || questionChanged) {
+          mergedResponses = incoming.responses || {};
+        } else if (incoming.responses && typeof incoming.responses === "object") {
+          mergedResponses = {
+            ...(prev.responses || {}),
+            ...incoming.responses,
+          };
+        }
+
+        const nextEntry: Record<string, any> = {
+          ...prev,
+          ...incoming,
+          roomCode: activeCode,
+          responses: mergedResponses,
+          updatedAt: now,
+        };
+        delete nextEntry.clearResponses;
+        delete nextEntry.isHostSnapshot;
+        delete nextEntry.forceEmptyResponses;
+
+        hamscanRoomsMemory.set(activeCode, nextEntry);
+
+        const skipIds = Array.isArray(msg.skipPeerIds)
+          ? new Set<string>(msg.skipPeerIds.map((x: any) => String(x)))
+          : undefined;
+        broadcastRoomWs(
+          hamscanWsRooms,
+          activeCode,
+          { type: "host_state", room: nextEntry, serverNow: now },
+          { onlyStudents: true, excludeWs: ws, skipPeerIds: skipIds }
+        );
+        return;
+      }
+
+      if (msgType === "scan_delta") {
+        const batch = Array.isArray(msg.batch) ? msg.batch : [];
+        const prev = hamscanRoomsMemory.get(activeCode) || {
+          roomCode: activeCode,
+          questionIndex: 0,
+          totalQuestions: 1,
+          revealed: false,
+          students: [],
+          responses: {},
+          phoneConnected: true,
+        };
+        const mergedResponses: Record<string, any> = { ...(prev.responses || {}) };
+        for (let i = 0; i < batch.length; i++) {
+          const item = batch[i];
+          if (item && typeof item.cardNumber === "number") {
+            const key = String(item.studentId || `card_${item.cardNumber}`);
+            mergedResponses[key] = item;
+          }
+        }
+        const nextEntry: Record<string, any> = {
+          ...prev,
+          roomCode: activeCode,
+          responses: mergedResponses,
+          phoneConnected: true,
+          gameStarted: true,
+          lastPhonePingAt: now,
+          updatedAt: now,
+        };
+        hamscanRoomsMemory.set(activeCode, nextEntry);
+
+        if (!msg.skipHostRelay) {
+          broadcastRoomWs(
+            hamscanWsRooms,
+            activeCode,
+            {
+              type: "scan_delta",
+              roomCode: activeCode,
+              questionId: msg.questionId || prev.activeQuestion?.id || "",
+              batch,
+              phoneConnected: true,
+              lastPhonePingAt: now,
+              serverNow: now,
+            },
+            { onlyHost: true, excludeWs: ws }
+          );
+        }
+        return;
+      }
+
+      if (msgType === "remote_cmd" && msg.remoteCommand) {
+        const prev = hamscanRoomsMemory.get(activeCode) || {
+          roomCode: activeCode,
+          questionIndex: 0,
+          totalQuestions: 1,
+          revealed: false,
+          students: [],
+          responses: {},
+          phoneConnected: true,
+        };
+        const nextEntry: Record<string, any> = {
+          ...prev,
+          roomCode: activeCode,
+          remoteCommand: msg.remoteCommand,
+          phoneConnected: true,
+          lastPhonePingAt: now,
+          updatedAt: now,
+          ...(msg.remoteCommand.type === "reset" ? { responses: {} } : {}),
+        };
+        hamscanRoomsMemory.set(activeCode, nextEntry);
+
+        if (!msg.skipHostRelay) {
+          broadcastRoomWs(
+            hamscanWsRooms,
+            activeCode,
+            {
+              type: "remote_cmd",
+              roomCode: activeCode,
+              remoteCommand: msg.remoteCommand,
+              phoneConnected: true,
+              lastPhonePingAt: now,
+              serverNow: now,
+            },
+            { onlyHost: true, excludeWs: ws }
+          );
+        }
+      }
+    });
+
+    ws.on("close", detachClient);
+    ws.on("error", detachClient);
   });
 
   httpServer.on("error", (err) => {

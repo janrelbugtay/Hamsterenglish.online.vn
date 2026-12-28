@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   ArrowLeft,
+  ArrowRight,
   Camera,
   ChevronLeft,
   ChevronRight,
@@ -16,6 +17,7 @@ import {
   RotateCcw,
   Smartphone,
   Trash2,
+  Trophy,
   Users,
   Volume2,
   VolumeX,
@@ -28,7 +30,7 @@ import {
   GripVertical,
   MoreVertical,
   Search,
-  BookOpen,
+  Clock,
   Check,
   X,
 } from "lucide-react";
@@ -71,9 +73,33 @@ import {
 } from "../utils/hamscanEngine";
 import { HamScanCardGenerator } from "../components/HamScanCardGenerator";
 import { HamScanCameraModal } from "../components/HamScanCameraModal";
+import { ClassroomRealtimeClient } from "../utils/classroomRealtime";
+import {
+  HamScanSetupLobby,
+  HamScanMatchFormat,
+  HamScanQuestionOrder,
+} from "../components/HamScanSetupLobby";
+import {
+  HamScanRevealOverlay,
+  HamScanPodiumOverlay,
+} from "../components/HamScanRevealAndPodium";
+import {
+  CAMERA_ZOOM_PRESETS,
+  DEFAULT_CAMERA_ZOOM,
+  HardwareZoomCaps,
+  applyHardwareZoomConstraint,
+  clampCameraZoom,
+  computeZoomSplit,
+  computeZoomViewportGeometry,
+  formatCameraZoom,
+  projectCanvasBoxToViewport,
+  readHardwareZoomCaps,
+  sliderPosToZoom,
+  zoomToSliderPos,
+} from "../utils/cameraZoom";
 
-type NavSection = "live-session" | "roster-questions" | "answer-cards";
-type HostFlowStage = "pick-class" | "class-roster" | "qr-lobby" | "live-quiz";
+type NavSection = "live-session" | "classes" | "answer-cards";
+type HostFlowStage = "setup" | "qr-lobby" | "live-quiz";
 
 interface HamScanProps {
   onViewChange: (view: ViewState) => void;
@@ -326,6 +352,7 @@ interface CloudRoomState {
     correctAnswer: AnswerChoice;
   };
   revealed: boolean;
+  showPodium?: boolean;
   students: {
     id: string;
     name: string;
@@ -337,7 +364,7 @@ interface CloudRoomState {
   phoneJoinedAt?: number;
   lastPhonePingAt?: number;
   remoteCommand?: {
-    type: "reveal" | "next" | "prev" | "reset";
+    type: "reveal" | "next" | "prev" | "reset" | "podium" | "continue" | "close-podium";
     nonce: number;
   } | null;
 }
@@ -419,13 +446,19 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     return "";
   }, [initialGame]);
 
-  const [activeNav, setActiveNav] = useState<NavSection>(
-    initialGame?.editMode ? "roster-questions" : "live-session"
-  );
-  const [hostStage, setHostStage] = useState<HostFlowStage>("pick-class");
-  const hostStageRef = useRef<HostFlowStage>("pick-class");
+  const [activeNav, setActiveNav] = useState<NavSection>("live-session");
+  const [classesSubView, setClassesSubView] = useState<"list" | "roster">("list");
+  const [hostStage, setHostStage] = useState<HostFlowStage>("setup");
+  const hostStageRef = useRef<HostFlowStage>("setup");
   hostStageRef.current = hostStage;
   const qrLobbyOpenedAtRef = useRef<number>(0);
+
+  // Treasure Go–style Live Quiz Setup State
+  const [matchFormat, setMatchFormat] = useState<HamScanMatchFormat>("solo");
+  const [teamCount, setTeamCount] = useState<number>(2);
+  const [timeLimitMinutes, setTimeLimitMinutes] = useState<number>(0); // 0 = Off, up to 60 = 1 hr
+  const [questionOrder, setQuestionOrder] = useState<HamScanQuestionOrder>("ordered");
+  const [remainingTimeSec, setRemainingTimeSec] = useState<number | null>(null);
 
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [isRosterFullscreenOverlay, setIsRosterFullscreenOverlay] = useState<boolean>(false);
@@ -852,7 +885,10 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
   // Host Live Session State
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState<number>(0);
-  const [hideNamesOnProjector, setHideNamesOnProjector] = useState<boolean>(false);
+  const [hideStudentAnswers, setHideStudentAnswers] = useState<boolean>(true);
+  const [showRevealOverlay, setShowRevealOverlay] = useState<boolean>(false);
+  const [showPodiumOverlay, setShowPodiumOverlay] = useState<boolean>(false);
+  const [excludedStudentIds, setExcludedStudentIds] = useState<string[]>([]);
   const [allowRescanUpdate] = useState<boolean>(true);
   const [isScannerModalOpen, setIsScannerModalOpen] = useState<boolean>(false);
   const [showConfetti, setShowConfetti] = useState<boolean>(false);
@@ -861,24 +897,48 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     return generateHamScanRoomCode();
   });
 
+  // Reset student exclusions whenever teacher selects a different class
+  const prevSelectedClassIdRef = useRef<string>(selectedClassId);
+  useEffect(() => {
+    if (prevSelectedClassIdRef.current !== selectedClassId) {
+      prevSelectedClassIdRef.current = selectedClassId;
+      setExcludedStudentIds([]);
+    }
+  }, [selectedClassId]);
+
+  const handleToggleExcludeStudent = useCallback((studentId: string) => {
+    setExcludedStudentIds((prev) =>
+      prev.includes(studentId)
+        ? prev.filter((id) => id !== studentId)
+        : [...prev, studentId]
+    );
+  }, []);
+
   const [sessionResults, setSessionResults] = useState<Record<string, QuestionSessionResult>>({});
   const [phoneConnected, setPhoneConnected] = useState<boolean>(false);
   const [lastPhonePingAt, setLastPhonePingAt] = useState<number | null>(null);
   const lastProcessedCommandNonceRef = useRef<number>(0);
 
-  // Roster & Questions Editor State
+  // Class Roster Inline Add Student State
   const [newClassName, setNewClassName] = useState("");
   const [newStudentName, setNewStudentName] = useState("");
   const [bulkStudentsText, setBulkStudentsText] = useState("");
   const [showBulkAddStudents, setShowBulkAddStudents] = useState(false);
 
-  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
-  const [qText, setQText] = useState("");
-  const [optA, setOptA] = useState("");
-  const [optB, setOptB] = useState("");
-  const [optC, setOptC] = useState("");
-  const [optD, setOptD] = useState("");
-  const [correctAns, setCorrectAns] = useState<AnswerChoice>("A");
+  // Live Quiz Countdown Timer (runs when timeLimitMinutes > 0 and quiz is live)
+  useEffect(() => {
+    if (activeNav !== "live-session" || hostStage !== "live-quiz" || timeLimitMinutes <= 0) {
+      return;
+    }
+    setRemainingTimeSec((prev) => (prev === null ? timeLimitMinutes * 60 : prev));
+    const timerId = window.setInterval(() => {
+      setRemainingTimeSec((prev) => {
+        if (prev === null) return timeLimitMinutes * 60;
+        return prev > 0 ? prev - 1 : 0;
+      });
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [activeNav, hostStage, timeLimitMinutes]);
 
   // Import custom questions if launched from Universal Game Creator / Library / GameModeModal
   useEffect(() => {
@@ -1005,12 +1065,23 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     [classes, selectedClassId]
   );
 
-  const classStudents = useMemo(
+  const excludedStudentSet = useMemo(
+    () => new Set(excludedStudentIds),
+    [excludedStudentIds]
+  );
+
+  const allClassStudents = useMemo(
     () =>
       students
         .filter((s) => s.classId === activeClass?.id)
         .sort((a, b) => a.cardNumber - b.cardNumber),
     [students, activeClass]
+  );
+
+  // Active Live Quiz roster (respects teacher's per-student inclusion/exclusion selection)
+  const classStudents = useMemo(
+    () => allClassStudents.filter((s) => !excludedStudentSet.has(s.id)),
+    [allClassStudents, excludedStudentSet]
   );
 
   const effectiveQuestions = useMemo(
@@ -1092,15 +1163,135 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       });
 
       if (nextRevealed) {
-        setShowConfetti(true);
-        window.setTimeout(() => setShowConfetti(false), 3200);
+        setShowPodiumOverlay(false);
+        setShowRevealOverlay(true);
+      } else {
+        setShowRevealOverlay(false);
+        setShowPodiumOverlay(false);
       }
     },
     [activeQuestion, currentQuestionResult.revealed]
   );
 
+  const handleOpenPodiumOverlay = useCallback(() => {
+    setShowRevealOverlay(false);
+    setShowPodiumOverlay(true);
+    setShowConfetti(true);
+    window.setTimeout(() => setShowConfetti(false), 3800);
+  }, []);
+
+  const handleContinueToNextQuestion = useCallback(() => {
+    setShowRevealOverlay(false);
+    setShowPodiumOverlay(false);
+    setCurrentQuestionIndex((prev) =>
+      Math.min(effectiveQuestions.length - 1, prev + 1)
+    );
+  }, [effectiveQuestions.length]);
+
+  const hostRealtimeRef = useRef<ClassroomRealtimeClient | null>(null);
+  const hostPeerIdRef = useRef<string>(
+    `host_${Math.random().toString(36).slice(2, 8)}_${Date.now().toString(36)}`
+  );
+
+  // Stable refs so realtime socket/P2P never tears down when questions or reveal state change
+  const activeQuestionRef = useRef<HamScanQuestion | undefined>(activeQuestion);
+  activeQuestionRef.current = activeQuestion;
+  const classStudentsRef = useRef<HamScanStudent[]>(classStudents);
+  classStudentsRef.current = classStudents;
+  const effectiveQuestionsLenRef = useRef<number>(effectiveQuestions.length);
+  effectiveQuestionsLenRef.current = effectiveQuestions.length;
+  const currentQuestionIndexRef = useRef<number>(currentQuestionIndex);
+  currentQuestionIndexRef.current = currentQuestionIndex;
+  const currentQuestionResultRef = useRef<QuestionSessionResult>(currentQuestionResult);
+  currentQuestionResultRef.current = currentQuestionResult;
+  const showPodiumOverlayRef = useRef<boolean>(showPodiumOverlay);
+  showPodiumOverlayRef.current = showPodiumOverlay;
+  const handleToggleRevealRef = useRef(handleToggleReveal);
+  handleToggleRevealRef.current = handleToggleReveal;
+  const handleOpenPodiumRef = useRef(handleOpenPodiumOverlay);
+  handleOpenPodiumRef.current = handleOpenPodiumOverlay;
+  const handleContinueNextRef = useRef(handleContinueToNextQuestion);
+  handleContinueNextRef.current = handleContinueToNextQuestion;
+
+  const buildHostSnapshotPayload = useCallback(
+    (override?: Partial<CloudRoomState>): Partial<CloudRoomState> | null => {
+      const q = activeQuestionRef.current;
+      if (!q || !roomCode) return null;
+      return {
+        roomCode,
+        updatedAt: Date.now(),
+        questionIndex: currentQuestionIndexRef.current,
+        totalQuestions: effectiveQuestionsLenRef.current,
+        activeQuestion: {
+          id: q.id,
+          text: q.text,
+          options: q.options,
+          correctAnswer: q.correctAnswer,
+        },
+        revealed: currentQuestionResultRef.current.revealed,
+        showPodium: showPodiumOverlayRef.current,
+        students: classStudentsRef.current.map((s) => ({
+          id: s.id,
+          name: s.name,
+          cardNumber: s.cardNumber,
+        })),
+        responses: currentQuestionResultRef.current.responses,
+        ...(hostStageRef.current === "live-quiz" ? { gameStarted: true } : {}),
+        ...override,
+      };
+    },
+    [roomCode]
+  );
+
+  const pushHostStateToPeers = useCallback(
+    (opts?: { clearResponses?: boolean; includeHttpFallback?: boolean; override?: Partial<CloudRoomState> }) => {
+      if (isPhoneScannerMode || !roomCode) return;
+      const payload = buildHostSnapshotPayload(opts?.override);
+      if (!payload) return;
+
+      // 1. Instant Direct Wi-Fi / 4G-5G Hotspot P2P (~1-6ms) + TCP_NODELAY WebSocket (~15-35ms)
+      hostRealtimeRef.current?.broadcastFromHost({
+        type: "host_state",
+        roomCode,
+        room: payload,
+        ...(opts?.clearResponses ? { clearResponses: true } : {}),
+      });
+
+      // 2. Same-browser BroadcastChannel
+      if (typeof BroadcastChannel !== "undefined") {
+        try {
+          const bc = new BroadcastChannel(`hamscan_net_${roomCode}`);
+          bc.postMessage({ type: "room_state", room: payload });
+          bc.close();
+        } catch {}
+      }
+
+      // 3. Authoritative Express memory warm-up (runs on question/roster/reveal change, never on every scan)
+      if (opts?.includeHttpFallback !== false) {
+        fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...payload,
+            isHostSnapshot: true,
+            ...(opts?.clearResponses ? { clearResponses: true, forceEmptyResponses: true } : {}),
+          }),
+        }).catch(() => {});
+
+        // Persist room metadata to Firestore only on question/roster/reveal transitions (prevents scan write storms)
+        const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
+        setDoc(roomDocRef, payload, { merge: true }).catch(() => {});
+      }
+    },
+    [isPhoneScannerMode, roomCode, buildHostSnapshotPayload]
+  );
+  const pushHostStateToPeersRef = useRef(pushHostStateToPeers);
+  pushHostStateToPeersRef.current = pushHostStateToPeers;
+
   const handleClearCurrentQuestionResponses = useCallback(() => {
     if (!activeQuestion) return;
+    setShowRevealOverlay(false);
+    setShowPodiumOverlay(false);
     setSessionResults((prev) => ({
       ...prev,
       [activeQuestion.id]: {
@@ -1111,82 +1302,23 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       },
     }));
     if (roomCode && !isPhoneScannerMode) {
-      fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          roomCode,
-          clearResponses: true,
-          responses: {},
-          revealed: false,
-        }),
-      }).catch(() => {});
-      const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
-      setDoc(
-        roomDocRef,
-        {
-          responses: {},
-          revealed: false,
-          updatedAt: Date.now(),
-        },
-        { merge: true }
-      ).catch(() => {});
+      pushHostStateToPeersRef.current({
+        clearResponses: true,
+        includeHttpFallback: true,
+        override: { responses: {}, revealed: false, showPodium: false },
+      });
     }
   }, [activeQuestion, roomCode, isPhoneScannerMode]);
+  const handleClearResponsesRef = useRef(handleClearCurrentQuestionResponses);
+  handleClearResponsesRef.current = handleClearCurrentQuestionResponses;
 
   // ============================================================================
-  // HOST REAL-TIME MULTI-CHANNEL SYNC (Server API + BroadcastChannel + Firestore)
+  // HOST REAL-TIME MULTI-TIER SYNC (Direct Wi-Fi / 4G-5G Hotspot P2P -> /ws/hamscan -> HTTP/Firestore Fallback)
   // ============================================================================
-  const isPublishingFromHostRef = useRef(false);
-
-  // 1. Host publishes current question, student roster, and responses to Server, BroadcastChannel & Firestore
+  // 1. Host publishes question, roster, stage, reveal, or podium changes (NEVER triggered by incoming scans to prevent write storms!)
   useEffect(() => {
     if (isPhoneScannerMode || !activeQuestion || !roomCode) return;
-
-    isPublishingFromHostRef.current = true;
-    const payload: Partial<CloudRoomState> = {
-      roomCode,
-      updatedAt: Date.now(),
-      questionIndex: currentQuestionIndex,
-      totalQuestions: effectiveQuestions.length,
-      activeQuestion: {
-        id: activeQuestion.id,
-        text: activeQuestion.text,
-        options: activeQuestion.options,
-        correctAnswer: activeQuestion.correctAnswer,
-      },
-      revealed: currentQuestionResult.revealed,
-      students: classStudents.map((s) => ({
-        id: s.id,
-        name: s.name,
-        cardNumber: s.cardNumber,
-      })),
-      responses: currentQuestionResult.responses,
-      ...(hostStage === "live-quiz" ? { gameStarted: true } : {}),
-    };
-
-    // Channel A: Express Server Memory Store (works across all phones/tablets without auth)
-    fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...payload,
-        isHostSnapshot: true,
-      }),
-    }).catch(() => {});
-
-    // Channel B: Same-Browser BroadcastChannel
-    if (typeof BroadcastChannel !== "undefined") {
-      try {
-        const bc = new BroadcastChannel(`hamscan_net_${roomCode}`);
-        bc.postMessage({ type: "room_state", room: payload });
-        bc.close();
-      } catch {}
-    }
-
-    // Channel C: Firestore
-    const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
-    setDoc(roomDocRef, payload, { merge: true }).catch(() => {});
+    pushHostStateToPeers({ includeHttpFallback: true });
   }, [
     isPhoneScannerMode,
     roomCode,
@@ -1195,11 +1327,69 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     effectiveQuestions.length,
     activeQuestion,
     currentQuestionResult.revealed,
-    currentQuestionResult.responses,
+    showPodiumOverlay,
     classStudents,
+    pushHostStateToPeers,
   ]);
 
-  // Helper to apply incoming phone state/responses/commands on the Host
+  // Fast O(batch.length) delta merger for instant card appearance on Host screen
+  const applyScanBatchOnHost = useCallback(
+    (incomingList: ScannedResponse[], questionId?: string, pingTime?: number) => {
+      if (!incomingList || incomingList.length === 0) return;
+      const activeQ = activeQuestionRef.current;
+      if (!activeQ) return;
+      if (questionId && questionId !== activeQ.id) return;
+
+      setPhoneConnected(true);
+      if (pingTime) setLastPhonePingAt(pingTime);
+      if (hostStageRef.current === "qr-lobby") {
+        setHostStage("live-quiz");
+        setIsScannerModalOpen(false);
+        setIsRosterFullscreenOverlay(false);
+      }
+
+      const studentsList = classStudentsRef.current;
+      setSessionResults((prev) => {
+        const existing = prev[activeQ.id] || {
+          questionId: activeQ.id,
+          responses: {},
+          revealed: false,
+          startedAt: Date.now(),
+        };
+        let changed = false;
+        const merged = { ...existing.responses };
+        for (let i = 0; i < incomingList.length; i++) {
+          const item = incomingList[i];
+          if (!item || typeof item.cardNumber !== "number") continue;
+          const matchedStu = studentsList.find((s) => s.cardNumber === item.cardNumber);
+          const key = matchedStu ? matchedStu.id : item.studentId || `card_${item.cardNumber}`;
+          const curr = merged[key];
+          if (
+            !curr ||
+            curr.answer !== item.answer ||
+            (item.timestamp || 0) > (curr.timestamp || 0)
+          ) {
+            merged[key] = {
+              ...item,
+              studentId: key,
+            };
+            changed = true;
+          }
+        }
+        if (!changed) return prev;
+        return {
+          ...prev,
+          [activeQ.id]: {
+            ...existing,
+            responses: merged,
+          },
+        };
+      });
+    },
+    []
+  );
+
+  // Helper to apply incoming phone state/responses/commands on the Host (ref-backed, zero effect churn)
   const applyIncomingPhoneDataOnHost = useCallback(
     (data: CloudRoomState | null | undefined) => {
       if (!data) return;
@@ -1222,49 +1412,15 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         }
       }
 
+      const activeQ = activeQuestionRef.current;
       if (
-        activeQuestion &&
-        (!data.activeQuestion?.id || data.activeQuestion.id === activeQuestion.id) &&
+        activeQ &&
+        (!data.activeQuestion?.id || data.activeQuestion.id === activeQ.id) &&
         data.responses
       ) {
         const incomingList = Object.values(data.responses);
         if (incomingList.length > 0) {
-          if (hostStageRef.current === "qr-lobby") {
-            setHostStage("live-quiz");
-            setIsScannerModalOpen(false);
-            setIsRosterFullscreenOverlay(false);
-          }
-          setSessionResults((prev) => {
-            const existing = prev[activeQuestion.id] || {
-              questionId: activeQuestion.id,
-              responses: {},
-              revealed: false,
-              startedAt: Date.now(),
-            };
-            let changed = false;
-            const merged = { ...existing.responses };
-            incomingList.forEach((item) => {
-              if (!item || typeof item.cardNumber !== "number") return;
-              const matchedStu = classStudents.find((s) => s.cardNumber === item.cardNumber);
-              const key = matchedStu ? matchedStu.id : item.studentId || `card_${item.cardNumber}`;
-              const curr = merged[key];
-              if (!curr || curr.answer !== item.answer || (item.timestamp || 0) > (curr.timestamp || 0)) {
-                merged[key] = {
-                  ...item,
-                  studentId: key,
-                };
-                changed = true;
-              }
-            });
-            if (!changed) return prev;
-            return {
-              ...prev,
-              [activeQuestion.id]: {
-                ...existing,
-                responses: merged,
-              },
-            };
-          });
+          applyScanBatchOnHost(incomingList, data.activeQuestion?.id, pingTime || Date.now());
         }
       }
 
@@ -1275,32 +1431,103 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         lastProcessedCommandNonceRef.current = data.remoteCommand.nonce;
         const cmd = data.remoteCommand.type;
         if (cmd === "reveal") {
-          handleToggleReveal(true);
+          handleToggleRevealRef.current(true);
+        } else if (cmd === "podium") {
+          handleOpenPodiumRef.current();
+        } else if (cmd === "close-podium") {
+          setShowPodiumOverlay(false);
+        } else if (cmd === "continue") {
+          handleContinueNextRef.current();
         } else if (cmd === "next") {
+          setShowRevealOverlay(false);
+          setShowPodiumOverlay(false);
           setCurrentQuestionIndex((prev) =>
-            Math.min(effectiveQuestions.length - 1, prev + 1)
+            Math.min(effectiveQuestionsLenRef.current - 1, prev + 1)
           );
         } else if (cmd === "prev") {
+          setShowRevealOverlay(false);
+          setShowPodiumOverlay(false);
           setCurrentQuestionIndex((prev) => Math.max(0, prev - 1));
         } else if (cmd === "reset") {
-          handleClearCurrentQuestionResponses();
+          handleClearResponsesRef.current();
         }
       }
     },
-    [
-      activeQuestion,
-      classStudents,
-      effectiveQuestions.length,
-      handleToggleReveal,
-      handleClearCurrentQuestionResponses,
-    ]
+    [applyScanBatchOnHost]
   );
 
-  // 2. Host listens for scanned responses & remote commands across Server Polling, BroadcastChannel & Firestore
+  // 2. Persistent Host Realtime Client: Direct Wi-Fi / 4G-5G Hotspot P2P + /ws/hamscan + Adaptive HTTP/Firestore Fallback
   useEffect(() => {
     if (isPhoneScannerMode || !roomCode) return;
 
-    // A: Firestore listener
+    const rtClient = new ClassroomRealtimeClient({
+      wsPath: "/ws/hamscan",
+      roomCode,
+      peerId: hostPeerIdRef.current,
+      isHost: true,
+      onMessage: (msg) => {
+        if (!msg || typeof msg !== "object") return;
+        const now = Date.now();
+        if (msg.type === "peer_joined") {
+          setPhoneConnected(true);
+          setLastPhonePingAt(msg.lastPhonePingAt || now);
+          if (hostStageRef.current === "qr-lobby") {
+            setHostStage("live-quiz");
+            setIsScannerModalOpen(false);
+            setIsRosterFullscreenOverlay(false);
+          }
+          // Push authoritative question & student list immediately to the newly connected phone
+          pushHostStateToPeersRef.current({ includeHttpFallback: false });
+          return;
+        }
+        if (msg.type === "scan_delta" && Array.isArray(msg.batch)) {
+          applyScanBatchOnHost(
+            msg.batch as ScannedResponse[],
+            typeof msg.questionId === "string" ? msg.questionId : undefined,
+            msg.lastPhonePingAt || now
+          );
+          return;
+        }
+        if (msg.type === "remote_cmd" && msg.remoteCommand) {
+          applyIncomingPhoneDataOnHost({
+            roomCode,
+            phoneConnected: true,
+            lastPhonePingAt: msg.lastPhonePingAt || now,
+            remoteCommand: msg.remoteCommand,
+          } as CloudRoomState);
+          return;
+        }
+        if ((msg.type === "snapshot" || msg.type === "phone_update") && msg.room) {
+          applyIncomingPhoneDataOnHost(msg.room as CloudRoomState);
+        }
+      },
+      onConnectionChange: ({ wsOpen, lanPeers }) => {
+        if (wsOpen || lanPeers > 0) {
+          pushHostStateToPeersRef.current({ includeHttpFallback: false });
+        }
+      },
+    });
+    hostRealtimeRef.current = rtClient;
+    rtClient.connect();
+
+    // Backup Channel A: Same-browser BroadcastChannel (also responds to roomCodeValidator ping_host!)
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      try {
+        bc = new BroadcastChannel(`hamscan_net_${roomCode}`);
+        bc.onmessage = (ev) => {
+          if (ev?.data?.type === "ping_host") {
+            bc?.postMessage({ type: "pong_host", roomCode });
+          } else if (ev?.data?.type === "scan_delta" && Array.isArray(ev.data.batch)) {
+            applyScanBatchOnHost(ev.data.batch as ScannedResponse[], ev.data.questionId, Date.now());
+          } else if (ev?.data?.type === "phone_update" && ev.data.room) {
+            applyIncomingPhoneDataOnHost(ev.data.room as CloudRoomState);
+          }
+        };
+      } catch {}
+    }
+
+    // Backup Channel B: Firestore listener (only processes changes if P2P/WS missed anything)
     const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
     const unsub = onSnapshot(
       roomDocRef,
@@ -1311,23 +1538,9 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       () => {}
     );
 
-    // B: Same-browser BroadcastChannel listener (also responds to roomCodeValidator ping_host!)
-    let bc: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== "undefined") {
-      try {
-        bc = new BroadcastChannel(`hamscan_net_${roomCode}`);
-        bc.onmessage = (ev) => {
-          if (ev?.data?.type === "ping_host") {
-            bc?.postMessage({ type: "pong_host", roomCode });
-          } else if (ev?.data?.type === "phone_update" && ev.data.room) {
-            applyIncomingPhoneDataOnHost(ev.data.room as CloudRoomState);
-          }
-        };
-      } catch {}
-    }
-
-    // C: Fast Server API polling (guarantees unauthenticated phone scans arrive with zero Firestore dependency)
+    // Backup Channel C: Adaptive HTTP fallback poll — COMPLETELY IDLE while P2P or WebSocket is healthy!
     const pollInterval = window.setInterval(() => {
+      if (rtClient.isHealthy()) return;
       fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((res) => {
@@ -1336,16 +1549,20 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           }
         })
         .catch(() => {});
-    }, 650);
+    }, 1600);
 
     return () => {
+      rtClient.destroy();
+      if (hostRealtimeRef.current === rtClient) {
+        hostRealtimeRef.current = null;
+      }
       unsub();
       window.clearInterval(pollInterval);
       try {
         bc?.close();
       } catch {}
     };
-  }, [isPhoneScannerMode, roomCode, applyIncomingPhoneDataOnHost]);
+  }, [isPhoneScannerMode, roomCode, applyScanBatchOnHost, applyIncomingPhoneDataOnHost]);
 
   // ============================================================================
   // ROSTER & QUESTIONS MANAGEMENT HANDLERS (Two-Way Synced with Class Rewards)
@@ -1386,7 +1603,8 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     setNewClassStudentsText("");
     setShowAddClassModal(false);
     if (autoOpenRoster) {
-      setHostStage("class-roster");
+      setActiveNav("classes");
+      setClassesSubView("roster");
     }
   };
 
@@ -1529,9 +1747,9 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
     if (selectedClassId === classToDelete.id) {
       setSelectedClassId(nextDojo[0] ? String(nextDojo[0].id) : "");
-      if (hostStage === "class-roster") {
+      if (classesSubView === "roster") {
         setIsRosterFullscreenOverlay(false);
-        setHostStage("pick-class");
+        setClassesSubView("list");
       }
     }
 
@@ -1552,7 +1770,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       setFolderToast(null);
       folderToastTimerRef.current = null;
     }, 5500);
-  }, [classToDelete, folderStore, selectedClassId, hostStage, persistUpdatedDojoClasses]);
+  }, [classToDelete, folderStore, selectedClassId, classesSubView, persistUpdatedDojoClasses]);
 
   const handleUndoFolderAction = useCallback(() => {
     if (!folderToast) return;
@@ -1728,75 +1946,6 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     }
   };
 
-  const handleSaveQuestion = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!qText.trim()) return;
-
-    const parsedPrompt = splitEmbeddedMediaString(qText.trim());
-    const rawInputs: Record<AnswerChoice, string> = {
-      A: optA.trim(),
-      B: optB.trim(),
-      C: optC.trim(),
-      D: optD.trim(),
-    };
-    const optionsMap: Record<AnswerChoice, string> = { A: "", B: "", C: "", D: "" };
-    const optionImagesMap: Partial<Record<AnswerChoice, string>> = {};
-
-    (["A", "B", "C", "D"] as AnswerChoice[]).forEach((letter) => {
-      const parsedOpt = splitEmbeddedMediaString(rawInputs[letter]);
-      if (parsedOpt.media) {
-        optionImagesMap[letter] = parsedOpt.media;
-      }
-      optionsMap[letter] = parsedOpt.text;
-    });
-
-    const payload: HamScanQuestion = {
-      id: editingQuestionId || `q-${Date.now()}`,
-      folderId: "General",
-      type: "Multiple Choice",
-      text: parsedPrompt.text || (parsedPrompt.media ? "Question" : qText.trim()),
-      imageUrl: parsedPrompt.media || undefined,
-      options: optionsMap,
-      optionImages: Object.keys(optionImagesMap).length > 0 ? optionImagesMap : undefined,
-      correctAnswer: correctAns,
-      explanation: "",
-      difficulty: "Medium",
-      topic: "General",
-      cefr: "B1",
-      timeLimit: 30,
-      points: 100,
-    };
-
-    if (editingQuestionId) {
-      setQuestions((prev) => prev.map((q) => (q.id === editingQuestionId ? payload : q)));
-    } else {
-      setQuestions((prev) => [...prev, payload]);
-    }
-
-    setEditingQuestionId(null);
-    setQText("");
-    setOptA("");
-    setOptB("");
-    setOptC("");
-    setOptD("");
-    setCorrectAns("A");
-  };
-
-  const handleEditQuestion = (q: HamScanQuestion) => {
-    setEditingQuestionId(q.id);
-    setQText(q.text);
-    setOptA(q.optionImages?.A ? (q.options.A ? `${q.options.A} ||| ${q.optionImages.A}` : q.optionImages.A) : q.options.A);
-    setOptB(q.optionImages?.B ? (q.options.B ? `${q.options.B} ||| ${q.optionImages.B}` : q.optionImages.B) : q.options.B);
-    setOptC(q.optionImages?.C ? (q.options.C ? `${q.options.C} ||| ${q.optionImages.C}` : q.optionImages.C) : q.options.C);
-    setOptD(q.optionImages?.D ? (q.options.D ? `${q.options.D} ||| ${q.optionImages.D}` : q.optionImages.D) : q.options.D);
-    setCorrectAns(q.correctAnswer);
-  };
-
-  const handleDeleteQuestion = (id: string) => {
-    setQuestions((prev) => prev.filter((q) => q.id !== id));
-    setCurrentQuestionIndex(0);
-  };
-
   // Connect any scanned card number (1..60) automatically to the student with that cardNumber in the active class
   const getStudentResponse = useCallback(
     (stu: HamScanStudent): ScannedResponse | undefined => {
@@ -1847,7 +1996,11 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
   return (
     <div className="min-h-screen w-full bg-slate-100 text-slate-900 flex flex-col font-sans">
-      {showConfetti && <Confetti recycle={false} numberOfPieces={220} />}
+      {showConfetti && (
+        <div className="fixed inset-0 z-[70] pointer-events-none">
+          <Confetti recycle={false} numberOfPieces={220} />
+        </div>
+      )}
 
       {/* Camera & Phone QR Pairing Modal */}
       {activeQuestion && (
@@ -2191,7 +2344,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       <header className="bg-white border-b border-slate-200 px-5 sm:px-8 py-3 flex items-center justify-between gap-4 print:hidden shrink-0">
         {/* Zone 1: Brand Title */}
         <div className="flex items-center gap-3 shrink-0">
-          {!(activeNav === "live-session" && hostStage === "class-roster") && (
+          {!(activeNav === "classes" && classesSubView === "roster" && isRosterFullscreenOverlay) && (
             <button
               onClick={() => onViewChange("home")}
               title="Back to Home"
@@ -2222,14 +2375,17 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
             Live Quiz
           </button>
           <button
-            onClick={() => setActiveNav("roster-questions")}
+            onClick={() => {
+              setActiveNav("classes");
+              setClassesSubView("list");
+            }}
             className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeNav === "roster-questions"
+              activeNav === "classes"
                 ? "border-blue-600 text-blue-600"
                 : "border-transparent text-slate-600 hover:text-slate-900"
             }`}
           >
-            Roster & Questions
+            Classes
           </button>
           <button
             onClick={() => setActiveNav("answer-cards")}
@@ -2282,11 +2438,69 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       </header>
 
       {/* FULL-SCREEN MAIN WORKSPACE */}
-      <main className="flex-1 w-full px-4 sm:px-6 py-4 flex flex-col">
+      <main
+        className={
+          activeNav === "live-session" && hostStage === "setup"
+            ? "flex-1 w-full flex flex-col p-0"
+            : "flex-1 w-full px-4 sm:px-6 py-4 flex flex-col"
+        }
+      >
         {/* ====================================================================
-            STAGE 1: CLASSES WORKSPACE — Direct Classes + Custom Folders (Drag & Drop + Move)
+            LIVE QUIZ SETUP LOBBY (Treasure Go–Style Classroom Scanner Stage)
            ==================================================================== */}
-        {activeNav === "live-session" && hostStage === "pick-class" && (() => {
+        {activeNav === "live-session" && hostStage === "setup" && (
+          <HamScanSetupLobby
+            user={user}
+            classes={classes}
+            students={students}
+            selectedClassId={selectedClassId}
+            onSelectClassId={setSelectedClassId}
+            excludedStudentIds={excludedStudentIds}
+            onToggleExcludeStudent={handleToggleExcludeStudent}
+            onSetExcludedStudentIds={setExcludedStudentIds}
+            onOpenClassesTab={() => {
+              setActiveNav("classes");
+              setClassesSubView("list");
+            }}
+            questions={questions}
+            onChangeQuestions={(nextQs) => {
+              setQuestions(nextQs);
+              setCurrentQuestionIndex(0);
+              setSessionResults({});
+              setShowRevealOverlay(false);
+              setShowPodiumOverlay(false);
+            }}
+            matchFormat={matchFormat}
+            onChangeMatchFormat={setMatchFormat}
+            teamCount={teamCount}
+            onChangeTeamCount={setTeamCount}
+            questionOrder={questionOrder}
+            onChangeQuestionOrder={setQuestionOrder}
+            onConnectToScanner={(preparedQuestions) => {
+              setQuestions(preparedQuestions);
+              setCurrentQuestionIndex(0);
+              setSessionResults({});
+              setShowRevealOverlay(false);
+              setShowPodiumOverlay(false);
+              setRemainingTimeSec(null);
+              handleOpenQrLobby();
+            }}
+            initialDeckTitle={
+              typeof initialGame?.title === "string" && initialGame.title.trim()
+                ? initialGame.title.trim()
+                : undefined
+            }
+            hasInitialGame={Boolean(
+              Array.isArray(initialGame?.customQuestions || initialGame?.questions) &&
+                (initialGame?.customQuestions || initialGame?.questions).length > 0
+            )}
+          />
+        )}
+
+        {/* ====================================================================
+            TAB 2: CLASSES WORKSPACE — Direct Classes + Custom Folders (Relocated from Live Quiz)
+           ==================================================================== */}
+        {activeNav === "classes" && classesSubView === "list" && (() => {
           const validFolderIds = new Set(folderStore.folders.map((f) => f.id));
           const activeFolder = activeFolderId
             ? folderStore.folders.find((f) => f.id === activeFolderId) || null
@@ -2393,7 +2607,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   type="button"
                   onClick={() => {
                     setSelectedClassId(cls.id);
-                    setHostStage("class-roster");
+                    setClassesSubView("roster");
                   }}
                   className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer focus:outline-none"
                 >
@@ -2817,15 +3031,15 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         })()}
 
         {/* ====================================================================
-            STAGE 2: CLASS ROSTER — FULL-SCREEN STUDENT FULL NAMES & CARD NUMBERS + START
+            TAB 2 SUBVIEW: CLASS ROSTER — STUDENT FULL NAMES & CARD NUMBERS
            ==================================================================== */}
-        {activeNav === "live-session" && hostStage === "class-roster" && (() => {
+        {activeNav === "classes" && classesSubView === "roster" && (() => {
           const activeClassIdx = Math.max(
             0,
             classes.findIndex((c) => c.id === activeClass?.id)
           );
           const theme = getHamScanClassTheme(activeClassIdx);
-          const stuCount = classStudents.length;
+          const stuCount = allClassStudents.length;
           const rosterColsClass =
             stuCount <= 8
               ? "grid-cols-1 sm:grid-cols-2"
@@ -2850,7 +3064,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     type="button"
                     onClick={() => {
                       setIsRosterFullscreenOverlay(false);
-                      setHostStage("pick-class");
+                      setClassesSubView("list");
                     }}
                     className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
                   >
@@ -2871,7 +3085,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                         {activeClass?.name || "Class"}
                       </h2>
                       <p className="text-xs text-slate-500 tabular-nums">
-                        {classStudents.length} {classStudents.length === 1 ? "student" : "students"}
+                        {allClassStudents.length} {allClassStudents.length === 1 ? "student" : "students"}
                       </p>
                     </div>
                   </div>
@@ -2900,11 +3114,20 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
                   <button
                     type="button"
-                    onClick={handleOpenQrLobby}
+                    onClick={() => {
+                      setIsRosterFullscreenOverlay(false);
+                      setActiveNav("live-session");
+                      if (questions.length > 0) {
+                        setRemainingTimeSec(null);
+                        handleOpenQrLobby();
+                      } else {
+                        setHostStage("setup");
+                      }
+                    }}
                     className="px-7 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
                   >
                     <Play size={16} />
-                    <span>Start</span>
+                    <span>Live Quiz</span>
                   </button>
                 </div>
               </div>
@@ -2958,7 +3181,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
               {/* Projector-Friendly Student Full Name + Card Number Grid */}
               <div className="flex-1 bg-white border border-slate-200 rounded-3xl p-5 sm:p-7 shadow-2xs flex flex-col justify-between gap-6">
-                {classStudents.length === 0 ? (
+                {allClassStudents.length === 0 ? (
                   <div className="flex-1 py-12 flex flex-col items-center justify-center text-center gap-4">
                     <div className="w-14 h-14 rounded-2xl bg-slate-100 text-slate-600 flex items-center justify-center">
                       <Users size={26} />
@@ -2984,7 +3207,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   </div>
                 ) : (
                   <div className={`grid ${rosterColsClass} gap-3 sm:gap-4 content-start`}>
-                    {classStudents.map((stu) => (
+                    {allClassStudents.map((stu) => (
                       <div
                         key={stu.id}
                         className="group px-4 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-white hover:border-slate-300 flex items-center justify-between gap-2.5 transition"
@@ -3030,11 +3253,11 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
                   <button
                     type="button"
-                    onClick={() => setHostStage("class-roster")}
+                    onClick={() => setHostStage("setup")}
                     className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
                   >
                     <ChevronLeft size={15} />
-                    <span>Back to {activeClass?.name || "Student Cards"}</span>
+                    <span>Back to Setup</span>
                   </button>
 
                   <div className="text-xs font-semibold text-slate-500 tabular-nums">
@@ -3204,12 +3427,12 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setHostStage("class-roster")}
+                    onClick={() => setHostStage("setup")}
                     className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
-                    title="View full-screen student card numbers or switch class"
+                    title="Back to Live Quiz setup"
                   >
-                    <Users size={14} />
-                    <span>Student Cards</span>
+                    <ChevronLeft size={14} />
+                    <span>Setup</span>
                   </button>
 
                   <button
@@ -3221,6 +3444,25 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     <QrCode size={14} />
                     <span>QR & Code ({roomCode})</span>
                   </button>
+
+                  {timeLimitMinutes > 0 && remainingTimeSec !== null && (
+                    <div
+                      className={`px-3 py-2 rounded-xl border text-xs font-extrabold tabular-nums flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                        remainingTimeSec === 0
+                          ? "bg-rose-50 border-rose-300 text-rose-700"
+                          : remainingTimeSec <= 60
+                          ? "bg-amber-50 border-amber-300 text-amber-800"
+                          : "bg-sky-50 border-sky-200 text-sky-800"
+                      }`}
+                      title="Quiz countdown timer"
+                    >
+                      <Clock size={14} />
+                      <span>
+                        {String(Math.floor(remainingTimeSec / 60)).padStart(2, "0")}:
+                        {String(remainingTimeSec % 60).padStart(2, "0")}
+                      </span>
+                    </div>
+                  )}
 
                   {/* Quick Size Balance Slider synced with the Middle Divider */}
                   <div className="hidden md:flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-1.5">
@@ -3246,7 +3488,11 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                 {/* Question Navigation & Reveal Controls */}
                 <div className="flex flex-wrap items-center gap-2">
                   <button
-                    onClick={() => setCurrentQuestionIndex((p) => Math.max(0, p - 1))}
+                    onClick={() => {
+                      setShowRevealOverlay(false);
+                      setShowPodiumOverlay(false);
+                      setCurrentQuestionIndex((p) => Math.max(0, p - 1));
+                    }}
                     disabled={currentQuestionIndex === 0}
                     className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
                   >
@@ -3259,9 +3505,11 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   </span>
 
                   <button
-                    onClick={() =>
-                      setCurrentQuestionIndex((p) => Math.min(effectiveQuestions.length - 1, p + 1))
-                    }
+                    onClick={() => {
+                      setShowRevealOverlay(false);
+                      setShowPodiumOverlay(false);
+                      setCurrentQuestionIndex((p) => Math.min(effectiveQuestions.length - 1, p + 1));
+                    }}
                     disabled={currentQuestionIndex >= effectiveQuestions.length - 1}
                     className="px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
                   >
@@ -3270,18 +3518,35 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   </button>
 
                   <button
-                    onClick={() => handleToggleReveal()}
+                    onClick={() => {
+                      if (currentQuestionResult.revealed && !showRevealOverlay) {
+                        setShowRevealOverlay(true);
+                        setShowPodiumOverlay(false);
+                      } else {
+                        handleToggleReveal(true);
+                      }
+                    }}
                     className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
                       currentQuestionResult.revealed
-                        ? "bg-emerald-600 text-white"
+                        ? "bg-emerald-600 hover:bg-emerald-500 text-white"
                         : "bg-amber-500 hover:bg-amber-400 text-slate-950"
                     }`}
                   >
-                    {currentQuestionResult.revealed ? <EyeOff size={15} /> : <Eye size={15} />}
+                    <Eye size={15} />
                     <span>
-                      {currentQuestionResult.revealed ? "Hide Answer" : "Reveal Answer"}
+                      {currentQuestionResult.revealed ? "Show Reveal" : "Reveal Answer"}
                     </span>
                   </button>
+
+                  {currentQuestionResult.revealed && (
+                    <button
+                      onClick={handleOpenPodiumOverlay}
+                      className="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 shadow-xs"
+                    >
+                      <Trophy size={15} />
+                      <span>Show Podium</span>
+                    </button>
+                  )}
 
                   <button
                     onClick={handleClearCurrentQuestionResponses}
@@ -3496,13 +3761,13 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   </div>
                 </div>
 
-                {/* Right Panel: Bigger Top-Right Class Selector Box + All Students Displayed (No Vertical Scrollbar, Scales with Middle Slider) */}
+                {/* Right Panel: Locked Selected Class Header + All Included Students */}
                 <div
                   style={{ width: `${studentPanelPct}%` }}
                   className="max-xl:!w-full bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-2xs flex flex-col justify-between gap-3.5 min-w-0"
                 >
                   <div className="space-y-3 flex-1 flex flex-col">
-                    {/* COMPACT & COLORFUL TOP-RIGHT CHOOSE CLASS BAR */}
+                    {/* LOCKED SELECTED CLASS HEADER (Cannot be changed during Live Quiz) + HIDE / SHOW ANSWERS */}
                     {(() => {
                       const activeClassIdx = Math.max(
                         0,
@@ -3510,9 +3775,9 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                       );
                       const theme = getHamScanClassTheme(activeClassIdx);
                       return (
-                        <div className="space-y-1.5 shrink-0">
+                        <div className="shrink-0">
                           <div
-                            className={`px-3 py-2 rounded-xl ${theme.barBg} text-white shadow-xs flex flex-wrap items-center justify-between gap-2`}
+                            className={`px-3.5 py-2.5 rounded-xl ${theme.barBg} text-white shadow-xs flex flex-wrap items-center justify-between gap-2`}
                           >
                             <div className="flex items-center gap-2 min-w-0 flex-1">
                               <span className="w-6 h-6 rounded-lg bg-white/20 flex items-center justify-center shrink-0">
@@ -3521,24 +3786,9 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                               <span className="text-[11px] font-extrabold uppercase tracking-wider text-white/90 shrink-0">
                                 Class:
                               </span>
-                              <select
-                                value={activeClass?.id || ""}
-                                onChange={(e) => setSelectedClassId(e.target.value)}
-                                className="min-w-0 flex-1 max-w-[220px] px-2.5 py-1 rounded-lg bg-white text-slate-900 text-xs sm:text-sm font-extrabold border border-white/40 focus:outline-none cursor-pointer shadow-2xs"
-                              >
-                                {classes.length === 0 ? (
-                                  <option value="">No classes</option>
-                                ) : (
-                                  classes.map((c) => {
-                                    const count = students.filter((s) => s.classId === c.id).length;
-                                    return (
-                                      <option key={c.id} value={c.id}>
-                                        {c.name} ({count})
-                                      </option>
-                                    );
-                                  })
-                                )}
-                              </select>
+                              <span className="px-2.5 py-1 rounded-lg bg-white/95 text-slate-900 text-xs sm:text-sm font-extrabold truncate max-w-[220px] shadow-2xs">
+                                {activeClass ? activeClass.name : "No Class"} ({classStudents.length})
+                              </span>
                             </div>
 
                             <div className="flex items-center gap-1.5 shrink-0">
@@ -3550,46 +3800,19 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                               </span>
                               <button
                                 type="button"
-                                onClick={() => setHideNamesOnProjector(!hideNamesOnProjector)}
-                                className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-[11px] font-bold text-white flex items-center gap-1 cursor-pointer whitespace-nowrap transition"
+                                onClick={() => setHideStudentAnswers((prev) => !prev)}
+                                title={
+                                  hideStudentAnswers
+                                    ? "Show scanned student answers"
+                                    : "Hide scanned student answers"
+                                }
+                                className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-[11px] font-bold text-white flex items-center gap-1 cursor-pointer whitespace-nowrap transition"
                               >
-                                {hideNamesOnProjector ? <Eye size={12} /> : <EyeOff size={12} />}
-                                <span>{hideNamesOnProjector ? "Show" : "Hide"}</span>
+                                {hideStudentAnswers ? <Eye size={12} /> : <EyeOff size={12} />}
+                                <span>{hideStudentAnswers ? "Show" : "Hide"}</span>
                               </button>
                             </div>
                           </div>
-
-                          {/* Compact Colorful Class Quick-Switch Chips */}
-                          {classes.length > 1 && (
-                            <div className="flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar">
-                              {classes.map((c, idx) => {
-                                const cTheme = getHamScanClassTheme(idx);
-                                const isSel = c.id === activeClass?.id;
-                                const count = students.filter((s) => s.classId === c.id).length;
-                                return (
-                                  <button
-                                    key={c.id}
-                                    type="button"
-                                    onClick={() => setSelectedClassId(c.id)}
-                                    className={`px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold transition cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1 ${
-                                      isSel ? cTheme.chipActive : cTheme.chipIdle
-                                    }`}
-                                  >
-                                    <span
-                                      className="w-1.5 h-1.5 rounded-full shrink-0"
-                                      style={{
-                                        backgroundColor: isSel ? "#FFFFFF" : cTheme.dot,
-                                      }}
-                                    />
-                                    <span>{c.name}</span>
-                                    <span className="opacity-75 font-mono text-[10px]">
-                                      ({count})
-                                    </span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
                         </div>
                       );
                     })()}
@@ -3597,7 +3820,9 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     {/* Live Scanned Progress Bar */}
                     <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden shrink-0">
                       <div
-                        className="h-full bg-emerald-500 transition-all duration-300"
+                        className={`h-full transition-all duration-300 ${
+                          currentQuestionResult.revealed ? "bg-emerald-500" : "bg-amber-400"
+                        }`}
                         style={{
                           width: `${
                             classStudents.length > 0
@@ -3608,18 +3833,18 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                       />
                     </div>
 
-                    {/* All Students Displayed at Once (No Vertical Scrollbar • Size & Columns Adjust with Middle Slider) */}
+                    {/* All Included Students Displayed at Once (Yellow Highlight When Scanned) */}
                     {classStudents.length === 0 ? (
                       <div className="py-12 px-4 text-center rounded-2xl border border-dashed border-slate-200 space-y-3">
                         <p className="text-sm font-semibold text-slate-700">
-                          No students in this class yet.
+                          No students selected for this class.
                         </p>
                         <button
                           type="button"
-                          onClick={() => setActiveNav("roster-questions")}
+                          onClick={() => setHostStage("setup")}
                           className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition cursor-pointer"
                         >
-                          Manage Roster & Classes
+                          Back to Setup
                         </button>
                       </div>
                     ) : (
@@ -3640,7 +3865,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                             ? isCorrect
                               ? "bg-emerald-50 border-emerald-500 text-emerald-950"
                               : "bg-rose-50 border-rose-400 text-rose-950"
-                            : "bg-emerald-50 border-emerald-500 text-slate-900";
+                            : "bg-amber-50 border-amber-400 text-amber-950 shadow-[0_0_10px_rgba(251,191,36,0.28)]";
 
                           return (
                             <div
@@ -3658,18 +3883,28 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                                   fontSize: `${studentNameFontPx}px`,
                                   lineHeight: 1.25,
                                 }}
-                                className="font-medium break-words flex-1 min-w-0"
+                                className="font-semibold break-words flex-1 min-w-0"
                               >
-                                {hideNamesOnProjector ? `Student #${stu.cardNumber}` : stu.name}
+                                {stu.name}
                               </div>
 
                               <div className="flex items-center gap-1 shrink-0">
                                 {resp && (
                                   <span
                                     style={{ fontSize: `${studentCardNumFontPx}px` }}
-                                    className="font-mono font-bold px-1.5 py-0.5 rounded bg-white border border-current/20 shadow-2xs"
+                                    className={`font-mono font-extrabold px-1.5 py-0.5 rounded border shadow-2xs ${
+                                      currentQuestionResult.revealed
+                                        ? isCorrect
+                                          ? "bg-emerald-600 text-white border-emerald-500"
+                                          : "bg-rose-600 text-white border-rose-500"
+                                        : !hideStudentAnswers
+                                        ? "bg-amber-400 text-slate-950 border-amber-500"
+                                        : "bg-amber-300/85 text-amber-950 border-amber-400"
+                                    }`}
                                   >
-                                    {currentQuestionResult.revealed ? resp.answer : "✓"}
+                                    {currentQuestionResult.revealed || !hideStudentAnswers
+                                      ? resp.answer
+                                      : "✓"}
                                   </span>
                                 )}
                                 <span
@@ -3687,410 +3922,44 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   </div>
                 </div>
               </div>
+
+              {/* FULL-SCREEN SEQUENTIAL REVEAL ANSWER OVERLAY (First -> Last Student Glow + Sound FX) */}
+              {showRevealOverlay && activeQuestion && (
+                <HamScanRevealOverlay
+                  classNameLabel={activeClass?.name || "Class"}
+                  questionIndex={currentQuestionIndex}
+                  totalQuestions={effectiveQuestions.length}
+                  question={activeQuestion}
+                  students={classStudents}
+                  getStudentResponse={getStudentResponse}
+                  onShowPodium={handleOpenPodiumOverlay}
+                  onContinue={handleContinueToNextQuestion}
+                  onClose={() => setShowRevealOverlay(false)}
+                  onSequenceComplete={(hadCorrect) => {
+                    if (hadCorrect) {
+                      setShowConfetti(true);
+                      window.setTimeout(() => setShowConfetti(false), 3200);
+                    }
+                  }}
+                  hasNextQuestion={currentQuestionIndex < effectiveQuestions.length - 1}
+                />
+              )}
+
+              {/* FULL-SCREEN PODIUM & STUDENT PERCENTAGE SCORES OVERLAY */}
+              {showPodiumOverlay && (
+                <HamScanPodiumOverlay
+                  classNameLabel={activeClass?.name || "Class"}
+                  students={classStudents}
+                  questions={effectiveQuestions}
+                  sessionResults={sessionResults}
+                  onContinue={handleContinueToNextQuestion}
+                  onClose={() => setShowPodiumOverlay(false)}
+                  hasNextQuestion={currentQuestionIndex < effectiveQuestions.length - 1}
+                />
+              )}
             </div>
           );
         })()}
-
-        {/* ====================================================================
-            TAB 2: SIMPLE ROSTER & QUESTIONS (Synced with Class Rewards)
-           ==================================================================== */}
-        {activeNav === "roster-questions" && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 w-full">
-            {/* Left 5 Cols: Class & Student Roster */}
-            <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-5 h-fit">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <Folder size={18} className="text-blue-600" />
-                  <span>Classes</span>
-                </h2>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {activeClass && (
-                    <button
-                      type="button"
-                      onClick={() => setClassToDelete(activeClass)}
-                      title="Delete selected class"
-                      className="p-2 rounded-xl border border-slate-200 hover:border-rose-200 hover:bg-rose-50 text-slate-500 hover:text-rose-600 cursor-pointer shrink-0"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewClassName("");
-                      setNewClassStudentsText("");
-                      setAddClassAutoOpenRoster(false);
-                      setShowAddClassModal(true);
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Plus size={14} />
-                    <span>Add Class</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Folder-grouped Class Selector */}
-              {(() => {
-                const activeClassIdx = Math.max(
-                  0,
-                  classes.findIndex((c) => c.id === activeClass?.id)
-                );
-                const theme = getHamScanClassTheme(activeClassIdx);
-                return (
-                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
-                    <div
-                      className={`px-3 py-2 rounded-xl ${theme.barBg} text-white flex flex-wrap items-center justify-between gap-2 shadow-xs`}
-                    >
-                      <label className="text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5">
-                        <FolderOpen size={14} />
-                        <span>Class</span>
-                      </label>
-                      <select
-                        value={activeClass?.id || ""}
-                        onChange={(e) => setSelectedClassId(e.target.value)}
-                        className="flex-1 max-w-[240px] px-2.5 py-1 rounded-lg bg-white text-slate-900 text-xs sm:text-sm font-extrabold border border-white/40 focus:outline-none cursor-pointer shadow-2xs"
-                      >
-                        {classes.length === 0 ? (
-                          <option value="">No classes</option>
-                        ) : (
-                          classes.map((c) => {
-                            const count = students.filter((s) => s.classId === c.id).length;
-                            return (
-                              <option key={c.id} value={c.id}>
-                                {c.name} ({count})
-                              </option>
-                            );
-                          })
-                        )}
-                      </select>
-                    </div>
-
-                    {classes.length > 1 && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {classes.map((c, idx) => {
-                          const cTheme = getHamScanClassTheme(idx);
-                          const isSel = c.id === activeClass?.id;
-                          const count = students.filter((s) => s.classId === c.id).length;
-                          return (
-                            <button
-                              key={c.id}
-                              type="button"
-                              onClick={() => setSelectedClassId(c.id)}
-                              className={`px-2.5 py-1 rounded-lg border text-xs font-extrabold transition cursor-pointer flex items-center gap-1.5 ${
-                                isSel ? cTheme.chipActive : cTheme.chipIdle
-                              }`}
-                            >
-                              <Folder size={12} className="shrink-0" />
-                              <span>{c.name}</span>
-                              <span className="opacity-75 font-mono text-[10px] tabular-nums">
-                                ({count})
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-
-              {/* Add Student Form */}
-              <form onSubmit={handleAddStudent} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={newStudentName}
-                  onChange={(e) => setNewStudentName(e.target.value)}
-                  placeholder="Add student name..."
-                  className="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-blue-600"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Plus size={15} />
-                  <span>Add Student</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowBulkAddStudents(!showBulkAddStudents)}
-                  className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  Bulk Paste
-                </button>
-              </form>
-
-              {showBulkAddStudents && (
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                  <textarea
-                    rows={3}
-                    value={bulkStudentsText}
-                    onChange={(e) => setBulkStudentsText(e.target.value)}
-                    placeholder="Paste student names (one per line or comma-separated)..."
-                    className="w-full p-2.5 rounded-lg border border-slate-200 text-xs bg-white"
-                  />
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowBulkAddStudents(false)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleBulkAddStudents}
-                      className="px-3.5 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold cursor-pointer"
-                    >
-                      Add All Names
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Student List with Full Names & Small Non-Bold Card Numbers */}
-              <div className="max-h-[520px] overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-2xl">
-                {classStudents.map((stu) => {
-                  return (
-                    <div
-                      key={stu.id}
-                      className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 transition"
-                    >
-                      <div className="flex items-center justify-between gap-3 flex-1 min-w-0">
-                        <div className="text-sm font-medium text-slate-900 break-words leading-snug">
-                          {stu.name}
-                        </div>
-                        <span className="text-xs font-mono font-normal text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200 shrink-0 tabular-nums">
-                          #{stu.cardNumber}
-                        </span>
-                      </div>
-                      <button
-                        onClick={() => handleDeleteStudent(stu.id)}
-                        className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer shrink-0"
-                        title="Remove student"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Right 7 Cols: Simple Quiz Questions Editor & List */}
-            <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <BookOpen size={18} className="text-blue-600" />
-                  <span>Questions ({questions.length})</span>
-                </h2>
-              </div>
-
-              {/* Clean Add / Edit Question Form */}
-              <form
-                onSubmit={handleSaveQuestion}
-                className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3.5"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-700">
-                    {editingQuestionId ? "Edit Question" : "Add New Question"}
-                  </span>
-                  {editingQuestionId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingQuestionId(null);
-                        setQText("");
-                        setOptA("");
-                        setOptB("");
-                        setOptC("");
-                        setOptD("");
-                      }}
-                      className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
-                    >
-                      Cancel Edit
-                    </button>
-                  )}
-                </div>
-
-                <input
-                  type="text"
-                  required
-                  value={qText}
-                  onChange={(e) => setQText(e.target.value)}
-                  placeholder="Enter question prompt (or image/GIF URL)..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:border-blue-600"
-                />
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {(
-                    [
-                      { letter: "A" as AnswerChoice, val: optA, set: setOptA, req: true },
-                      { letter: "B" as AnswerChoice, val: optB, set: setOptB, req: true },
-                      { letter: "C" as AnswerChoice, val: optC, set: setOptC, req: false },
-                      { letter: "D" as AnswerChoice, val: optD, set: setOptD, req: false },
-                    ] as const
-                  ).map((item) => (
-                    <div
-                      key={item.letter}
-                      className={`flex items-center gap-2 p-2 rounded-xl border bg-white ${
-                        correctAns === item.letter
-                          ? "border-emerald-500 ring-2 ring-emerald-500/20"
-                          : "border-slate-200"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setCorrectAns(item.letter)}
-                        title="Click to mark as Correct Answer"
-                        className={`w-8 h-8 rounded-lg font-mono text-xs font-black flex items-center justify-center shrink-0 cursor-pointer ${
-                          correctAns === item.letter
-                            ? "bg-emerald-600 text-white"
-                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                        }`}
-                      >
-                        {item.letter}
-                      </button>
-                      <input
-                        type="text"
-                        required={item.req}
-                        value={item.val}
-                        onChange={(e) => item.set(e.target.value)}
-                        placeholder={
-                          item.req
-                            ? `Option ${item.letter} (text or image/GIF URL)`
-                            : `Option ${item.letter} (optional)`
-                        }
-                        className="flex-1 text-xs font-medium text-slate-900 focus:outline-none"
-                      />
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-xs text-slate-500">
-                    Correct: <strong className="text-emerald-700">{correctAns}</strong>
-                  </span>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
-                  >
-                    {editingQuestionId ? "Save Changes" : "+ Add Question"}
-                  </button>
-                </div>
-              </form>
-
-              {/* Questions List with Clean Photo / GIF Previews */}
-              {questions.length === 0 ? (
-                <div className="p-8 rounded-2xl border border-dashed border-slate-200 text-center">
-                  <p className="text-sm font-semibold text-slate-600">
-                    No questions yet.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2.5 max-h-[480px] overflow-y-auto pr-1">
-                  {questions.map((q, idx) => {
-                    const qIsMedia = isMediaUrlValue(q.text);
-                    const qParsed = splitEmbeddedMediaString(q.text);
-                    const qImg =
-                      q.imageUrl || (qIsMedia ? q.text.trim() : qParsed.media);
-                    const qLabel = qIsMedia
-                      ? ""
-                      : qParsed.media
-                      ? qParsed.text
-                      : q.text;
-
-                    const activeOptionLetters = (
-                      ["A", "B", "C", "D"] as AnswerChoice[]
-                    ).filter((l) => {
-                      const t = (q.options[l] || "").trim();
-                      const img = (q.optionImages?.[l] || "").trim();
-                      return Boolean(t || img);
-                    });
-
-                    return (
-                      <div
-                        key={q.id}
-                        className="p-4 rounded-xl border border-slate-200 hover:border-slate-300 flex items-start justify-between gap-3"
-                      >
-                        <div className="space-y-2 min-w-0 flex-1">
-                          <div className="flex items-center gap-2.5 flex-wrap">
-                            <span className="text-sm font-bold text-slate-900">
-                              {idx + 1}. {qLabel}
-                            </span>
-                            {qImg && (
-                              <img
-                                src={qImg}
-                                alt={qLabel || `Question ${idx + 1}`}
-                                className="h-10 w-10 object-contain rounded-lg border border-slate-200 bg-slate-50 p-1"
-                              />
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-600">
-                            {activeOptionLetters.map((l) => {
-                              const rawOpt = (q.options[l] || "").trim();
-                              const parsedOpt = splitEmbeddedMediaString(rawOpt);
-                              const optImg =
-                                (q.optionImages?.[l] || "").trim() ||
-                                (isMediaUrlValue(rawOpt)
-                                  ? rawOpt
-                                  : parsedOpt.media);
-                              const optTxt = isMediaUrlValue(rawOpt)
-                                ? ""
-                                : parsedOpt.media
-                                ? parsedOpt.text
-                                : rawOpt;
-
-                              return (
-                                <span
-                                  key={l}
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border ${
-                                    q.correctAnswer === l
-                                      ? "font-bold text-emerald-800 bg-emerald-50 border-emerald-300"
-                                      : "text-slate-600 bg-slate-50 border-slate-200"
-                                  }`}
-                                >
-                                  <span>{l}:</span>
-                                  {optImg && (
-                                    <img
-                                      src={optImg}
-                                      alt={optTxt || `Option ${l}`}
-                                      className="h-6 w-6 object-contain rounded bg-white p-0.5 border border-slate-200"
-                                    />
-                                  )}
-                                  {optTxt && <span>{optTxt}</span>}
-                                  {q.correctAnswer === l && <span>✓</span>}
-                                </span>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            onClick={() => handleEditQuestion(q)}
-                            className="p-2 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition cursor-pointer"
-                            title="Edit question"
-                          >
-                            <Edit3 size={15} />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteQuestion(q.id)}
-                            className="p-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                            title="Delete question"
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
 
         {/* ====================================================================
             TAB 3: PRINT CARDS (6x6 HamTag Printable Answer Cards)
@@ -4126,6 +3995,8 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
 }) => {
   const [roomState, setRoomState] = useState<CloudRoomState | null>(null);
   const [localResponses, setLocalResponses] = useState<Record<string, ScannedResponse>>({});
+  const [localRevealed, setLocalRevealed] = useState<boolean>(false);
+  const [localShowPodium, setLocalShowPodium] = useState<boolean>(false);
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -4134,6 +4005,17 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     Array<DetectedCardBox & { seenAt: number; resolvedName: string }>
   >([]);
   const [showManualSheet, setShowManualSheet] = useState(false);
+  const [cameraZoom, setCameraZoom] = useState<number>(DEFAULT_CAMERA_ZOOM);
+  const [hwZoomCaps, setHwZoomCaps] = useState<HardwareZoomCaps>({
+    supported: false,
+    min: 1,
+    max: 1,
+    step: 0.1,
+  });
+  const [showZoomSlider, setShowZoomSlider] = useState<boolean>(false);
+  const [showZoomToast, setShowZoomToast] = useState<boolean>(false);
+  const [videoDims, setVideoDims] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
+  const [viewportDims, setViewportDims] = useState<{ w: number; h: number }>({ w: 390, h: 640 });
   const [lastScannedBanner, setLastScannedBanner] = useState<{
     name: string;
     cardNumber: number;
@@ -4141,14 +4023,43 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     isCorrect: boolean;
   } | null>(null);
 
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const lastBeepRef = useRef<number>(0);
   const activeQuestionIdRef = useRef<string>("");
+  const cameraZoomRef = useRef<number>(DEFAULT_CAMERA_ZOOM);
+  cameraZoomRef.current = cameraZoom;
+  const hwZoomCapsRef = useRef<HardwareZoomCaps>(hwZoomCaps);
+  hwZoomCapsRef.current = hwZoomCaps;
+  const pinchStateRef = useRef<{ active: boolean; startDist: number; startZoom: number }>({
+    active: false,
+    startDist: 0,
+    startZoom: DEFAULT_CAMERA_ZOOM,
+  });
+  const lastTapTimeRef = useRef<number>(0);
+  const zoomToastTimerRef = useRef<number | null>(null);
   const stickyDetectionsMapRef = useRef<
     Map<number, DetectedCardBox & { seenAt: number; resolvedName: string }>
   >(new Map());
+  const confirmBufferRef = useRef<
+    Map<number, { answer: AnswerChoice; count: number; seenAt: number }>
+  >(new Map());
+  const bannerTimeoutRef = useRef<number | null>(null);
+
+  const updateZoomWithToast = useCallback((nextZoom: number) => {
+    const clamped = clampCameraZoom(nextZoom);
+    setCameraZoom(clamped);
+    setShowZoomToast(true);
+    if (zoomToastTimerRef.current) {
+      window.clearTimeout(zoomToastTimerRef.current);
+    }
+    zoomToastTimerRef.current = window.setTimeout(() => {
+      setShowZoomToast(false);
+      zoomToastTimerRef.current = null;
+    }, 1100);
+  }, []);
 
   const playBeep = useCallback(
     (isCorrect = true) => {
@@ -4190,12 +4101,21 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
       }
       return incoming;
     });
+    if (typeof incoming.revealed === "boolean") {
+      setLocalRevealed(incoming.revealed);
+    }
+    if (typeof incoming.showPodium === "boolean") {
+      setLocalShowPodium(incoming.showPodium);
+    }
     const nextQId = incoming.activeQuestion?.id || "";
     if (nextQId && activeQuestionIdRef.current && nextQId !== activeQuestionIdRef.current) {
       activeQuestionIdRef.current = nextQId;
       setLocalResponses(incoming.responses || {});
+      setLocalRevealed(Boolean(incoming.revealed));
+      setLocalShowPodium(Boolean(incoming.showPodium));
       setLastScannedBanner(null);
       stickyDetectionsMapRef.current.clear();
+      confirmBufferRef.current.clear();
       setStickyDetections([]);
     } else {
       if (nextQId) activeQuestionIdRef.current = nextQId;
@@ -4203,6 +4123,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
         if (Object.keys(incoming.responses).length === 0 && incoming.revealed === false) {
           setLocalResponses({});
           setLastScannedBanner(null);
+          confirmBufferRef.current.clear();
         } else {
           setLocalResponses((prev) => ({
             ...prev,
@@ -4213,12 +4134,35 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     }
   }, []);
 
-  // 1. Multi-Channel Connection (Server API + BroadcastChannel + Firestore) & announce phoneConnected = true & gameStarted = true
+  const phoneRealtimeRef = useRef<ClassroomRealtimeClient | null>(null);
+  const phonePeerIdRef = useRef<string>(
+    `phone_${Math.random().toString(36).slice(2, 8)}_${Date.now().toString(36)}`
+  );
+
+  // 1. Multi-Tier Ultra-Low-Latency Connection:
+  //    Tier 1: Direct Same-Wi-Fi / 4G-5G Phone Hotspot WebRTC DataChannel (~1-6ms, zero cloud round-trip!)
+  //    Tier 2: Persistent TCP_NODELAY /ws/hamscan WebSocket (~15-35ms)
+  //    Tier 3: Adaptive HTTP / Firestore fallback ONLY when Tier 1 & Tier 2 are unavailable
   useEffect(() => {
     if (!roomCode) return;
     const now = Date.now();
 
-    // Channel A: Announce & fetch immediately via Express Server API so Host auto-starts immediately
+    const rtClient = new ClassroomRealtimeClient({
+      wsPath: "/ws/hamscan",
+      roomCode,
+      peerId: phonePeerIdRef.current,
+      isHost: false,
+      onMessage: (msg) => {
+        if (!msg || typeof msg !== "object") return;
+        if ((msg.type === "snapshot" || msg.type === "host_state") && msg.room) {
+          applyIncomingRoomStateOnPhone(msg.room as CloudRoomState);
+        }
+      },
+    });
+    phoneRealtimeRef.current = rtClient;
+    rtClient.connect();
+
+    // Initial fast HTTP handshake to warm room state immediately even before WS finishes TLS upgrade
     fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -4238,8 +4182,9 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
       })
       .catch(() => {});
 
-    // Poll Server API every 700ms so question changes & roster updates sync immediately
+    // Adaptive fallback poll — COMPLETELY PAUSED whenever Direct P2P or WebSocket is active!
     const pollInterval = window.setInterval(() => {
+      if (rtClient.isHealthy()) return;
       fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((res) => {
@@ -4248,9 +4193,9 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
           }
         })
         .catch(() => {});
-    }, 700);
+    }, 1600);
 
-    // Channel B: Same-browser BroadcastChannel
+    // Same-browser BroadcastChannel
     let bc: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== "undefined") {
       try {
@@ -4273,7 +4218,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
       } catch {}
     }
 
-    // Channel C: Firestore
+    // Firestore initial presence & backup listener
     const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
     setDoc(
       roomDocRef,
@@ -4298,6 +4243,10 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     );
 
     return () => {
+      rtClient.destroy();
+      if (phoneRealtimeRef.current === rtClient) {
+        phoneRealtimeRef.current = null;
+      }
       unsub();
       window.clearInterval(pollInterval);
       try {
@@ -4306,17 +4255,18 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     };
   }, [roomCode, applyIncomingRoomStateOnPhone]);
 
-  // 2. Start Rear Smartphone Camera
+  // 2. Start Rear Smartphone Camera (High-Res 1080p for crisp 0.5x–24x zoom scanning)
   useEffect(() => {
     let cancelled = false;
     setCameraError(null);
+    setCameraZoom(DEFAULT_CAMERA_ZOOM);
 
     navigator.mediaDevices
       ?.getUserMedia({
         video: {
           facingMode,
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
         },
         audio: false,
       })
@@ -4326,6 +4276,29 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
           return;
         }
         streamRef.current = stream;
+        // Request continuous autofocus when supported so distant classroom cards stay sharp
+        try {
+          const videoTrack = stream.getVideoTracks()[0];
+          const trackCaps = videoTrack?.getCapabilities?.() as Record<string, unknown> | undefined;
+          if (
+            videoTrack &&
+            trackCaps &&
+            Array.isArray(trackCaps.focusMode) &&
+            trackCaps.focusMode.includes("continuous")
+          ) {
+            void videoTrack
+              .applyConstraints({
+                advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet],
+              })
+              .catch(() => {});
+          }
+        } catch {}
+        const caps = readHardwareZoomCaps(stream);
+        setHwZoomCaps(caps);
+        if (caps.supported) {
+          const split = computeZoomSplit(DEFAULT_CAMERA_ZOOM, caps);
+          void applyHardwareZoomConstraint(stream, split.hwZoom);
+        }
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           videoRef.current.play().catch(() => {});
@@ -4348,6 +4321,42 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
       }
     };
   }, [facingMode]);
+
+  // Apply native hardware optical/sensor zoom whenever cameraZoom changes
+  useEffect(() => {
+    const split = computeZoomSplit(cameraZoom, hwZoomCaps);
+    if (split.hwZoom !== null && streamRef.current) {
+      void applyHardwareZoomConstraint(streamRef.current, split.hwZoom);
+    }
+  }, [cameraZoom, hwZoomCaps]);
+
+  // Track viewport size for exact video transform & AR overlay alignment across all zoom levels
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const syncSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setViewportDims({ w: rect.width, h: rect.height });
+      }
+    };
+    syncSize();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(syncSize);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener("resize", syncSize);
+    return () => window.removeEventListener("resize", syncSize);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (zoomToastTimerRef.current) {
+        window.clearTimeout(zoomToastTimerRef.current);
+      }
+    };
+  }, []);
 
   const activeStudents: HamScanStudent[] = useMemo(() => {
     if (roomState?.students && roomState.students.length > 0) {
@@ -4387,11 +4396,13 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
 
   const correctAnswerUpper = String(activeQ.correctAnswer || "").trim().toUpperCase();
 
-  // Refs for zero-lag camera loop (avoids restarting setInterval whenever responses update)
+  // Refs for zero-lag camera loop (avoids restarting scanner whenever responses update)
   const activeStudentsRef = useRef<HamScanStudent[]>(activeStudents);
   activeStudentsRef.current = activeStudents;
   const activeResponsesRef = useRef<Record<string, ScannedResponse>>(activeResponses);
   activeResponsesRef.current = activeResponses;
+  const activeQIdRef = useRef<string>(activeQ.id);
+  activeQIdRef.current = activeQ.id;
   const correctAnswerRef = useRef<string>(correctAnswerUpper);
   correctAnswerRef.current = correctAnswerUpper;
   const playBeepRef = useRef(playBeep);
@@ -4406,7 +4417,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
         nextMap[item.studentId] = item;
       });
 
-      // Instant 0ms optimistic local state update
+      // Instant 0ms optimistic local state update on phone camera
       activeResponsesRef.current = nextMap;
       setLocalResponses((prev) => {
         const updated = { ...prev };
@@ -4417,32 +4428,48 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
       });
 
       const now = Date.now();
-      const updatePayload = {
+      const deltaPacket = {
+        type: "scan_delta",
         roomCode,
-        responses: nextMap,
+        questionId: activeQIdRef.current,
+        batch,
         phoneConnected: true,
         lastPhonePingAt: now,
       };
 
-      // 1. Server API
-      fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(updatePayload),
-      }).catch(() => {});
+      // Tier 1 & 2: Tiny delta packet over Direct Wi-Fi / 4G-5G Hotspot P2P (~1-6ms) -> /ws/hamscan (~15-35ms)
+      const sentRealtime = Boolean(
+        phoneRealtimeRef.current?.sendFromStudent(deltaPacket, {
+          mirrorToServer: true,
+          queueIfOffline: true,
+        })
+      );
 
-      // 2. BroadcastChannel
+      // Same-browser BroadcastChannel (instant local tab sync)
       if (typeof BroadcastChannel !== "undefined") {
         try {
           const bc = new BroadcastChannel(`hamscan_net_${roomCode}`);
-          bc.postMessage({ type: "phone_update", room: updatePayload });
+          bc.postMessage(deltaPacket);
           bc.close();
         } catch {}
       }
 
-      // 3. Firestore
-      const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
-      setDoc(roomDocRef, updatePayload, { merge: true }).catch(() => {});
+      // Tier 3: Only use HTTP + Firestore fallback if BOTH P2P and WebSocket are offline (eliminates 4G/5G congestion!)
+      if (!sentRealtime) {
+        const updatePayload = {
+          roomCode,
+          responses: nextMap,
+          phoneConnected: true,
+          lastPhonePingAt: now,
+        };
+        fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(updatePayload),
+        }).catch(() => {});
+        const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
+        setDoc(roomDocRef, updatePayload, { merge: true }).catch(() => {});
+      }
     },
     [roomCode]
   );
@@ -4450,31 +4477,56 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   const pushResponsesToCloudRef = useRef(pushResponsesToCloud);
   pushResponsesToCloudRef.current = pushResponsesToCloud;
 
-  const sendRemoteCommand = (type: "reveal" | "next" | "prev" | "reset") => {
+  const sendRemoteCommand = (
+    type: "reveal" | "next" | "prev" | "reset" | "podium" | "continue" | "close-podium"
+  ) => {
     if (!roomCode) return;
-    if (type === "reset") {
+    if (type === "reveal") {
+      setLocalRevealed(true);
+      setLocalShowPodium(false);
+    } else if (type === "podium") {
+      setLocalShowPodium(true);
+    } else if (type === "close-podium") {
+      setLocalShowPodium(false);
+    } else if (type === "continue" || type === "next" || type === "prev") {
+      setLocalRevealed(false);
+      setLocalShowPodium(false);
+    } else if (type === "reset") {
+      setLocalRevealed(false);
+      setLocalShowPodium(false);
       setLocalResponses({});
       activeResponsesRef.current = {};
       setLastScannedBanner(null);
       stickyDetectionsMapRef.current.clear();
       setStickyDetections([]);
     }
-    const cmdPayload = {
-      roomCode,
-      remoteCommand: {
-        type,
-        nonce: Date.now(),
-      },
-      phoneConnected: true,
-      lastPhonePingAt: Date.now(),
-      ...(type === "reset" ? { clearResponses: true, responses: {} } : {}),
+    const now = Date.now();
+    const remoteCommand = {
+      type,
+      nonce: now,
     };
 
-    fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(cmdPayload),
-    }).catch(() => {});
+    // Tier 1 & 2: Instant P2P / WebSocket remote control
+    const sentRealtime = Boolean(
+      phoneRealtimeRef.current?.sendFromStudent(
+        {
+          type: "remote_cmd",
+          roomCode,
+          remoteCommand,
+          phoneConnected: true,
+          lastPhonePingAt: now,
+        },
+        { mirrorToServer: true, queueIfOffline: true }
+      )
+    );
+
+    const cmdPayload = {
+      roomCode,
+      remoteCommand,
+      phoneConnected: true,
+      lastPhonePingAt: now,
+      ...(type === "reset" ? { clearResponses: true, responses: {} } : {}),
+    };
 
     if (typeof BroadcastChannel !== "undefined") {
       try {
@@ -4484,165 +4536,246 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
       } catch {}
     }
 
-    const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
-    setDoc(roomDocRef, cmdPayload, { merge: true }).catch(() => {});
+    if (!sentRealtime) {
+      fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cmdPayload),
+      }).catch(() => {});
+
+      const roomDocRef = doc(db, "ttt_rooms", `hamscan_${roomCode}`);
+      setDoc(roomDocRef, cmdPayload, { merge: true }).catch(() => {});
+    }
   };
 
-  // 3. Real-Time 6x6 HamTag Optical Recognition Loop on Phone Camera (Zero-Lag Ref-Backed Loop)
+  // 3. Real-Time 6x6 HamTag Optical Recognition Loop (Non-Overlapping rAF-Paced Fast Scanner)
   useEffect(() => {
-    const interval = window.setInterval(() => {
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      if (!video || !canvas || video.readyState < 2) return;
+    let cancelled = false;
+    let rafId = 0;
+    let lastScanTs = 0;
+    const MIN_SCAN_INTERVAL_MS = 85;
 
-      // Preserve native portrait/landscape camera aspect ratio so square HamTag cards never distort
-      const vw = video.videoWidth || 1280;
-      const vh = video.videoHeight || 720;
-      const maxSide = 480;
-      const scale = maxSide / Math.max(vw, vh);
-      const width = Math.max(160, Math.round(vw * scale));
-      const height = Math.max(160, Math.round(vh * scale));
-      if (canvas.width !== width) canvas.width = width;
-      if (canvas.height !== height) canvas.height = height;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) return;
+    const tick = (ts: number) => {
+      if (cancelled) return;
+      if (ts - lastScanTs >= MIN_SCAN_INTERVAL_MS) {
+        lastScanTs = ts;
+        const video = videoRef.current;
+        const canvas = canvasRef.current;
+        const viewportEl = viewportRef.current;
+        if (video && canvas && video.readyState >= 2) {
+          // Preserve native portrait/landscape camera aspect ratio AND crop exact zoomed region.
+          // Use up to 960px resolution for wide classroom views so multiple far-away cards stay sharp,
+          // while capping unnecessary upscaling on deep digital zoom.
+          const vw = video.videoWidth || 1280;
+          const vh = video.videoHeight || 720;
+          const viewW = viewportEl?.clientWidth || video.clientWidth || vw;
+          const viewH = viewportEl?.clientHeight || video.clientHeight || vh;
+          const zoomSplit = computeZoomSplit(cameraZoomRef.current, hwZoomCapsRef.current);
+          const geom = computeZoomViewportGeometry(
+            vw,
+            vh,
+            viewW,
+            viewH,
+            zoomSplit.digitalScale,
+            zoomSplit.wideFactor
+          );
 
-      ctx.drawImage(video, 0, 0, width, height);
-      const currentStudents = activeStudentsRef.current;
-      const result = scanCanvasForHamTags(ctx, width, height, currentStudents);
-      const now = Date.now();
+          const srcMax = Math.max(geom.srcW, geom.srcH);
+          const maxSide = Math.min(960, Math.max(520, srcMax));
+          const scale = maxSide / srcMax;
+          const width = Math.max(160, Math.round(geom.srcW * scale));
+          const height = Math.max(160, Math.round(geom.srcH * scale));
+          if (canvas.width !== width) canvas.width = width;
+          if (canvas.height !== height) canvas.height = height;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          if (ctx) {
+            ctx.drawImage(
+              video,
+              geom.srcX,
+              geom.srcY,
+              geom.srcW,
+              geom.srcH,
+              0,
+              0,
+              width,
+              height
+            );
+            const currentStudents = activeStudentsRef.current;
+            const result = scanCanvasForHamTags(ctx, width, height, currentStudents, {
+              skipDiagnostics: true,
+            });
+            const now = Date.now();
 
-      // Project video-frame normalized coordinates into object-cover viewport coordinates
-      const viewW = video.clientWidth || vw;
-      const viewH = video.clientHeight || vh;
-      const coverScale = Math.max(viewW / vw, viewH / vh);
-      const renderedW = vw * coverScale;
-      const renderedH = vh * coverScale;
-      const cropX = (renderedW - viewW) / 2;
-      const cropY = (renderedH - viewH) / 2;
+            // Temporal confirmation: exact 36/36 bit match confirms immediately on frame 1;
+            // 1-2 bit error matches on very distant cards confirm on 2 consistent frames within 900ms
+            const confirmBuf = confirmBufferRef.current;
+            const confirmedDetections: DetectedCardBox[] = [];
+            for (let i = 0; i < result.detections.length; i++) {
+              const d = result.detections[i];
+              if (d.status !== "recognized") continue;
+              // Never show or emit detections outside the active class roster
+              if (
+                currentStudents.length > 0 &&
+                !currentStudents.some((s) => s.cardNumber === d.cardNumber)
+              ) {
+                continue;
+              }
+              if (d.confidence >= 0.999) {
+                confirmBuf.set(d.cardNumber, { answer: d.answer, count: 2, seenAt: now });
+                confirmedDetections.push(d);
+              } else {
+                const prev = confirmBuf.get(d.cardNumber);
+                if (prev && prev.answer === d.answer && now - prev.seenAt <= 900) {
+                  const nextCount = prev.count + 1;
+                  confirmBuf.set(d.cardNumber, { answer: d.answer, count: nextCount, seenAt: now });
+                  if (nextCount >= 2) {
+                    confirmedDetections.push(d);
+                  }
+                } else {
+                  confirmBuf.set(d.cardNumber, { answer: d.answer, count: 1, seenAt: now });
+                }
+              }
+            }
+            confirmBuf.forEach((entry, cardNum) => {
+              if (now - entry.seenAt > 1000) confirmBuf.delete(cardNum);
+            });
 
-      const mappedDetections = result.detections.map((d) => {
-        const px = d.x * renderedW - cropX;
-        const py = d.y * renderedH - cropY;
-        const pw = d.width * renderedW;
-        const ph = d.height * renderedH;
-        return {
-          ...d,
-          x: Math.max(0.02, Math.min(0.88, px / viewW)),
-          y: Math.max(0.04, Math.min(0.84, py / viewH)),
-          width: Math.max(0.1, Math.min(0.92, pw / viewW)),
-          height: Math.max(0.08, Math.min(0.88, ph / viewH)),
-        };
-      });
+            // Project zoomed canvas-space boxes back to exact viewport coordinates (0.5x to 24x)
+            const mappedDetections = confirmedDetections.map((d) => {
+              const projected = projectCanvasBoxToViewport(d, vw, vh, viewW, viewH, geom);
+              return {
+                ...d,
+                x: projected.x,
+                y: projected.y,
+                width: projected.width,
+                height: projected.height,
+              };
+            });
 
-      // Update short-hold sticky map so student names don't flicker on a single dropped frame
-      const stickyMap = stickyDetectionsMapRef.current;
-      mappedDetections.forEach((d) => {
-        const matchedStu = currentStudents.find((s) => s.cardNumber === d.cardNumber);
-        const resolvedName = matchedStu?.name || d.studentName || `Card #${d.cardNumber}`;
-        stickyMap.set(d.cardNumber, {
-          ...d,
-          resolvedName,
-          seenAt: now,
-        });
-      });
-      stickyMap.forEach((entry, cardNum) => {
-        if (now - entry.seenAt > 900) {
-          stickyMap.delete(cardNum);
-        }
-      });
-
-      const activeStickyList = Array.from(stickyMap.values());
-      const sig =
-        activeStickyList.length === 0
-          ? ""
-          : activeStickyList
-              .map(
-                (d) =>
-                  `${d.cardNumber}:${d.answer}:${d.status}:${Math.round(d.x * 20)},${Math.round(d.y * 20)}`
-              )
-              .join("|");
-      if (sig !== lastPhoneDetectionsSigRef.current) {
-        lastPhoneDetectionsSigRef.current = sig;
-        setDetections(mappedDetections);
-        setStickyDetections(activeStickyList);
-      }
-
-      if (result.detections.length > 0) {
-        const validBatch: ScannedResponse[] = [];
-        const currentRespMap = activeResponsesRef.current;
-        const expectedCorrect = correctAnswerRef.current;
-        let lastBatchCorrect = true;
-
-        result.detections.forEach((d) => {
-          if (d.status === "recognized") {
-            const matchedStu = currentStudents.find((s) => s.cardNumber === d.cardNumber);
-            const targetId = matchedStu?.id || d.studentId || `card_${d.cardNumber}`;
-            const targetName = matchedStu?.name || d.studentName || `Student #${d.cardNumber}`;
-            const isCorrect =
-              Boolean(expectedCorrect) && d.answer.toUpperCase() === expectedCorrect;
-            const existing =
-              currentRespMap[targetId] ||
-              Object.values(currentRespMap).find((r) => r.cardNumber === d.cardNumber);
-            if (!existing || existing.answer !== d.answer) {
-              validBatch.push({
-                studentId: targetId,
-                cardNumber: d.cardNumber,
-                answer: d.answer,
-                confidence: d.confidence,
-                timestamp: now,
-                responseTimeMs: 1200,
+            // Short-hold sticky map (650ms) so AR tags on multiple distant cards stay steady without flickering
+            const stickyMap = stickyDetectionsMapRef.current;
+            mappedDetections.forEach((d) => {
+              const matchedStu = currentStudents.find((s) => s.cardNumber === d.cardNumber);
+              if (currentStudents.length > 0 && !matchedStu) return;
+              const resolvedName = matchedStu?.name || "Student";
+              stickyMap.set(d.cardNumber, {
+                ...d,
+                resolvedName,
+                seenAt: now,
               });
-              lastBatchCorrect = isCorrect;
-              setLastScannedBanner({
-                name: targetName,
-                cardNumber: d.cardNumber,
-                answer: d.answer,
-                isCorrect,
+            });
+            stickyMap.forEach((entry, cardNum) => {
+              if (now - entry.seenAt > 650) {
+                stickyMap.delete(cardNum);
+              }
+            });
+
+            const activeStickyList = Array.from(stickyMap.values());
+            const sig =
+              activeStickyList.length === 0
+                ? ""
+                : activeStickyList
+                    .map(
+                      (d) =>
+                        `${d.cardNumber}:${d.answer}:${Math.round(d.x * 20)},${Math.round(d.y * 20)}`
+                    )
+                    .join("|");
+            if (sig !== lastPhoneDetectionsSigRef.current) {
+              lastPhoneDetectionsSigRef.current = sig;
+              setDetections(mappedDetections);
+              setStickyDetections(activeStickyList);
+            }
+
+            if (confirmedDetections.length > 0) {
+              const validBatch: ScannedResponse[] = [];
+              const currentRespMap = activeResponsesRef.current;
+              const expectedCorrect = correctAnswerRef.current;
+              let lastBatchCorrect = true;
+
+              confirmedDetections.forEach((d) => {
+                const matchedStu = currentStudents.find((s) => s.cardNumber === d.cardNumber);
+                // Only record responses for actual students in the active class roster
+                if (currentStudents.length > 0 && !matchedStu) return;
+                const targetId = matchedStu?.id || d.studentId || `card_${d.cardNumber}`;
+                const targetName = matchedStu?.name || "Student";
+                const isCorrect =
+                  Boolean(expectedCorrect) && d.answer.toUpperCase() === expectedCorrect;
+                const existing =
+                  currentRespMap[targetId] ||
+                  Object.values(currentRespMap).find((r) => r.cardNumber === d.cardNumber);
+                if (!existing || existing.answer !== d.answer) {
+                  validBatch.push({
+                    studentId: targetId,
+                    cardNumber: d.cardNumber,
+                    answer: d.answer,
+                    confidence: d.confidence,
+                    timestamp: now,
+                    responseTimeMs: 1200,
+                  });
+                  lastBatchCorrect = isCorrect;
+                  setLastScannedBanner({
+                    name: targetName,
+                    cardNumber: d.cardNumber,
+                    answer: d.answer,
+                    isCorrect,
+                  });
+                  if (bannerTimeoutRef.current) {
+                    window.clearTimeout(bannerTimeoutRef.current);
+                  }
+                  bannerTimeoutRef.current = window.setTimeout(() => {
+                    setLastScannedBanner(null);
+                  }, 2200);
+                }
               });
+              if (validBatch.length > 0) {
+                playBeepRef.current(lastBatchCorrect);
+                pushResponsesToCloudRef.current(validBatch);
+              }
             }
           }
-        });
-        if (validBatch.length > 0) {
-          playBeepRef.current(lastBatchCorrect);
-          pushResponsesToCloudRef.current(validBatch);
         }
       }
-    }, 130);
+      rafId = window.requestAnimationFrame(tick);
+    };
 
-    return () => window.clearInterval(interval);
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      if (bannerTimeoutRef.current) {
+        window.clearTimeout(bannerTimeoutRef.current);
+        bannerTimeoutRef.current = null;
+      }
+    };
   }, []);
 
-  // Scanned students list sorted newest-first for live in-camera HUD display (green = correct, red = incorrect)
-  const scannedStudentBadges = useMemo(() => {
+  // Compact top-bar scan counters (only counting assigned class students when roster is loaded)
+  const { scannedCount, correctCount, incorrectCount } = useMemo(() => {
     const byId = new Map<string, HamScanStudent>();
     const byCard = new Map<number, HamScanStudent>();
     activeStudents.forEach((s) => {
       byId.set(s.id, s);
       byCard.set(s.cardNumber, s);
     });
-    return Object.values(activeResponses)
-      .map((resp) => {
-        const stu = byId.get(resp.studentId) || byCard.get(resp.cardNumber);
-        const name = stu?.name || `Student #${resp.cardNumber}`;
-        const isCorrect =
-          Boolean(correctAnswerUpper) &&
-          String(resp.answer || "").toUpperCase() === correctAnswerUpper;
-        return {
-          key: resp.studentId || `card_${resp.cardNumber}`,
-          cardNumber: resp.cardNumber,
-          name,
-          answer: resp.answer,
-          isCorrect,
-          timestamp: resp.timestamp || 0,
-        };
-      })
-      .sort((a, b) => b.timestamp - a.timestamp);
+    let total = 0;
+    let correct = 0;
+    Object.values(activeResponses).forEach((resp) => {
+      const stu = byId.get(resp.studentId) || byCard.get(resp.cardNumber);
+      if (activeStudents.length > 0 && !stu) return;
+      total++;
+      if (
+        Boolean(correctAnswerUpper) &&
+        String(resp.answer || "").toUpperCase() === correctAnswerUpper
+      ) {
+        correct++;
+      }
+    });
+    return {
+      scannedCount: total,
+      correctCount: correct,
+      incorrectCount: total - correct,
+    };
   }, [activeResponses, activeStudents, correctAnswerUpper]);
-
-  const scannedCount = scannedStudentBadges.length;
-  const correctCount = scannedStudentBadges.filter((b) => b.isCorrect).length;
-  const incorrectCount = scannedCount - correctCount;
   const totalCount = activeStudents.length;
 
   return (
@@ -4702,157 +4835,323 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
         </div>
       </div>
 
-      {/* Center Live Camera Viewport */}
-      <div className="relative flex-1 bg-black flex items-center justify-center overflow-hidden">
-        <video
-          ref={videoRef}
-          playsInline
-          muted
-          className="w-full h-full object-cover"
-        />
-        <canvas ref={canvasRef} className="hidden" />
+      {/* Center Live Camera Viewport with 0.5x–24x Pinch-to-Zoom */}
+      {(() => {
+        const zoomSplit = computeZoomSplit(cameraZoom, hwZoomCaps);
+        const renderGeom = computeZoomViewportGeometry(
+          videoDims.w,
+          videoDims.h,
+          viewportDims.w,
+          viewportDims.h,
+          zoomSplit.digitalScale,
+          zoomSplit.wideFactor
+        );
 
-        {/* Aiming Reticle & Top Status Overlay */}
-        <div className="pointer-events-none absolute inset-4 border-2 border-white/20 rounded-3xl flex flex-col justify-between p-3">
-          <div className="flex items-start justify-between gap-2">
-            <span className="px-2.5 py-1 rounded-lg bg-slate-950/75 backdrop-blur-xs text-[11px] font-mono text-slate-200">
-              Point camera at student cards
-            </span>
-            {lastScannedBanner && (
-              <span
-                className={`px-3 py-1 rounded-lg text-xs font-bold shadow-lg flex items-center gap-1.5 border ${
-                  lastScannedBanner.isCorrect
-                    ? "bg-emerald-600/95 border-emerald-300 text-white"
-                    : "bg-rose-600/95 border-rose-300 text-white"
-                }`}
-              >
-                <span>{lastScannedBanner.isCorrect ? "✓" : "✗"}</span>
-                <span className="truncate max-w-[150px]">{lastScannedBanner.name}</span>
-                <span className="font-mono font-black px-1.5 py-0.2 rounded bg-black/25">
-                  {lastScannedBanner.answer}
-                </span>
-              </span>
-            )}
-          </div>
-        </div>
+        const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+          if (e.touches.length === 2) {
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            pinchStateRef.current = {
+              active: true,
+              startDist: Math.max(12, Math.hypot(dx, dy)),
+              startZoom: cameraZoomRef.current,
+            };
+          } else if (e.touches.length === 1) {
+            const target = e.target as HTMLElement | null;
+            if (target?.closest("[data-zoom-control='true']")) return;
+            const nowTs = Date.now();
+            if (nowTs - lastTapTimeRef.current < 280) {
+              lastTapTimeRef.current = 0;
+              updateZoomWithToast(
+                Math.abs(cameraZoomRef.current - DEFAULT_CAMERA_ZOOM) > 0.15
+                  ? DEFAULT_CAMERA_ZOOM
+                  : 2
+              );
+            } else {
+              lastTapTimeRef.current = nowTs;
+            }
+          }
+        };
 
-        {/* Live AR Bounding Boxes & Floating Student Names (Green = Correct, Red = Incorrect) */}
-        {(stickyDetections.length > 0 ? stickyDetections : detections.map((d) => ({ ...d, seenAt: Date.now(), resolvedName: d.studentName }))).map((det) => {
-          const isRecognized = det.status === "recognized";
-          const isCorrect =
-            Boolean(correctAnswerUpper) &&
-            String(det.answer || "").toUpperCase() === correctAnswerUpper;
+        const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+          if (e.touches.length === 2 && pinchStateRef.current.active) {
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            const dist = Math.hypot(dx, dy);
+            const ratio = dist / Math.max(12, pinchStateRef.current.startDist);
+            updateZoomWithToast(pinchStateRef.current.startZoom * ratio);
+          }
+        };
 
-          const boxStyle = isRecognized
-            ? isCorrect
-              ? "border-emerald-400 bg-emerald-500/20 shadow-[0_0_24px_rgba(16,185,129,0.55)]"
-              : "border-rose-500 bg-rose-500/20 shadow-[0_0_24px_rgba(244,63,94,0.55)]"
-            : "border-amber-400/85 bg-amber-500/15";
+        const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+          if (e.touches.length < 2) {
+            pinchStateRef.current.active = false;
+          }
+        };
 
-          const nameTagStyle = isRecognized
-            ? isCorrect
-              ? "bg-emerald-600/95 border-emerald-300 text-white shadow-[0_4px_16px_rgba(16,185,129,0.5)]"
-              : "bg-rose-600/95 border-rose-300 text-white shadow-[0_4px_16px_rgba(244,63,94,0.5)]"
-            : "bg-amber-500/95 border-amber-200 text-slate-950";
+        const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+          if (Math.abs(e.deltaY) < 1) return;
+          const factor = e.deltaY < 0 ? 1.12 : 0.89;
+          updateZoomWithToast(cameraZoomRef.current * factor);
+        };
 
-          return (
-            <div
-              key={det.cardNumber}
-              className={`absolute border-2 rounded-xl pointer-events-none transition-all duration-100 ${boxStyle}`}
-              style={{
-                left: `${det.x * 100}%`,
-                top: `${det.y * 100}%`,
-                width: `${det.width * 100}%`,
-                height: `${det.height * 100}%`,
+        return (
+          <div
+            ref={viewportRef}
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            onTouchCancel={handleTouchEnd}
+            onWheel={handleWheel}
+            className="relative flex-1 bg-black flex items-center justify-center overflow-hidden touch-none"
+          >
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                if (v.videoWidth > 0 && v.videoHeight > 0) {
+                  setVideoDims({ w: v.videoWidth, h: v.videoHeight });
+                }
               }}
-            >
-              <div
-                className={`absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-1 rounded-lg border text-xs font-extrabold tracking-tight flex items-center gap-1.5 ${nameTagStyle}`}
-              >
-                <span className="font-black">
-                  {isRecognized ? (isCorrect ? "✓" : "✗") : "•"}
-                </span>
-                <span className="max-w-[160px] truncate">{det.resolvedName}</span>
-                <span className="font-mono font-black px-1.5 py-0.5 rounded bg-black/25 text-[11px] leading-none">
-                  {det.answer}
-                </span>
-              </div>
-            </div>
-          );
-        })}
+              className="w-full h-full object-contain origin-center will-change-transform"
+              style={{
+                transform: `scale(${renderGeom.cssScale})`,
+              }}
+            />
+            <canvas ref={canvasRef} className="hidden" />
 
-        {/* Live Scanned Student Names Overlay Inside Camera View (Green = Correct, Red = Incorrect) */}
-        {scannedStudentBadges.length > 0 && !cameraError && (
-          <div className="absolute inset-x-3 bottom-3 z-10 pointer-events-auto">
-            <div className="bg-slate-950/70 backdrop-blur-md border border-white/15 rounded-2xl p-2.5 max-h-[30vh] overflow-y-auto shadow-2xl">
-              <div className="flex flex-wrap gap-1.5">
-                {scannedStudentBadges.map((item) => (
-                  <div
-                    key={item.key}
-                    className={`px-2.5 py-1 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 shadow-sm ${
-                      item.isCorrect
-                        ? "bg-emerald-600/90 border-emerald-300/80 text-white"
-                        : "bg-rose-600/90 border-rose-300/80 text-white"
+            {/* Aiming Reticle & Top Status Overlay */}
+            <div className="pointer-events-none absolute inset-4 border-2 border-white/20 rounded-3xl flex flex-col justify-between p-3">
+              <div className="flex items-start justify-between gap-2">
+                <span className="px-2.5 py-1 rounded-lg bg-slate-950/75 backdrop-blur-xs text-[11px] font-mono text-slate-200">
+                  Point camera at student cards · Pinch to zoom
+                </span>
+                {lastScannedBanner && (
+                  <span
+                    className={`px-3 py-1 rounded-lg text-xs font-bold shadow-lg flex items-center gap-1.5 border ${
+                      lastScannedBanner.isCorrect
+                        ? "bg-emerald-600/95 border-emerald-300 text-white"
+                        : "bg-rose-600/95 border-rose-300 text-white"
                     }`}
                   >
-                    <span className="font-black">{item.isCorrect ? "✓" : "✗"}</span>
-                    <span className="truncate max-w-[130px]">{item.name}</span>
-                    <span className="font-mono font-black px-1.5 py-0.5 rounded bg-black/25 text-[10px] leading-none">
-                      {item.answer}
+                    <span>{lastScannedBanner.isCorrect ? "✓" : "✗"}</span>
+                    <span className="truncate max-w-[150px]">{lastScannedBanner.name}</span>
+                    <span className="font-mono font-black px-1.5 py-0.2 rounded bg-black/25">
+                      {lastScannedBanner.answer}
                     </span>
-                  </div>
-                ))}
+                  </span>
+                )}
               </div>
             </div>
-          </div>
-        )}
 
-        {cameraError && (
-          <div className="absolute inset-0 bg-slate-950/90 p-6 flex flex-col items-center justify-center text-center">
-            <p className="text-sm font-semibold text-white max-w-sm mb-4">
-              {cameraError}
-            </p>
+            {/* Live Center Zoom Indicator Toast while Pinching or Sliding */}
+            {showZoomToast && (
+              <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full bg-slate-950/85 border border-white/25 backdrop-blur-md text-amber-300 font-mono text-sm font-black tracking-tight shadow-xl">
+                {formatCameraZoom(cameraZoom)}
+              </div>
+            )}
+
+            {/* Live AR Bounding Boxes & Floating Student Names (ONLY Name + Answer: Green = Correct, Red = Incorrect, No Card Numbers) */}
+            {stickyDetections.map((det) => {
+              const isCorrect =
+                Boolean(correctAnswerUpper) &&
+                String(det.answer || "").toUpperCase() === correctAnswerUpper;
+
+              const boxStyle = isCorrect
+                ? "border-emerald-400 bg-emerald-500/20 shadow-[0_0_24px_rgba(16,185,129,0.55)]"
+                : "border-rose-500 bg-rose-500/20 shadow-[0_0_24px_rgba(244,63,94,0.55)]";
+
+              const nameTagStyle = isCorrect
+                ? "bg-emerald-600/95 border-emerald-300 text-white shadow-[0_4px_16px_rgba(16,185,129,0.5)]"
+                : "bg-rose-600/95 border-rose-300 text-white shadow-[0_4px_16px_rgba(244,63,94,0.5)]";
+
+              return (
+                <div
+                  key={det.cardNumber}
+                  className={`absolute border-2 rounded-xl pointer-events-none transition-all duration-100 ${boxStyle}`}
+                  style={{
+                    left: `${det.x * 100}%`,
+                    top: `${det.y * 100}%`,
+                    width: `${det.width * 100}%`,
+                    height: `${det.height * 100}%`,
+                  }}
+                >
+                  <div
+                    className={`absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-1 rounded-lg border text-xs font-extrabold tracking-tight flex items-center gap-1.5 ${nameTagStyle}`}
+                  >
+                    <span className="font-black">{isCorrect ? "✓" : "✗"}</span>
+                    <span className="max-w-[180px] truncate">{det.resolvedName}</span>
+                    <span className="font-mono font-black px-1.5 py-0.5 rounded bg-black/25 text-[11px] leading-none">
+                      {det.answer}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Camera Zoom Controls (0.5x – 24x, Default 1x, Pinch + Preset Tap + Fine Slider) */}
+            {!cameraError && (
+              <div
+                data-zoom-control="true"
+                className="absolute bottom-3 inset-x-3 z-20 flex flex-col items-center gap-2 pointer-events-none"
+              >
+                {showZoomSlider && (
+                  <div className="pointer-events-auto w-full max-w-xs px-3.5 py-2 rounded-2xl bg-slate-950/85 border border-white/15 backdrop-blur-md flex items-center gap-2.5 shadow-xl">
+                    <span className="text-[11px] font-mono font-bold text-slate-300 shrink-0">
+                      0.5×
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={0.5}
+                      value={zoomToSliderPos(cameraZoom)}
+                      onChange={(e) => updateZoomWithToast(sliderPosToZoom(Number(e.target.value)))}
+                      aria-label="Camera Zoom Level"
+                      className="flex-1 accent-amber-400 cursor-pointer h-1.5"
+                    />
+                    <span className="text-[11px] font-mono font-bold text-slate-300 shrink-0">
+                      24×
+                    </span>
+                  </div>
+                )}
+
+                <div className="pointer-events-auto inline-flex items-center gap-1 px-2 py-1.5 rounded-full bg-slate-950/80 border border-white/15 backdrop-blur-md shadow-xl">
+                  {CAMERA_ZOOM_PRESETS.map((preset) => {
+                    const isSelected =
+                      preset < 1
+                        ? cameraZoom < 0.75
+                        : preset === 1
+                        ? cameraZoom >= 0.75 && cameraZoom < 1.5
+                        : preset === 2
+                        ? cameraZoom >= 1.5 && cameraZoom < 3.5
+                        : preset === 5
+                        ? cameraZoom >= 3.5 && cameraZoom < 7.5
+                        : preset === 10
+                        ? cameraZoom >= 7.5 && cameraZoom < 17
+                        : cameraZoom >= 17;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          if (isSelected && Math.abs(cameraZoom - preset) < 0.08) {
+                            setShowZoomSlider((v) => !v);
+                          } else {
+                            updateZoomWithToast(preset);
+                          }
+                        }}
+                        className={`min-w-[36px] h-8 px-2 rounded-full font-mono text-[11px] font-black transition-all cursor-pointer tabular-nums ${
+                          isSelected
+                            ? "bg-amber-400 text-slate-950 scale-105 shadow-md"
+                            : "text-slate-200 hover:bg-white/10"
+                        }`}
+                        title={`Set camera zoom to ${preset}x`}
+                      >
+                        {isSelected ? formatCameraZoom(cameraZoom) : `${preset}×`}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setShowZoomSlider((v) => !v)}
+                    className={`h-8 px-2.5 rounded-full text-[10px] font-bold transition cursor-pointer ${
+                      showZoomSlider
+                        ? "bg-white/20 text-white"
+                        : "text-slate-300 hover:bg-white/10"
+                    }`}
+                    title="Fine zoom slider (0.5x to 24x)"
+                  >
+                    {showZoomSlider ? "Hide" : "Slide"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {cameraError && (
+              <div className="absolute inset-0 bg-slate-950/90 p-6 flex flex-col items-center justify-center text-center">
+                <p className="text-sm font-semibold text-white max-w-sm mb-4">
+                  {cameraError}
+                </p>
+                <button
+                  onClick={() => setShowManualSheet(true)}
+                  className="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-bold cursor-pointer"
+                >
+                  Open Student Tap Checklist
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Bottom Ergonomic Thumb-Zone Remote Control Bar (Reveal Answer -> Show Podium / Continue) */}
+      <div className="bg-slate-900 border-t border-slate-800 p-3.5 space-y-2.5 shrink-0">
+        {localShowPodium ? (
+          <div className="grid grid-cols-2 gap-2.5">
             <button
-              onClick={() => setShowManualSheet(true)}
-              className="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-bold cursor-pointer"
+              onClick={() => sendRemoteCommand("close-podium")}
+              className="min-h-[50px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition"
             >
-              Open Student Tap Checklist
+              <ChevronLeft size={16} />
+              <span>Back</span>
+            </button>
+
+            <button
+              onClick={() => sendRemoteCommand("continue")}
+              className="min-h-[50px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition shadow-md"
+            >
+              <span>Continue</span>
+              <ArrowRight size={16} />
+            </button>
+          </div>
+        ) : localRevealed ? (
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              onClick={() => sendRemoteCommand("podium")}
+              className="min-h-[50px] rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition shadow-md"
+            >
+              <Trophy size={16} />
+              <span>Show Podium</span>
+            </button>
+
+            <button
+              onClick={() => sendRemoteCommand("continue")}
+              className="min-h-[50px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition shadow-md"
+            >
+              <span>Continue</span>
+              <ArrowRight size={16} />
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-2.5">
+            <button
+              onClick={() => sendRemoteCommand("prev")}
+              className="min-h-[48px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition"
+            >
+              <ChevronLeft size={16} />
+              <span>Prev Q</span>
+            </button>
+
+            <button
+              onClick={() => sendRemoteCommand("reveal")}
+              className="min-h-[48px] rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition"
+            >
+              <Eye size={16} />
+              <span>Reveal Answer</span>
+            </button>
+
+            <button
+              onClick={() => sendRemoteCommand("next")}
+              className="min-h-[48px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition"
+            >
+              <span>Next Q</span>
+              <ChevronRight size={16} />
             </button>
           </div>
         )}
-      </div>
-
-      {/* Bottom Ergonomic Thumb-Zone Remote Control Bar (Reveal Answer + Next Question) */}
-      <div className="bg-slate-900 border-t border-slate-800 p-3.5 space-y-2.5 shrink-0">
-        <div className="grid grid-cols-3 gap-2.5">
-          <button
-            onClick={() => sendRemoteCommand("prev")}
-            className="min-h-[48px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition"
-          >
-            <ChevronLeft size={16} />
-            <span>Prev Q</span>
-          </button>
-
-          <button
-            onClick={() => sendRemoteCommand("reveal")}
-            className={`min-h-[48px] rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition ${
-              roomState?.revealed
-                ? "bg-emerald-600 text-white"
-                : "bg-amber-400 text-slate-950"
-            }`}
-          >
-            <Eye size={16} />
-            <span>{roomState?.revealed ? "Revealed ✓" : "Reveal Answer"}</span>
-          </button>
-
-          <button
-            onClick={() => sendRemoteCommand("next")}
-            className="min-h-[48px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition"
-          >
-            <span>Next Q</span>
-            <ChevronRight size={16} />
-          </button>
-        </div>
 
         <button
           onClick={() => setShowManualSheet(!showManualSheet)}
