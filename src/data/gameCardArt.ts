@@ -1,5 +1,5 @@
-import hamsterBrandLogoImg from "../assets/images/cards/hamster-logo-transparent.png";
-import hamsterMascotFallbackImg from "../assets/images/hamster_mascot_fullbody_1795367067754.jpg";
+import hamsterBrandLogoImg from "../assets/images/cards/teacherjan-mascot-transparent.png";
+const hamsterMascotFallbackImg = "/assets/aistudio/image_64f131cf.png";
 
 // Existing Vite-bundled covers
 import hamscanCardImg from "../assets/images/hamscan_classroom_banner_1796363160201.jpg";

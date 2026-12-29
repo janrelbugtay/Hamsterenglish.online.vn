@@ -16,6 +16,7 @@ import {
   RefreshCw,
   RotateCcw,
   Smartphone,
+  SwitchCamera,
   Trash2,
   Trophy,
   Users,
@@ -105,7 +106,6 @@ import {
   unlockHamScanAudio,
 } from "../utils/hamscanAudio";
 import {
-  CAMERA_ZOOM_PRESETS,
   DEFAULT_CAMERA_ZOOM,
   HardwareZoomCaps,
   applyHardwareZoomConstraint,
@@ -5185,11 +5185,13 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   const [localRevealed, setLocalRevealed] = useState<boolean>(false);
   const [localStudentsRevealed, setLocalStudentsRevealed] = useState<boolean>(false);
   const [localShowPodium, setLocalShowPodium] = useState<boolean>(false);
-  const [facingMode] = useState<"environment" | "user">("environment");
+  const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
+  const [cameraReloadKey, setCameraReloadKey] = useState(0);
+  const [isRefreshingCamera, setIsRefreshingCamera] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [hideNamesOnScanner, setHideNamesOnScanner] = useState(false);
-  const [faceCaptureEnabled, setFaceCaptureEnabled] = useState(true);
-  const [capturedFacesCount, setCapturedFacesCount] = useState(0);
+  const [faceCaptureEnabled] = useState(true);
+  const [, setCapturedFacesCount] = useState(0);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [detections, setDetections] = useState<DetectedCardBox[]>([]);
   const [stickyDetections, setStickyDetections] = useState<
@@ -5203,7 +5205,6 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     max: 1,
     step: 0.1,
   });
-  const [showZoomSlider, setShowZoomSlider] = useState<boolean>(false);
   const [showZoomToast, setShowZoomToast] = useState<boolean>(false);
   const [videoDims, setVideoDims] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
   const [viewportDims, setViewportDims] = useState<{ w: number; h: number }>({ w: 390, h: 640 });
@@ -5521,7 +5522,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
         streamRef.current = null;
       }
     };
-  }, [facingMode]);
+  }, [facingMode, cameraReloadKey]);
 
   // Apply native hardware optical/sensor zoom whenever cameraZoom changes
   useEffect(() => {
@@ -6186,42 +6187,42 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <div className="px-2.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 font-mono text-xs font-bold text-white tabular-nums flex items-center gap-1.5">
-            <span>{scannedCount}/{totalCount}</span>
-            {scannedCount > 0 && (
-              <>
-                <span className="text-slate-600">·</span>
-                <span className="text-emerald-400">{correctCount}✓</span>
-                <span className="text-rose-400">{incorrectCount}✗</span>
-              </>
-            )}
-          </div>
           <button
             type="button"
-            onClick={() => setFaceCaptureEnabled((prev) => !prev)}
-            className={`px-2 py-2 rounded-xl border text-[11px] font-bold flex items-center gap-1 transition cursor-pointer ${
-              faceCaptureEnabled
-                ? "bg-emerald-600/25 border-emerald-400/50 text-emerald-300"
-                : "bg-slate-800 border-slate-700 text-slate-400"
-            }`}
-            title={
-              faceCaptureEnabled
-                ? "Face Cam On — capturing student faces for this session's podium"
-                : "Face Cam Off"
-            }
+            onClick={() => {
+              setCameraError(null);
+              setIsRefreshingCamera(true);
+              setCameraReloadKey((k) => k + 1);
+              window.setTimeout(() => setIsRefreshingCamera(false), 600);
+            }}
+            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition cursor-pointer"
+            title="Refresh camera"
+            aria-label="Refresh camera"
           >
-            {faceCaptureEnabled ? <UserCheck size={15} /> : <UserX size={15} />}
-            <span>
-              {faceCaptureEnabled
-                ? capturedFacesCount > 0
-                  ? `${capturedFacesCount}/${totalCount}`
-                  : "Faces"
-                : "Off"}
-            </span>
+            <RefreshCw size={16} className={isRefreshingCamera ? "animate-spin" : ""} />
           </button>
           <button
+            type="button"
+            onClick={() =>
+              setFacingMode((prev) => (prev === "environment" ? "user" : "environment"))
+            }
+            className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer"
+            title={
+              facingMode === "environment" ? "Switch to front camera" : "Switch to back camera"
+            }
+            aria-label={
+              facingMode === "environment" ? "Switch to front camera" : "Switch to back camera"
+            }
+          >
+            <SwitchCamera size={16} className="text-sky-400" />
+            <span>{facingMode === "environment" ? "Back" : "Front"}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setSoundEnabled(!soundEnabled)}
-            className="p-2 rounded-xl bg-slate-800 text-slate-200 cursor-pointer"
+            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition cursor-pointer"
+            title={soundEnabled ? "Mute scan sound" : "Enable scan sound"}
+            aria-label={soundEnabled ? "Mute scan sound" : "Enable scan sound"}
           >
             {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
           </button>
@@ -6231,7 +6232,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
             className={`p-2 rounded-xl border transition cursor-pointer ${
               hideNamesOnScanner
                 ? "bg-amber-400/20 border-amber-400/60 text-amber-300"
-                : "bg-slate-800 border-transparent text-slate-200 hover:bg-slate-700"
+                : "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700"
             }`}
             title={
               hideNamesOnScanner
@@ -6427,80 +6428,30 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
               );
             })}
 
-            {/* Camera Zoom Controls (0.5x – 24x, Default 1x, Pinch + Preset Tap + Fine Slider) */}
+            {/* Automatic Camera Zoom Slider (always visible, no preset buttons) */}
             {!cameraError && (
               <div
                 data-zoom-control="true"
-                className="absolute bottom-3 inset-x-3 z-20 flex flex-col items-center gap-2 pointer-events-none"
+                className="absolute bottom-3 inset-x-3 z-20 flex justify-center pointer-events-none"
               >
-                {showZoomSlider && (
-                  <div className="pointer-events-auto w-full max-w-xs px-3.5 py-2 rounded-2xl bg-slate-950/85 border border-white/15 backdrop-blur-md flex items-center gap-2.5 shadow-xl">
-                    <span className="text-[11px] font-mono font-bold text-slate-300 shrink-0">
-                      0.5×
-                    </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={0.5}
-                      value={zoomToSliderPos(cameraZoom)}
-                      onChange={(e) => updateZoomWithToast(sliderPosToZoom(Number(e.target.value)))}
-                      aria-label="Camera Zoom Level"
-                      className="flex-1 accent-amber-400 cursor-pointer h-1.5"
-                    />
-                    <span className="text-[11px] font-mono font-bold text-slate-300 shrink-0">
-                      24×
-                    </span>
-                  </div>
-                )}
-
-                <div className="pointer-events-auto inline-flex items-center gap-1 px-2 py-1.5 rounded-full bg-slate-950/80 border border-white/15 backdrop-blur-md shadow-xl">
-                  {CAMERA_ZOOM_PRESETS.map((preset) => {
-                    const isSelected =
-                      preset < 1
-                        ? cameraZoom < 0.75
-                        : preset === 1
-                        ? cameraZoom >= 0.75 && cameraZoom < 1.5
-                        : preset === 2
-                        ? cameraZoom >= 1.5 && cameraZoom < 3.5
-                        : preset === 5
-                        ? cameraZoom >= 3.5 && cameraZoom < 7.5
-                        : preset === 10
-                        ? cameraZoom >= 7.5 && cameraZoom < 17
-                        : cameraZoom >= 17;
-                    return (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => {
-                          if (isSelected && Math.abs(cameraZoom - preset) < 0.08) {
-                            setShowZoomSlider((v) => !v);
-                          } else {
-                            updateZoomWithToast(preset);
-                          }
-                        }}
-                        className={`min-w-[36px] h-8 px-2 rounded-full font-mono text-[11px] font-black transition-all cursor-pointer tabular-nums ${
-                          isSelected
-                            ? "bg-amber-400 text-slate-950 scale-105 shadow-md"
-                            : "text-slate-200 hover:bg-white/10"
-                        }`}
-                        title={`Set camera zoom to ${preset}x`}
-                      >
-                        {isSelected ? formatCameraZoom(cameraZoom) : `${preset}×`}
-                      </button>
-                    );
-                  })}
+                <div className="pointer-events-auto w-full max-w-xs px-3.5 py-2.5 rounded-full bg-slate-950/80 border border-white/15 backdrop-blur-md flex items-center gap-3 shadow-xl">
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={0.5}
+                    value={zoomToSliderPos(cameraZoom)}
+                    onChange={(e) => updateZoomWithToast(sliderPosToZoom(Number(e.target.value)))}
+                    aria-label="Camera Zoom Level"
+                    className="flex-1 accent-amber-400 cursor-pointer h-1.5"
+                  />
                   <button
                     type="button"
-                    onClick={() => setShowZoomSlider((v) => !v)}
-                    className={`h-8 px-2.5 rounded-full text-[10px] font-bold transition cursor-pointer ${
-                      showZoomSlider
-                        ? "bg-white/20 text-white"
-                        : "text-slate-300 hover:bg-white/10"
-                    }`}
-                    title="Fine zoom slider (0.5x to 24x)"
+                    onClick={() => updateZoomWithToast(DEFAULT_CAMERA_ZOOM)}
+                    className="font-mono text-xs font-black text-amber-300 min-w-[40px] text-right tabular-nums cursor-pointer"
+                    title="Reset zoom to default"
                   >
-                    {showZoomSlider ? "Hide" : "Slide"}
+                    {formatCameraZoom(cameraZoom)}
                   </button>
                 </div>
               </div>

@@ -26,7 +26,6 @@ import {
   scanCanvasForHamTags,
 } from "../utils/hamscanEngine";
 import {
-  CAMERA_ZOOM_PRESETS,
   DEFAULT_CAMERA_ZOOM,
   HardwareZoomCaps,
   applyHardwareZoomConstraint,
@@ -802,43 +801,27 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
                     )}
                   </div>
 
-                  {/* Camera Zoom Bar (0.5x – 24x, Default 1x) */}
+                  {/* Automatic Camera Zoom Slider (no preset buttons) */}
                   {!cameraError && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
-                      <div className="flex items-center gap-1">
-                        {CAMERA_ZOOM_PRESETS.map((preset) => {
-                          const isActive = Math.abs(cameraZoom - preset) < 0.08;
-                          return (
-                            <button
-                              key={preset}
-                              type="button"
-                              onClick={() => setCameraZoom(preset)}
-                              className={`px-2 py-1 rounded-lg font-mono text-[11px] font-bold transition cursor-pointer tabular-nums ${
-                                isActive
-                                  ? "bg-amber-400 text-slate-950 font-black"
-                                  : "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                              }`}
-                            >
-                              {preset}×
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div className="flex items-center gap-2 flex-1 min-w-[140px]">
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          step={0.5}
-                          value={zoomToSliderPos(cameraZoom)}
-                          onChange={(e) => setCameraZoom(sliderPosToZoom(Number(e.target.value)))}
-                          aria-label="Camera Zoom Level"
-                          className="flex-1 accent-amber-400 cursor-pointer h-1.5"
-                        />
-                        <span className="font-mono text-xs font-black text-amber-300 w-11 text-right tabular-nums">
-                          {formatCameraZoom(cameraZoom)}
-                        </span>
-                      </div>
+                    <div className="flex items-center gap-3 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2">
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={0.5}
+                        value={zoomToSliderPos(cameraZoom)}
+                        onChange={(e) => setCameraZoom(sliderPosToZoom(Number(e.target.value)))}
+                        aria-label="Camera Zoom Level"
+                        className="flex-1 accent-amber-400 cursor-pointer h-1.5"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setCameraZoom(DEFAULT_CAMERA_ZOOM)}
+                        className="font-mono text-xs font-black text-amber-300 w-11 text-right tabular-nums cursor-pointer"
+                        title="Reset zoom to default"
+                      >
+                        {formatCameraZoom(cameraZoom)}
+                      </button>
                     </div>
                   )}
                 </div>

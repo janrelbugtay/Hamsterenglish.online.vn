@@ -943,7 +943,7 @@ export const HammyAssistant: React.FC<HammyAssistantProps> = ({
       {/* ===================================================================== */}
       {isOpen && (
         <aside
-          aria-label="HAMMY AI Assistant"
+          aria-label="Teacher Jan AI Assistant"
           className={`fixed z-[75] flex flex-col overflow-hidden bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-slate-200/90 dark:border-slate-700/80 shadow-2xl transition-all duration-200
             inset-x-2 bottom-20 max-h-[82dvh] rounded-3xl
             sm:inset-x-auto sm:right-5 sm:bottom-24 sm:max-h-[78dvh]
@@ -964,7 +964,7 @@ export const HammyAssistant: React.FC<HammyAssistantProps> = ({
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <h2 className="text-sm font-extrabold tracking-tight text-slate-900 dark:text-white truncate">
-                      {isAdmin ? "HAMMY AI" : "Talk to Teacher Jan"}
+                      {isAdmin ? "Teacher Jan AI" : "Talk to Teacher Jan"}
                     </h2>
                     {isAdmin && (
                       <span className="px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-md bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-400/30">
@@ -1026,7 +1026,7 @@ export const HammyAssistant: React.FC<HammyAssistantProps> = ({
                     <button
                       type="button"
                       onClick={() => setActiveDrawer((d) => (d === "settings" ? "none" : "settings"))}
-                      title="Hammy preferences"
+                      title="Teacher Jan preferences"
                       className={`p-2 rounded-xl transition cursor-pointer ${
                         activeDrawer === "settings"
                           ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
@@ -1072,7 +1072,7 @@ export const HammyAssistant: React.FC<HammyAssistantProps> = ({
                   }`}
                 >
                   <Sparkles size={13} />
-                  Hammy AI
+                  Teacher Jan AI
                 </button>
                 <button
                   type="button"
@@ -1300,8 +1300,8 @@ export const HammyAssistant: React.FC<HammyAssistantProps> = ({
                         : voice.mode === "dictating"
                         ? "Listening (Browser Voice)..."
                         : voice.isSpeaking
-                        ? "Hammy is speaking — talk anytime to interrupt"
-                        : "Hammy Live Voice — Listening (EN / VI)"}
+                        ? "Teacher Jan is speaking — talk anytime to interrupt"
+                        : "Teacher Jan Live Voice — Listening (EN / VI)"}
                     </p>
                     {(voice.liveUserCaption || voice.liveHammyCaption) && (
                       <p className="text-[11px] text-white/85 truncate mt-0.5">
@@ -1367,10 +1367,10 @@ export const HammyAssistant: React.FC<HammyAssistantProps> = ({
               </div>
               <div className="space-y-1.5 max-w-xs">
                 <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                  Meet HAMMY AI
+                  Meet Teacher Jan AI
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Sign in with your Admin account to unlock HAMMY AI controls.
+                  Sign in with your Admin account to unlock Teacher Jan AI controls.
                 </p>
               </div>
               <button
@@ -1721,7 +1721,7 @@ export const HammyAssistant: React.FC<HammyAssistantProps> = ({
               {isThinking && (
                 <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-500 dark:text-slate-400 px-1">
                   <Loader2 size={14} className="animate-spin text-amber-500" />
-                  <span>Hammy is reasoning and preparing your plan...</span>
+                  <span>Teacher Jan is reasoning and preparing your plan...</span>
                 </div>
               )}
               <div ref={messagesEndRef} />
@@ -1825,7 +1825,7 @@ export const HammyAssistant: React.FC<HammyAssistantProps> = ({
                       void sendMessage(inputText);
                     }
                   }}
-                  placeholder="Ask Hammy in English or Vietnamese..."
+                  placeholder="Ask Teacher Jan in English or Vietnamese..."
                   className="flex-1 min-w-0 max-h-28 resize-none rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2.5 text-xs font-medium text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-amber-400 dark:focus:border-amber-500"
                 />
 
@@ -1844,13 +1844,13 @@ export const HammyAssistant: React.FC<HammyAssistantProps> = ({
       )}
 
       {/* ===================================================================== */}
-      {/* PERSISTENT BOTTOM-RIGHT 3D HAMMY LAUNCHER                             */}
+      {/* PERSISTENT BOTTOM-RIGHT TEACHER JAN LAUNCHER                          */}
       {/* ===================================================================== */}
       <div className="fixed bottom-4 right-4 z-[75] flex flex-col items-end gap-2 pointer-events-none">
         <button
           type="button"
           onClick={handleToggleOpen}
-          aria-label={isOpen ? "Collapse HAMMY AI" : "Open HAMMY AI"}
+          aria-label={isOpen ? "Collapse Teacher Jan" : "Open Teacher Jan"}
           className={`pointer-events-auto group relative flex items-center justify-center rounded-full transition-all duration-200 cursor-pointer
             ${isFullscreenGame && !isOpen ? "w-14 h-14 opacity-85 hover:opacity-100" : "w-[74px] h-[74px]"}
             bg-gradient-to-br from-amber-50 via-white to-sky-50 dark:from-slate-800 dark:via-slate-900 dark:to-slate-800
@@ -1872,9 +1872,9 @@ export const HammyAssistant: React.FC<HammyAssistantProps> = ({
           </div>
 
           {/* Crisp badge on top-left + live unread badge on top-right */}
-          <span className="absolute -top-2 -left-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 text-[10px] font-extrabold tracking-tight shadow-md whitespace-nowrap">
+          <span className="absolute -top-2 -left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-900 dark:bg-amber-500 text-white dark:text-slate-950 text-[10px] font-extrabold tracking-tight shadow-md whitespace-nowrap">
             {!isAdmin && <MessageSquareHeart size={10} />}
-            {isAdmin ? "Hammy" : "Suggestions"}
+            Teacher Jan
           </span>
 
           {totalUnreadSuggestions > 0 && (
