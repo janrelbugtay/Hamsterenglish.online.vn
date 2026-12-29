@@ -60,6 +60,8 @@ import {
   yogaQuizCardImg,
   hamsterCombatCardImg,
   pushWarsCardImg,
+  phaoDatCardImg,
+  nemConCardImg,
   mysteryBoxCardImg,
   neonChainCardImg,
   bubbleIslandCardImg,
@@ -301,6 +303,8 @@ export const GamesLibrary = ({
     // Board Trivia & Team Games
     { id: "sumo", title: "Hamster Combat", icon: hamsterCombatCardImg, color: "bg-red-100 text-red-600", category: "board-trivia" },
     { id: "push-wars", title: "Push Wars", icon: pushWarsCardImg, color: "bg-pink-100 text-pink-600", category: "board-trivia" },
+    { id: "phao-dat", title: "Pháo Đất", icon: phaoDatCardImg, color: "bg-amber-100 text-red-600", category: "board-trivia" },
+    { id: "nem-con", title: "Ném Còn", icon: nemConCardImg, color: "bg-amber-100 text-rose-600", category: "board-trivia" },
     { id: "mystery-box", title: "Mystery Box", icon: mysteryBoxCardImg, color: "bg-orange-100 text-orange-600", category: "board-trivia" },
     { id: "neon-chain", title: "Word Chain", icon: neonChainCardImg, color: "bg-sky-100 text-sky-600", category: "board-trivia" },
     { id: "bubble-sentence-pro", title: "Bubble Island", icon: bubbleIslandCardImg, color: "bg-sky-100 text-sky-600", category: "board-trivia" },

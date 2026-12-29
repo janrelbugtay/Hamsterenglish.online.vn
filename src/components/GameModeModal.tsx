@@ -49,6 +49,8 @@ import {
   yogaQuizCardImg,
   hamsterCombatCardImg,
   pushWarsCardImg,
+  phaoDatCardImg,
+  nemConCardImg,
   mysteryBoxCardImg,
   bubbleIslandCardImg,
   sharkAttackCardImg,
@@ -73,6 +75,8 @@ export type PlayableGameMode =
   | 'yoga-quiz'
   | 'sumo'
   | 'push-wars'
+  | 'phao-dat'
+  | 'nem-con'
   | 'bubble-sentence-pro'
   | 'mystery-box'
   | 'tic-tac-toe'
@@ -324,6 +328,42 @@ export const PLAYABLE_GAME_OPTIONS: GameOptionConfig[] = [
     btnBg: 'bg-pink-600 hover:bg-pink-700',
     btnShadow: 'shadow-[0_4px_0_#9d174d]',
     accentText: 'text-pink-600 dark:text-pink-400',
+  },
+  {
+    id: 'phao-dat',
+    title: 'Pháo Đất',
+    shortAction: 'Play Pháo Đất',
+    tagline: 'Vietnamese Clay Firecracker Slam · 2–6 Teams',
+    description: 'Mold the hollow clay boat, hoist it high, slam it for a thunderous POP, and battle with Baamboozle power-ups!',
+    players: '2–6 Teams · Clay Slam Classroom Quiz',
+    category: 'board-trivia',
+    emoji: '🧨',
+    image: phaoDatCardImg,
+    fallbackImage: mysteryBoxCardImg,
+    gradient: 'from-red-600 via-orange-500 to-amber-500',
+    cardBg: 'bg-amber-50/70 dark:bg-amber-950/25 hover:bg-amber-100/80 dark:hover:bg-amber-900/35',
+    cardBorder: 'border-amber-200 dark:border-amber-800/70',
+    btnBg: 'bg-red-600 hover:bg-red-700',
+    btnShadow: 'shadow-[0_4px_0_#991b1b]',
+    accentText: 'text-red-600 dark:text-amber-400',
+  },
+  {
+    id: 'nem-con',
+    title: 'Ném Còn',
+    shortAction: 'Play Ném Còn',
+    tagline: 'Vietnamese Festival Con Ball Throwing · 2 Teams',
+    description: 'Answer English quizzes, roll random power (1–100), aim the semicircular angle gauge against live wind, and throw through the bamboo ring!',
+    players: '2 Teams · Festival Throwing Arcade',
+    category: 'board-trivia',
+    emoji: '🎯',
+    image: nemConCardImg,
+    fallbackImage: phaoDatCardImg,
+    gradient: 'from-amber-500 via-red-500 to-rose-600',
+    cardBg: 'bg-amber-50/70 dark:bg-amber-950/25 hover:bg-amber-100/80 dark:hover:bg-amber-900/35',
+    cardBorder: 'border-amber-200 dark:border-amber-800/70',
+    btnBg: 'bg-rose-600 hover:bg-rose-700',
+    btnShadow: 'shadow-[0_4px_0_#9f1239]',
+    accentText: 'text-rose-600 dark:text-amber-400',
   },
   {
     id: 'mystery-box',
@@ -634,6 +674,8 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
     if (normalized === 'sharkattack' || normalized === 'sharkstairs') return 'shark-attack';
     if (normalized === 'sumo' || normalized === 'sumotags' || normalized === 'sumoshowdown' || normalized === 'hamstercombat') return 'sumo';
     if (normalized === 'pushwars') return 'push-wars';
+    if (normalized === 'phaodat') return 'phao-dat';
+    if (normalized === 'nemcon') return 'nem-con';
     if (normalized === 'yoga' || normalized === 'yogaquiz') return 'yoga-quiz';
     if (normalized === 'mysterybox') return 'mystery-box';
     if (normalized === 'bubbleisland' || normalized === 'bubblesentencepro') return 'bubble-sentence-pro';
@@ -662,6 +704,8 @@ export function detectOriginalGameMode(gameData: any): PlayableGameMode {
   if (title.includes('shark')) return 'shark-attack';
   if (title.includes('sumo') || title.includes('hamster combat')) return 'sumo';
   if (title.includes('push wars') || title.includes('pushwars')) return 'push-wars';
+  if (title.includes('phao dat') || title.includes('pháo đất') || title.includes('phaodat')) return 'phao-dat';
+  if (title.includes('nem con') || title.includes('ném còn') || title.includes('nemcon')) return 'nem-con';
   if (title.includes('yoga')) return 'yoga-quiz';
   if (title.includes('bubble island')) return 'bubble-sentence-pro';
   if (title.includes('tic tac toe') || title.includes('tic-tac-toe')) return 'tic-tac-toe';

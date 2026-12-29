@@ -104,6 +104,8 @@ const VIEW_LABELS: Partial<Record<ViewState, string>> = {
   "flashcards-match": "Flashcards",
   "roller-coaster-quiz": "Roller Coaster Quiz",
   "push-wars": "Push Wars",
+  "phao-dat": "Pháo Đất",
+  "nem-con": "Ném Còn",
   "yoga-quiz": "Yoga Quiz",
   "shark-attack": "Shark Attack",
   "family-feud": "Family Feud",

@@ -48,6 +48,8 @@ const AVAILABLE_GAME_MODES = [
   { id: 'shark-attack', name: 'Shark Attack', emoji: '🦈' },
   { id: 'sumo', name: 'Hamster Combat', emoji: '⚔️' },
   { id: 'push-wars', name: 'Push Wars', emoji: '💥' },
+  { id: 'phao-dat', name: 'Pháo Đất', emoji: '🧨' },
+  { id: 'nem-con', name: 'Ném Còn', emoji: '🎯' },
   { id: 'mystery-box', name: 'Mystery Box', emoji: '🎁' },
   { id: 'flashcards-match', name: 'Flashcards Match', emoji: '🃏' },
   { id: 'yoga-quiz', name: 'Yoga Quiz & 3D Chase', emoji: '🧘' },

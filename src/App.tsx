@@ -30,6 +30,8 @@ import { BubbleSentencePro } from "./views/BubbleSentencePro";
 import { FamilyFeud } from "./views/FamilyFeud";
 import { Sumo } from "./views/Sumo";
 import { PushWars } from "./views/PushWars";
+import { PhaoDat } from "./views/PhaoDat";
+import { NemCon } from "./views/NemCon";
 import { HamsterPopQuiz } from "./views/HamsterPopQuiz";
 import { StudentRace } from "./views/StudentRace";
 import { LetterLock } from "./views/LetterLock";
@@ -871,6 +873,8 @@ export default function App() {
     "family-feud",
     "sumo",
     "push-wars",
+    "phao-dat",
+    "nem-con",
     "hamster-pop-quiz",
     "tic-tac-toe",
     "flashcards-match",
@@ -1385,6 +1389,10 @@ export default function App() {
         return <Sumo onViewChange={handleViewChange} initialGame={selectedGame} />;
       case "push-wars":
         return <PushWars onViewChange={handleViewChange} initialGame={selectedGame} />;
+      case "phao-dat":
+        return <PhaoDat onViewChange={handleViewChange} initialGame={selectedGame} />;
+      case "nem-con":
+        return <NemCon onViewChange={handleViewChange} initialGame={selectedGame} />;
       case "hamster-pop-quiz":
         return <HamsterPopQuiz onViewChange={handleViewChange} initialGame={selectedGame} />;
       case "student-race":
@@ -1471,7 +1479,7 @@ export default function App() {
 
   const isGame = [
     "universal-creator", "mystery-box", "bubble-pop", "roller-coaster-quiz", "hamster-paintball", "slap-and-chop", "shark-attack", "yoga-quiz", "bubble-sentence-pro",
-    "family-feud", "sumo", "push-wars", "hamster-pop-quiz", "student-race",
+    "family-feud", "sumo", "push-wars", "phao-dat", "nem-con", "hamster-pop-quiz", "student-race",
     "squid-game-picker", "letter-lock", "tic-tac-toe", "neon-chain",
     "flashcards-match", "phonemic-master", "sleeping-hamster", "hamscan", "treasure-go", "magic-ball", "listen-up"
   ].includes(currentView);

@@ -1,0 +1,3087 @@
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+
+// ==========================================
+// 0. INLINE SVG ICONS (REACT 18 SAFE — NO EXTERNAL ICON RUNTIME MISMATCH)
+// ==========================================
+const SvgIcon = ({ className = 'w-5 h-5', children }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2.2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    {children}
+  </svg>
+);
+
+const Volume2 = ({ className }) => (
+  <SvgIcon className={className}>
+    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+  </SvgIcon>
+);
+const VolumeX = ({ className }) => (
+  <SvgIcon className={className}>
+    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+    <line x1="23" y1="9" x2="17" y2="15" />
+    <line x1="17" y1="9" x2="23" y2="15" />
+  </SvgIcon>
+);
+const Play = ({ className }) => (
+  <SvgIcon className={className}>
+    <polygon points="5 3 19 12 5 21 5 3" fill="currentColor" />
+  </SvgIcon>
+);
+const HelpCircle = ({ className }) => (
+  <SvgIcon className={className}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+    <line x1="12" y1="17" x2="12.01" y2="17" />
+  </SvgIcon>
+);
+const Users = ({ className }) => (
+  <SvgIcon className={className}>
+    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+    <circle cx="9" cy="7" r="4" />
+    <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+    <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+  </SvgIcon>
+);
+const Settings = ({ className }) => (
+  <SvgIcon className={className}>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+  </SvgIcon>
+);
+const Plus = ({ className }) => (
+  <SvgIcon className={className}>
+    <line x1="12" y1="5" x2="12" y2="19" />
+    <line x1="5" y1="12" x2="19" y2="12" />
+  </SvgIcon>
+);
+const Trash2 = ({ className }) => (
+  <SvgIcon className={className}>
+    <polyline points="3 6 5 6 21 6" />
+    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+    <path d="M10 11v6" />
+    <path d="M14 11v6" />
+    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+  </SvgIcon>
+);
+const Edit3 = ({ className }) => (
+  <SvgIcon className={className}>
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+  </SvgIcon>
+);
+const RotateCcw = ({ className }) => (
+  <SvgIcon className={className}>
+    <polyline points="1 4 1 10 7 10" />
+    <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+  </SvgIcon>
+);
+const Home = ({ className }) => (
+  <SvgIcon className={className}>
+    <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    <polyline points="9 22 9 12 15 12 15 22" />
+  </SvgIcon>
+);
+const CheckCircle2 = ({ className }) => (
+  <SvgIcon className={className}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M9 12l2 2 4-4" />
+  </SvgIcon>
+);
+const XCircle = ({ className }) => (
+  <SvgIcon className={className}>
+    <circle cx="12" cy="12" r="10" />
+    <line x1="15" y1="9" x2="9" y2="15" />
+    <line x1="9" y1="9" x2="15" y2="15" />
+  </SvgIcon>
+);
+const ChevronRight = ({ className }) => (
+  <SvgIcon className={className}>
+    <polyline points="9 18 15 12 9 6" />
+  </SvgIcon>
+);
+const Upload = ({ className }) => (
+  <SvgIcon className={className}>
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="17 8 12 3 7 8" />
+    <line x1="12" y1="3" x2="12" y2="15" />
+  </SvgIcon>
+);
+const Download = ({ className }) => (
+  <SvgIcon className={className}>
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="7 10 12 15 17 10" />
+    <line x1="12" y1="15" x2="12" y2="3" />
+  </SvgIcon>
+);
+const Maximize2 = ({ className }) => (
+  <SvgIcon className={className}>
+    <polyline points="15 3 21 3 21 9" />
+    <polyline points="9 21 3 21 3 15" />
+    <line x1="21" y1="3" x2="14" y2="10" />
+    <line x1="3" y1="21" x2="10" y2="14" />
+  </SvgIcon>
+);
+const Minimize2 = ({ className }) => (
+  <SvgIcon className={className}>
+    <polyline points="4 14 10 14 10 20" />
+    <polyline points="20 10 14 10 14 4" />
+    <line x1="14" y1="10" x2="21" y2="3" />
+    <line x1="3" y1="21" x2="10" y2="14" />
+  </SvgIcon>
+);
+const Flame = ({ className }) => (
+  <SvgIcon className={className}>
+    <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
+  </SvgIcon>
+);
+const Trophy = ({ className }) => (
+  <SvgIcon className={className}>
+    <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+    <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+    <path d="M4 22h16" />
+    <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+    <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+    <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+  </SvgIcon>
+);
+const Flag = ({ className }) => (
+  <SvgIcon className={className}>
+    <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+    <line x1="4" y1="22" x2="4" y2="15" />
+  </SvgIcon>
+);
+const Wind = ({ className }) => (
+  <SvgIcon className={className}>
+    <path d="M9.59 4.59A2 2 0 1 1 11 8H2m10.59 11.41A2 2 0 1 0 14 16H2m15.73-8.27A2.5 2.5 0 1 1 19.5 12H2" />
+  </SvgIcon>
+);
+
+// ==========================================
+// 1. WEB AUDIO SYNTHESIZER (NO EXTERNAL ASSETS NEEDED)
+// ==========================================
+class SoundSystem {
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+    this.volume = 0.7;
+  }
+
+  init() {
+    if (!this.ctx && typeof window !== 'undefined') {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) this.ctx = new AudioCtx();
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume();
+    }
+  }
+
+  playPop(powerIndex = 2) {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    // Heavy clay thud + explosive pop
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    const startFreq = 140 + powerIndex * 35;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(22, now + 0.35 + powerIndex * 0.05);
+
+    gain.gain.setValueAtTime(this.volume * 1.2, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4 + powerIndex * 0.05);
+
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.45 + powerIndex * 0.05);
+
+    // White noise burst for the "CRACK/POP" of Pháo Đất
+    const bufferSize = this.ctx.sampleRate * (0.25 + powerIndex * 0.06);
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * (0.06 + powerIndex * 0.02)));
+    }
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(600 + powerIndex * 180, now);
+
+    const noiseGain = this.ctx.createGain();
+    noiseGain.gain.setValueAtTime(this.volume * (0.8 + powerIndex * 0.15), now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.01, now + 0.25 + powerIndex * 0.06);
+
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(this.ctx.destination);
+    noise.start(now);
+  }
+
+  playPickup() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(260, now);
+    osc.frequency.exponentialRampToValueAtTime(580, now + 0.18);
+    gain.gain.setValueAtTime(this.volume * 0.5, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.2);
+  }
+
+  playCountdownTick(final = false) {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(final ? 780 : 440, now);
+    gain.gain.setValueAtTime(this.volume * 0.5, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  playWhoosh() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(650, now);
+    osc.frequency.exponentialRampToValueAtTime(110, now + 0.22);
+    gain.gain.setValueAtTime(this.volume * 0.6, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.23);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.24);
+  }
+
+  playCorrect() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const notes = [523.25, 659.25, 783.99, 1046.5]; // C5, E5, G5, C6
+    notes.forEach((freq, idx) => {
+      const now = this.ctx.currentTime + idx * 0.08;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(this.volume * 0.6, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.36);
+    });
+  }
+
+  playWrong() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const notes = [300, 270, 240, 180];
+    notes.forEach((freq, idx) => {
+      const now = this.ctx.currentTime + idx * 0.14;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      if (idx === 3) {
+        osc.frequency.linearRampToValueAtTime(130, now + 0.4);
+      }
+      gain.gain.setValueAtTime(this.volume * 0.4, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + (idx === 3 ? 0.45 : 0.15));
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + (idx === 3 ? 0.46 : 0.16));
+    });
+  }
+
+  playCrowdCheer() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    // Synthesized crowd cheer swell using bandpass-filtered noise
+    const duration = 0.85;
+    const bufferSize = Math.floor(this.ctx.sampleRate * duration);
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      const env = Math.sin((i / bufferSize) * Math.PI);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(950, now);
+    filter.frequency.linearRampToValueAtTime(1450, now + duration * 0.5);
+    filter.Q.value = 1.4;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(this.volume * 0.38, now + 0.2);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    noise.start(now);
+  }
+
+  playFanfare() {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    const melody = [
+      { f: 523.25, d: 0.12, t: 0 },
+      { f: 523.25, d: 0.12, t: 0.14 },
+      { f: 523.25, d: 0.12, t: 0.28 },
+      { f: 659.25, d: 0.3, t: 0.42 },
+      { f: 587.33, d: 0.25, t: 0.75 },
+      { f: 659.25, d: 0.25, t: 1.02 },
+      { f: 783.99, d: 0.6, t: 1.3 }
+    ];
+    melody.forEach((n) => {
+      const now = this.ctx.currentTime + n.t;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(n.f, now);
+      gain.gain.setValueAtTime(this.volume * 0.65, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + n.d);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + n.d + 0.02);
+    });
+  }
+}
+
+const sfx = new SoundSystem();
+
+// ==========================================
+// 2. DEFAULT SAMPLE QUESTIONS & CONSTANTS
+// ==========================================
+const DEFAULT_QUESTIONS = [
+  { id: 'q1', text: 'What is the past tense of "BUY"?', options: ['Buyed', 'Bought', 'Buying', 'Buys'], correct: 1, category: 'Cambridge Movers', format: 'Multiple choice', difficulty: 'Easy', points: 100 },
+  { id: 'q2', text: 'Fill in the blank: She ___ to school by bus every morning.', options: ['go', 'going', 'goes', 'gone'], correct: 2, category: 'Cambridge Starters', format: 'Fill in the blanks', difficulty: 'Easy', points: 100 },
+  { id: 'q3', text: 'True or False: "An elephant is smaller than a mouse."', options: ['True', 'False', 'Sometimes', 'Both'], correct: 1, category: 'Cambridge Starters', format: 'True or false', difficulty: 'Easy', points: 100 },
+  { id: 'q4', text: 'Which word means "very big"?', options: ['Tiny', 'Enormous', 'Quiet', 'Rapid'], correct: 1, category: 'Cambridge Flyers', format: 'Vocabulary', difficulty: 'Medium', points: 200 },
+  { id: 'q5', text: 'Choose the correct sentence:', options: ['He don’t like apples.', 'He doesn’t likes apples.', 'He doesn’t like apples.', 'He not like apples.'], correct: 2, category: 'KET / A2', format: 'Sentence correction', difficulty: 'Medium', points: 200 },
+  { id: 'q6', text: 'If it ___ tomorrow, we will stay inside and play board games.', options: ['rains', 'rained', 'will rain', 'raining'], correct: 0, category: 'PET / B1', format: 'Grammar', difficulty: 'Medium', points: 200 },
+  { id: 'q7', text: 'What is the opposite of "GENEROUS"?', options: ['Kind', 'Selfish', 'Polite', 'Brave'], correct: 1, category: 'PET / B1', format: 'Vocabulary', difficulty: 'Medium', points: 200 },
+  { id: 'q8', text: 'Look at the dark clouds! It ___ rain soon.', options: ['is going to', 'was', 'did', 'shall be'], correct: 0, category: 'Cambridge Flyers', format: 'Grammar', difficulty: 'Medium', points: 200 },
+  { id: 'q9', text: 'Which word is a synonym for "ESSENTIAL" in academic writing?', options: ['Optional', 'Crucial', 'Trivial', 'Temporary'], correct: 1, category: 'IELTS', format: 'Vocabulary', difficulty: 'Hard', points: 300 },
+  { id: 'q10', text: 'Identify the correct passive form: "The chef prepared a delicious feast."', options: ['A delicious feast is prepared by the chef.', 'A delicious feast was prepared by the chef.', 'A delicious feast had prepared the chef.', 'The chef was prepared by a feast.'], correct: 1, category: 'PET / B1', format: 'Grammar', difficulty: 'Hard', points: 300 },
+  { id: 'q11', text: 'How many syllables are in the word "WONDERFUL"?', options: ['One', 'Two', 'Three', 'Four'], correct: 2, category: 'General English', format: 'Vocabulary', difficulty: 'Easy', points: 100 },
+  { id: 'q12', text: 'Complete the sentence: "Have you ever ___ to Ha Long Bay?"', options: ['be', 'been', 'went', 'going'], correct: 1, category: 'KET / A2', format: 'Fill in the blanks', difficulty: 'Medium', points: 200 },
+  { id: 'q13', text: 'Find the mistake: "Despite of the heavy rain, the festival continued."', options: ['Despite of → Despite', 'heavy → heavily', 'continued → continue', 'No mistake'], correct: 0, category: 'IELTS', format: 'Sentence correction', difficulty: 'Hard', points: 500 },
+  { id: 'q14', text: 'Which animal lives both on land and in water?', options: ['Eagle', 'Frog', 'Hamster', 'Kangaroo'], correct: 1, category: 'Cambridge Movers', format: 'Vocabulary', difficulty: 'Easy', points: 100 },
+  { id: 'q15', text: 'She has been studying English ___ five years.', options: ['since', 'for', 'during', 'from'], correct: 1, category: 'KET / A2', format: 'Grammar', difficulty: 'Medium', points: 200 },
+  { id: 'q16', text: 'True or False: "Bought" and "Brought" have the exact same meaning.', options: ['True', 'False', 'Only in UK', 'Only in US'], correct: 1, category: 'General English', format: 'True or false', difficulty: 'Easy', points: 100 },
+  { id: 'q17', text: 'Choose the best word: "The village festival was ___ with colorful lanterns."', options: ['decorated', 'invented', 'borrowed', 'whispered'], correct: 0, category: 'Cambridge Flyers', format: 'Vocabulary', difficulty: 'Medium', points: 300 },
+  { id: 'q18', text: 'Hardly had I arrived at the station ___ the train departed.', options: ['than', 'when', 'after', 'then'], correct: 1, category: 'IELTS', format: 'Grammar', difficulty: 'Hard', points: 500 },
+  { id: 'q19', text: 'Which plural noun is SPELLED CORRECTLY?', options: ['Childs', 'Mouses', 'Teeth', 'Sheeps'], correct: 2, category: 'Cambridge Movers', format: 'Grammar', difficulty: 'Easy', points: 100 },
+  { id: 'q20', text: 'What do you say when someone sneezes?', options: ['Congratulations!', 'Bless you!', 'Good luck!', 'Excuse me!'], correct: 1, category: 'General English', format: 'Vocabulary', difficulty: 'Easy', points: 100 },
+  { id: 'q21', text: 'By this time next year, I ___ my university degree.', options: ['will finish', 'will have finished', 'finished', 'am finishing'], correct: 1, category: 'IELTS', format: 'Grammar', difficulty: 'Hard', points: 500 },
+  { id: 'q22', text: 'Which preposition fits best? "My hamster is hiding ___ the wooden table."', options: ['under', 'between', 'into', 'among'], correct: 0, category: 'Cambridge Starters', format: 'Fill in the blanks', difficulty: 'Easy', points: 100 },
+  { id: 'q23', text: 'Select the correct comparative form of "GOOD":', options: ['Gooder', 'More good', 'Better', 'Best'], correct: 2, category: 'Cambridge Movers', format: 'Grammar', difficulty: 'Easy', points: 100 },
+  { id: 'q24', text: 'If I ___ wings, I would fly over the rice fields.', options: ['have', 'had', 'will have', 'having'], correct: 1, category: 'PET / B1', format: 'Grammar', difficulty: 'Medium', points: 300 },
+  { id: 'q25', text: 'What does the idiom "A piece of cake" mean?', options: ['Something very delicious', 'Something very easy', 'A birthday party', 'Something expensive'], correct: 1, category: 'General English', format: 'Vocabulary', difficulty: 'Medium', points: 200 },
+  { id: 'q26', text: 'Which word has a silent "K"?', options: ['Kite', 'Knight', 'Kangaroo', 'Kitchen'], correct: 1, category: 'Cambridge Flyers', format: 'Vocabulary', difficulty: 'Easy', points: 100 },
+  { id: 'q27', text: 'Correct the sentence: "There is too many cars on the street today."', options: ['There are too many cars', 'There is too much cars', 'Their are too many cars', 'There is many car'], correct: 0, category: 'KET / A2', format: 'Sentence correction', difficulty: 'Medium', points: 200 },
+  { id: 'q28', text: 'Which word means "to delay doing something you should do"?', options: ['Accelerate', 'Procrastinate', 'Collaborate', 'Illuminate'], correct: 1, category: 'IELTS', format: 'Vocabulary', difficulty: 'Hard', points: 500 },
+  { id: 'q29', text: 'My brother is very keen ___ playing traditional games.', options: ['at', 'in', 'on', 'with'], correct: 2, category: 'PET / B1', format: 'Fill in the blanks', difficulty: 'Medium', points: 300 },
+  { id: 'q30', text: 'What is the superlative form of "EXCITING"?', options: ['Excitingest', 'More exciting', 'The most exciting', 'Exciteful'], correct: 2, category: 'KET / A2', format: 'Grammar', difficulty: 'Easy', points: 200 }
+];
+
+const SUBJECT_CATEGORIES = [
+  'All Categories',
+  'Cambridge Starters',
+  'Cambridge Movers',
+  'Cambridge Flyers',
+  'KET / A2',
+  'PET / B1',
+  'IELTS',
+  'General English'
+];
+
+const POP_LEVELS = [
+  { id: 'SMALL', label: 'SMALL POP!', color: '#84cc16', meter: 25, badgeBg: 'from-lime-500 to-green-600', shake: 'animate-bounce' },
+  { id: 'GOOD', label: 'GOOD POP!', color: '#eab308', meter: 48, badgeBg: 'from-yellow-400 to-amber-500', shake: 'animate-bounce' },
+  { id: 'BIG', label: 'BIG POP!', color: '#f97316', meter: 70, badgeBg: 'from-orange-500 to-red-500', shake: 'animate-pulse' },
+  { id: 'MEGA', label: 'MEGA POP!!', color: '#ef4444', meter: 88, badgeBg: 'from-red-500 to-rose-600', shake: 'animate-ping-once' },
+  { id: 'LEGENDARY', label: 'LEGENDARY POP!!!', color: '#a855f7', meter: 100, badgeBg: 'from-purple-500 via-pink-500 to-amber-500', shake: 'animate-bounce' }
+];
+
+const SPECIAL_EVENTS = [
+  { id: 'BONUS_POP', title: '🔥 BONUS POP!', desc: 'Double Points (2x) for this question!', color: 'from-orange-500 to-red-600' },
+  { id: 'CLAY_MASTER', title: '👑 CLAY MASTER!', desc: '+100 Bonus Points added on correct answer!', color: 'from-amber-400 to-yellow-600' },
+  { id: 'MYSTERY_SLAM', title: '🎁 MYSTERY SLAM!', desc: 'Surprise high-energy question!', color: 'from-purple-500 to-indigo-600' },
+  { id: 'TEAM_CHALLENGE', title: '⚔️ TEAM CHALLENGE!', desc: 'If answered wrong, another team can STEAL the points!', color: 'from-rose-500 to-red-700' },
+  { id: 'SPLIT_CLAY', title: '⚡ SPLIT CLAY!', desc: 'Half points OR pass this question to another team!', color: 'from-cyan-500 to-blue-600' },
+  { id: 'LUCKY_POP', title: '🍀 LUCKY POP!', desc: 'Instant Lucky Bonus (+50 to +300 pts) on correct answer!', color: 'from-emerald-400 to-green-600' },
+  { id: 'SUPER_SLAM', title: '💥 SUPER SLAM!', desc: 'Epic Challenge! This question is worth 500 POINTS!', color: 'from-fuchsia-500 to-purple-700' }
+];
+
+// Classic Baamboozle-style Instant Mystery Power-Up Tiles
+const BAAMBOOZLE_POWERUPS = [
+  { id: 'FREE_POINTS', icon: '🎁', title: 'FREE BONUS POINTS!', desc: 'Lucky slam! Instantly earn +200 points with no question!', color: 'from-emerald-400 to-green-600', needsTarget: false },
+  { id: 'STEAL_POINTS', icon: '🦝', title: 'STEAL 150 POINTS!', desc: 'Pick another team to steal 150 points from!', color: 'from-rose-500 to-red-700', needsTarget: true },
+  { id: 'SWAP_SCORES', icon: '🔄', title: 'SWAP SCORES!', desc: 'Pick another team and SWAP your total scores!', color: 'from-purple-500 to-indigo-700', needsTarget: true },
+  { id: 'LOSE_POINTS', icon: '💣', title: 'OH NO! CLAY SPLAT!', desc: 'Mud everywhere! Lose 100 points!', color: 'from-slate-600 to-slate-800', needsTarget: false },
+  { id: 'DOUBLE_SCORE', icon: '🌟', title: 'DOUBLE YOUR SCORE!', desc: 'Mega luck! Multiply your team’s current score by 2x (min +150)!', color: 'from-amber-400 to-orange-600', needsTarget: false },
+  { id: 'GIVE_GIFT', icon: '🏮', title: 'LUCKY LANTERN GIFT!', desc: 'Pick another team to gift +100 bonus points!', color: 'from-pink-400 to-rose-600', needsTarget: true }
+];
+
+const INITIAL_TEAMS = [
+  { id: 't1', name: 'Team 1', color: '#ef4444', bgClass: 'from-red-500 to-red-700', borderClass: 'border-red-300', accessory: 'headband', score: 0, correct: 0, wrong: 0, streak: 0 },
+  { id: 't2', name: 'Team 2', color: '#2563eb', bgClass: 'from-blue-500 to-blue-700', borderClass: 'border-blue-300', accessory: 'goggles', score: 0, correct: 0, wrong: 0, streak: 0 },
+  { id: 't3', name: 'Team 3', color: '#eab308', bgClass: 'from-amber-400 to-amber-600', borderClass: 'border-amber-200', accessory: 'nonla', score: 0, correct: 0, wrong: 0, streak: 0 },
+  { id: 't4', name: 'Team 4', color: '#16a34a', bgClass: 'from-emerald-500 to-green-700', borderClass: 'border-emerald-300', accessory: 'glasses', score: 0, correct: 0, wrong: 0, streak: 0 },
+  { id: 't5', name: 'Team 5', color: '#9333ea', bgClass: 'from-purple-500 to-purple-700', borderClass: 'border-purple-300', accessory: 'crown', score: 0, correct: 0, wrong: 0, streak: 0 },
+  { id: 't6', name: 'Team 6', color: '#ea580c', bgClass: 'from-orange-500 to-orange-700', borderClass: 'border-orange-300', accessory: 'bandana', score: 0, correct: 0, wrong: 0, streak: 0 }
+];
+
+// ==========================================
+// 3. CUSTOM 2D ARTWORK (CUTE VIETNAMESE FESTIVAL KID & CLAY)
+// ==========================================
+const HamsterCharacter = ({
+  teamColor = '#ef4444',
+  accessory = 'headband',
+  pose = 'idle', // idle | pickup | hold | slam | victory | fail | cheer | megaphone
+  holdingClay = false,
+  className = 'w-40 h-40'
+}) => {
+  const isHold = pose === 'hold';
+  const isSlam = pose === 'slam';
+  const isVictory = pose === 'victory';
+  const isFail = pose === 'fail';
+  const isCheer = pose === 'cheer';
+  const isMegaphone = pose === 'megaphone';
+  const isGirlStyle = accessory === 'nonla' || accessory === 'glasses' || accessory === 'crown';
+  const uid = `${teamColor.replace('#', '')}-${accessory}-${pose}`;
+
+  return (
+    <div className={`relative select-none flex items-center justify-center ${className}`}>
+      <svg viewBox="0 0 240 260" className="w-full h-full drop-shadow-[0_8px_8px_rgba(45,18,5,0.32)] overflow-visible">
+        <defs>
+          <radialGradient id={`skin-${uid}`} cx="45%" cy="35%" r="65%">
+            <stop offset="0%" stopColor="#fff1e2" />
+            <stop offset="70%" stopColor="#fdd7b6" />
+            <stop offset="100%" stopColor="#f2b58b" />
+          </radialGradient>
+          <linearGradient id={`hair-${uid}`} x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#3b2621" />
+            <stop offset="60%" stopColor="#1e1210" />
+            <stop offset="100%" stopColor="#0f0807" />
+          </linearGradient>
+          <linearGradient id={`tunic-${uid}`} x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor={teamColor} />
+            <stop offset="100%" stopColor={teamColor} stopOpacity="0.82" />
+          </linearGradient>
+          <radialGradient id={`clayDome-${uid}`} cx="40%" cy="30%" r="65%">
+            <stop offset="0%" stopColor="#c87d4b" />
+            <stop offset="55%" stopColor="#8c4a27" />
+            <stop offset="100%" stopColor="#4a2511" />
+          </radialGradient>
+        </defs>
+
+        {/* Ground Shadow */}
+        <ellipse cx="120" cy="244" rx={isSlam ? '76' : '58'} ry="12" fill="rgba(45,18,5,0.28)" />
+
+        {/* Giant Pháo Đất Clay Held Overhead when in 'hold' or 'pickup' pose */}
+        {(holdingClay || isHold) && (
+          <g className={isHold ? 'origin-center animate-bounce' : ''}>
+            <path
+              d="M 40,52 C 30,14 78,0 120,0 C 162,0 210,14 200,52 C 194,76 158,82 120,82 C 82,82 46,76 40,52 Z"
+              fill={`url(#clayDome-${uid})`}
+              stroke="#3b1d0c"
+              strokeWidth="4.5"
+            />
+            <path d="M 68,20 Q 116,10 166,22" stroke="#e5a97e" strokeWidth="4" fill="none" strokeLinecap="round" opacity="0.7" />
+            <path d="M 56,58 Q 120,70 184,58" stroke="#3b1d0c" strokeWidth="3" fill="none" opacity="0.5" />
+          </g>
+        )}
+
+        <g transform={isSlam ? 'translate(0, 14) scale(1.03, 0.96)' : isFail ? 'translate(0, 6) rotate(-3 120 150)' : ''}>
+          {/* Back Hair & Cute Twin Buns for Girl Variants */}
+          {isGirlStyle && (
+            <g>
+              {/* Left & Right Chibi Hair Buns (Tóc Búi Na Tra / Tết) */}
+              <circle cx="56" cy="82" r="21" fill={`url(#hair-${uid})`} stroke="#140907" strokeWidth="4" />
+              <circle cx="184" cy="82" r="21" fill={`url(#hair-${uid})`} stroke="#140907" strokeWidth="4" />
+              {/* Red/Gold Hair Ribbons */}
+              <path d="M 67,92 Q 52,102 48,90" fill="none" stroke="#facc15" strokeWidth="5" strokeLinecap="round" />
+              <path d="M 173,92 Q 188,102 192,90" fill="none" stroke="#facc15" strokeWidth="5" strokeLinecap="round" />
+              <circle cx="62" cy="96" r="5" fill="#ef4444" stroke="#451a03" strokeWidth="2" />
+              <circle cx="178" cy="96" r="5" fill="#ef4444" stroke="#451a03" strokeWidth="2" />
+              {/* Flowing back hair */}
+              <path d="M 66,115 Q 60,158 76,168 L 164,168 Q 180,158 174,115 Z" fill={`url(#hair-${uid})`} stroke="#140907" strokeWidth="3.5" />
+            </g>
+          )}
+
+          {/* Traditional Dark Pants (Quần Lĩnh / Quần Bà Ba) & Cute Festival Sandals */}
+          <g>
+            {/* Left Leg */}
+            <rect x="86" y="206" width="24" height="24" rx="8" fill="#1e293b" stroke="#0f172a" strokeWidth="3.5" />
+            {/* Right Leg */}
+            <rect x="130" y="206" width="24" height="24" rx="8" fill="#1e293b" stroke="#0f172a" strokeWidth="3.5" />
+            {/* Cute Brown Traditional Sandals (Dép Quai Ngang) */}
+            <ellipse cx="95" cy="234" rx="18" ry="9" fill="#92400e" stroke="#451a03" strokeWidth="3.5" />
+            <path d="M 83,231 Q 95,224 107,231" fill="none" stroke="#fde047" strokeWidth="3.5" strokeLinecap="round" />
+            <ellipse cx="145" cy="234" rx="18" ry="9" fill="#92400e" stroke="#451a03" strokeWidth="3.5" />
+            <path d="M 133,231 Q 145,224 157,231" fill="none" stroke="#fde047" strokeWidth="3.5" strokeLinecap="round" />
+          </g>
+
+          {/* Arms (Positioned behind/side of tunic depending on pose) */}
+          {isHold ? (
+            <g>
+              {/* Raised sleeves holding giant clay */}
+              <path d="M 78,162 C 52,136 52,98 66,74 L 84,82 C 74,104 76,128 92,148 Z" fill={teamColor} stroke="#3b1d0c" strokeWidth="4" strokeLinejoin="round" />
+              <path d="M 162,162 C 188,136 188,98 174,74 L 156,82 C 166,104 164,128 148,148 Z" fill={teamColor} stroke="#3b1d0c" strokeWidth="4" strokeLinejoin="round" />
+              {/* Cute Chibi Hands gripping clay */}
+              <circle cx="72" cy="74" r="13" fill={`url(#skin-${uid})`} stroke="#3b1d0c" strokeWidth="3.5" />
+              <circle cx="168" cy="74" r="13" fill={`url(#skin-${uid})`} stroke="#3b1d0c" strokeWidth="3.5" />
+            </g>
+          ) : isVictory || isCheer ? (
+            <g>
+              <path d="M 76,166 L 44,126 L 60,114 L 88,150 Z" fill={teamColor} stroke="#3b1d0c" strokeWidth="4" strokeLinejoin="round" />
+              <path d="M 164,166 L 196,126 L 180,114 L 152,150 Z" fill={teamColor} stroke="#3b1d0c" strokeWidth="4" strokeLinejoin="round" />
+              <circle cx="48" cy="116" r="12" fill={`url(#skin-${uid})`} stroke="#3b1d0c" strokeWidth="3.5" />
+              <circle cx="192" cy="116" r="12" fill={`url(#skin-${uid})`} stroke="#3b1d0c" strokeWidth="3.5" />
+              {isCheer && (
+                <g>
+                  <circle cx="34" cy="108" r="18" fill="#facc15" stroke="#ca8a04" strokeWidth="3" strokeDasharray="5 4" />
+                  <circle cx="206" cy="108" r="18" fill="#facc15" stroke="#ca8a04" strokeWidth="3" strokeDasharray="5 4" />
+                </g>
+              )}
+            </g>
+          ) : isSlam ? (
+            <g>
+              <path d="M 74,164 L 46,196 L 62,206 L 88,176 Z" fill={teamColor} stroke="#3b1d0c" strokeWidth="4" strokeLinejoin="round" />
+              <path d="M 166,164 L 194,196 L 178,206 L 152,176 Z" fill={teamColor} stroke="#3b1d0c" strokeWidth="4" strokeLinejoin="round" />
+              <circle cx="52" cy="202" r="12" fill={`url(#skin-${uid})`} stroke="#3b1d0c" strokeWidth="3.5" />
+              <circle cx="188" cy="202" r="12" fill={`url(#skin-${uid})`} stroke="#3b1d0c" strokeWidth="3.5" />
+            </g>
+          ) : (
+            <g>
+              {/* Relaxed Friendly Wave / Idle Arms */}
+              <path d="M 76,164 L 54,192 L 70,200 L 88,176 Z" fill={teamColor} stroke="#3b1d0c" strokeWidth="4" strokeLinejoin="round" />
+              <path d="M 164,164 L 186,192 L 170,200 L 152,176 Z" fill={teamColor} stroke="#3b1d0c" strokeWidth="4" strokeLinejoin="round" />
+              <circle cx="60" cy="196" r="11.5" fill={`url(#skin-${uid})`} stroke="#3b1d0c" strokeWidth="3.5" />
+              <circle cx="180" cy="196" r="11.5" fill={`url(#skin-${uid})`} stroke="#3b1d0c" strokeWidth="3.5" />
+              {isMegaphone && (
+                <g transform="translate(10, 128) rotate(-18)">
+                  <polygon points="45,25 5,5 5,55 45,35" fill="#ef4444" stroke="#451a03" strokeWidth="4" strokeLinejoin="round" />
+                  <ellipse cx="5" cy="30" rx="6" ry="25" fill="#991b1b" stroke="#451a03" strokeWidth="3.5" />
+                </g>
+              )}
+            </g>
+          )}
+
+          {/* Traditional Vietnamese Tunic (Áo Tấc / Áo Dài Cách Tân) */}
+          <path
+            d="M 76,154 Q 120,146 164,154 L 174,214 Q 120,224 66,214 Z"
+            fill={`url(#tunic-${uid})`}
+            stroke="#3b1d0c"
+            strokeWidth="4"
+            strokeLinejoin="round"
+          />
+          {/* Golden Festival Trim & Traditional Side-Button Flap (Khuy Áo Dài) */}
+          <path d="M 96,152 Q 120,164 144,152" fill="none" stroke="#fef08a" strokeWidth="5" strokeLinecap="round" />
+          <path d="M 120,158 Q 146,166 154,186 L 158,215" fill="none" stroke="#fef08a" strokeWidth="3.5" strokeLinecap="round" />
+          {/* Golden Lotus / Coin Medallion on Chest */}
+          <circle cx="120" cy="186" r="13" fill="#facc15" stroke="#78350f" strokeWidth="2.5" opacity="0.92" />
+          <circle cx="120" cy="186" r="6" fill="none" stroke="#b45309" strokeWidth="2" />
+          {/* Traditional Waist Sash */}
+          <path d="M 71,198 Q 120,206 169,198" fill="none" stroke="#fde047" strokeWidth="6" strokeLinecap="round" />
+
+          {/* Khăn Rằn (Traditional Southern Vietnamese Checkered Scarf) for 'bandana' */}
+          {accessory === 'bandana' && (
+            <g>
+              <path d="M 84,152 Q 120,172 156,152 L 150,166 Q 120,182 90,166 Z" fill="#ffffff" stroke="#1e293b" strokeWidth="3" />
+              <path d="M 96,156 L 106,170 M 114,160 L 124,174 M 132,158 L 142,170" stroke="#0f172a" strokeWidth="3" />
+            </g>
+          )}
+
+          {/* Cute Neck */}
+          <rect x="108" y="140" width="24" height="18" rx="8" fill={`url(#skin-${uid})`} stroke="#3b1d0c" strokeWidth="3.5" />
+
+          {/* Ears */}
+          <circle cx="62" cy="112" r="12" fill={`url(#skin-${uid})`} stroke="#3b1d0c" strokeWidth="3.5" />
+          <circle cx="178" cy="112" r="12" fill={`url(#skin-${uid})`} stroke="#3b1d0c" strokeWidth="3.5" />
+
+          {/* Chibi 2D Head */}
+          <path
+            d="M 64,104 C 62,64 88,48 120,48 C 152,48 178,64 176,104 C 175,136 152,152 120,152 C 88,152 65,136 64,104 Z"
+            fill={`url(#skin-${uid})`}
+            stroke="#3b1d0c"
+            strokeWidth="4.2"
+          />
+
+          {/* Soft Rosy Anime Blush Cheeks */}
+          <ellipse cx="80" cy="122" rx="12" ry="6.5" fill="#fb7185" opacity="0.52" />
+          <ellipse cx="160" cy="122" rx="12" ry="6.5" fill="#fb7185" opacity="0.52" />
+
+          {/* Expressive 2D Eyes */}
+          {isHold || isSlam || isVictory || isCheer ? (
+            // Happy / Determined > < Eyes
+            <g stroke="#291208" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" fill="none">
+              <path d="M 82,104 L 98,112 L 82,120" />
+              <path d="M 158,104 L 142,112 L 158,120" />
+            </g>
+          ) : isFail ? (
+            // Comical Dizzy X _ X Eyes + Sweat Drop
+            <g>
+              <g stroke="#291208" strokeWidth="4.5" strokeLinecap="round">
+                <path d="M 82,102 L 98,118 M 98,102 L 82,118" />
+                <path d="M 142,102 L 158,118 M 158,102 L 142,118" />
+              </g>
+              <path d="M 176,84 Q 184,96 176,104 Q 168,96 176,84 Z" fill="#38bdf8" stroke="#0284c7" strokeWidth="2" />
+            </g>
+          ) : (
+            // Sparkling 2D Chibi Eyes
+            <g>
+              {/* Left Eye */}
+              <ellipse cx="92" cy="110" rx="11" ry="13" fill="#1c0d07" />
+              <ellipse cx="92" cy="115" rx="7" ry="6" fill="#5c2d16" />
+              <circle cx="88" cy="105" r="4.2" fill="#ffffff" />
+              <circle cx="96" cy="115" r="2.2" fill="#ffffff" />
+              {/* Right Eye */}
+              <ellipse cx="148" cy="110" rx="11" ry="13" fill="#1c0d07" />
+              <ellipse cx="148" cy="115" rx="7" ry="6" fill="#5c2d16" />
+              <circle cx="144" cy="105" r="4.2" fill="#ffffff" />
+              <circle cx="152" cy="115" r="2.2" fill="#ffffff" />
+              {/* Cute Eyebrows */}
+              <path d="M 82,92 Q 92,87 102,92" fill="none" stroke="#291208" strokeWidth="3.2" strokeLinecap="round" />
+              <path d="M 138,92 Q 148,87 158,92" fill="none" stroke="#291208" strokeWidth="3.2" strokeLinecap="round" />
+            </g>
+          )}
+
+          {/* Cute Little Nose & Expressive Mouth */}
+          <path d="M 118,119 Q 120,122 122,119" fill="none" stroke="#c27a52" strokeWidth="2.5" strokeLinecap="round" />
+          {isFail ? (
+            <path d="M 106,138 Q 120,126 134,138" fill="none" stroke="#3b1d0c" strokeWidth="3.8" strokeLinecap="round" />
+          ) : isHold || isSlam || isVictory ? (
+            <g>
+              <path d="M 102,126 C 102,148 138,148 138,126 Z" fill="#e11d48" stroke="#3b1d0c" strokeWidth="3.2" />
+              <path d="M 108,126 L 132,126 L 130,131 L 110,131 Z" fill="#ffffff" />
+              <ellipse cx="120" cy="140" rx="10" ry="4.5" fill="#fda4af" />
+            </g>
+          ) : (
+            <path d="M 107,130 Q 120,141 133,130" fill="none" stroke="#3b1d0c" strokeWidth="3.8" strokeLinecap="round" />
+          )}
+
+          {/* 2D Styled Vietnamese Hair Bangs & Gloss Highlight */}
+          <path
+            d="M 60,104 C 58,56 84,38 120,38 C 156,38 182,56 180,104 C 174,84 166,76 156,74 L 150,92 L 138,72 L 122,94 L 106,72 L 90,92 L 82,74 C 72,78 66,86 60,104 Z"
+            fill={`url(#hair-${uid})`}
+            stroke="#140907"
+            strokeWidth="4"
+            strokeLinejoin="round"
+          />
+          {/* Boy Hair Ahoge / Cowlick */}
+          {!isGirlStyle && (
+            <path d="M 118,40 Q 124,22 138,32 Q 128,36 126,42" fill={`url(#hair-${uid})`} stroke="#140907" strokeWidth="3" strokeLinecap="round" />
+          )}
+          {/* Anime Hair Shine */}
+          <path d="M 86,58 Q 102,52 114,58" fill="none" stroke="#78564c" strokeWidth="3.5" strokeLinecap="round" opacity="0.65" />
+          <path d="M 134,57 Q 146,53 156,59" fill="none" stroke="#78564c" strokeWidth="3.5" strokeLinecap="round" opacity="0.65" />
+
+          {/* Accessories */}
+          {accessory === 'headband' && (
+            <g>
+              <path d="M 62,78 Q 120,64 178,78" fill="none" stroke={teamColor} strokeWidth="12" strokeLinecap="round" />
+              <path d="M 62,78 Q 120,64 178,78" fill="none" stroke="#fef08a" strokeWidth="2.5" strokeDasharray="8 6" />
+              <circle cx="120" cy="71" r="7" fill="#facc15" stroke="#451a03" strokeWidth="2.5" />
+              {/* Flowing Festival Headband Tails */}
+              <path d="M 60,78 L 28,90 L 34,104 L 62,86 Z" fill={teamColor} stroke="#3b1d0c" strokeWidth="3" />
+            </g>
+          )}
+
+          {accessory === 'goggles' && (
+            <g>
+              <path d="M 62,78 Q 120,66 178,78" stroke="#334155" strokeWidth="7" fill="none" />
+              <circle cx="94" cy="74" r="14" fill="#38bdf8" stroke="#1e293b" strokeWidth="4" />
+              <circle cx="146" cy="74" r="14" fill="#38bdf8" stroke="#1e293b" strokeWidth="4" />
+              <path d="M 88,68 L 98,78" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" />
+              <path d="M 140,68 L 150,78" stroke="#ffffff" strokeWidth="3" strokeLinecap="round" />
+            </g>
+          )}
+
+          {/* Traditional Vietnamese Conical Hat (Nón Lá) */}
+          {accessory === 'nonla' && !isHold && (
+            <g transform="translate(0, -14)">
+              <polygon points="120,12 34,76 206,76" fill="#fde047" stroke="#713f12" strokeWidth="4" strokeLinejoin="round" />
+              <path d="M 34,76 Q 120,86 206,76" fill="#facc15" stroke="#713f12" strokeWidth="3.5" />
+              <line x1="120" y1="12" x2="72" y2="78" stroke="#ca8a04" strokeWidth="2.2" />
+              <line x1="120" y1="12" x2="120" y2="80" stroke="#ca8a04" strokeWidth="2.2" />
+              <line x1="120" y1="12" x2="168" y2="78" stroke="#ca8a04" strokeWidth="2.2" />
+              {/* Silk Chin Strap (Quai Nón) */}
+              <path d="M 68,78 Q 120,164 172,78" fill="none" stroke="#f43f5e" strokeWidth="3" opacity="0.8" />
+            </g>
+          )}
+
+          {accessory === 'glasses' && (
+            <g>
+              <circle cx="92" cy="110" r="17" fill="rgba(255,255,255,0.2)" stroke="#78350f" strokeWidth="4" />
+              <circle cx="148" cy="110" r="17" fill="rgba(255,255,255,0.2)" stroke="#78350f" strokeWidth="4" />
+              <line x1="109" y1="110" x2="131" y2="110" stroke="#78350f" strokeWidth="4" />
+            </g>
+          )}
+
+          {/* Traditional Vietnamese Royal Turban (Khăn Đóng) */}
+          {accessory === 'crown' && !isHold && (
+            <g transform="translate(0, -6)">
+              <path d="M 70,66 Q 120,42 170,66 L 166,46 Q 120,24 74,46 Z" fill="#facc15" stroke="#713f12" strokeWidth="4" strokeLinejoin="round" />
+              <path d="M 76,56 Q 120,38 164,56" fill="none" stroke="#b45309" strokeWidth="3" />
+              <circle cx="120" cy="48" r="7" fill="#ef4444" stroke="#713f12" strokeWidth="2.5" />
+            </g>
+          )}
+        </g>
+      </svg>
+    </div>
+  );
+};
+
+// Clay Tile SVG with distinct shapes
+const ClayPieceSVG = ({ number, shapeIndex = 0, slammed = false, isPowerUp = false }) => {
+  const shapes = [
+    // Classic Round Bowl Pháo Đất
+    "M 18,58 C 12,26 42,14 70,14 C 98,14 128,26 122,58 C 118,76 96,82 70,82 C 44,82 22,76 18,58 Z",
+    // Oval Boat-shaped Pháo Đất
+    "M 12,56 C 8,30 38,18 70,18 C 102,18 132,30 128,56 C 125,74 98,80 70,80 C 42,80 15,74 12,56 Z",
+    // Deep Dome Pháo Đất
+    "M 22,62 C 18,20 45,10 70,10 C 95,10 122,20 118,62 C 114,78 94,82 70,82 C 46,82 26,78 22,62 Z"
+  ];
+  const pathData = shapes[shapeIndex % shapes.length];
+
+  return (
+    <svg viewBox="0 0 140 95" className="w-full h-full overflow-visible select-none">
+      <defs>
+        <radialGradient id={`clayTileGrad-${number}`} cx="40%" cy="30%" r="65%">
+          <stop offset="0%" stopColor={slammed ? "#9ca3af" : "#c87d4b"} />
+          <stop offset="65%" stopColor={slammed ? "#6b7280" : "#8b4513"} />
+          <stop offset="100%" stopColor={slammed ? "#374151" : "#4a2508"} />
+        </radialGradient>
+      </defs>
+      {/* Shadow on Bamboo Mat */}
+      <ellipse cx="70" cy="76" rx="56" ry="14" fill="rgba(0,0,0,0.35)" />
+
+      {slammed ? (
+        // Flattened / Cracked Clay after being slammed
+        <g>
+          <path
+            d="M 10,66 C 8,52 35,46 70,46 C 105,46 132,52 130,66 C 128,78 102,84 70,84 C 38,84 12,78 10,66 Z"
+            fill="url(#clayTileGrad-0)"
+            stroke="#27272a"
+            strokeWidth="3.5"
+          />
+          <path d="M 45,58 L 68,68 L 92,55 M 68,68 L 72,80" stroke="#1f2937" strokeWidth="3" fill="none" strokeLinecap="round" />
+          <text x="70" y="72" textAnchor="middle" fill="#d1d5db" className="font-black text-xl" style={{ fontSize: 22 }}>
+            {isPowerUp ? '⚡' : '✓'}
+          </text>
+        </g>
+      ) : (
+        <g className="transition-transform duration-200 group-hover:scale-105 group-hover:-translate-y-1">
+          <path
+            d={pathData}
+            fill={`url(#clayTileGrad-${number})`}
+            stroke="#3d1e05"
+            strokeWidth="4"
+          />
+          {/* Glossy Clay Highlight */}
+          <path d="M 38,30 Q 70,20 102,30" stroke="#e6a97c" strokeWidth="3.5" fill="none" strokeLinecap="round" opacity="0.65" />
+          {/* Rim indent */}
+          <path d="M 28,64 Q 70,74 112,64" stroke="#3d1e05" strokeWidth="2.5" fill="none" opacity="0.55" />
+
+          {/* Number Label */}
+          <text
+            x="70"
+            y="59"
+            textAnchor="middle"
+            fill="#fffbeb"
+            stroke="#3d1e05"
+            strokeWidth="5.5"
+            paintOrder="stroke"
+            style={{ fontSize: 34, fontWeight: 900, fontFamily: 'system-ui, sans-serif' }}
+          >
+            {number}
+          </text>
+        </g>
+      )}
+    </svg>
+  );
+};
+
+// ==========================================
+// 4. MAIN APPLICATION COMPONENT
+// ==========================================
+export default function App() {
+  // Navigation Screen: 'MENU' | 'HOW_TO_PLAY' | 'SETUP' | 'QUESTIONS' | 'ARENA' | 'CHAMPION'
+  const [screen, setScreen] = useState('MENU');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Audio Settings
+  const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(0.75);
+
+  // Game Configuration
+  const [teamCount, setTeamCount] = useState(4);
+  const [teams, setTeams] = useState(INITIAL_TEAMS);
+  const [tileCount, setTileCount] = useState(10);
+  const [selectedCategory, setSelectedCategory] = useState('All Categories');
+  const [selectedDifficulty, setSelectedDifficulty] = useState('All');
+  const [defaultPoints, setDefaultPoints] = useState(100);
+  const [enableSpecialEvents, setEnableSpecialEvents] = useState(true);
+  const [enablePowerUpTiles, setEnablePowerUpTiles] = useState(true);
+  const [enableTimer, setEnableTimer] = useState(true);
+  const [timerSeconds, setTimerSeconds] = useState(15);
+
+  // Persistent Questions Bank
+  const [questions, setQuestions] = useState(() => {
+    try {
+      const saved = localStorage.getItem('phao_dat_questions_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {
+      // ignore storage errors
+    }
+    return DEFAULT_QUESTIONS;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('phao_dat_questions_v1', JSON.stringify(questions));
+    } catch (e) {
+      // ignore storage errors
+    }
+  }, [questions]);
+
+  // Active Gameplay State
+  const [tiles, setTiles] = useState([]);
+  const [currentTeamIdx, setCurrentTeamIdx] = useState(0);
+  const [activeTile, setActiveTile] = useState(null);
+
+  // Clay Slam Animation Sequence State:
+  // 'IDLE' | 'PICKUP' | 'COUNTDOWN' | 'SLAM_IMPACT' | 'POP_RESULT' | 'QUESTION' | 'POWERUP'
+  const [slamPhase, setSlamPhase] = useState('IDLE');
+  const [countdownNum, setCountdownNum] = useState(3);
+  const [meterValue, setMeterValue] = useState(50);
+  const [popResult, setPopResult] = useState(POP_LEVELS[2]);
+  const [screenShake, setScreenShake] = useState(false);
+  const [powerUpResolvedMsg, setPowerUpResolvedMsg] = useState('');
+  // Question & Answering State
+  const [selectedOption, setSelectedOption] = useState(null);
+  const [answerStatus, setAnswerStatus] = useState(null); // null | 'CORRECT' | 'WRONG' | 'REVEALED'
+  const [timeLeft, setTimeLeft] = useState(15);
+  const [timerPaused, setTimerPaused] = useState(false);
+  const [stealModeTeamIdx, setStealModeTeamIdx] = useState(null);
+  const [floatingScore, setFloatingScore] = useState(null);
+  const [clayParticles, setClayParticles] = useState([]);
+  const [confettiActive, setConfettiActive] = useState(false);
+
+  // Live Courtyard Wind System (Speed in km/h & Direction: 1 = Right, -1 = Left)
+  const [windSpeed, setWindSpeed] = useState(22);
+  const [windDir, setWindDir] = useState(1);
+
+  const randomizeWind = () => {
+    setWindSpeed(10 + Math.floor(Math.random() * 36)); // 10–45 km/h
+    setWindDir(Math.random() < 0.5 ? 1 : -1);
+  };
+
+  // Ref to track & cleanly cancel slam sequence timeouts
+  const timersRef = useRef([]);
+  const clearAllTimers = () => {
+    timersRef.current.forEach((id) => clearTimeout(id));
+    timersRef.current = [];
+  };
+  const scheduleTimer = (fn, delay) => {
+    const id = setTimeout(fn, delay);
+    timersRef.current.push(id);
+    return id;
+  };
+
+  useEffect(() => {
+    return () => clearAllTimers();
+  }, []);
+
+  // Question Editor State
+  const [editingQuestion, setEditingQuestion] = useState(null);
+  const [bulkJsonText, setBulkJsonText] = useState('');
+  const [showBulkModal, setShowBulkModal] = useState(false);
+
+  // Sync audio settings
+  useEffect(() => {
+    sfx.muted = muted;
+    sfx.volume = volume;
+  }, [muted, volume]);
+
+  // Power Meter oscillation during COUNTDOWN
+  useEffect(() => {
+    if (slamPhase !== 'COUNTDOWN') return;
+    const interval = setInterval(() => {
+      setMeterValue((prev) => {
+        const t = Date.now() / 160;
+        return Math.round(50 + 48 * Math.sin(t));
+      });
+    }, 30);
+    return () => clearInterval(interval);
+  }, [slamPhase]);
+
+  // Question Countdown Timer
+  useEffect(() => {
+    if (slamPhase !== 'QUESTION' || !enableTimer || timerPaused || answerStatus !== null) return;
+    if (timeLeft <= 0) return;
+    const timer = setInterval(() => {
+      setTimeLeft((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [slamPhase, enableTimer, timerPaused, answerStatus, timeLeft]);
+
+  // Toggle Fullscreen
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+      setIsFullscreen(true);
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+      setIsFullscreen(false);
+    }
+  };
+
+  // Initialize & Start Game Arena
+  const startNewGame = () => {
+    clearAllTimers();
+    sfx.playPickup();
+
+    // Filter questions based on teacher settings
+    let pool = questions.filter((q) => {
+      const catMatch = selectedCategory === 'All Categories' || q.category === selectedCategory;
+      const diffMatch = selectedDifficulty === 'All' || q.difficulty === selectedDifficulty;
+      return catMatch && diffMatch;
+    });
+
+    if (pool.length === 0) pool = [...questions];
+
+    // Shuffle pool
+    const shuffled = [...pool].sort(() => Math.random() - 0.5);
+
+    // Choose random indices for Baamboozle-style Power-Up tiles (~25% of board, e.g., 2-3 tiles in a 1-10 game)
+    const powerUpIndices = new Set();
+    if (enablePowerUpTiles) {
+      const targetPowerUps = Math.max(2, Math.round(tileCount * 0.28));
+      while (powerUpIndices.size < targetPowerUps && powerUpIndices.size < tileCount - 1) {
+        powerUpIndices.add(Math.floor(Math.random() * tileCount));
+      }
+    }
+
+    // Build tiles (1 to tileCount, default 1 to 10)
+    const shuffledPowerUps = [...BAAMBOOZLE_POWERUPS].sort(() => Math.random() - 0.5);
+    let puCursor = 0;
+
+    const generatedTiles = Array.from({ length: tileCount }, (_, i) => {
+      if (powerUpIndices.has(i)) {
+        const powerUp = shuffledPowerUps[puCursor % shuffledPowerUps.length];
+        puCursor += 1;
+        return {
+          number: i + 1,
+          shapeIndex: i % 3,
+          slammed: false,
+          powerUp,
+          question: null,
+          specialEvent: null
+        };
+      }
+
+      const q = shuffled[i % shuffled.length];
+      let specialEvent = null;
+      if (enableSpecialEvents && Math.random() < 0.25) {
+        specialEvent = SPECIAL_EVENTS[Math.floor(Math.random() * SPECIAL_EVENTS.length)];
+      }
+      return {
+        number: i + 1,
+        shapeIndex: i % 3,
+        slammed: false,
+        powerUp: null,
+        question: {
+          ...q,
+          points: q.points || defaultPoints
+        },
+        specialEvent
+      };
+    });
+
+    // Reset team scores
+    setTeams((prev) =>
+      prev.map((t) => ({
+        ...t,
+        score: 0,
+        correct: 0,
+        wrong: 0,
+        streak: 0
+      }))
+    );
+
+    setTiles(generatedTiles);
+    setCurrentTeamIdx(0);
+    setActiveTile(null);
+    setSlamPhase('IDLE');
+    setAnswerStatus(null);
+    setSelectedOption(null);
+    setTimerPaused(false);
+    setConfettiActive(false);
+    randomizeWind();
+    setScreen('ARENA');
+  };
+
+  // Trigger the 5-Step Clay Slam Sequence when a tile is clicked
+  const handleSelectTile = (tile) => {
+    if (tile.slammed || slamPhase !== 'IDLE') return;
+
+    clearAllTimers();
+    setActiveTile(tile);
+    setSelectedOption(null);
+    setAnswerStatus(null);
+    setStealModeTeamIdx(null);
+    setTimerPaused(false);
+    setPowerUpResolvedMsg('');
+
+    // STEP 1: PICK THE CLAY
+    sfx.playPickup();
+    setSlamPhase('PICKUP');
+
+    // STEP 2: PREPARE TO SLAM (3... 2... 1...)
+    scheduleTimer(() => {
+      setSlamPhase('COUNTDOWN');
+      setCountdownNum(3);
+      sfx.playCountdownTick(false);
+    }, 650);
+
+    scheduleTimer(() => {
+      setCountdownNum(2);
+      sfx.playCountdownTick(false);
+    }, 1350);
+
+    scheduleTimer(() => {
+      setCountdownNum(1);
+      sfx.playCountdownTick(true);
+    }, 2050);
+  };
+
+  // Execute STEP 3 (THE CLAY SLAM) -> STEP 4 (POP POWER) -> STEP 5 (REVEAL QUESTION)
+  const executeClaySlam = () => {
+    if (slamPhase !== 'COUNTDOWN') return;
+
+    clearAllTimers();
+    sfx.playWhoosh();
+
+    // Map timing needle position on the POP POWER meter to the entertainment Pop Level
+    let popIndex = 0;
+    if (meterValue >= 88) popIndex = 4; // LEGENDARY POP
+    else if (meterValue >= 72) popIndex = 3; // MEGA POP
+    else if (meterValue >= 52) popIndex = 2; // BIG POP
+    else if (meterValue >= 32) popIndex = 1; // GOOD POP
+    else popIndex = 0; // SMALL POP
+
+    const chosenPop = POP_LEVELS[popIndex];
+    setPopResult(chosenPop);
+
+    // Generate flying clay chunks & dust puff particles
+    const burstParticles = Array.from({ length: 14 }, (_, idx) => {
+      const angle = (idx / 14) * Math.PI * 2 + (Math.random() * 0.3 - 0.15);
+      const dist = 65 + Math.random() * 75;
+      return {
+        id: Date.now() + idx,
+        tx: Math.round(Math.cos(angle) * dist),
+        ty: Math.round(Math.sin(angle) * dist - 25),
+        size: 10 + Math.round(Math.random() * 14),
+        isDust: idx % 3 === 0,
+        rot: Math.round(Math.random() * 360)
+      };
+    });
+    setClayParticles(burstParticles);
+
+    // STEP 3: IMPACT
+    setSlamPhase('SLAM_IMPACT');
+    setScreenShake(true);
+    scheduleTimer(() => {
+      sfx.playPop(popIndex);
+      if (popIndex >= 2) sfx.playCrowdCheer();
+    }, 90);
+    scheduleTimer(() => setScreenShake(false), 550);
+    scheduleTimer(() => setClayParticles([]), 900);
+
+    // Mark tile as slammed
+    setTiles((prev) =>
+      prev.map((t) => (t.number === activeTile.number ? { ...t, slammed: true } : t))
+    );
+
+    // STEP 4: POP POWER RESULT
+    scheduleTimer(() => {
+      setSlamPhase('POP_RESULT');
+    }, 850);
+
+    // STEP 5: REVEAL QUESTION OR BAAMBOOZLE POWER-UP
+    scheduleTimer(() => {
+      if (activeTile.powerUp) {
+        setSlamPhase('POWERUP');
+        if (activeTile.powerUp.id === 'LOSE_POINTS') {
+          sfx.playWrong();
+        } else {
+          sfx.playCorrect();
+        }
+      } else {
+        setTimeLeft(timerSeconds);
+        setSlamPhase('QUESTION');
+      }
+    }, 2050);
+  };
+
+  // Auto-trigger slam after "1..." if student doesn't click early, or allow clicking "SLAM NOW!"
+  useEffect(() => {
+    if (slamPhase === 'COUNTDOWN' && countdownNum === 1) {
+      const autoSlam = scheduleTimer(() => {
+        executeClaySlam();
+      }, 850);
+      return () => clearTimeout(autoSlam);
+    }
+  }, [slamPhase, countdownNum, meterValue]);
+
+  // Calculate effective points for active question including Special Events
+  const getEffectivePoints = () => {
+    if (!activeTile) return defaultPoints;
+    let pts = activeTile.question.points || defaultPoints;
+    const ev = activeTile.specialEvent?.id;
+    if (ev === 'SUPER_SLAM') pts = 500;
+    if (ev === 'BONUS_POP') pts = pts * 2;
+    if (ev === 'CLAY_MASTER') pts = pts + 100;
+    if (ev === 'SPLIT_CLAY') pts = Math.round(pts / 2);
+    return pts;
+  };
+
+  // Submit Answer (Student or Teacher)
+  const handleSubmitAnswer = () => {
+    if (selectedOption === null || !activeTile) return;
+    const isCorrect = selectedOption === activeTile.question.correct;
+    const answeringTeamIndex = stealModeTeamIdx !== null ? stealModeTeamIdx : currentTeamIdx;
+
+    if (isCorrect) {
+      sfx.playCorrect();
+      sfx.playCrowdCheer();
+      let earned = getEffectivePoints();
+      if (activeTile.specialEvent?.id === 'LUCKY_POP') {
+        const luckyBonus = (Math.floor(Math.random() * 6) + 1) * 50; // 50 to 300
+        earned += luckyBonus;
+      }
+
+      setAnswerStatus('CORRECT');
+      setConfettiActive(true);
+      setTimeout(() => setConfettiActive(false), 2400);
+      setFloatingScore({ teamIdx: answeringTeamIndex, points: `+${earned}` });
+      setTimeout(() => setFloatingScore(null), 2000);
+
+      setTeams((prev) =>
+        prev.map((t, idx) =>
+          idx === answeringTeamIndex
+            ? { ...t, score: t.score + earned, correct: t.correct + 1, streak: (t.streak || 0) + 1 }
+            : t
+        )
+      );
+    } else {
+      sfx.playWrong();
+      setAnswerStatus('WRONG');
+      setTeams((prev) =>
+        prev.map((t, idx) =>
+          idx === answeringTeamIndex ? { ...t, wrong: t.wrong + 1, streak: 0 } : t
+        )
+      );
+    }
+  };
+
+  // Teacher manually awards points or reveals answer
+  const handleTeacherReveal = () => {
+    if (!activeTile) return;
+    setSelectedOption(activeTile.question.correct);
+    setAnswerStatus('REVEALED');
+    sfx.playPickup();
+  };
+
+  // Allow another team to steal or receive a passed question
+  const handlePassOrSteal = (targetIdx) => {
+    sfx.playPickup();
+    setStealModeTeamIdx(targetIdx);
+    setSelectedOption(null);
+    setAnswerStatus(null);
+    setTimeLeft(timerSeconds);
+    setTimerPaused(false);
+  };
+
+  // Baamboozle-style Quick Teacher Grading ("GOT IT!" or "OOPS!")
+  const handleQuickGrade = (isCorrect) => {
+    if (!activeTile || !activeTile.question) return;
+    const answeringTeamIndex = stealModeTeamIdx !== null ? stealModeTeamIdx : currentTeamIdx;
+    setSelectedOption(activeTile.question.correct);
+    if (isCorrect) {
+      sfx.playCorrect();
+      sfx.playCrowdCheer();
+      let earned = getEffectivePoints();
+      if (activeTile.specialEvent?.id === 'LUCKY_POP') {
+        earned += (Math.floor(Math.random() * 6) + 1) * 50;
+      }
+      setAnswerStatus('CORRECT');
+      setConfettiActive(true);
+      setTimeout(() => setConfettiActive(false), 2400);
+      setFloatingScore({ teamIdx: answeringTeamIndex, points: `+${earned}` });
+      setTimeout(() => setFloatingScore(null), 2000);
+      setTeams((prev) =>
+        prev.map((t, idx) =>
+          idx === answeringTeamIndex
+            ? { ...t, score: t.score + earned, correct: t.correct + 1, streak: (t.streak || 0) + 1 }
+            : t
+        )
+      );
+    } else {
+      sfx.playWrong();
+      setAnswerStatus('WRONG');
+      setTeams((prev) =>
+        prev.map((t, idx) =>
+          idx === answeringTeamIndex ? { ...t, wrong: t.wrong + 1, streak: 0 } : t
+        )
+      );
+    }
+  };
+
+  // Resolve Baamboozle-style Power-Up Tile
+  const handleApplyPowerUp = (targetIdx = null) => {
+    if (!activeTile?.powerUp) return;
+    const pu = activeTile.powerUp;
+    const curTeam = teams[currentTeamIdx];
+    const targetTeam = targetIdx !== null ? teams[targetIdx] : null;
+
+    if (pu.id === 'FREE_POINTS') {
+      sfx.playCorrect();
+      sfx.playCrowdCheer();
+      setConfettiActive(true);
+      setTimeout(() => setConfettiActive(false), 2200);
+      setTeams((prev) => prev.map((t, i) => (i === currentTeamIdx ? { ...t, score: t.score + 200 } : t)));
+      setFloatingScore({ teamIdx: currentTeamIdx, points: '+200' });
+      setTimeout(() => setFloatingScore(null), 2000);
+      setPowerUpResolvedMsg(`🎉 ${curTeam.name} gained +200 FREE POINTS!`);
+    } else if (pu.id === 'LOSE_POINTS') {
+      sfx.playWrong();
+      setTeams((prev) => prev.map((t, i) => (i === currentTeamIdx ? { ...t, score: Math.max(0, t.score - 100) } : t)));
+      setFloatingScore({ teamIdx: currentTeamIdx, points: '-100' });
+      setTimeout(() => setFloatingScore(null), 2000);
+      setPowerUpResolvedMsg(`💥 Ouch! ${curTeam.name} lost 100 points!`);
+    } else if (pu.id === 'DOUBLE_SCORE') {
+      sfx.playCorrect();
+      sfx.playCrowdCheer();
+      setConfettiActive(true);
+      setTimeout(() => setConfettiActive(false), 2200);
+      const gain = Math.max(150, curTeam.score);
+      setTeams((prev) => prev.map((t, i) => (i === currentTeamIdx ? { ...t, score: t.score + gain } : t)));
+      setFloatingScore({ teamIdx: currentTeamIdx, points: `+${gain}` });
+      setTimeout(() => setFloatingScore(null), 2000);
+      setPowerUpResolvedMsg(`🌟 WOW! ${curTeam.name} boosted by +${gain} points!`);
+    } else if (pu.id === 'STEAL_POINTS' && targetTeam !== null) {
+      sfx.playCorrect();
+      const stolen = Math.min(150, targetTeam.score);
+      setTeams((prev) =>
+        prev.map((t, i) => {
+          if (i === currentTeamIdx) return { ...t, score: t.score + stolen };
+          if (i === targetIdx) return { ...t, score: Math.max(0, t.score - stolen) };
+          return t;
+        })
+      );
+      setFloatingScore({ teamIdx: currentTeamIdx, points: `+${stolen}` });
+      setTimeout(() => setFloatingScore(null), 2000);
+      setPowerUpResolvedMsg(`🦝 ${curTeam.name} stole ${stolen} points from ${targetTeam.name}!`);
+    } else if (pu.id === 'SWAP_SCORES' && targetTeam !== null) {
+      sfx.playFanfare();
+      const curScore = curTeam.score;
+      const tgtScore = targetTeam.score;
+      setTeams((prev) =>
+        prev.map((t, i) => {
+          if (i === currentTeamIdx) return { ...t, score: tgtScore };
+          if (i === targetIdx) return { ...t, score: curScore };
+          return t;
+        })
+      );
+      setPowerUpResolvedMsg(`🔄 ${curTeam.name} and ${targetTeam.name} SWAPPED scores!`);
+    } else if (pu.id === 'GIVE_GIFT' && targetTeam !== null) {
+      sfx.playCorrect();
+      setTeams((prev) => prev.map((t, i) => (i === targetIdx ? { ...t, score: t.score + 100 } : t)));
+      setFloatingScore({ teamIdx: targetIdx, points: '+100' });
+      setTimeout(() => setFloatingScore(null), 2000);
+      setPowerUpResolvedMsg(`🎀 ${curTeam.name} gifted +100 points to ${targetTeam.name}!`);
+    }
+  };
+
+  // Finish current question & advance turn
+  const handleNextTurn = () => {
+    clearAllTimers();
+    const remaining = tiles.filter((t) => !t.slammed).length;
+    if (remaining === 0) {
+      sfx.playFanfare();
+      setScreen('CHAMPION');
+      return;
+    }
+    setActiveTile(null);
+    setSlamPhase('IDLE');
+    setSelectedOption(null);
+    setAnswerStatus(null);
+    setStealModeTeamIdx(null);
+    setTimerPaused(false);
+    randomizeWind();
+    setCurrentTeamIdx((prev) => (prev + 1) % teamCount);
+  };
+
+  // Keyboard shortcuts for classroom / whiteboard play
+  useEffect(() => {
+    if (screen !== 'ARENA') return;
+    const onKeyDown = (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (slamPhase === 'COUNTDOWN' && (e.code === 'Space' || e.code === 'Enter')) {
+        e.preventDefault();
+        executeClaySlam();
+      } else if (slamPhase === 'QUESTION' && answerStatus === null) {
+        const keyMap = { KeyA: 0, Digit1: 0, KeyB: 1, Digit2: 1, KeyC: 2, Digit3: 2, KeyD: 3, Digit4: 3 };
+        if (keyMap[e.code] !== undefined) {
+          sfx.playPickup();
+          setSelectedOption(keyMap[e.code]);
+        } else if (e.code === 'Enter' && selectedOption !== null) {
+          e.preventDefault();
+          handleSubmitAnswer();
+        }
+      } else if (slamPhase === 'QUESTION' && answerStatus !== null && e.code === 'Enter') {
+        e.preventDefault();
+        handleNextTurn();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [screen, slamPhase, answerStatus, selectedOption, meterValue]);
+
+  // Adjust team score manually (Teacher Control)
+  const adjustTeamScore = (idx, delta) => {
+    sfx.playPickup();
+    setTeams((prev) =>
+      prev.map((t, i) => (i === idx ? { ...t, score: Math.max(0, t.score + delta) } : t))
+    );
+  };
+
+  const activeTeams = useMemo(() => teams.slice(0, teamCount), [teams, teamCount]);
+  const activeTeam = activeTeams[stealModeTeamIdx !== null ? stealModeTeamIdx : currentTeamIdx] || activeTeams[0];
+
+  // Live leaderboard ranking map by team id
+  const teamRankMap = useMemo(() => {
+    const sorted = [...activeTeams].sort((a, b) => b.score - a.score);
+    const map = {};
+    sorted.forEach((t, i) => {
+      map[t.id] = i + 1;
+    });
+    return map;
+  }, [activeTeams]);
+
+  // ==========================================
+  // 5. BACKGROUND VILLAGE FESTIVAL SCENE
+  // ==========================================
+  const FestivalBackground = () => (
+    <div className="fixed inset-0 pointer-events-none overflow-hidden z-0 select-none">
+      {/* Bright Warm Vietnamese Festival Sky */}
+      <div className="absolute inset-0 bg-gradient-to-b from-sky-400 via-sky-200 to-amber-100" />
+
+      {/* Warm Sun Glow */}
+      <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-[36rem] h-[36rem] rounded-full bg-yellow-200/35 blur-3xl" />
+
+      {/* Fluffy Cartoon Clouds */}
+      <div className="absolute top-8 left-[8%] w-44 h-14 bg-white/85 rounded-full blur-[1px] shadow-sm" />
+      <div className="absolute top-14 right-[15%] w-56 h-16 bg-white/80 rounded-full blur-[1px]" />
+
+      {/* Festive Triangle Pennant Banners */}
+      <svg className="absolute top-0 left-0 w-full h-28" preserveAspectRatio="none" viewBox="0 0 1200 120">
+        <path d="M 0,10 Q 300,85 600,15 Q 900,85 1200,10" fill="none" stroke="#78350f" strokeWidth="3" />
+        {[40, 110, 180, 250, 320, 390, 460, 530, 670, 740, 810, 880, 950, 1020, 1090, 1150].map((x, i) => {
+          const colors = ['#ef4444', '#facc15', '#3b82f6', '#22c55e', '#a855f7', '#f97316'];
+          const yOffset = Math.sin((x / 600) * Math.PI) * 36 + 15;
+          return (
+            <polygon
+              key={x}
+              points={`${x},${yOffset} ${x + 36},${yOffset + 4} ${x + 18},${yOffset + 42}`}
+              fill={colors[i % colors.length]}
+              stroke="#451a03"
+              strokeWidth="2"
+            />
+          );
+        })}
+      </svg>
+
+      {/* Glowing Vietnamese Red Lanterns (Đèn Lồng) Left & Right */}
+      <div className="absolute top-14 left-5 hidden lg:flex gap-5">
+        {[0, 1].map((idx) => (
+          <svg key={idx} viewBox="0 0 60 110" className="w-11 h-20 drop-shadow-md">
+            <line x1="30" y1="0" x2="30" y2="18" stroke="#78350f" strokeWidth="3" />
+            <rect x="20" y="16" width="20" height="7" rx="2" fill="#facc15" stroke="#78350f" strokeWidth="2" />
+            <ellipse cx="30" cy="48" rx="22" ry="26" fill={idx === 0 ? '#ef4444' : '#f97316'} stroke="#7f1d1d" strokeWidth="3" />
+            <ellipse cx="30" cy="48" rx="11" ry="25" fill="none" stroke="#fde047" strokeWidth="2" opacity="0.8" />
+            <rect x="20" y="72" width="20" height="7" rx="2" fill="#facc15" stroke="#78350f" strokeWidth="2" />
+            <line x1="30" y1="79" x2="30" y2="104" stroke="#ef4444" strokeWidth="4" strokeLinecap="round" />
+          </svg>
+        ))}
+      </div>
+      <div className="absolute top-14 right-5 hidden lg:flex gap-5">
+        {[0, 1].map((idx) => (
+          <svg key={idx} viewBox="0 0 60 110" className="w-11 h-20 drop-shadow-md">
+            <line x1="30" y1="0" x2="30" y2="18" stroke="#78350f" strokeWidth="3" />
+            <rect x="20" y="16" width="20" height="7" rx="2" fill="#facc15" stroke="#78350f" strokeWidth="2" />
+            <ellipse cx="30" cy="48" rx="22" ry="26" fill={idx === 0 ? '#f97316' : '#ef4444'} stroke="#7f1d1d" strokeWidth="3" />
+            <ellipse cx="30" cy="48" rx="11" ry="25" fill="none" stroke="#fde047" strokeWidth="2" opacity="0.8" />
+            <rect x="20" y="72" width="20" height="7" rx="2" fill="#facc15" stroke="#78350f" strokeWidth="2" />
+            <line x1="30" y1="79" x2="30" y2="104" stroke="#ef4444" strokeWidth="4" strokeLinecap="round" />
+          </svg>
+        ))}
+      </div>
+
+      {/* Swaying Vietnamese Bamboo Grove (Tre Làng) */}
+      <svg className="absolute bottom-[33%] left-0 w-28 h-72 hidden md:block opacity-90" viewBox="0 0 100 260">
+        <line x1="22" y1="260" x2="30" y2="10" stroke="#15803d" strokeWidth="9" strokeLinecap="round" />
+        <line x1="48" y1="260" x2="42" y2="35" stroke="#16a34a" strokeWidth="7" strokeLinecap="round" />
+        {[60, 110, 160, 210].map((y) => (
+          <line key={y} x1="18" y1={y} x2="34" y2={y} stroke="#bbf7d0" strokeWidth="3" />
+        ))}
+        <ellipse cx="52" cy="52" rx="18" ry="6" transform="rotate(-25 52 52)" fill="#22c55e" stroke="#14532d" strokeWidth="2" />
+        <ellipse cx="64" cy="95" rx="16" ry="5" transform="rotate(15 64 95)" fill="#16a34a" stroke="#14532d" strokeWidth="2" />
+      </svg>
+
+      {/* Distant Green Trees & Village Hills */}
+      <div className="absolute bottom-[36%] left-[-5%] w-[45%] h-56 bg-emerald-600 rounded-t-full opacity-90 border-t-4 border-emerald-800" />
+      <div className="absolute bottom-[36%] right-[-5%] w-[50%] h-64 bg-emerald-500 rounded-t-full opacity-90 border-t-4 border-emerald-700" />
+
+      {/* Traditional Vietnamese Red-Tiled Communal House (Đình Làng) + Flag */}
+      <div className="absolute bottom-[37%] right-[5%] w-80 h-48 hidden md:block">
+        <svg viewBox="0 0 320 190" className="w-full h-full">
+          {/* Waving Red & Yellow Star Festival Flag */}
+          <line x1="42" y1="15" x2="42" y2="100" stroke="#78350f" strokeWidth="4" />
+          <path d="M 44,18 Q 72,10 96,22 L 96,52 Q 72,42 44,50 Z" fill="#dc2626" stroke="#7f1d1d" strokeWidth="2" />
+          <polygon points="70,26 73,33 80,33 74,38 76,45 70,41 64,45 66,38 60,33 67,33" fill="#facc15" />
+
+          {/* Wooden Pillars */}
+          <rect x="45" y="98" width="18" height="90" fill="#78350f" stroke="#451a03" strokeWidth="3" />
+          <rect x="150" y="98" width="18" height="90" fill="#78350f" stroke="#451a03" strokeWidth="3" />
+          <rect x="255" y="98" width="18" height="90" fill="#78350f" stroke="#451a03" strokeWidth="3" />
+          <rect x="35" y="103" width="250" height="80" fill="#fef3c7" opacity="0.9" />
+          {/* Curved Dragon Roof */}
+          <path
+            d="M 4,104 Q 38,94 64,42 L 256,42 Q 282,94 316,104 Z"
+            fill="#dc2626"
+            stroke="#7f1d1d"
+            strokeWidth="5"
+          />
+          <path d="M 15,104 L 305,104" stroke="#facc15" strokeWidth="6" strokeLinecap="round" />
+          <circle cx="160" cy="36" r="8" fill="#facc15" stroke="#78350f" strokeWidth="2.5" />
+        </svg>
+      </div>
+
+      {/* Colorful Festival Tent (Left Side) */}
+      <div className="absolute bottom-[38%] left-[6%] w-64 h-40 hidden md:block">
+        <svg viewBox="0 0 240 150" className="w-full h-full">
+          <polygon points="120,15 15,95 225,95" fill="#ef4444" stroke="#451a03" strokeWidth="4" />
+          <polygon points="120,15 70,95 170,95" fill="#fef08a" stroke="#451a03" strokeWidth="4" />
+          <rect x="30" y="95" width="12" height="55" fill="#78350f" />
+          <rect x="198" y="95" width="12" height="55" fill="#78350f" />
+        </svg>
+      </div>
+
+      {/* Wooden Village Fence & Cheering 2D Vietnamese Spectator Kids */}
+      <div className="absolute bottom-[35%] inset-x-0 h-24 flex items-end justify-around px-6 opacity-95">
+        {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+          <div key={i} className="w-20 h-20 -mb-3 transform hover:scale-110 transition-transform hidden sm:block">
+            <HamsterCharacter
+              teamColor={['#ef4444', '#2563eb', '#eab308', '#16a34a'][i % 4]}
+              accessory={['nonla', 'headband', 'glasses', 'bandana'][i % 4]}
+              pose="victory"
+              className="w-20 h-20"
+            />
+          </div>
+        ))}
+      </div>
+      {/* Wooden Fence Rail */}
+      <div className="absolute bottom-[33%] inset-x-0 h-7 bg-amber-800 border-y-4 border-amber-950 shadow-md" />
+
+      {/* Warm Earthen / Concrete Festival Courtyard Ground */}
+      <div className="absolute bottom-0 inset-x-0 h-[34%] bg-gradient-to-b from-amber-200 via-orange-200 to-amber-300 border-t-4 border-amber-700" />
+    </div>
+  );
+
+  // ==========================================
+  // 6. TOP WOODEN HEADER & AUDIO CONTROLS
+  // ==========================================
+  const TopFestivalHeader = () => {
+    const isArena = screen === 'ARENA';
+    return (
+      <header className={`relative z-20 shrink-0 flex items-center justify-between gap-2 px-3 sm:px-4 ${isArena ? 'py-1.5' : 'py-2.5'}`}>
+        {/* Left Navigation / Quick Action */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          {screen !== 'MENU' && (
+            <button
+              onClick={() => {
+                clearAllTimers();
+                sfx.playPickup();
+                setScreen('MENU');
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-amber-800 hover:bg-amber-700 text-amber-50 font-black text-xs sm:text-sm border-b-4 border-amber-950 shadow-md active:translate-y-0.5 transition-all"
+            >
+              <Home className="w-4 h-4" />
+              <span className="hidden sm:inline">MENU</span>
+            </button>
+          )}
+          {isArena && (
+            <>
+              <button
+                onClick={() => {
+                  clearAllTimers();
+                  sfx.playPickup();
+                  setScreen('SETUP');
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-amber-700 hover:bg-amber-600 text-amber-50 font-black text-xs sm:text-sm border-b-4 border-amber-950 shadow-md active:translate-y-0.5 transition-all"
+              >
+                <Settings className="w-4 h-4" />
+                <span className="hidden md:inline">SETUP</span>
+              </button>
+              <button
+                onClick={() => {
+                  clearAllTimers();
+                  sfx.playFanfare();
+                  setScreen('CHAMPION');
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-yellow-400 hover:bg-yellow-300 text-amber-950 font-black text-xs sm:text-sm border-b-4 border-amber-800 shadow-md active:translate-y-0.5 transition-all"
+                title="Finish early and show Champion Podium"
+              >
+                <Flag className="w-4 h-4" />
+                <span className="hidden md:inline">PODIUM</span>
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* Center Wooden Signboard Banner */}
+        <div
+          onClick={() => {
+            clearAllTimers();
+            setScreen('MENU');
+          }}
+          className={`cursor-pointer group relative bg-gradient-to-b from-amber-700 via-amber-800 to-amber-900 rounded-2xl sm:rounded-3xl border-4 border-amber-950 shadow-[0_4px_0_#451a03] flex flex-col items-center ${
+            isArena ? 'px-5 py-1' : 'px-7 py-2'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            <span className={`${isArena ? 'text-lg sm:text-2xl' : 'text-2xl sm:text-3xl md:text-4xl'} font-black tracking-wider text-yellow-300 drop-shadow-[0_2px_0_#78350f]`}>
+              PHÁO ĐẤT
+            </span>
+            <span className={`${isArena ? 'text-base sm:text-xl' : 'text-xl sm:text-2xl md:text-3xl'} font-black tracking-wide text-sky-300 drop-shadow-[0_2px_0_#1e3a8a]`}>
+              CHALLENGE
+            </span>
+          </div>
+          {!isArena && (
+            <div className="bg-amber-100 text-amber-950 font-extrabold text-[11px] sm:text-xs px-4 py-0.5 rounded-full border-2 border-amber-900 -mb-4 shadow">
+              Slam the Clay! Answer the Question!
+            </div>
+          )}
+        </div>
+
+        {/* Right Sound & Fullscreen Controls */}
+        <div className="flex items-center gap-1.5 bg-amber-900/90 px-2.5 py-1 rounded-2xl border-2 border-amber-950 text-amber-100 shadow-md">
+          <button
+            onClick={() => setMuted(!muted)}
+            className="p-1.5 rounded-xl hover:bg-amber-800 transition-colors"
+            title={muted ? 'Unmute Sound' : 'Mute Sound'}
+          >
+            {muted ? <VolumeX className="w-4 h-4 sm:w-5 sm:h-5 text-red-400" /> : <Volume2 className="w-4 h-4 sm:w-5 sm:h-5 text-yellow-300" />}
+          </button>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            value={muted ? 0 : volume}
+            onChange={(e) => {
+              setMuted(false);
+              setVolume(parseFloat(e.target.value));
+            }}
+            className="w-14 sm:w-20 accent-yellow-400 cursor-pointer hidden sm:block"
+          />
+          <button
+            onClick={toggleFullscreen}
+            className="p-1.5 rounded-xl hover:bg-amber-800 transition-colors"
+            title="Fullscreen Mode"
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+          </button>
+        </div>
+      </header>
+    );
+  };
+
+  // ==========================================
+  // 7. SCREEN 1: MAIN MENU
+  // ==========================================
+  const renderMainMenu = () => (
+    <div className="max-w-5xl mx-auto px-4 pt-6 pb-10 flex flex-col items-center text-center gap-6">
+      <div className="bg-amber-50/92 rounded-[2.5rem] border-[6px] border-amber-800 shadow-[0_10px_0_#451a03] p-6 sm:p-8 w-full flex flex-col md:flex-row items-center justify-around gap-6">
+        {/* Animated Cute Hamster Holding Clay */}
+        <div className="flex flex-col items-center">
+          <div className="animate-hamster-dance">
+            <HamsterCharacter
+              teamColor="#ef4444"
+              accessory="headband"
+              pose="hold"
+              holdingClay={true}
+              className="w-52 h-52 sm:w-60 sm:h-60"
+            />
+          </div>
+          <span className="mt-2 px-4 py-1 rounded-full bg-amber-200 border-2 border-amber-800 text-amber-950 font-black text-xs sm:text-sm">
+            SLAM IT! POP IT! ANSWER IT!
+          </span>
+        </div>
+
+        {/* Main Action Buttons */}
+        <div className="flex flex-col gap-3.5 w-full max-w-sm">
+          <h1 className="text-3xl sm:text-4xl font-black text-amber-950 tracking-tight leading-tight">
+            PHÁO ĐẤT CHALLENGE
+          </h1>
+          <p className="text-sm sm:text-base font-bold text-amber-800 -mt-2">
+            Baamboozle-Style 1–10 Clay Slam Classroom Quiz!
+          </p>
+
+          <button
+            onClick={startNewGame}
+            className="flex items-center justify-center gap-2.5 w-full py-4 rounded-2xl bg-gradient-to-b from-green-400 to-emerald-600 hover:from-green-300 hover:to-emerald-500 text-white font-black text-xl border-4 border-emerald-950 shadow-[0_6px_0_#064e3b] active:translate-y-1 transition-all"
+          >
+            <Play className="w-6 h-6" />
+            <span>PLAY GAME (1–{tileCount})</span>
+          </button>
+
+          <button
+            onClick={() => {
+              sfx.playPickup();
+              setScreen('SETUP');
+            }}
+            className="flex items-center justify-center gap-2 w-full py-3 rounded-2xl bg-gradient-to-b from-yellow-300 to-amber-500 hover:from-yellow-200 hover:to-amber-400 text-amber-950 font-black text-lg border-4 border-amber-950 shadow-[0_5px_0_#451a03] active:translate-y-1 transition-all"
+          >
+            <Users className="w-5 h-5" />
+            <span>TEAM SETUP</span>
+          </button>
+
+          <button
+            onClick={() => {
+              sfx.playPickup();
+              setScreen('QUESTIONS');
+            }}
+            className="flex items-center justify-center gap-2 w-full py-3 rounded-2xl bg-gradient-to-b from-sky-400 to-blue-600 hover:from-sky-300 hover:to-blue-500 text-white font-black text-lg border-4 border-blue-950 shadow-[0_5px_0_#1e3a8a] active:translate-y-1 transition-all"
+          >
+            <Settings className="w-5 h-5" />
+            <span>QUESTION SETTINGS ({questions.length})</span>
+          </button>
+
+          <button
+            onClick={() => {
+              sfx.playPickup();
+              setScreen('HOW_TO_PLAY');
+            }}
+            className="flex items-center justify-center gap-2 w-full py-3 rounded-2xl bg-gradient-to-b from-purple-400 to-purple-600 hover:from-purple-300 hover:to-purple-500 text-white font-black text-lg border-4 border-purple-950 shadow-[0_5px_0_#3b0764] active:translate-y-1 transition-all"
+          >
+            <HelpCircle className="w-5 h-5" />
+            <span>HOW TO PLAY</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  // ==========================================
+  // 8. SCREEN 2: HOW TO PLAY
+  // ==========================================
+  const renderHowToPlay = () => {
+    const steps = [
+      { num: '1', icon: '🎯', title: 'Pick a Clay Tile (1–10)', desc: 'Team 1 goes first! Choose any numbered clay tile on the bamboo mat.' },
+      { num: '2', icon: '💥', title: 'Slam the Clay!', desc: 'Watch the countdown (3... 2... 1...) and press SLAM NOW (or Space) when the Pop Power needle hits red!' },
+      { num: '3', icon: '🌬️', title: 'Watch the Wind & Power-Ups', desc: 'Courtyard winds drift the clay particles! Hidden Baamboozle tiles can Steal, Swap, or Double points!' },
+      { num: '4', icon: '📚', title: 'Answer & Score Points', desc: 'Answer A/B/C/D or use teacher CHECK ANSWER (👍 OKAY! / 👎 OOPS!) to award points and build win streaks!' }
+    ];
+
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-6">
+        <div className="bg-amber-50/95 rounded-[2.2rem] border-[6px] border-amber-800 shadow-[0_8px_0_#451a03] p-6 sm:p-8 space-y-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-2xl sm:text-3xl font-black text-amber-950">📖 HOW TO PLAY PHÁO ĐẤT</h2>
+            <button
+              onClick={() => setScreen('MENU')}
+              className="px-4 py-2 rounded-xl bg-amber-800 text-white font-black text-sm border-b-4 border-amber-950"
+            >
+              BACK
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {steps.map((s) => (
+              <div key={s.num} className="bg-white rounded-2xl p-4 border-[3px] border-amber-300 shadow-sm flex gap-3 items-start">
+                <div className="w-11 h-11 rounded-xl bg-amber-200 border-2 border-amber-700 flex items-center justify-center text-2xl shrink-0">
+                  {s.icon}
+                </div>
+                <div>
+                  <h3 className="font-black text-amber-950 text-base">
+                    Step {s.num}: {s.title}
+                  </h3>
+                  <p className="text-sm font-semibold text-amber-800 mt-0.5">{s.desc}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex justify-center pt-2">
+            <button
+              onClick={startNewGame}
+              className="px-8 py-3.5 rounded-2xl bg-gradient-to-b from-green-400 to-emerald-600 text-white font-black text-lg border-4 border-emerald-950 shadow-[0_5px_0_#064e3b]"
+            >
+              🚀 START PLAYING NOW!
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // ==========================================
+  // 9. SCREEN 3: GAME & TEAM SETUP
+  // ==========================================
+  const renderGameSetup = () => (
+    <div className="max-w-5xl mx-auto px-4 py-5 pb-10">
+      <div className="bg-amber-50/95 rounded-[2.2rem] border-[6px] border-amber-800 shadow-[0_8px_0_#451a03] p-5 sm:p-7 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-2xl sm:text-3xl font-black text-amber-950">⚙️ GAME &amp; TEAM SETUP</h2>
+          <button
+            onClick={startNewGame}
+            className="flex items-center gap-2 px-6 py-2.5 rounded-2xl bg-gradient-to-b from-green-400 to-emerald-600 text-white font-black text-base sm:text-lg border-b-4 border-emerald-900 shadow"
+          >
+            <Play className="w-5 h-5" />
+            <span>START GAME!</span>
+          </button>
+        </div>
+
+        {/* Team Count & Editable Team Cards */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-black text-amber-950 text-sm uppercase">Number of Teams:</span>
+            {[2, 3, 4, 5, 6].map((n) => (
+              <button
+                key={n}
+                onClick={() => {
+                  sfx.playPickup();
+                  setTeamCount(n);
+                }}
+                className={`px-4 py-1.5 rounded-xl font-black text-sm border-2 transition-all ${
+                  teamCount === n
+                    ? 'bg-amber-800 text-yellow-300 border-amber-950 scale-105'
+                    : 'bg-white text-amber-900 border-amber-300 hover:bg-amber-100'
+                }`}
+              >
+                {n} Teams
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {teams.slice(0, teamCount).map((t, idx) => (
+              <div
+                key={t.id}
+                className="flex items-center gap-3 p-3 rounded-2xl bg-white border-[3px] border-amber-300 shadow-sm"
+              >
+                <div className="w-12 h-12 rounded-full bg-amber-100 border-2 border-amber-900 overflow-hidden shrink-0">
+                  <HamsterCharacter teamColor={t.color} accessory={t.accessory} pose="idle" className="w-12 h-12" />
+                </div>
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <input
+                    type="text"
+                    value={t.name}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTeams((prev) => prev.map((item, i) => (i === idx ? { ...item, name: val } : item)));
+                    }}
+                    className="w-full px-2.5 py-1 rounded-lg border-2 border-amber-200 font-black text-amber-950 text-sm focus:outline-none focus:border-amber-600"
+                  />
+                  <div className="flex items-center gap-1.5">
+                    {['#ef4444', '#2563eb', '#eab308', '#16a34a', '#9333ea', '#ea580c', '#ec4899'].map((col) => (
+                      <button
+                        key={col}
+                        onClick={() =>
+                          setTeams((prev) => prev.map((item, i) => (i === idx ? { ...item, color: col } : item)))
+                        }
+                        className={`w-5 h-5 rounded-full border-2 ${t.color === col ? 'border-amber-950 scale-125' : 'border-white'}`}
+                        style={{ backgroundColor: col }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Board & Quiz Rules */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2 border-t-2 border-amber-200">
+          <div>
+            <label className="block font-black text-xs uppercase text-amber-900 mb-1.5">Number of Clay Tiles</label>
+            <div className="flex flex-wrap gap-1.5">
+              {[10, 15, 20, 25, 30].map((num) => (
+                <button
+                  key={num}
+                  onClick={() => setTileCount(num)}
+                  className={`px-3 py-1.5 rounded-xl font-black text-sm border-2 ${
+                    tileCount === num ? 'bg-amber-800 text-yellow-300 border-amber-950' : 'bg-white text-amber-900 border-amber-300'
+                  }`}
+                >
+                  {num}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block font-black text-xs uppercase text-amber-900 mb-1.5">Question Category</label>
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl border-2 border-amber-300 bg-white font-bold text-sm text-amber-950"
+            >
+              {SUBJECT_CATEGORIES.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block font-black text-xs uppercase text-amber-900 mb-1.5">Difficulty &amp; Base Points</label>
+            <div className="flex gap-2">
+              <select
+                value={selectedDifficulty}
+                onChange={(e) => setSelectedDifficulty(e.target.value)}
+                className="flex-1 px-2.5 py-2 rounded-xl border-2 border-amber-300 bg-white font-bold text-sm text-amber-950"
+              >
+                <option value="All">All Levels</option>
+                <option value="Easy">Easy</option>
+                <option value="Medium">Medium</option>
+                <option value="Hard">Hard</option>
+              </select>
+              <select
+                value={defaultPoints}
+                onChange={(e) => setDefaultPoints(Number(e.target.value))}
+                className="w-28 px-2.5 py-2 rounded-xl border-2 border-amber-300 bg-white font-bold text-sm text-amber-950"
+              >
+                {[100, 200, 300, 500].map((p) => (
+                  <option key={p} value={p}>{p} pts</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Toggles */}
+        <div className="flex flex-wrap gap-3 pt-2 border-t-2 border-amber-200">
+          <label className="flex items-center gap-2 bg-white px-3.5 py-2 rounded-xl border-2 border-amber-300 cursor-pointer font-black text-xs sm:text-sm text-amber-950">
+            <input
+              type="checkbox"
+              checked={enablePowerUpTiles}
+              onChange={(e) => setEnablePowerUpTiles(e.target.checked)}
+              className="w-4 h-4 accent-amber-700"
+            />
+            <span>🎁 Baamboozle Power-Up Tiles (Steal / Swap / Double)</span>
+          </label>
+          <label className="flex items-center gap-2 bg-white px-3.5 py-2 rounded-xl border-2 border-amber-300 cursor-pointer font-black text-xs sm:text-sm text-amber-950">
+            <input
+              type="checkbox"
+              checked={enableSpecialEvents}
+              onChange={(e) => setEnableSpecialEvents(e.target.checked)}
+              className="w-4 h-4 accent-amber-700"
+            />
+            <span>⚡ Special Clay Events</span>
+          </label>
+          <label className="flex items-center gap-2 bg-white px-3.5 py-2 rounded-xl border-2 border-amber-300 cursor-pointer font-black text-xs sm:text-sm text-amber-950">
+            <input
+              type="checkbox"
+              checked={enableTimer}
+              onChange={(e) => setEnableTimer(e.target.checked)}
+              className="w-4 h-4 accent-amber-700"
+            />
+            <span>⏳ Timer ({timerSeconds}s)</span>
+          </label>
+        </div>
+      </div>
+    </div>
+  );
+
+  // ==========================================
+  // 10. SCREEN 4: TEACHER QUESTION MANAGER
+  // ==========================================
+  const handleSaveQuestion = (qObj) => {
+    if (!qObj.text.trim()) return;
+    setQuestions((prev) => {
+      const exists = prev.some((item) => item.id === qObj.id);
+      if (exists) return prev.map((item) => (item.id === qObj.id ? qObj : item));
+      return [qObj, ...prev];
+    });
+    setEditingQuestion(null);
+    sfx.playCorrect();
+  };
+
+  const handleBulkImport = () => {
+    try {
+      const parsed = JSON.parse(bulkJsonText);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const sanitized = parsed.map((q, idx) => ({
+          id: q.id || `imp_${Date.now()}_${idx}`,
+          text: String(q.text || 'Untitled Question'),
+          options: Array.isArray(q.options) && q.options.length === 4 ? q.options : ['A', 'B', 'C', 'D'],
+          correct: typeof q.correct === 'number' ? q.correct : 0,
+          category: q.category || 'General English',
+          format: q.format || 'Multiple choice',
+          difficulty: q.difficulty || 'Medium',
+          points: Number(q.points) || 100
+        }));
+        setQuestions((prev) => [...sanitized, ...prev]);
+        setShowBulkModal(false);
+        setBulkJsonText('');
+        sfx.playCorrect();
+      }
+    } catch (e) {
+      sfx.playWrong();
+    }
+  };
+
+  const handleExportQuestions = () => {
+    const blob = new Blob([JSON.stringify(questions, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'phao-dat-questions.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const renderQuestionManager = () => (
+    <div className="max-w-5xl mx-auto px-4 py-5 pb-12">
+      <div className="bg-amber-50/95 rounded-[2.2rem] border-[6px] border-amber-800 shadow-[0_8px_0_#451a03] p-5 sm:p-7 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-2xl font-black text-amber-950">📝 QUESTION BANK ({questions.length})</h2>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() =>
+                setEditingQuestion({
+                  id: `q_${Date.now()}`,
+                  text: '',
+                  options: ['', '', '', ''],
+                  correct: 0,
+                  category: 'General English',
+                  format: 'Multiple choice',
+                  difficulty: 'Medium',
+                  points: 200
+                })
+              }
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-green-600 text-white font-black text-xs sm:text-sm border-b-4 border-green-900"
+            >
+              <Plus className="w-4 h-4" />
+              <span>ADD QUESTION</span>
+            </button>
+            <button
+              onClick={() => setShowBulkModal(!showBulkModal)}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 text-white font-black text-xs sm:text-sm border-b-4 border-sky-900"
+            >
+              <Upload className="w-4 h-4" />
+              <span>IMPORT JSON</span>
+            </button>
+            <button
+              onClick={handleExportQuestions}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-700 text-white font-black text-xs sm:text-sm border-b-4 border-amber-950"
+            >
+              <Download className="w-4 h-4" />
+              <span>EXPORT</span>
+            </button>
+            <button
+              onClick={() => {
+                setQuestions(DEFAULT_QUESTIONS);
+                sfx.playPickup();
+              }}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-200 text-amber-950 font-black text-xs sm:text-sm border-b-4 border-amber-400"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>RESET SAMPLE</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Bulk Import Panel */}
+        {showBulkModal && (
+          <div className="bg-white p-4 rounded-2xl border-2 border-sky-400 space-y-2">
+            <p className="text-xs font-bold text-amber-900">
+              Paste a JSON array of questions (fields: text, options[4], correct, category, difficulty, points):
+            </p>
+            <textarea
+              rows={4}
+              value={bulkJsonText}
+              onChange={(e) => setBulkJsonText(e.target.value)}
+              placeholder='[{"text":"What is 2+2?","options":["3","4","5","6"],"correct":1,"category":"General English","difficulty":"Easy","points":100}]'
+              className="w-full p-2.5 rounded-xl border-2 border-amber-200 font-mono text-xs"
+            />
+            <div className="flex gap-2">
+              <button
+                onClick={handleBulkImport}
+                className="px-4 py-1.5 rounded-xl bg-sky-600 text-white font-black text-xs"
+              >
+                IMPORT NOW
+              </button>
+              <button
+                onClick={() => setShowBulkModal(false)}
+                className="px-4 py-1.5 rounded-xl bg-gray-200 text-gray-800 font-black text-xs"
+              >
+                CANCEL
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Inline Add/Edit Question Form */}
+        {editingQuestion && (
+          <div className="bg-white p-4 rounded-2xl border-[3px] border-amber-500 space-y-3">
+            <h3 className="font-black text-amber-950">Edit Question</h3>
+            <input
+              type="text"
+              placeholder="Enter question text..."
+              value={editingQuestion.text}
+              onChange={(e) => setEditingQuestion({ ...editingQuestion, text: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border-2 border-amber-200 font-bold text-sm"
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {editingQuestion.options.map((opt, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="correctOpt"
+                    checked={editingQuestion.correct === idx}
+                    onChange={() => setEditingQuestion({ ...editingQuestion, correct: idx })}
+                    className="w-4 h-4 accent-green-600"
+                  />
+                  <input
+                    type="text"
+                    placeholder={`Option ${['A', 'B', 'C', 'D'][idx]}`}
+                    value={opt}
+                    onChange={(e) => {
+                      const nextOpts = [...editingQuestion.options];
+                      nextOpts[idx] = e.target.value;
+                      setEditingQuestion({ ...editingQuestion, options: nextOpts });
+                    }}
+                    className="flex-1 px-2.5 py-1.5 rounded-lg border-2 border-amber-200 text-sm font-semibold"
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={editingQuestion.category}
+                onChange={(e) => setEditingQuestion({ ...editingQuestion, category: e.target.value })}
+                className="px-2.5 py-1.5 rounded-lg border-2 border-amber-200 text-xs font-bold"
+              >
+                {SUBJECT_CATEGORIES.filter((c) => c !== 'All Categories').map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+              <select
+                value={editingQuestion.difficulty}
+                onChange={(e) => setEditingQuestion({ ...editingQuestion, difficulty: e.target.value })}
+                className="px-2.5 py-1.5 rounded-lg border-2 border-amber-200 text-xs font-bold"
+              >
+                <option value="Easy">Easy</option>
+                <option value="Medium">Medium</option>
+                <option value="Hard">Hard</option>
+              </select>
+              <select
+                value={editingQuestion.points}
+                onChange={(e) => setEditingQuestion({ ...editingQuestion, points: Number(e.target.value) })}
+                className="px-2.5 py-1.5 rounded-lg border-2 border-amber-200 text-xs font-bold"
+              >
+                {[100, 200, 300, 500].map((p) => (
+                  <option key={p} value={p}>{p} pts</option>
+                ))}
+              </select>
+              <div className="flex-1" />
+              <button
+                onClick={() => handleSaveQuestion(editingQuestion)}
+                className="px-4 py-1.5 rounded-xl bg-green-600 text-white font-black text-xs"
+              >
+                SAVE QUESTION
+              </button>
+              <button
+                onClick={() => setEditingQuestion(null)}
+                className="px-4 py-1.5 rounded-xl bg-gray-200 text-gray-800 font-black text-xs"
+              >
+                CANCEL
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Questions List */}
+        <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
+          {questions.map((q, idx) => (
+            <div
+              key={q.id}
+              className="bg-white p-3 rounded-xl border-2 border-amber-200 flex items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                  <span className="text-[10px] font-black bg-amber-200 text-amber-950 px-1.5 py-0.5 rounded">
+                    #{idx + 1}
+                  </span>
+                  <span className="text-[10px] font-black bg-sky-100 text-sky-900 px-1.5 py-0.5 rounded">
+                    {q.category}
+                  </span>
+                  <span className="text-[10px] font-black bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded">
+                    {q.points} pts
+                  </span>
+                </div>
+                <div className="font-bold text-sm text-amber-950 truncate">{q.text}</div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  onClick={() => setEditingQuestion(q)}
+                  className="p-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900"
+                  title="Edit"
+                >
+                  <Edit3 className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setQuestions((prev) => prev.filter((item) => item.id !== q.id))}
+                  className="p-2 rounded-lg bg-red-100 hover:bg-red-200 text-red-700"
+                  title="Delete"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  // ==========================================
+  // 12. SCREEN 6: CHAMPION PODIUM CELEBRATION
+  // ==========================================
+  const renderChampionScreen = () => {
+    const ranked = [...activeTeams].sort((a, b) => b.score - a.score);
+    const winner = ranked[0];
+
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-6 pb-12">
+        <div className="bg-gradient-to-b from-amber-50 to-yellow-50 rounded-[2.5rem] border-[6px] border-amber-800 shadow-[0_10px_0_#451a03] p-6 sm:p-8 text-center space-y-6">
+          <div className="inline-flex items-center gap-2 px-5 py-1.5 rounded-full bg-yellow-300 border-2 border-amber-900 text-amber-950 font-black text-sm sm:text-base">
+            <Trophy className="w-5 h-5" />
+            <span>🏆 THE ULTIMATE CLAY SLAM CHAMPION!</span>
+          </div>
+
+          {winner && (
+            <div className="flex flex-col items-center">
+              <div className="animate-hamster-dance">
+                <HamsterCharacter
+                  teamColor={winner.color}
+                  accessory={winner.accessory}
+                  pose="victory"
+                  className="w-44 h-44"
+                />
+              </div>
+              <h2 className="text-3xl sm:text-5xl font-black text-amber-950 mt-2">
+                🎉 {winner.name} WINS!
+              </h2>
+              <p className="text-lg font-black text-amber-700">
+                {winner.score.toLocaleString()} POINTS • {winner.correct} Correct • {winner.wrong} Missed
+              </p>
+            </div>
+          )}
+
+          {/* Top 3 / Full Leaderboard */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
+            {ranked.slice(0, 3).map((t, i) => (
+              <div
+                key={t.id}
+                className="p-4 rounded-2xl border-4 border-white shadow-md text-white flex items-center gap-3"
+                style={{ backgroundColor: t.color }}
+              >
+                <div className="text-3xl font-black">
+                  {i === 0 ? '🥇' : i === 1 ? '🥈' : '🥉'}
+                </div>
+                <div className="min-w-0">
+                  <div className="font-black text-lg truncate">{t.name}</div>
+                  <div className="font-extrabold text-sm opacity-95">{t.score.toLocaleString()} pts</div>
+                  <div className="text-xs opacity-85">✓ {t.correct} &nbsp; ✗ {t.wrong}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              onClick={startNewGame}
+              className="px-6 py-3 rounded-2xl bg-gradient-to-b from-green-400 to-emerald-600 text-white font-black text-base border-b-4 border-emerald-900 shadow"
+            >
+              🔄 PLAY AGAIN
+            </button>
+            <button
+              onClick={() => setScreen('QUESTIONS')}
+              className="px-6 py-3 rounded-2xl bg-gradient-to-b from-sky-400 to-blue-600 text-white font-black text-base border-b-4 border-blue-900 shadow"
+            >
+              📝 NEW QUESTION SET
+            </button>
+            <button
+              onClick={() => setScreen('MENU')}
+              className="px-6 py-3 rounded-2xl bg-amber-800 text-white font-black text-base border-b-4 border-amber-950 shadow"
+            >
+              🏠 BACK TO MENU
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // ==========================================
+  // 11. SCREEN 5: BAAMBOOZLE FIT-TO-SCREEN ARENA (NO SCROLL + WIND ANIMATION)
+  // ==========================================
+  const renderGameplayArena = () => {
+    const windPercent = Math.min(100, Math.round((windSpeed / 45) * 100));
+    const windLabel = windSpeed >= 35 ? 'MEGA GUST' : windSpeed >= 24 ? 'STRONG WIND' : windSpeed >= 15 ? 'BREEZY' : 'CALM';
+    const windAnimSec = Math.max(1.2, (52 - windSpeed) / 11);
+
+    return (
+      <div className={`relative z-10 flex-1 min-h-0 w-full max-w-7xl mx-auto px-3 sm:px-5 pb-3 flex flex-col gap-2 overflow-hidden ${screenShake ? 'animate-quake' : ''}`}>
+        {/* ANIMATED WIND GUSTS & BLOWING LEAVES OVERLAY */}
+        <div className="fixed inset-0 pointer-events-none z-10 overflow-hidden">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <div
+              key={`gust-${i}`}
+              className={`absolute h-1 rounded-full bg-gradient-to-r from-transparent via-white/70 to-transparent ${
+                windDir === 1 ? 'animate-wind-right' : 'animate-wind-left'
+              }`}
+              style={{
+                top: `${12 + i * 14}%`,
+                width: `${110 + (i % 3) * 55}px`,
+                animationDuration: `${windAnimSec + (i % 3) * 0.45}s`,
+                animationDelay: `${i * 0.55}s`,
+                opacity: 0.45 + (windPercent / 250)
+              }}
+            />
+          ))}
+          {[0, 1, 2, 3, 4].map((i) => (
+            <span
+              key={`leaf-${i}`}
+              className={`absolute text-lg sm:text-xl select-none ${
+                windDir === 1 ? 'animate-leaf-right' : 'animate-leaf-left'
+              }`}
+              style={{
+                top: `${18 + i * 15}%`,
+                animationDuration: `${windAnimSec * 1.45 + (i % 3) * 0.6}s`,
+                animationDelay: `${i * 0.8}s`
+              }}
+            >
+              {i % 2 === 0 ? '🍃' : '🌸'}
+            </span>
+          ))}
+        </div>
+
+        {/* Confetti Overlay on Correct Answers */}
+        {confettiActive && (
+          <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden">
+            {Array.from({ length: 36 }).map((_, i) => (
+              <span
+                key={i}
+                className="absolute top-[-12px] w-3 h-3 rounded-sm animate-confetti-drop"
+                style={{
+                  left: `${(i * 2.8) % 100}%`,
+                  backgroundColor: ['#facc15', '#ef4444', '#3b82f6', '#22c55e', '#a855f7', '#fb923c'][i % 6],
+                  animationDelay: `${(i % 9) * 0.12}s`,
+                  animationDuration: `${1.5 + (i % 5) * 0.25}s`
+                }}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* COMPACT BAAMBOOZLE TOP TEAM SCOREBOARD BAR */}
+        <div className="shrink-0 bg-gradient-to-b from-amber-800/95 to-amber-950/95 p-1.5 sm:p-2 rounded-2xl border-[3px] border-amber-300 shadow-[0_4px_0_#451a03]">
+          <div
+            className="grid gap-1.5 sm:gap-2"
+            style={{ gridTemplateColumns: `repeat(${activeTeams.length}, minmax(0, 1fr))` }}
+          >
+            {activeTeams.map((team, idx) => {
+              const isTurn = (stealModeTeamIdx !== null ? stealModeTeamIdx : currentTeamIdx) === idx;
+              const rank = teamRankMap[team.id] || 1;
+              return (
+                <div
+                  key={team.id}
+                  onClick={() => {
+                    if (slamPhase === 'IDLE') setCurrentTeamIdx(idx);
+                  }}
+                  className={`cursor-pointer relative flex items-center justify-between gap-1.5 px-2 sm:px-3 py-1 rounded-xl border-2 transition-all ${
+                    isTurn
+                      ? 'ring-3 ring-yellow-300 border-white scale-[1.02] shadow-lg'
+                      : 'border-amber-950 opacity-85 hover:opacity-100'
+                  }`}
+                  style={{ backgroundColor: team.color }}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-amber-100 border-2 border-amber-950 overflow-hidden shrink-0">
+                      <HamsterCharacter teamColor={team.color} accessory={team.accessory} pose="idle" className="w-8 h-8 sm:w-9 sm:h-9" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1">
+                        <span className="text-[9px] font-black bg-black/30 text-yellow-200 px-1 rounded">
+                          #{rank}
+                        </span>
+                        <span className="font-black text-white text-xs sm:text-sm truncate drop-shadow">
+                          {team.name}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {isTurn && (
+                          <span className="text-[9px] font-black bg-yellow-300 text-amber-950 px-1.5 rounded-full leading-tight">
+                            ★ TURN
+                          </span>
+                        )}
+                        {team.streak >= 2 && (
+                          <span className="text-[9px] font-black bg-orange-950 text-amber-300 px-1 rounded-full leading-tight">
+                            🔥x{team.streak}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span className="font-black text-white text-base sm:text-xl tracking-tight drop-shadow-[0_2px_1px_rgba(0,0,0,0.6)]">
+                      {team.score.toLocaleString()}
+                    </span>
+                    <div className="hidden sm:flex flex-col gap-0.5" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        onClick={() => adjustTeamScore(idx, 50)}
+                        className="text-[9px] leading-none bg-black/30 hover:bg-black/50 text-white font-black px-1 py-0.5 rounded"
+                        title="+50 pts"
+                      >
+                        +
+                      </button>
+                      <button
+                        onClick={() => adjustTeamScore(idx, -50)}
+                        className="text-[9px] leading-none bg-black/30 hover:bg-black/50 text-white font-black px-1 py-0.5 rounded"
+                        title="-50 pts"
+                      >
+                        -
+                      </button>
+                    </div>
+                  </div>
+
+                  {floatingScore?.teamIdx === idx && (
+                    <div className="absolute -bottom-6 right-2 z-40 bg-yellow-300 text-amber-950 font-black text-sm px-2.5 py-0.5 rounded-full border-2 border-amber-950 shadow-lg animate-bounce">
+                      {floatingScore.points}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* MAIN FIT-TO-SCREEN STAGE (NO SCROLLING) */}
+        <div className="flex-1 min-h-0 flex flex-col justify-center relative z-20">
+          {/* STATE A: BAAMBOOZLE 1-10 TILE SELECTION BOARD */}
+          {slamPhase === 'IDLE' && (
+            <div className="h-full flex flex-col justify-center gap-2 sm:gap-3">
+              {/* Turn Callout Pill */}
+              <div className="shrink-0 flex items-center justify-center gap-3">
+                <div
+                  className="px-5 py-1.5 rounded-full font-black text-sm sm:text-lg text-white border-[3px] border-white shadow-lg flex items-center gap-2"
+                  style={{ backgroundColor: activeTeam?.color || '#ef4444' }}
+                >
+                  <Flame className="w-5 h-5 fill-yellow-300 text-yellow-300 animate-pulse" />
+                  <span>{activeTeam?.name}: Pick a Number (1 – {tiles.length})!</span>
+                </div>
+                <span className="hidden sm:inline-block text-xs font-black text-amber-950 bg-white/90 px-3 py-1 rounded-full border-2 border-amber-400">
+                  {tiles.filter((t) => !t.slammed).length} / {tiles.length} Left
+                </span>
+              </div>
+
+              {/* Center Bamboo Mat Grid + Active Hamster Mascot */}
+              <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
+                {/* Left Cute Active Team Hamster */}
+                <div className="hidden lg:flex lg:col-span-3 flex-col items-center justify-center">
+                  <div className="animate-hamster-dance">
+                    <HamsterCharacter
+                      teamColor={activeTeam?.color || '#ef4444'}
+                      accessory={activeTeam?.accessory || 'headband'}
+                      pose="idle"
+                      className="w-44 h-44"
+                    />
+                  </div>
+                  <div className="mt-1 bg-amber-50/95 px-4 py-1.5 rounded-2xl border-[3px] border-amber-800 text-center shadow">
+                    <div className="text-xs font-black text-amber-950 uppercase">Ready to Slam!</div>
+                    <div className="text-[11px] font-bold text-amber-700">Choose any clay tile →</div>
+                  </div>
+                </div>
+
+                {/* Big Baamboozle 1-10 Bamboo Mat */}
+                <div
+                  className="lg:col-span-9 h-full max-h-[58vh] flex flex-col justify-center p-3 sm:p-5 rounded-[2rem] border-[6px] border-amber-800 shadow-[0_8px_0_#5c2d0c]"
+                  style={{
+                    background:
+                      'repeating-linear-gradient(90deg, #f3d098 0px, #f3d098 38px, #e4b874 38px, #e4b874 42px)'
+                  }}
+                >
+                  <div
+                    className={`grid gap-2.5 sm:gap-4 h-full items-center ${
+                      tiles.length <= 10
+                        ? 'grid-cols-2 sm:grid-cols-5'
+                        : tiles.length <= 12
+                        ? 'grid-cols-3 sm:grid-cols-4'
+                        : tiles.length <= 20
+                        ? 'grid-cols-4 sm:grid-cols-5'
+                        : 'grid-cols-5 sm:grid-cols-6'
+                    }`}
+                  >
+                    {tiles.map((tile) => (
+                      <button
+                        key={tile.number}
+                        disabled={tile.slammed}
+                        onClick={() => handleSelectTile(tile)}
+                        className={`group relative w-full h-full max-h-36 rounded-2xl p-1 transition-all flex items-center justify-center ${
+                          tile.slammed
+                            ? 'opacity-55 cursor-not-allowed'
+                            : 'cursor-pointer hover:bg-amber-400/35 hover:scale-105 active:scale-95'
+                        }`}
+                      >
+                        <ClayPieceSVG
+                          number={tile.number}
+                          shapeIndex={tile.shapeIndex}
+                          slammed={tile.slammed}
+                          isPowerUp={Boolean(tile.powerUp)}
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STATE B: INTERACTIVE CLAY SLAM SEQUENCE (PICKUP -> COUNTDOWN -> IMPACT -> POP RESULT) */}
+          {(slamPhase === 'PICKUP' || slamPhase === 'COUNTDOWN' || slamPhase === 'SLAM_IMPACT' || slamPhase === 'POP_RESULT') && (
+            <div className="h-full flex flex-col items-center justify-center bg-amber-50/90 rounded-[2.2rem] border-[6px] border-amber-800 shadow-[0_8px_0_#451a03] p-4 relative overflow-hidden">
+              {/* Top Phase Callout */}
+              <div className="text-center mb-2">
+                {slamPhase === 'PICKUP' && (
+                  <div className="text-2xl sm:text-3xl font-black text-amber-950 animate-pulse">
+                    🏮 {activeTeam?.name} picks up Clay #{activeTile?.number}...
+                  </div>
+                )}
+                {slamPhase === 'COUNTDOWN' && (
+                  <div className="animate-bounce">
+                    <span className="inline-block text-sm sm:text-base font-black text-white bg-red-600 px-4 py-0.5 rounded-full border-2 border-white">
+                      Slam in...
+                    </span>
+                    <div className="text-4xl sm:text-5xl font-black text-yellow-400 drop-shadow-[0_4px_0_#991b1b]">
+                      3... 2... {countdownNum}!
+                    </div>
+                  </div>
+                )}
+                {(slamPhase === 'SLAM_IMPACT' || slamPhase === 'POP_RESULT') && (
+                  <div
+                    className={`inline-block px-6 py-1.5 rounded-full bg-gradient-to-r ${popResult.badgeBg} text-white font-black text-2xl sm:text-3xl border-4 border-white shadow-xl animate-bounce`}
+                  >
+                    💥 {popResult.label}
+                  </div>
+                )}
+              </div>
+
+              {/* Hamster + Clay Impact Zone */}
+              <div className="flex items-end justify-center gap-4 my-1">
+                <div
+                  className={`transition-all duration-300 ${
+                    slamPhase === 'COUNTDOWN'
+                      ? '-translate-y-3 scale-105'
+                      : slamPhase === 'SLAM_IMPACT'
+                      ? 'translate-y-2 scale-110'
+                      : ''
+                  }`}
+                >
+                  <HamsterCharacter
+                    teamColor={activeTeam?.color || '#ef4444'}
+                    accessory={activeTeam?.accessory || 'headband'}
+                    pose={
+                      slamPhase === 'PICKUP' || slamPhase === 'COUNTDOWN'
+                        ? 'hold'
+                        : slamPhase === 'SLAM_IMPACT'
+                        ? 'slam'
+                        : 'victory'
+                    }
+                    holdingClay={slamPhase === 'PICKUP' || slamPhase === 'COUNTDOWN'}
+                    className="w-40 h-40 sm:w-48 sm:h-48"
+                  />
+                </div>
+
+                <div className="relative w-40 h-28 flex items-center justify-center">
+                  {clayParticles.map((p) => (
+                    <span
+                      key={p.id}
+                      className="absolute z-30 pointer-events-none animate-particle-burst rounded-full"
+                      style={{
+                        width: p.size,
+                        height: p.size,
+                        backgroundColor: p.isDust ? '#fef3c7' : '#8b4513',
+                        border: p.isDust ? '2px solid #f59e0b' : '2px solid #3b1d0c',
+                        '--tx': `${p.tx + windDir * windSpeed}px`,
+                        '--ty': `${p.ty}px`,
+                        '--rot': `${p.rot}deg`
+                      }}
+                    />
+                  ))}
+
+                  {slamPhase === 'SLAM_IMPACT' || slamPhase === 'POP_RESULT' ? (
+                    <div className="relative w-full h-full flex items-center justify-center">
+                      <div className="absolute inset-0 rounded-full bg-yellow-300/70 blur-md animate-pulse" />
+                      {slamPhase === 'SLAM_IMPACT' && (
+                        <div className="absolute -top-7 z-30 bg-yellow-300 text-red-600 font-black text-2xl px-3 py-0.5 rounded-xl border-4 border-amber-950 rotate-[-8deg] shadow-lg animate-bounce">
+                          CRACK!!
+                        </div>
+                      )}
+                      <svg viewBox="0 0 160 90" className="w-40 h-24 relative z-10">
+                        <ellipse cx="80" cy="62" rx="72" ry="22" fill="#fef08a" />
+                        <path
+                          d="M 16,58 C 12,34 45,26 80,26 C 115,26 148,34 144,58 C 140,74 112,80 80,80 C 48,80 20,74 16,58 Z"
+                          fill="#9a5229"
+                          stroke="#451a03"
+                          strokeWidth="4"
+                        />
+                        <path d="M 48,44 L 78,56 L 112,42 M 78,56 L 84,72" stroke="#451a03" strokeWidth="3.5" fill="none" strokeLinecap="round" />
+                      </svg>
+                    </div>
+                  ) : (
+                    <div className="w-36 h-16 rounded-full bg-amber-900/15 border-4 border-dashed border-amber-800/40 flex items-center justify-center text-center px-2">
+                      <span className="text-xs font-black text-amber-900 uppercase">
+                        Impact Zone
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Pop Power Bar + Slam Button */}
+              <div className="w-full max-w-md flex flex-col items-center gap-2 mt-2">
+                <div className="w-full bg-gradient-to-b from-amber-800 to-amber-950 p-2.5 rounded-2xl border-4 border-amber-950 shadow">
+                  <div className="flex justify-between text-[11px] font-black text-amber-200 px-1 mb-1">
+                    <span>POP POWER METER</span>
+                    <span>{meterValue}%</span>
+                  </div>
+                  <div className="relative h-5 w-full rounded-full bg-amber-950 p-0.5 border-2 border-amber-600 overflow-hidden">
+                    <div className="w-full h-full rounded-full bg-gradient-to-r from-green-500 via-yellow-400 to-red-600" />
+                    <div
+                      className="absolute top-0 bottom-0 w-3 bg-white border-2 border-amber-950 rounded-full shadow transition-all duration-75"
+                      style={{ left: `calc(${meterValue}% - 6px)` }}
+                    />
+                  </div>
+                </div>
+
+                {slamPhase === 'COUNTDOWN' && (
+                  <button
+                    onClick={executeClaySlam}
+                    className="px-8 py-2.5 rounded-2xl bg-gradient-to-b from-red-500 to-red-700 text-white font-black text-lg sm:text-xl border-4 border-yellow-300 shadow-[0_5px_0_#7f1d1d] animate-pulse hover:scale-105 transition-transform"
+                  >
+                    💥 SLAM CLAY NOW! (SPACE)
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* STATE C: BAAMBOOZLE POWER-UP REVEAL CARD */}
+          {slamPhase === 'POWERUP' && activeTile?.powerUp && (
+            <div className="h-full flex flex-col items-center justify-center bg-gradient-to-b from-amber-50 to-orange-50 rounded-[2.2rem] border-[6px] border-amber-800 shadow-[0_8px_0_#451a03] p-5 text-center space-y-4">
+              <div
+                className={`inline-block px-8 py-4 rounded-3xl bg-gradient-to-r ${activeTile.powerUp.color} text-white border-4 border-white shadow-xl`}
+              >
+                <div className="text-5xl mb-1 animate-bounce">{activeTile.powerUp.icon}</div>
+                <h3 className="text-2xl sm:text-4xl font-black tracking-wide drop-shadow">
+                  {activeTile.powerUp.title}
+                </h3>
+                <p className="text-sm sm:text-base font-bold opacity-95 mt-1">
+                  {activeTile.powerUp.desc}
+                </p>
+              </div>
+
+              {!powerUpResolvedMsg ? (
+                activeTile.powerUp.needsTarget ? (
+                  <div className="space-y-2">
+                    <div className="text-sm font-black text-amber-950 uppercase">
+                      Select a target team:
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-3">
+                      {activeTeams.map((t, idx) =>
+                        idx !== currentTeamIdx ? (
+                          <button
+                            key={t.id}
+                            onClick={() => handleApplyPowerUp(idx)}
+                            className="px-5 py-2.5 rounded-2xl text-white font-black text-base border-4 border-white shadow-md hover:scale-105 transition-transform"
+                            style={{ backgroundColor: t.color }}
+                          >
+                            {t.name} ({t.score} pts)
+                          </button>
+                        ) : null
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => handleApplyPowerUp()}
+                    className="px-8 py-3 rounded-3xl bg-gradient-to-b from-yellow-300 to-amber-500 text-amber-950 font-black text-xl border-4 border-amber-950 shadow-[0_5px_0_#451a03] hover:scale-105 transition-transform"
+                  >
+                    ⚡ APPLY POWER-UP!
+                  </button>
+                )
+              ) : (
+                <div className="space-y-3">
+                  <div className="text-xl sm:text-2xl font-black text-amber-950 animate-bounce">
+                    {powerUpResolvedMsg}
+                  </div>
+                  <button
+                    onClick={handleNextTurn}
+                    className="inline-flex items-center gap-1.5 px-7 py-3 rounded-2xl bg-gradient-to-b from-green-400 to-emerald-600 text-white font-black text-lg border-b-4 border-emerald-900 shadow-md"
+                  >
+                    <span>NEXT TEAM TURN</span>
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* STATE D: BAAMBOOZLE FIT-TO-SCREEN QUESTION CARD */}
+          {slamPhase === 'QUESTION' && activeTile && activeTile.question && (
+            <div className="h-full flex flex-col justify-between bg-gradient-to-b from-amber-50 to-orange-50 rounded-[2.2rem] border-[6px] border-amber-800 shadow-[0_8px_0_#451a03] p-4 sm:p-6 relative">
+              {/* Top Question Header Row */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="bg-gradient-to-b from-purple-500 to-purple-700 text-white font-black text-sm sm:text-base px-4 py-1 rounded-xl border-2 border-amber-950 shadow">
+                    Tile #{activeTile.number} • {getEffectivePoints()} PTS
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-300 text-xs font-black">
+                    {activeTile.question.category}
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-950 border border-amber-400 text-xs font-black">
+                    {activeTile.question.difficulty}
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-orange-100 text-orange-800 border border-orange-300 text-xs font-black">
+                    💥 {popResult.label}
+                  </span>
+                </div>
+
+                {enableTimer && (
+                  <button
+                    onClick={() => setTimerPaused((p) => !p)}
+                    title={timerPaused ? 'Resume Timer' : 'Pause Timer'}
+                    className={`flex items-center gap-1.5 px-3.5 py-1 rounded-xl border-2 border-amber-950 font-black text-sm sm:text-base shadow cursor-pointer ${
+                      timerPaused
+                        ? 'bg-slate-700 text-amber-200'
+                        : timeLeft <= 5
+                        ? 'bg-red-600 text-white animate-bounce'
+                        : 'bg-amber-800 text-yellow-300'
+                    }`}
+                  >
+                    <span>{timerPaused ? '⏸️' : '⏳'}</span>
+                    <span>{timeLeft}s</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Optional Special Event Strip */}
+              {activeTile.specialEvent && (
+                <div
+                  className={`my-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r ${activeTile.specialEvent.color} text-white flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-black shadow`}
+                >
+                  <span>{activeTile.specialEvent.title} — {activeTile.specialEvent.desc}</span>
+                  {activeTile.specialEvent.id === 'SPLIT_CLAY' && answerStatus === null && (
+                    <div className="flex items-center gap-1">
+                      <span>Pass to:</span>
+                      {activeTeams.map((t, idx) =>
+                        idx !== currentTeamIdx ? (
+                          <button
+                            key={t.id}
+                            onClick={() => handlePassOrSteal(idx)}
+                            className="px-2 py-0.5 rounded bg-white text-amber-950 font-black hover:bg-yellow-200"
+                          >
+                            {t.name}
+                          </button>
+                        ) : null
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Question Prompt + Reacting Hamster */}
+              <div className="flex items-center justify-center gap-4 my-1">
+                <div className="hidden md:block shrink-0">
+                  <HamsterCharacter
+                    teamColor={activeTeam?.color || '#ef4444'}
+                    accessory={activeTeam?.accessory || 'headband'}
+                    pose={answerStatus === 'CORRECT' ? 'victory' : answerStatus === 'WRONG' ? 'fail' : 'idle'}
+                    className="w-24 h-24"
+                  />
+                </div>
+                <h3 className="text-xl sm:text-3xl font-black text-amber-950 text-center leading-snug">
+                  {activeTile.question.text}
+                </h3>
+              </div>
+
+              {/* A, B, C, D Answer Choices Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 my-1">
+                {activeTile.question.options.map((optionText, optIdx) => {
+                  const letter = ['A', 'B', 'C', 'D'][optIdx];
+                  const isSelected = selectedOption === optIdx;
+                  const isCorrectOption = activeTile.question.correct === optIdx;
+                  const showResult = answerStatus !== null;
+
+                  let btnStyle =
+                    'bg-white hover:bg-amber-50 border-sky-200 text-amber-950 shadow-[0_3px_0_#cbd5e1]';
+                  let badgeStyle = 'bg-blue-600 text-white';
+
+                  if (showResult && isCorrectOption) {
+                    btnStyle =
+                      'bg-gradient-to-b from-green-300 to-emerald-400 border-emerald-700 text-emerald-950 shadow-[0_3px_0_#065f46] ring-3 ring-green-300';
+                    badgeStyle = 'bg-emerald-800 text-white';
+                  } else if (showResult && isSelected && !isCorrectOption) {
+                    btnStyle =
+                      'bg-gradient-to-b from-red-200 to-rose-300 border-red-600 text-red-950 shadow-[0_3px_0_#991b1b]';
+                    badgeStyle = 'bg-red-700 text-white';
+                  } else if (isSelected) {
+                    btnStyle =
+                      'bg-gradient-to-b from-yellow-300 to-amber-400 border-amber-700 text-amber-950 shadow-[0_3px_0_#92400e] ring-3 ring-yellow-200';
+                    badgeStyle = 'bg-amber-900 text-yellow-200';
+                  }
+
+                  return (
+                    <button
+                      key={optIdx}
+                      disabled={showResult}
+                      onClick={() => {
+                        sfx.playPickup();
+                        setSelectedOption(optIdx);
+                      }}
+                      className={`flex items-center gap-3 p-2.5 sm:p-3.5 rounded-2xl border-[3px] text-left font-black text-sm sm:text-lg transition-all active:translate-y-0.5 ${btnStyle} ${
+                        showResult ? 'cursor-default' : 'cursor-pointer'
+                      }`}
+                    >
+                      <span
+                        className={`w-8 h-8 rounded-full flex items-center justify-center font-black text-sm shrink-0 shadow-sm ${badgeStyle}`}
+                      >
+                        {letter}
+                      </span>
+                      <span className="flex-1 leading-tight">{optionText}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Feedback & Teacher Controls Footer */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t-2 border-amber-200">
+                <div className="flex-1 min-w-[200px]">
+                  {answerStatus === 'CORRECT' && (
+                    <div className="flex items-center gap-2 text-emerald-700 font-black text-base sm:text-xl animate-bounce">
+                      <CheckCircle2 className="w-6 h-6 fill-green-500 text-white" />
+                      <span>BOOM! CORRECT! +{getEffectivePoints()} PTS!</span>
+                    </div>
+                  )}
+                  {answerStatus === 'WRONG' && (
+                    <div className="flex flex-wrap items-center gap-2 text-red-600 font-black text-sm sm:text-base">
+                      <XCircle className="w-5 h-5 fill-red-500 text-white" />
+                      <span>OH NO! WRONG!</span>
+                      <div className="flex items-center gap-1">
+                        <span className="text-xs text-amber-900 font-bold">Steal:</span>
+                        {activeTeams.map((t, idx) =>
+                          idx !== currentTeamIdx ? (
+                            <button
+                              key={t.id}
+                              onClick={() => handlePassOrSteal(idx)}
+                              className="px-2 py-0.5 rounded-lg bg-amber-200 hover:bg-amber-300 text-amber-950 text-xs font-black"
+                            >
+                              {t.name}
+                            </button>
+                          ) : null
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {answerStatus === 'REVEALED' && (
+                    <div className="text-sky-800 font-black text-sm sm:text-base">
+                      👀 Correct Answer: Option {['A', 'B', 'C', 'D'][activeTile.question.correct]} — Grade {activeTeam?.name}!
+                    </div>
+                  )}
+                  {answerStatus === null && (
+                    <div className="text-xs font-bold text-amber-800">
+                      Pick A–D &amp; click <b>SUBMIT</b>, or click <b>CHECK ANSWER</b> for Baamboozle grading.
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {answerStatus === null && (
+                    <>
+                      <button
+                        onClick={handleSubmitAnswer}
+                        disabled={selectedOption === null}
+                        className={`px-4 py-2 rounded-xl font-black text-sm sm:text-base border-b-4 transition-all ${
+                          selectedOption !== null
+                            ? 'bg-green-600 hover:bg-green-500 text-white border-green-900 shadow cursor-pointer'
+                            : 'bg-gray-300 text-gray-500 border-gray-400 cursor-not-allowed'
+                        }`}
+                      >
+                        ✓ SUBMIT
+                      </button>
+
+                      <button
+                        onClick={handleTeacherReveal}
+                        className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-black text-sm border-b-4 border-sky-900 shadow"
+                      >
+                        👁️ CHECK ANSWER
+                      </button>
+                    </>
+                  )}
+
+                  {answerStatus === 'REVEALED' && (
+                    <>
+                      <button
+                        onClick={() => handleQuickGrade(true)}
+                        className="px-4 py-2 rounded-xl bg-green-600 hover:bg-green-500 text-white font-black text-sm sm:text-base border-b-4 border-green-900 shadow"
+                      >
+                        👍 OKAY! (+{getEffectivePoints()})
+                      </button>
+                      <button
+                        onClick={() => handleQuickGrade(false)}
+                        className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-black text-sm sm:text-base border-b-4 border-red-900 shadow"
+                      >
+                        👎 OOPS!
+                      </button>
+                    </>
+                  )}
+
+                  {answerStatus === 'WRONG' && (
+                    <button
+                      onClick={handleTeacherReveal}
+                      className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-black text-xs sm:text-sm border-b-4 border-sky-900 shadow"
+                    >
+                      👁️ REVEAL ANSWER
+                    </button>
+                  )}
+
+                  {answerStatus !== null && (
+                    <button
+                      onClick={handleNextTurn}
+                      className="flex items-center gap-1 px-5 py-2 rounded-xl bg-gradient-to-b from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-amber-950 font-black text-sm sm:text-base border-b-4 border-amber-900 shadow"
+                    >
+                      <span>NEXT TEAM</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* LOWER-LEFT FIXED WIND METER */}
+        <div
+          onClick={randomizeWind}
+          title="Click to shift courtyard wind!"
+          className="fixed bottom-3 left-3 z-30 cursor-pointer select-none bg-gradient-to-b from-amber-800/95 to-amber-950/95 px-3 py-2 rounded-2xl border-[3px] border-amber-300 shadow-[0_5px_0_#270e02] w-44 sm:w-52 hover:scale-105 transition-transform"
+        >
+          <div className="flex items-center justify-between gap-1.5 mb-1">
+            <div className="flex items-center gap-1.5">
+              <div
+                className="w-6 h-6 rounded-full bg-sky-400/20 border border-sky-300 flex items-center justify-center animate-spin-wind"
+                style={{ animationDuration: `${Math.max(0.45, (50 - windSpeed) / 22)}s` }}
+              >
+                <Wind className="w-3.5 h-3.5 text-sky-300" />
+              </div>
+              <span className="font-black text-white text-[11px] sm:text-xs tracking-wide uppercase">
+                WIND METER
+              </span>
+            </div>
+            <span className="text-[11px] font-black text-yellow-300 bg-black/30 px-1.5 py-0.5 rounded-lg">
+              {windDir === 1 ? '→' : '←'} {windSpeed} km/h
+            </span>
+          </div>
+
+          <div className="relative h-3 w-full rounded-full bg-amber-950 p-0.5 border border-amber-500 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-sky-400 via-emerald-400 to-amber-400 transition-all duration-500"
+              style={{ width: `${windPercent}%` }}
+            />
+          </div>
+
+          <div className="flex items-center justify-between mt-1 text-[10px] font-extrabold text-amber-200">
+            <span>{windLabel}</span>
+            <span>{windDir === 1 ? 'EAST GUST' : 'WEST GUST'}</span>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div
+      className={`${
+        screen === 'ARENA' ? 'h-screen overflow-hidden flex flex-col' : 'min-h-screen overflow-x-hidden'
+      } w-full relative font-sans select-none`}
+    >
+      {/* Custom Cartoon Game & Wind Animations */}
+      <style>{`
+        @keyframes quake {
+          0%, 100% { transform: translate(0, 0) rotate(0deg); }
+          15% { transform: translate(-8px, 6px) rotate(-0.8deg); }
+          30% { transform: translate(8px, -5px) rotate(0.8deg); }
+          45% { transform: translate(-6px, -4px) rotate(-0.5deg); }
+          60% { transform: translate(6px, 4px) rotate(0.5deg); }
+          75% { transform: translate(-3px, 2px) rotate(-0.2deg); }
+        }
+        .animate-quake {
+          animation: quake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+        }
+        @keyframes particle-burst {
+          0% { transform: translate(0, 0) scale(1) rotate(0deg); opacity: 1; }
+          100% { transform: translate(var(--tx), var(--ty)) scale(0.35) rotate(var(--rot)); opacity: 0; }
+        }
+        .animate-particle-burst {
+          animation: particle-burst 0.78s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @keyframes confetti-drop {
+          0% { transform: translateY(0) rotate(0deg); opacity: 1; }
+          100% { transform: translateY(105vh) rotate(720deg); opacity: 0.7; }
+        }
+        .animate-confetti-drop {
+          animation: confetti-drop 2.2s linear forwards;
+        }
+        @keyframes hamster-dance {
+          0%, 100% { transform: translateY(0) rotate(-4deg) scale(1); }
+          25% { transform: translateY(-10px) rotate(4deg) scale(1.05); }
+          50% { transform: translateY(0) rotate(-4deg) scale(0.98); }
+          75% { transform: translateY(-8px) rotate(5deg) scale(1.04); }
+        }
+        .animate-hamster-dance {
+          animation: hamster-dance 0.95s ease-in-out infinite;
+        }
+        @keyframes wind-right {
+          0% { transform: translateX(-25vw); opacity: 0; }
+          20% { opacity: 0.85; }
+          80% { opacity: 0.85; }
+          100% { transform: translateX(115vw); opacity: 0; }
+        }
+        .animate-wind-right {
+          animation: wind-right 2.4s linear infinite;
+        }
+        @keyframes wind-left {
+          0% { transform: translateX(115vw); opacity: 0; }
+          20% { opacity: 0.85; }
+          80% { opacity: 0.85; }
+          100% { transform: translateX(-25vw); opacity: 0; }
+        }
+        .animate-wind-left {
+          animation: wind-left 2.4s linear infinite;
+        }
+        @keyframes leaf-right {
+          0% { transform: translate(-10vw, 0) rotate(0deg); opacity: 0; }
+          15% { opacity: 0.95; }
+          50% { transform: translate(50vw, 24px) rotate(220deg); }
+          85% { opacity: 0.95; }
+          100% { transform: translate(110vw, -12px) rotate(440deg); opacity: 0; }
+        }
+        .animate-leaf-right {
+          animation: leaf-right 3.8s ease-in-out infinite;
+        }
+        @keyframes leaf-left {
+          0% { transform: translate(110vw, 0) rotate(0deg); opacity: 0; }
+          15% { opacity: 0.95; }
+          50% { transform: translate(50vw, 24px) rotate(-220deg); }
+          85% { opacity: 0.95; }
+          100% { transform: translate(-10vw, -12px) rotate(-440deg); opacity: 0; }
+        }
+        .animate-leaf-left {
+          animation: leaf-left 3.8s ease-in-out infinite;
+        }
+        @keyframes spin-wind {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
+        }
+        .animate-spin-wind {
+          animation: spin-wind 1.2s linear infinite;
+        }
+      `}</style>
+
+      {/* Persistent Village Competition Background */}
+      <FestivalBackground />
+
+      {/* Top Wooden Signboard & Sound Controls */}
+      <TopFestivalHeader />
+
+      {/* Active Screen Router */}
+      <main className={`relative z-10 ${screen === 'ARENA' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : ''}`}>
+        {screen === 'MENU' && renderMainMenu()}
+        {screen === 'HOW_TO_PLAY' && renderHowToPlay()}
+        {screen === 'SETUP' && renderGameSetup()}
+        {screen === 'QUESTIONS' && renderQuestionManager()}
+        {screen === 'ARENA' && renderGameplayArena()}
+        {screen === 'CHAMPION' && renderChampionScreen()}
+      </main>
+    </div>
+  );
+}

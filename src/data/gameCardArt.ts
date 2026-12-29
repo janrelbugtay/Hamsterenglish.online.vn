@@ -14,6 +14,8 @@ import bubblePopCardImg from "../assets/images/cards/bubble-pop-card.jpg";
 import rollerCoasterQuizCardImg from "../assets/images/cards/roller-coaster-quiz-card.jpg";
 import yogaQuizCardImg from "../assets/images/cards/yoga-quiz-card.jpg";
 import pushWarsCardImg from "../assets/images/cards/push-wars-card.jpg";
+import phaoDatCardImg from "../assets/images/phao_dat_card_1798556941097.jpg";
+import nemConCardImg from "../assets/images/nem_con_card_cover_1798563762788.jpg";
 import mysteryBoxCardImg from "../assets/images/cards/mystery-box-card.jpg";
 import neonChainCardImg from "../assets/images/word_chain_card_1798437957405.jpg";
 import bubbleIslandCardImg from "../assets/images/cards/bubble-island-card.jpg";
@@ -39,6 +41,8 @@ export {
   rollerCoasterQuizCardImg,
   yogaQuizCardImg,
   pushWarsCardImg,
+  phaoDatCardImg,
+  nemConCardImg,
   mysteryBoxCardImg,
   neonChainCardImg,
   bubbleIslandCardImg,
@@ -72,6 +76,10 @@ export const GAME_CARD_IMAGE_BY_ID: Record<string, string> = {
   "hamster-combat": hamsterCombatCardImg,
   "push-wars": pushWarsCardImg,
   pushwars: pushWarsCardImg,
+  "phao-dat": phaoDatCardImg,
+  phaodat: phaoDatCardImg,
+  "nem-con": nemConCardImg,
+  nemcon: nemConCardImg,
   "mystery-box": mysteryBoxCardImg,
   "neon-chain": neonChainCardImg,
   "bubble-sentence-pro": bubbleIslandCardImg,
