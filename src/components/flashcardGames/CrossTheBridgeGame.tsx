@@ -415,39 +415,55 @@ function playBridgeSfx(
       snapGain.connect(ctx.destination);
       snapSrc.start(now);
 
-      // 2. Comic cartoon descending fall whistle
+      // 2. Comic cartoon descending fall whistle (starts right after brief hang-time)
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(720, now + 0.05);
-      osc.frequency.exponentialRampToValueAtTime(145, now + 0.52);
-      gain.gain.setValueAtTime(0.2, now + 0.05);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
+      osc.frequency.setValueAtTime(780, now + 0.14);
+      osc.frequency.exponentialRampToValueAtTime(145, now + 0.56);
+      gain.gain.setValueAtTime(0.001, now + 0.12);
+      gain.gain.linearRampToValueAtTime(0.21, now + 0.16);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.start(now + 0.05);
-      osc.stop(now + 0.58);
+      osc.start(now + 0.12);
+      osc.stop(now + 0.6);
 
-      // 3. Big frothy river water SPLASH at t + 0.44s
-      const splashLen = Math.floor(ctx.sampleRate * 0.42);
+      // 3. Big frothy river water SPLASH + water plop synced to visual impact at t + 0.53s
+      const splashTime = now + 0.53;
+      const splashLen = Math.floor(ctx.sampleRate * 0.46);
       const splashBuf = ctx.createBuffer(1, splashLen, ctx.sampleRate);
       const splashData = splashBuf.getChannelData(0);
       for (let i = 0; i < splashLen; i++) {
-        splashData[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.13));
+        splashData[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.15));
       }
       const noise = ctx.createBufferSource();
       noise.buffer = splashBuf;
       const filter = ctx.createBiquadFilter();
       filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(980, now + 0.44);
-      filter.Q.setValueAtTime(0.8, now + 0.44);
+      filter.frequency.setValueAtTime(1120, splashTime);
+      filter.frequency.exponentialRampToValueAtTime(420, splashTime + 0.42);
+      filter.Q.setValueAtTime(0.75, splashTime);
       const splashGain = ctx.createGain();
-      splashGain.gain.setValueAtTime(0.3, now + 0.44);
-      splashGain.gain.exponentialRampToValueAtTime(0.001, now + 0.86);
+      splashGain.gain.setValueAtTime(0.34, splashTime);
+      splashGain.gain.exponentialRampToValueAtTime(0.001, splashTime + 0.45);
       noise.connect(filter);
       filter.connect(splashGain);
       splashGain.connect(ctx.destination);
-      noise.start(now + 0.44);
+      noise.start(splashTime);
+
+      // Low water "bloop / plop" impact tone
+      const plopOsc = ctx.createOscillator();
+      const plopGain = ctx.createGain();
+      plopOsc.type = 'sine';
+      plopOsc.frequency.setValueAtTime(240, splashTime);
+      plopOsc.frequency.exponentialRampToValueAtTime(82, splashTime + 0.18);
+      plopGain.gain.setValueAtTime(0.22, splashTime);
+      plopGain.gain.exponentialRampToValueAtTime(0.001, splashTime + 0.2);
+      plopOsc.connect(plopGain);
+      plopGain.connect(ctx.destination);
+      plopOsc.start(splashTime);
+      plopOsc.stop(splashTime + 0.22);
     } else if (kind === 'respawn') {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -486,7 +502,7 @@ function playBridgeSfx(
   } catch {}
 }
 
-type CharacterAnimState = 'idle' | 'hopping' | 'falling' | 'crossed';
+type CharacterAnimState = 'idle' | 'hopping' | 'falling' | 'respawning' | 'crossed';
 
 export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
   cards,
@@ -519,6 +535,8 @@ export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
   const [guessedLetters, setGuessedLetters] = useState<string[]>([]);
   const [wrongLetterFlash, setWrongLetterFlash] = useState<string | null>(null);
   const [crackedPlankIdx, setCrackedPlankIdx] = useState<number | null>(null);
+  const [fallTargetPlank, setFallTargetPlank] = useState<number | null>(null);
+  const [showSplashBurst, setShowSplashBurst] = useState<boolean>(false);
   const [recentStepPlank, setRecentStepPlank] = useState<number | null>(null);
   const [charAnim, setCharAnim] = useState<CharacterAnimState>('idle');
   const [statusBanner, setStatusBanner] = useState<{
@@ -623,6 +641,8 @@ export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
       setCrackedPlankIdx(null);
       setRecentStepPlank(null);
       setCharAnim('idle');
+      setFallTargetPlank(null);
+      setShowSplashBurst(false);
       setStatusBanner(null);
       setWordsCompleted([]);
       setFallsCount(0);
@@ -639,7 +659,7 @@ export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
 
       const letter = rawLetter.toUpperCase();
       if (!currentWordUpper) return;
-      if (charAnim === 'falling' || isWordSolvedPause || isBridgeCrossed) return;
+      if (charAnim === 'falling' || charAnim === 'respawning' || isWordSolvedPause || isBridgeCrossed) return;
       if (guessedLetters.includes(letter)) return;
 
       if (requiredLetters.has(letter)) {
@@ -710,10 +730,13 @@ export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
           }, 950);
         }
       } else {
-        // WRONG LETTER -> plank snaps open, character falls with splash, restarts at left cliff!
+        // WRONG LETTER -> plank snaps in two, character hangs, tumbles into the river with animated splash, then bounces back to start!
+        const targetPlank = Math.min(totalPlanks, Math.max(1, plankIndex === 0 ? 1 : plankIndex));
         playBridgeSfx('fall', sfxEnabledRef.current);
         setWrongLetterFlash(letter);
-        setCrackedPlankIdx(Math.min(totalPlanks, Math.max(1, plankIndex === 0 ? 1 : plankIndex)));
+        setCrackedPlankIdx(targetPlank);
+        setFallTargetPlank(targetPlank);
+        setShowSplashBurst(false);
         setCharAnim('falling');
         setFallsCount((c) => c + 1);
         setStatusBanner({
@@ -721,13 +744,21 @@ export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
           text: `Oh no! "${letter}" is not in the word — Try again from the start!`,
         });
 
+        // Trigger visual water splash burst right when the character hits the river surface
+        scheduleTimer(() => {
+          setShowSplashBurst(true);
+        }, 530);
+
+        // Respawn character back at the left cliff with a playful bounce
         scheduleTimer(() => {
           setPlankIndex(0);
+          setFallTargetPlank(null);
           setGuessedLetters([]);
           setWrongLetterFlash(null);
           setCrackedPlankIdx(null);
+          setShowSplashBurst(false);
           setRecentStepPlank(null);
-          setCharAnim('idle');
+          setCharAnim('respawning');
           playBridgeSfx('respawn', sfxEnabledRef.current);
           setStatusBanner({
             tone: 'neutral',
@@ -737,9 +768,12 @@ export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
             onNextTurn();
           }
           scheduleTimer(() => {
+            setCharAnim((prev) => (prev === 'respawning' ? 'idle' : prev));
+          }, 450);
+          scheduleTimer(() => {
             setStatusBanner((prev) => (prev?.tone === 'neutral' ? null : prev));
           }, 1600);
-        }, 1200);
+        }, 1380);
       }
     },
     [
@@ -779,7 +813,10 @@ export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
   }, [handleSelectLetter]);
 
   // Exact SVG-to-Percentage coordinates for character & splash (100% locked to the SVG bridge!)
-  const charAnchor = getCharacterAnchorSvg(plankIndex, totalPlanks);
+  // During a fall, always lock onto the breaking plank (even from Step 0) so the character plunges straight into the river!
+  const effectivePlankIndex =
+    charAnim === 'falling' && fallTargetPlank !== null ? fallTargetPlank : plankIndex;
+  const charAnchor = getCharacterAnchorSvg(effectivePlankIndex, totalPlanks);
   const charLeftPct = (charAnchor.x / SCENE_W) * 100;
   const charTopPct = (charAnchor.y / SCENE_H) * 100;
 
@@ -970,7 +1007,11 @@ export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
       </div>
 
       {/* MAIN SCENIC BRIDGE + HIDDEN WORD STAGE (Unified 1200x540 Coordinate Space) */}
-      <div className="relative flex-1 min-h-[320px] rounded-3xl border-[3px] border-white/90 shadow-[0_22px_54px_rgba(12,45,87,0.38)] overflow-hidden bg-[#7dd3fc]">
+      <div
+        className={`relative flex-1 min-h-[320px] rounded-3xl border-[3px] border-white/90 shadow-[0_22px_54px_rgba(12,45,87,0.38)] overflow-hidden bg-[#7dd3fc] ${
+          charAnim === 'falling' && !showSplashBurst ? 'animate-bridge-stage-shake' : ''
+        }`}
+      >
         {/* LAYER 1: COMPLETE SCENIC WORLD + PIXEL-LOCKED 3D SUSPENSION BRIDGE + NUMBERED PLANKS */}
         <svg
           viewBox={`0 0 ${SCENE_W} ${SCENE_H}`}
@@ -1261,15 +1302,62 @@ export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
             const w = plankWidthSvg;
             const h = 24;
 
+            if (isCracked) {
+              const halfW = w / 2;
+              return (
+                <g
+                  key={`svg_plank_broken_${stepNum}_${fallsCount}`}
+                  transform={`translate(${pt.x}, ${pt.y}) rotate(${slopeDeg})`}
+                >
+                  {/* Left Broken Plank Half */}
+                  <g className="animate-bridge-plank-left">
+                    <path
+                      d={`M ${-halfW},${-h / 2 + 5} L -1,${-h / 2 + 5} L 3,1 L -3,8 L 1,${h / 2 + 5} L ${-halfW},${h / 2 + 5} Z`}
+                      fill="#881337"
+                    />
+                    <path
+                      d={`M ${-halfW},${-h / 2} L -1,${-h / 2} L 3,-3 L -3,4 L 1,${h / 2} L ${-halfW},${h / 2} Z`}
+                      fill="url(#cbPlankCracked)"
+                      stroke="#4a2b13"
+                      strokeWidth="2.2"
+                      strokeLinejoin="round"
+                    />
+                    <circle cx={-w * 0.36} cy={0} r={2.4} fill="#4a2b13" opacity="0.7" />
+                  </g>
+
+                  {/* Right Broken Plank Half */}
+                  <g className="animate-bridge-plank-right">
+                    <path
+                      d={`M 1,${-h / 2 + 5} L ${halfW},${-h / 2 + 5} L ${halfW},${h / 2 + 5} L 3,${h / 2 + 5} L -1,8 L 5,1 Z`}
+                      fill="#881337"
+                    />
+                    <path
+                      d={`M 1,${-h / 2} L ${halfW},${-h / 2} L ${halfW},${h / 2} L 3,${h / 2} L -1,4 L 5,-3 Z`}
+                      fill="url(#cbPlankCracked)"
+                      stroke="#4a2b13"
+                      strokeWidth="2.2"
+                      strokeLinejoin="round"
+                    />
+                    <circle cx={w * 0.36} cy={0} r={2.4} fill="#4a2b13" opacity="0.7" />
+                  </g>
+
+                  {/* Flying Wooden Splinter Chips */}
+                  <g className="animate-bridge-chip-left">
+                    <polygon points="-8,-6 2,-10 -2,-1" fill="#fde68a" stroke="#78350f" strokeWidth="1.2" />
+                    <rect x="-14" y="2" width="8" height="4" rx="1" fill="#f59e0b" />
+                  </g>
+                  <g className="animate-bridge-chip-right">
+                    <polygon points="4,-8 13,-4 7,1" fill="#fde68a" stroke="#78350f" strokeWidth="1.2" />
+                    <rect x="6" y="3" width="8" height="4" rx="1" fill="#fb7185" />
+                  </g>
+                </g>
+              );
+            }
+
             return (
               <g
                 key={`svg_plank_${stepNum}`}
-                transform={
-                  isCracked
-                    ? `translate(${pt.x}, ${pt.y + 42}) rotate(${slopeDeg + 34})`
-                    : `translate(${pt.x}, ${pt.y + (isJustStepped ? 4 : 0)}) rotate(${slopeDeg})`
-                }
-                opacity={isCracked ? 0.45 : 1}
+                transform={`translate(${pt.x}, ${pt.y + (isJustStepped ? 4 : 0)}) rotate(${slopeDeg})`}
               >
                 {/* Glow aura under active stepped plank */}
                 {isCurrent && (
@@ -1290,7 +1378,7 @@ export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
                   width={w}
                   height={h}
                   rx={6}
-                  fill={isCracked ? '#881337' : isPassed ? '#92400e' : '#523019'}
+                  fill={isPassed ? '#92400e' : '#523019'}
                 />
 
                 {/* Top Wooden Plank Surface */}
@@ -1300,13 +1388,7 @@ export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
                   width={w}
                   height={h}
                   rx={6}
-                  fill={
-                    isCracked
-                      ? 'url(#cbPlankCracked)'
-                      : isPassed
-                      ? 'url(#cbPlankPassed)'
-                      : 'url(#cbPlankNormal)'
-                  }
+                  fill={isPassed ? 'url(#cbPlankPassed)' : 'url(#cbPlankNormal)'}
                   stroke={isCurrent ? '#fef08a' : '#4a2b13'}
                   strokeWidth={isCurrent ? 3 : 2.2}
                 />
@@ -1327,23 +1409,13 @@ export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
                 <circle cx={-w * 0.36} cy={0} r={2.4} fill="#4a2b13" opacity="0.7" />
                 <circle cx={w * 0.36} cy={0} r={2.4} fill="#4a2b13" opacity="0.7" />
 
-                {/* Snap crack line when wrong letter breaks the plank */}
-                {isCracked && (
-                  <path
-                    d="M -3,-12 L 4,-3 L -4,4 L 3,12"
-                    stroke="#fff1f2"
-                    strokeWidth="2.6"
-                    fill="none"
-                  />
-                )}
-
                 {/* Crisp Plank Step Number Centered Directly on the Plank */}
                 <text
                   x={0}
                   y={1}
                   textAnchor="middle"
                   dominantBaseline="central"
-                  fill={isCracked ? '#ffffff' : isPassed ? '#451a03' : '#fffbeb'}
+                  fill={isPassed ? '#451a03' : '#fffbeb'}
                   fontWeight="900"
                   fontSize={totalPlanks >= 16 ? '13' : '15'}
                   fontFamily="ui-sans-serif, system-ui, sans-serif"
@@ -1354,36 +1426,56 @@ export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
             );
           })}
 
-          {/* Expanding Water Splash Rings When Character Falls */}
-          {charAnim === 'falling' && (
-            <g transform={`translate(${charAnchor.x}, 456)`}>
+          {/* Animated Multi-Layer River Splash Burst (Synced to Water Impact!) */}
+          {charAnim === 'falling' && showSplashBurst && (
+            <g key={`splash_${fallsCount}`} transform={`translate(${charAnchor.x}, 454)`}>
+              {/* Concentric Expanding River Ripple Rings */}
               <ellipse
                 cx={0}
-                cy={0}
-                rx={44}
-                ry={12}
+                cy={4}
+                rx={48}
+                ry={13}
                 fill="none"
                 stroke="#ffffff"
-                strokeWidth="4"
-                opacity="0.9"
+                strokeWidth="4.5"
+                className="animate-bridge-splash-ring"
               />
               <ellipse
                 cx={0}
-                cy={0}
-                rx={68}
-                ry={18}
+                cy={6}
+                rx={64}
+                ry={16}
                 fill="none"
                 stroke="#bae6fd"
-                strokeWidth="3"
-                opacity="0.65"
+                strokeWidth="3.5"
+                className="animate-bridge-splash-ring-delay"
               />
-              {/* Water splash crown */}
-              <path
-                d="M -30,-4 Q -42,-34 -18,-22 Q -4,-52 0,-26 Q 12,-54 22,-22 Q 44,-34 30,-4 Z"
-                fill="#e0f2fe"
-                stroke="#ffffff"
-                strokeWidth="2.5"
-              />
+
+              {/* Tall Frothy Splash Crown */}
+              <g className="animate-bridge-splash-crown">
+                <path
+                  d="M -38,2 Q -56,-40 -26,-26 Q -18,-72 -4,-34 Q 4,-84 12,-34 Q 26,-70 30,-24 Q 58,-38 38,2 Z"
+                  fill="#e0f2fe"
+                  stroke="#ffffff"
+                  strokeWidth="3"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M -22,2 Q -30,-26 -10,-16 Q 0,-46 10,-16 Q 30,-26 22,2 Z"
+                  fill="#ffffff"
+                  opacity="0.88"
+                />
+              </g>
+
+              {/* Arcing Water Droplets */}
+              <circle cx={-12} cy={-10} r={6.5} fill="#e0f2fe" stroke="#ffffff" strokeWidth="2" className="animate-bridge-drop-left" />
+              <circle cx={0} cy={-14} r={7.5} fill="#ffffff" stroke="#bae6fd" strokeWidth="2" className="animate-bridge-drop-center" />
+              <circle cx={12} cy={-10} r={6.5} fill="#e0f2fe" stroke="#ffffff" strokeWidth="2" className="animate-bridge-drop-right" />
+
+              {/* Cute Rising River Bubbles */}
+              <circle cx={-16} cy={-4} r={5.5} fill="none" stroke="#ffffff" strokeWidth="2.2" className="animate-bridge-bubble-1" />
+              <circle cx={8} cy={-2} r={7} fill="none" stroke="#e0f2fe" strokeWidth="2.4" className="animate-bridge-bubble-2" />
+              <circle cx={20} cy={-6} r={4.5} fill="none" stroke="#ffffff" strokeWidth="2" className="animate-bridge-bubble-3" />
             </g>
           )}
         </svg>
@@ -1393,24 +1485,46 @@ export const CrossTheBridgeGame: React.FC<FlashcardGameSharedProps> = ({
           style={{
             left: `${charLeftPct}%`,
             top: `${charTopPct}%`,
-            transform:
-              charAnim === 'falling'
-                ? 'translate(-50%, 62%) rotate(34deg) scale(0.84)'
-                : charAnim === 'hopping'
-                ? 'translate(-50%, -118%) scale(1.08)'
-                : charAnim === 'crossed'
-                ? 'translate(-50%, -112%) scale(1.12)'
-                : 'translate(-50%, -96%) scale(1)',
-            opacity: charAnim === 'falling' ? 0.14 : 1,
+            transform: 'translate(-50%, -96%)',
           }}
-          className="pointer-events-none absolute z-20 transition-all duration-350 ease-out"
+          className={`pointer-events-none absolute z-20 ${
+            charAnim === 'respawning' ? '' : 'transition-[left,top] duration-250 ease-out'
+          }`}
         >
-          <img
-            src={activeCharCutout}
-            alt={`${activeChar.label} crossing the bridge`}
-            draggable={false}
-            className="w-20 h-20 sm:w-28 sm:h-28 lg:w-32 lg:h-32 object-contain drop-shadow-[0_10px_14px_rgba(15,23,42,0.38)]"
-          />
+          {/* Comic "WHOA!" Starburst Above Character During Hang-Time */}
+          {charAnim === 'falling' && !showSplashBurst && (
+            <div
+              key={`oops_${fallsCount}`}
+              className="animate-bridge-oops-pop absolute -top-8 left-1/2 whitespace-nowrap px-3 py-1 rounded-2xl bg-rose-500 text-white font-black text-xs sm:text-sm tracking-wide border-2 border-white shadow-[0_6px_16px_rgba(225,29,72,0.45)]"
+            >
+              WHOA!
+            </div>
+          )}
+
+          {/* Character Motion Container (Separated from Anchor so Keyframes Never Fight Positioning) */}
+          <div
+            key={charAnim === 'falling' ? `fall_${fallsCount}` : charAnim === 'respawning' ? `respawn_${fallsCount}` : 'steady'}
+            className={
+              charAnim === 'falling'
+                ? 'animate-bridge-char-fall'
+                : charAnim === 'respawning'
+                ? 'animate-bridge-char-respawn'
+                : `transition-transform duration-300 ease-out ${
+                    charAnim === 'hopping'
+                      ? '-translate-y-6 scale-110'
+                      : charAnim === 'crossed'
+                      ? '-translate-y-4 scale-110'
+                      : 'translate-y-0 scale-100'
+                  }`
+            }
+          >
+            <img
+              src={activeCharCutout}
+              alt={`${activeChar.label} crossing the bridge`}
+              draggable={false}
+              className="w-20 h-20 sm:w-28 sm:h-28 lg:w-32 lg:h-32 object-contain drop-shadow-[0_10px_14px_rgba(15,23,42,0.38)]"
+            />
+          </div>
         </div>
 
         {/* LAYER 3: TOP FLOATING HIDDEN WORD CARD + FEEDBACK BANNER (Positioned Cleanly Above the Bridge) */}
