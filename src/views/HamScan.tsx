@@ -99,6 +99,7 @@ import {
   playCardScannedPopSound,
   playCardsUpBellSound,
   playQuestionChangeSound,
+  playRevealCorrectSound,
   playTimerStartSound,
   playTimerTickSound,
   unlockHamScanAudio,
@@ -119,8 +120,10 @@ import {
 } from "../utils/cameraZoom";
 import {
   StudentFaceSnapshot,
+  compactFaceDataUrlForRelay,
   computeDetectionPortraitQuality,
   extractStudentFaceSnapshot,
+  uploadStudentFaceToServer,
 } from "../utils/hamscanFaceCapture";
 import cardsUpGirlImg from "../assets/images/hamscan_cards_up_girl.jpg";
 
@@ -387,6 +390,14 @@ function convertDojoClassesToHamScan(dojoList: DojoClass[]): {
         team: "Alpha Hamsters",
         totalAnswered: 0,
         totalCorrect: 0,
+        facePhotoUrl:
+          typeof (stu as any)?.facePhotoUrl === "string" && (stu as any).facePhotoUrl.trim()
+            ? (stu as any).facePhotoUrl.trim()
+            : undefined,
+        avatarStyle:
+          (stu as any)?.avatarStyle === "face" || (stu as any)?.avatarStyle === "classic"
+            ? (stu as any).avatarStyle
+            : "cute",
       });
     });
   });
@@ -396,6 +407,7 @@ function convertDojoClassesToHamScan(dojoList: DojoClass[]): {
 
 interface CloudRoomState {
   roomCode: string;
+  classId?: string;
   updatedAt: number;
   questionIndex: number;
   totalQuestions: number;
@@ -993,6 +1005,11 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState<number>(0);
   const [hideStudentAnswers, setHideStudentAnswers] = useState<boolean>(true);
   const [showRevealOverlay, setShowRevealOverlay] = useState<boolean>(false);
+  const showRevealOverlayRef = useRef<boolean>(false);
+  showRevealOverlayRef.current = showRevealOverlay;
+  const [studentAnswersRevealedByQ, setStudentAnswersRevealedByQ] = useState<
+    Record<string, boolean>
+  >({});
   const [showPodiumOverlay, setShowPodiumOverlay] = useState<boolean>(false);
   const [isQuizEndedForPodium, setIsQuizEndedForPodium] = useState<boolean>(false);
   const [isQuestionOnlyFullScreen, setIsQuestionOnlyFullScreen] = useState<boolean>(false);
@@ -1391,44 +1408,94 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     [activeClass, classStudents, effectiveQuestions, initialGame?.title, sessionResults, user?.uid]
   );
 
+  const isCurrentStudentAnswersRevealed = Boolean(
+    activeQuestion && studentAnswersRevealedByQ[activeQuestion.id]
+  );
+
   const handleToggleReveal = useCallback(
     (forceState?: boolean) => {
       if (!activeQuestion) return;
+      const isCurrentlyRevealed = currentQuestionResult.revealed;
       const nextRevealed =
-        typeof forceState === "boolean" ? forceState : !currentQuestionResult.revealed;
+        typeof forceState === "boolean" ? forceState : !isCurrentlyRevealed;
 
-      let updatedResultsSnapshot: Record<string, QuestionSessionResult> | null = null;
-      setSessionResults((prev) => {
-        const existing = prev[activeQuestion.id] || {
-          questionId: activeQuestion.id,
-          responses: {},
-          revealed: false,
-          startedAt: Date.now(),
-        };
-        const nextMap = {
-          ...prev,
-          [activeQuestion.id]: {
-            ...existing,
-            revealed: nextRevealed,
-          },
-        };
-        updatedResultsSnapshot = nextMap;
-        return nextMap;
-      });
+      if (!nextRevealed) {
+        setSessionResults((prev) => {
+          const existing = prev[activeQuestion.id] || {
+            questionId: activeQuestion.id,
+            responses: {},
+            revealed: false,
+            startedAt: Date.now(),
+          };
+          return {
+            ...prev,
+            [activeQuestion.id]: {
+              ...existing,
+              revealed: false,
+            },
+          };
+        });
+        setStudentAnswersRevealedByQ((prev) => {
+          if (!prev[activeQuestion.id]) return prev;
+          const next = { ...prev };
+          delete next[activeQuestion.id];
+          return next;
+        });
+        setShowRevealOverlay(false);
+        setShowPodiumOverlay(false);
+        return;
+      }
 
-      if (nextRevealed) {
+      // Step 2: If A/B/C/D options are already revealed, reveal the students' answers next!
+      if (isCurrentlyRevealed && !showRevealOverlayRef.current) {
         setIsQuestionTimerRunning(false);
         setIsCardsUpNoticeVisible(false);
         setShowPodiumOverlay(false);
         setIsQuizEndedForPodium(false);
+        setStudentAnswersRevealedByQ((prev) => ({
+          ...prev,
+          [activeQuestion.id]: true,
+        }));
         setShowRevealOverlay(true);
+        return;
+      }
+
+      // Step 1: First reveal highlights the correct option in A/B/C/D ONLY (keep student answers hidden until next click)
+      if (!isCurrentlyRevealed) {
+        let updatedResultsSnapshot: Record<string, QuestionSessionResult> | null = null;
+        setSessionResults((prev) => {
+          const existing = prev[activeQuestion.id] || {
+            questionId: activeQuestion.id,
+            responses: {},
+            revealed: false,
+            startedAt: Date.now(),
+          };
+          const nextMap = {
+            ...prev,
+            [activeQuestion.id]: {
+              ...existing,
+              revealed: true,
+            },
+          };
+          updatedResultsSnapshot = nextMap;
+          return nextMap;
+        });
+        setStudentAnswersRevealedByQ((prev) => {
+          if (!prev[activeQuestion.id]) return prev;
+          const next = { ...prev };
+          delete next[activeQuestion.id];
+          return next;
+        });
+        setIsQuestionTimerRunning(false);
+        setIsCardsUpNoticeVisible(false);
+        setShowPodiumOverlay(false);
+        setIsQuizEndedForPodium(false);
+        setShowRevealOverlay(false);
+        playRevealCorrectSound(1, soundEnabledRef.current);
         // Save quiz history table snapshot immediately on reveal
         window.setTimeout(() => {
           persistCurrentQuizHistorySnapshot(updatedResultsSnapshot || undefined);
         }, 50);
-      } else {
-        setShowRevealOverlay(false);
-        setShowPodiumOverlay(false);
       }
     },
     [activeQuestion, currentQuestionResult.revealed, persistCurrentQuizHistorySnapshot]
@@ -1510,12 +1577,16 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const handleContinueNextRef = useRef(handleContinueToNextQuestion);
   handleContinueNextRef.current = handleContinueToNextQuestion;
 
+  const activeClassIdRef = useRef<string>("");
+  activeClassIdRef.current = activeClass?.id || selectedClassId || "";
+
   const buildHostSnapshotPayload = useCallback(
     (override?: Partial<CloudRoomState>): Partial<CloudRoomState> | null => {
       const q = activeQuestionRef.current;
       if (!q || !roomCode) return null;
       return {
         roomCode,
+        classId: activeClassIdRef.current || undefined,
         updatedAt: Date.now(),
         questionIndex: currentQuestionIndexRef.current,
         totalQuestions: effectiveQuestionsLenRef.current,
@@ -1589,6 +1660,12 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     if (!activeQuestion) return;
     setShowRevealOverlay(false);
     setShowPodiumOverlay(false);
+    setStudentAnswersRevealedByQ((prev) => {
+      if (!prev[activeQuestion.id]) return prev;
+      const next = { ...prev };
+      delete next[activeQuestion.id];
+      return next;
+    });
     setSessionResults((prev) => ({
       ...prev,
       [activeQuestion.id]: {
@@ -1693,37 +1770,184 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     []
   );
 
-  // Merge incoming session-only student face snapshots on Host (keeps highest quality per student)
-  const mergeFaceSnapshotsOnHost = useCallback((incomingList: StudentFaceSnapshot[]) => {
-    if (!incomingList || incomingList.length === 0) return;
-    const studentsList = classStudentsRef.current;
-    setFaceSnapshots((prev) => {
-      let changed = false;
-      const next = { ...prev };
+  // Debounced batch persistence so scanning 30 cards saves all face URLs into Class Rewards in one clean write
+  const pendingFaceUrlSavesRef = useRef<
+    Map<string, { classId: string; studentId: string; cardNumber: number; facePhotoUrl: string }>
+  >(new Map());
+  const facePersistTimerRef = useRef<number | null>(null);
+  const persistUpdatedDojoClassesRef = useRef(persistUpdatedDojoClasses);
+  persistUpdatedDojoClassesRef.current = persistUpdatedDojoClasses;
+
+  const flushPendingFaceUrlSaves = useCallback(() => {
+    if (facePersistTimerRef.current) {
+      window.clearTimeout(facePersistTimerRef.current);
+      facePersistTimerRef.current = null;
+    }
+    const pending = Array.from(pendingFaceUrlSavesRef.current.values());
+    if (pending.length === 0) return;
+    pendingFaceUrlSavesRef.current.clear();
+
+    const currentDojo = dojoClassesRef.current;
+    if (!Array.isArray(currentDojo) || currentDojo.length === 0) return;
+
+    let changed = false;
+    const nextDojo = currentDojo.map((cls) => {
+      const relevant = pending.filter((p) => String(cls.id) === p.classId);
+      if (relevant.length === 0) return cls;
+      const studentsArr = Array.isArray(cls.students) ? cls.students : [];
+      let clsChanged = false;
+      const nextStudents = studentsArr.map((st) => {
+        const match =
+          relevant.find((p) => String(st.id) === p.studentId) ||
+          relevant.find(
+            (p) =>
+              Number(st.hamscanCardNumber || 0) === p.cardNumber ||
+              (!st.hamscanCardNumber && Number(st.number) === p.cardNumber)
+          );
+        if (match && st.facePhotoUrl !== match.facePhotoUrl) {
+          clsChanged = true;
+          return {
+            ...st,
+            facePhotoUrl: match.facePhotoUrl,
+          };
+        }
+        return st;
+      });
+      if (!clsChanged) return cls;
+      changed = true;
+      return { ...cls, students: nextStudents };
+    });
+
+    if (changed) {
+      persistUpdatedDojoClassesRef.current(nextDojo);
+    }
+  }, []);
+
+  const queuePersistFaceUrlToClassRewards = useCallback(
+    (classId: string, studentId: string, cardNumber: number, facePhotoUrl: string) => {
+      if (!classId || !studentId || !facePhotoUrl.startsWith("/uploads/student-faces/")) return;
+      pendingFaceUrlSavesRef.current.set(`${classId}:${studentId}`, {
+        classId,
+        studentId,
+        cardNumber,
+        facePhotoUrl,
+      });
+      if (facePersistTimerRef.current) {
+        window.clearTimeout(facePersistTimerRef.current);
+      }
+      facePersistTimerRef.current = window.setTimeout(() => {
+        flushPendingFaceUrlSaves();
+      }, 950);
+    },
+    [flushPendingFaceUrlSaves]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (facePersistTimerRef.current) {
+        window.clearTimeout(facePersistTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Merge incoming student face snapshots on Host (shows instantly on Podium & saves URL to Class Rewards)
+  const mergeFaceSnapshotsOnHost = useCallback(
+    (incomingList: StudentFaceSnapshot[]) => {
+      if (!incomingList || incomingList.length === 0) return;
+      const studentsList = classStudentsRef.current;
+      const hostClassId = activeClassIdRef.current;
+
+      const acceptedEntries: Array<{
+        key: string;
+        cardNumber: number;
+        snap: StudentFaceSnapshot;
+        validDataUrl: string;
+        validPhotoUrl: string;
+      }> = [];
+
       for (let i = 0; i < incomingList.length; i++) {
         const snap = incomingList[i];
-        if (
-          !snap ||
-          typeof snap.cardNumber !== "number" ||
-          typeof snap.dataUrl !== "string" ||
-          !snap.dataUrl.startsWith("data:image/")
-        ) {
-          continue;
-        }
+        if (!snap || typeof snap.cardNumber !== "number") continue;
+        const validDataUrl =
+          typeof snap.dataUrl === "string" && snap.dataUrl.startsWith("data:image/")
+            ? snap.dataUrl
+            : "";
+        const validPhotoUrl =
+          typeof snap.facePhotoUrl === "string" &&
+          snap.facePhotoUrl.startsWith("/uploads/student-faces/")
+            ? snap.facePhotoUrl
+            : "";
+        if (!validDataUrl && !validPhotoUrl) continue;
+
         const matchedStu = studentsList.find((s) => s.cardNumber === snap.cardNumber);
         const key = matchedStu ? matchedStu.id : snap.studentId || `card_${snap.cardNumber}`;
-        const existing = next[key];
-        if (!existing || (snap.quality || 0) >= (existing.quality || 0)) {
-          next[key] = {
-            ...snap,
+        acceptedEntries.push({
+          key,
+          cardNumber: snap.cardNumber,
+          snap,
+          validDataUrl,
+          validPhotoUrl,
+        });
+      }
+
+      if (acceptedEntries.length === 0) return;
+
+      setFaceSnapshots((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (let i = 0; i < acceptedEntries.length; i++) {
+          const { key, snap, validDataUrl, validPhotoUrl } = acceptedEntries[i];
+          const existing = next[key];
+          const shouldReplace =
+            !existing ||
+            (snap.quality || 0) >= (existing.quality || 0) ||
+            (Boolean(validPhotoUrl) && !existing.facePhotoUrl);
+          if (shouldReplace) {
+            next[key] = {
+              ...snap,
+              studentId: key,
+              dataUrl: validDataUrl || existing?.dataUrl || "",
+              facePhotoUrl: validPhotoUrl || existing?.facePhotoUrl,
+            };
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+
+      if (!hostClassId) return;
+
+      // Persist disk URLs into Class Rewards outside the state updater
+      for (let i = 0; i < acceptedEntries.length; i++) {
+        const { key, cardNumber, validDataUrl, validPhotoUrl } = acceptedEntries[i];
+        if (validPhotoUrl) {
+          queuePersistFaceUrlToClassRewards(hostClassId, key, cardNumber, validPhotoUrl);
+        } else if (validDataUrl) {
+          void uploadStudentFaceToServer({
+            classId: hostClassId,
             studentId: key,
-          };
-          changed = true;
+            cardNumber,
+            dataUrl: validDataUrl,
+          }).then((savedUrl) => {
+            if (!savedUrl) return;
+            setFaceSnapshots((curr) => {
+              const prevEntry = curr[key];
+              if (!prevEntry) return curr;
+              return {
+                ...curr,
+                [key]: {
+                  ...prevEntry,
+                  facePhotoUrl: savedUrl,
+                },
+              };
+            });
+            queuePersistFaceUrlToClassRewards(hostClassId, key, cardNumber, savedUrl);
+          });
         }
       }
-      return changed ? next : prev;
-    });
-  }, []);
+    },
+    [queuePersistFaceUrlToClassRewards]
+  );
 
   // Helper to apply incoming phone state/responses/commands on the Host (ref-backed, zero effect churn)
   const applyIncomingPhoneDataOnHost = useCallback(
@@ -2175,7 +2399,6 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     qrLobbyOpenedAtRef.current = Date.now();
     setPhoneConnected(false);
     setLastPhonePingAt(null);
-    setFaceSnapshots({});
     setIsRosterFullscreenOverlay(false);
     setRoomCode(freshCode);
     setHostStage("qr-lobby");
@@ -3095,7 +3318,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
               setQuestions(nextQs);
               setCurrentQuestionIndex(0);
               setSessionResults({});
-              setFaceSnapshots({});
+              setStudentAnswersRevealedByQ({});
               setShowRevealOverlay(false);
               setShowPodiumOverlay(false);
             }}
@@ -3111,7 +3334,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
               setQuestions(preparedQuestions);
               setCurrentQuestionIndex(0);
               setSessionResults({});
-              setFaceSnapshots({});
+              setStudentAnswersRevealedByQ({});
               setShowRevealOverlay(false);
               setShowPodiumOverlay(false);
               setIsQuizEndedForPodium(false);
@@ -4354,23 +4577,21 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   <button
                     onClick={() => {
                       unlockHamScanAudio();
-                      if (currentQuestionResult.revealed && !showRevealOverlay) {
-                        setShowRevealOverlay(true);
-                        setShowPodiumOverlay(false);
-                        setIsQuizEndedForPodium(false);
-                      } else {
-                        handleToggleReveal(true);
-                      }
+                      handleToggleReveal(true);
                     }}
                     className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
                       currentQuestionResult.revealed
-                        ? "bg-emerald-600 hover:bg-emerald-500 text-white"
+                        ? "bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm"
                         : "bg-amber-500 hover:bg-amber-400 text-slate-950"
                     }`}
                   >
                     <Eye size={15} />
                     <span>
-                      {currentQuestionResult.revealed ? "Show Reveal" : "Reveal Answer"}
+                      {!currentQuestionResult.revealed
+                        ? "Reveal Answer"
+                        : !isCurrentStudentAnswersRevealed
+                        ? "Show Student Answers"
+                        : "Student Answers"}
                     </span>
                   </button>
 
@@ -4640,6 +4861,23 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                             );
                           })}
                         </div>
+
+                        {currentQuestionResult.revealed && !showRevealOverlay && (
+                          <div className="pt-2 flex flex-wrap items-center justify-end gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                unlockHamScanAudio();
+                                handleToggleReveal(true);
+                              }}
+                              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-black flex items-center gap-2 shadow-sm transition cursor-pointer"
+                            >
+                              <Users size={16} />
+                              <span>Show Student Answers</span>
+                              <ArrowRight size={16} />
+                            </button>
+                          </div>
+                        )}
                       </>
                     )}
                   </div>
@@ -4739,7 +4977,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden shrink-0">
                       <div
                         className={`h-full transition-all duration-300 ${
-                          currentQuestionResult.revealed ? "bg-emerald-500" : "bg-amber-400"
+                          isCurrentStudentAnswersRevealed ? "bg-emerald-500" : "bg-amber-400"
                         }`}
                         style={{
                           width: `${
@@ -4779,7 +5017,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
                           const tileClass = !resp
                             ? "bg-slate-50/90 border-slate-200 text-slate-800"
-                            : currentQuestionResult.revealed
+                            : isCurrentStudentAnswersRevealed
                             ? isCorrect
                               ? "bg-emerald-50 border-emerald-500 text-emerald-950"
                               : "bg-rose-50 border-rose-400 text-rose-950"
@@ -4807,11 +5045,11 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                               </div>
 
                               <div className="flex items-center gap-1 shrink-0">
-                                {resp && (currentQuestionResult.revealed || !hideStudentAnswers) && (
+                                {resp && (isCurrentStudentAnswersRevealed || !hideStudentAnswers) && (
                                   <span
                                     style={{ fontSize: `${studentCardNumFontPx}px` }}
                                     className={`font-mono font-extrabold px-1.5 py-0.5 rounded border shadow-2xs ${
-                                      currentQuestionResult.revealed
+                                      isCurrentStudentAnswersRevealed
                                         ? isCorrect
                                           ? "bg-emerald-600 text-white border-emerald-500"
                                           : "bg-rose-600 text-white border-rose-500"
@@ -4879,7 +5117,6 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                       setShowPodiumOverlay(false);
                       setIsQuizEndedForPodium(false);
                       setIsQuestionOnlyFullScreen(false);
-                      setFaceSnapshots({});
                       setHostStage("setup");
                     } else {
                       handleContinueToNextQuestion();
@@ -4946,11 +5183,13 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   const [roomState, setRoomState] = useState<CloudRoomState | null>(null);
   const [localResponses, setLocalResponses] = useState<Record<string, ScannedResponse>>({});
   const [localRevealed, setLocalRevealed] = useState<boolean>(false);
+  const [localStudentsRevealed, setLocalStudentsRevealed] = useState<boolean>(false);
   const [localShowPodium, setLocalShowPodium] = useState<boolean>(false);
   const [facingMode] = useState<"environment" | "user">("environment");
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [hideNamesOnScanner, setHideNamesOnScanner] = useState(false);
   const [faceCaptureEnabled, setFaceCaptureEnabled] = useState(true);
+  const [capturedFacesCount, setCapturedFacesCount] = useState(0);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [detections, setDetections] = useState<DetectedCardBox[]>([]);
   const [stickyDetections, setStickyDetections] = useState<
@@ -5002,8 +5241,10 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   const bannerTimeoutRef = useRef<number | null>(null);
   const faceCaptureEnabledRef = useRef<boolean>(faceCaptureEnabled);
   faceCaptureEnabledRef.current = faceCaptureEnabled;
+  const activeClassIdOnPhoneRef = useRef<string>("");
+  activeClassIdOnPhoneRef.current = roomState?.classId || "";
   const capturedFaceQualityRef = useRef<
-    Map<string, { quality: number; capturedAt: number; dataUrl: string }>
+    Map<string, { quality: number; capturedAt: number; dataUrl: string; facePhotoUrl?: string }>
   >(new Map());
   const faceCaptureInFlightRef = useRef<boolean>(false);
 
@@ -5071,6 +5312,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
       activeQuestionIdRef.current = nextQId;
       setLocalResponses(incoming.responses || {});
       setLocalRevealed(Boolean(incoming.revealed));
+      setLocalStudentsRevealed(false);
       setLocalShowPodium(Boolean(incoming.showPodium));
       setLastScannedBanner(null);
       stickyDetectionsMapRef.current.clear();
@@ -5445,49 +5687,66 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   const pushResponsesToCloudRef = useRef(pushResponsesToCloud);
   pushResponsesToCloudRef.current = pushResponsesToCloud;
 
-  // Send session-only student face snapshots to Host via P2P/WebSocket/HTTP memory ONLY (NEVER Firestore!)
+  // Send captured student portraits to Host via compact packets (disk URLs preferred so WebRTC never drops packets!)
   const pushFaceSnapshotsToHost = useCallback(
     (batch: StudentFaceSnapshot[]) => {
       if (!roomCode || batch.length === 0) return;
       const now = Date.now();
-      const facePacket = {
-        type: "face_snapshots",
-        roomCode,
-        snapshots: batch,
-        phoneConnected: true,
-        lastPhonePingAt: now,
-      };
 
-      const sentRealtime = Boolean(
-        phoneRealtimeRef.current?.sendFromStudent(facePacket, {
-          mirrorToServer: true,
-          queueIfOffline: true,
-        })
-      );
+      for (let i = 0; i < batch.length; i++) {
+        const s = batch[i];
+        const compactSnap: StudentFaceSnapshot = s.facePhotoUrl
+          ? {
+              studentId: s.studentId,
+              cardNumber: s.cardNumber,
+              dataUrl: "",
+              facePhotoUrl: s.facePhotoUrl,
+              quality: s.quality,
+              capturedAt: s.capturedAt,
+              source: s.source,
+            }
+          : {
+              ...s,
+              dataUrl: compactFaceDataUrlForRelay(s.dataUrl),
+            };
+        if (!compactSnap.facePhotoUrl && !compactSnap.dataUrl) continue;
 
-      if (typeof BroadcastChannel !== "undefined") {
-        try {
-          const bc = new BroadcastChannel(`hamscan_net_${roomCode}`);
-          bc.postMessage(facePacket);
-          bc.close();
-        } catch {}
-      }
+        const facePacket = {
+          type: "face_snapshots",
+          roomCode,
+          snapshots: [compactSnap],
+          phoneConnected: true,
+          lastPhonePingAt: now,
+        };
 
-      if (!sentRealtime) {
-        const snapshotMap: Record<string, StudentFaceSnapshot> = {};
-        batch.forEach((s) => {
-          snapshotMap[s.studentId] = s;
-        });
-        fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            roomCode,
-            faceSnapshots: snapshotMap,
-            phoneConnected: true,
-            lastPhonePingAt: now,
-          }),
-        }).catch(() => {});
+        const sentRealtime = Boolean(
+          phoneRealtimeRef.current?.sendFromStudent(facePacket, {
+            mirrorToServer: true,
+            queueIfOffline: true,
+          })
+        );
+
+        if (typeof BroadcastChannel !== "undefined") {
+          try {
+            const bc = new BroadcastChannel(`hamscan_net_${roomCode}`);
+            bc.postMessage(facePacket);
+            bc.close();
+          } catch {}
+        }
+
+        // Always mirror compact URL snapshots to HTTP room memory for guaranteed delivery to Host Podium
+        if (!sentRealtime || Boolean(compactSnap.facePhotoUrl)) {
+          fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              roomCode,
+              faceSnapshots: { [compactSnap.studentId]: compactSnap },
+              phoneConnected: true,
+              lastPhonePingAt: now,
+            }),
+          }).catch(() => {});
+        }
       }
     },
     [roomCode]
@@ -5500,7 +5759,12 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   ) => {
     if (!roomCode) return;
     if (type === "reveal") {
-      setLocalRevealed(true);
+      if (localRevealed) {
+        setLocalStudentsRevealed(true);
+      } else {
+        setLocalRevealed(true);
+        setLocalStudentsRevealed(false);
+      }
       setLocalShowPodium(false);
     } else if (type === "podium") {
       setLocalShowPodium(true);
@@ -5508,9 +5772,11 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
       setLocalShowPodium(false);
     } else if (type === "continue" || type === "next" || type === "prev") {
       setLocalRevealed(false);
+      setLocalStudentsRevealed(false);
       setLocalShowPodium(false);
     } else if (type === "reset") {
       setLocalRevealed(false);
+      setLocalStudentsRevealed(false);
       setLocalShowPodium(false);
       setLocalResponses({});
       activeResponsesRef.current = {};
@@ -5753,11 +6019,11 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                 pushResponsesToCloudRef.current(validBatch);
               }
 
-              // Session-only Podium Face Cam: capture crisp student portrait directly from full-res video
+              // Podium + Class Rewards Face Cam: freeze exact detection frame, crop real face, upload to disk, and relay tiny URL
               if (faceCaptureEnabledRef.current && !faceCaptureInFlightRef.current) {
                 const candidates: Array<{ det: DetectedCardBox; studentId: string }> = [];
                 const qualityMap = capturedFaceQualityRef.current;
-                for (let i = 0; i < confirmedDetections.length && candidates.length < 3; i++) {
+                for (let i = 0; i < confirmedDetections.length && candidates.length < 4; i++) {
                   const d = confirmedDetections[i];
                   const matchedStu = currentStudents.find((s) => s.cardNumber === d.cardNumber);
                   if (currentStudents.length > 0 && !matchedStu) continue;
@@ -5766,7 +6032,8 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                   const prevCap = qualityMap.get(targetId);
                   if (
                     !prevCap ||
-                    (estQuality >= prevCap.quality * 1.2 && now - prevCap.capturedAt >= 2500)
+                    !prevCap.facePhotoUrl ||
+                    (estQuality >= prevCap.quality * 1.12 && now - prevCap.capturedAt >= 1400)
                   ) {
                     candidates.push({ det: d, studentId: targetId });
                   }
@@ -5779,9 +6046,11 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                     srcW: geom.srcW,
                     srcH: geom.srcH,
                   };
+                  const classIdForUpload = activeClassIdOnPhoneRef.current || roomCode || "default";
                   void (async () => {
                     try {
-                      const snapped: StudentFaceSnapshot[] = [];
+                      // Step 1: Capture all candidate crops IMMEDIATELY from the frozen video frame
+                      const rawSnaps: StudentFaceSnapshot[] = [];
                       for (let i = 0; i < candidates.length; i++) {
                         if (cancelled) break;
                         const { det, studentId } = candidates[i];
@@ -5793,22 +6062,45 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                         );
                         if (snap) {
                           const prevCap = capturedFaceQualityRef.current.get(studentId);
-                          if (!prevCap || snap.quality >= prevCap.quality) {
-                            capturedFaceQualityRef.current.set(studentId, {
-                              quality: snap.quality,
-                              capturedAt: snap.capturedAt,
-                              dataUrl: snap.dataUrl,
-                            });
-                            snapped.push(snap);
+                          if (!prevCap || !prevCap.facePhotoUrl || snap.quality >= prevCap.quality) {
+                            rawSnaps.push(snap);
                           }
                         }
                       }
-                      if (!cancelled && snapped.length > 0) {
-                        pushFaceSnapshotsToHostRef.current(snapped);
-                        const latestSnap = snapped[snapped.length - 1];
+
+                      // Step 2: Upload each portrait to /api/hamscan/student-face so Firestore never holds base64
+                      const readyToSend: StudentFaceSnapshot[] = [];
+                      for (let i = 0; i < rawSnaps.length; i++) {
+                        if (cancelled) break;
+                        const snap = rawSnaps[i];
+                        const savedUrl = await uploadStudentFaceToServer({
+                          classId: classIdForUpload,
+                          studentId: snap.studentId,
+                          cardNumber: snap.cardNumber,
+                          dataUrl: snap.dataUrl,
+                        });
+                        const enriched: StudentFaceSnapshot = savedUrl
+                          ? { ...snap, facePhotoUrl: savedUrl }
+                          : snap;
+                        capturedFaceQualityRef.current.set(snap.studentId, {
+                          quality: enriched.quality,
+                          capturedAt: enriched.capturedAt,
+                          dataUrl: enriched.dataUrl,
+                          facePhotoUrl: enriched.facePhotoUrl,
+                        });
+                        readyToSend.push(enriched);
+                      }
+
+                      if (!cancelled && readyToSend.length > 0) {
+                        setCapturedFacesCount(capturedFaceQualityRef.current.size);
+                        pushFaceSnapshotsToHostRef.current(readyToSend);
+                        const latestSnap = readyToSend[readyToSend.length - 1];
                         setLastScannedBanner((prev) =>
                           prev && prev.cardNumber === latestSnap.cardNumber
-                            ? { ...prev, faceUrl: latestSnap.dataUrl }
+                            ? {
+                                ...prev,
+                                faceUrl: latestSnap.facePhotoUrl || latestSnap.dataUrl,
+                              }
                             : prev
                         );
                       }
@@ -5919,7 +6211,13 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
             }
           >
             {faceCaptureEnabled ? <UserCheck size={15} /> : <UserX size={15} />}
-            <span className="hidden xs:inline">Faces</span>
+            <span>
+              {faceCaptureEnabled
+                ? capturedFacesCount > 0
+                  ? `${capturedFacesCount}/${totalCount}`
+                  : "Faces"
+                : "Off"}
+            </span>
           </button>
           <button
             onClick={() => setSoundEnabled(!soundEnabled)}
@@ -6243,6 +6541,32 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
             >
               <span>Continue</span>
               <ArrowRight size={16} />
+            </button>
+          </div>
+        ) : localRevealed && !localStudentsRevealed ? (
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              onClick={() => sendRemoteCommand("reveal")}
+              className="min-h-[50px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition shadow-md px-1"
+            >
+              <Users size={15} />
+              <span>Students</span>
+            </button>
+
+            <button
+              onClick={() => sendRemoteCommand("podium")}
+              className="min-h-[50px] rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition shadow-md px-1"
+            >
+              <Trophy size={15} />
+              <span>Podium</span>
+            </button>
+
+            <button
+              onClick={() => sendRemoteCommand("continue")}
+              className="min-h-[50px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition shadow-md px-1"
+            >
+              <span>Next</span>
+              <ArrowRight size={15} />
             </button>
           </div>
         ) : localRevealed ? (

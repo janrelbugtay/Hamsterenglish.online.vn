@@ -20,7 +20,7 @@ export interface SquidHamsterSpriteProps {
   showBadge?: boolean;
   showGear?: boolean;
   equippedGearId?: string | null;
-  avatarStyle?: 'cute' | 'classic';
+  avatarStyle?: 'cute' | 'classic' | 'face';
   className?: string;
   avatarUrl?: string | null;
   liveDelta?: LiveRewardDelta | null;
@@ -388,15 +388,19 @@ export const SquidHamsterSprite: React.FC<SquidHamsterSpriteProps> = ({
   avatarUrl,
   liveDelta = null,
 }) => {
-  const char = getStudentCharacter(number || 1, avatarStyle);
+  const hamsterStyle: 'cute' | 'classic' = avatarStyle === 'classic' ? 'classic' : 'cute';
+  const char = getStudentCharacter(number || 1, hamsterStyle);
   const activeGear = showGear ? getActiveHamsterGear(dollars, equippedGearId) : null;
+  const hasFacePhoto = Boolean(avatarUrl && avatarUrl.trim());
+  const [facePhotoFailed, setFacePhotoFailed] = useState(false);
 
-  const [imgSrc, setImgSrc] = useState<string>(() => avatarUrl || char.localUrl);
+  const [imgSrc, setImgSrc] = useState<string>(() => (hasFacePhoto ? String(avatarUrl) : char.localUrl));
   const [failCount, setFailCount] = useState<number>(0);
   const [isBouncing, setIsBouncing] = useState(false);
 
   useEffect(() => {
-    setImgSrc(avatarUrl || char.localUrl);
+    setFacePhotoFailed(false);
+    setImgSrc(avatarUrl && avatarUrl.trim() ? avatarUrl.trim() : char.localUrl);
     setFailCount(0);
   }, [avatarUrl, char.localUrl, char.id, avatarStyle]);
 
@@ -408,7 +412,15 @@ export const SquidHamsterSprite: React.FC<SquidHamsterSpriteProps> = ({
     }
   }, [liveDelta]);
 
+  const showRealFacePhoto = hasFacePhoto && !facePhotoFailed;
+
   const handleError = () => {
+    if (showRealFacePhoto) {
+      setFacePhotoFailed(true);
+      setImgSrc(char.localUrl);
+      setFailCount(0);
+      return;
+    }
     setFailCount((prev) => {
       const next = prev + 1;
       if (next <= 3) {
@@ -476,7 +488,16 @@ export const SquidHamsterSprite: React.FC<SquidHamsterSpriteProps> = ({
             : ''
         }`}
       >
-        {failCount >= 4 ? (
+        {showRealFacePhoto ? (
+          <img
+            src={imgSrc}
+            alt={name || 'Student portrait'}
+            className="w-[90%] h-[90%] rounded-full object-cover object-top select-none border-[3px] border-white shadow-md ring-2 ring-slate-200/80 bg-slate-100"
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={handleError}
+          />
+        ) : failCount >= 4 ? (
           <svg viewBox="0 0 100 100" className="w-full h-full">
             <circle cx="28" cy="28" r="13" fill="#f59e0b" />
             <circle cx="72" cy="28" r="13" fill="#f59e0b" />

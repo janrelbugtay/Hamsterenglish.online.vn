@@ -3,6 +3,7 @@ import express from "express";
 import fs from "fs";
 import path from "path";
 import zlib from "zlib";
+import crypto from "crypto";
 import { GoogleGenAI, Type, ThinkingLevel, GenerateVideosOperation } from "@google/genai";
 import multer from "multer";
 import { WebSocketServer, WebSocket } from "ws";
@@ -8030,12 +8031,21 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       if (!raw || typeof raw !== "object") return null;
       const cardNumber = Number(raw.cardNumber);
       const dataUrl = typeof raw.dataUrl === "string" ? raw.dataUrl : "";
+      const facePhotoUrl = typeof raw.facePhotoUrl === "string" ? raw.facePhotoUrl.trim() : "";
+      const hasValidDataUrl =
+        Boolean(dataUrl) &&
+        /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(dataUrl) &&
+        dataUrl.length <= 64000;
+      const hasValidPhotoUrl =
+        Boolean(facePhotoUrl) &&
+        facePhotoUrl.startsWith("/uploads/student-faces/") &&
+        !facePhotoUrl.includes("..") &&
+        facePhotoUrl.length <= 300;
       if (
         !Number.isInteger(cardNumber) ||
         cardNumber < 1 ||
         cardNumber > 100 ||
-        !dataUrl.startsWith("data:image/") ||
-        dataUrl.length > 32000
+        (!hasValidDataUrl && !hasValidPhotoUrl)
       ) {
         return null;
       }
@@ -8049,7 +8059,14 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       const capturedAt = Number.isFinite(Number(raw.capturedAt))
         ? Number(raw.capturedAt)
         : Date.now();
-      return { studentId, cardNumber, dataUrl, quality, capturedAt };
+      return {
+        studentId,
+        cardNumber,
+        dataUrl: hasValidDataUrl ? dataUrl : "",
+        ...(hasValidPhotoUrl ? { facePhotoUrl } : {}),
+        quality,
+        capturedAt,
+      };
     };
 
     let mergedFaceSnapshots: Record<string, any> =
@@ -8063,7 +8080,11 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         const cleanSnap = sanitizeFaceSnapshot(rawList[i]);
         if (!cleanSnap) continue;
         const existingSnap = mergedFaceSnapshots[cleanSnap.studentId];
-        if (!existingSnap || cleanSnap.quality >= (existingSnap.quality || 0)) {
+        if (
+          !existingSnap ||
+          cleanSnap.quality >= (existingSnap.quality || 0) ||
+          (Boolean(cleanSnap.facePhotoUrl) && !existingSnap.facePhotoUrl)
+        ) {
           if (existingSnap || Object.keys(mergedFaceSnapshots).length < 80) {
             mergedFaceSnapshots[cleanSnap.studentId] = cleanSnap;
             acceptedFaceSnapshots.push(cleanSnap);
@@ -10978,6 +10999,143 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
   });
 
   // =========================================================================
+  // HAMSCAN STUDENT FACE PORTRAITS (Saved on disk — only short URLs stored in Firestore)
+  // =========================================================================
+  const STUDENT_FACES_DIR = path.resolve("./public/uploads/student-faces");
+  try {
+    fs.mkdirSync(STUDENT_FACES_DIR, { recursive: true });
+  } catch {}
+  app.use(
+    "/uploads/student-faces",
+    express.static(STUDENT_FACES_DIR, { maxAge: "7d", fallthrough: true })
+  );
+
+  const sanitizeFaceKeySegment = (raw: unknown, fallback: string): string => {
+    const str = String(raw || "").trim();
+    if (/^[a-zA-Z0-9_-]{1,80}$/.test(str)) return str;
+    if (!str) return fallback;
+    const hash = crypto.createHash("sha256").update(str).digest("hex").slice(0, 20);
+    const prefix = str.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 20) || fallback;
+    return `${prefix}_${hash}`;
+  };
+
+  const detectImageExtFromMagic = (buf: Buffer): "jpg" | "png" | "webp" | null => {
+    if (buf.length < 12) return null;
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "jpg";
+    if (
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47
+    ) {
+      return "png";
+    }
+    if (
+      buf.slice(0, 4).toString("ascii") === "RIFF" &&
+      buf.slice(8, 12).toString("ascii") === "WEBP"
+    ) {
+      return "webp";
+    }
+    return null;
+  };
+
+  app.post("/api/hamscan/student-face", (req, res) => {
+    try {
+      const body = req.body || {};
+      const dataUrl = typeof body.dataUrl === "string" ? body.dataUrl.trim() : "";
+      const match = dataUrl.match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/i);
+      if (!match) {
+        return res.status(400).json({ ok: false, error: "Invalid image data URL" });
+      }
+      const b64 = match[2].replace(/\s+/g, "");
+      const imgBuf = Buffer.from(b64, "base64");
+      const MAX_FACE_BYTES = 160 * 1024;
+      if (!imgBuf.length || imgBuf.length > MAX_FACE_BYTES) {
+        return res.status(413).json({ ok: false, error: "Image must be between 1 byte and 160 KB" });
+      }
+      const ext = detectImageExtFromMagic(imgBuf);
+      if (!ext) {
+        return res.status(400).json({ ok: false, error: "Unsupported image format" });
+      }
+
+      const safeClassId = sanitizeFaceKeySegment(body.classId, "default");
+      const safeStudentId = sanitizeFaceKeySegment(
+        body.studentId || (body.cardNumber ? `card_${body.cardNumber}` : ""),
+        ""
+      );
+      if (!safeStudentId) {
+        return res.status(400).json({ ok: false, error: "Missing studentId" });
+      }
+
+      const classDir = path.resolve(STUDENT_FACES_DIR, safeClassId);
+      if (!classDir.startsWith(STUDENT_FACES_DIR + path.sep)) {
+        return res.status(400).json({ ok: false, error: "Invalid class path" });
+      }
+      fs.mkdirSync(classDir, { recursive: true });
+
+      const fileName = `${safeStudentId}.${ext}`;
+      const targetPath = path.resolve(classDir, fileName);
+      if (!targetPath.startsWith(classDir + path.sep)) {
+        return res.status(400).json({ ok: false, error: "Invalid file path" });
+      }
+
+      // Clean up any previous file with a different extension for this student
+      for (const altExt of ["jpg", "png", "webp"]) {
+        if (altExt === ext) continue;
+        const altPath = path.resolve(classDir, `${safeStudentId}.${altExt}`);
+        if (altPath.startsWith(classDir + path.sep) && fs.existsSync(altPath)) {
+          try {
+            fs.unlinkSync(altPath);
+          } catch {}
+        }
+      }
+
+      const tmpPath = `${targetPath}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmpPath, imgBuf);
+      fs.renameSync(tmpPath, targetPath);
+
+      const facePhotoUrl = `/uploads/student-faces/${encodeURIComponent(safeClassId)}/${encodeURIComponent(fileName)}?v=${Date.now()}`;
+      return res.json({
+        ok: true,
+        facePhotoUrl,
+        classId: safeClassId,
+        studentId: safeStudentId,
+        bytes: imgBuf.length,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: "Failed to save face portrait" });
+    }
+  });
+
+  app.delete("/api/hamscan/student-face", (req, res) => {
+    try {
+      const body = req.body || {};
+      const classId = body.classId || req.query.classId;
+      const studentId = body.studentId || req.query.studentId;
+      const safeClassId = sanitizeFaceKeySegment(classId, "");
+      const safeStudentId = sanitizeFaceKeySegment(studentId, "");
+      if (!safeClassId || !safeStudentId) {
+        return res.status(400).json({ ok: false, error: "Missing classId or studentId" });
+      }
+      const classDir = path.resolve(STUDENT_FACES_DIR, safeClassId);
+      if (!classDir.startsWith(STUDENT_FACES_DIR + path.sep)) {
+        return res.status(400).json({ ok: false, error: "Invalid path" });
+      }
+      for (const ext of ["jpg", "png", "webp"]) {
+        const candidate = path.resolve(classDir, `${safeStudentId}.${ext}`);
+        if (candidate.startsWith(classDir + path.sep) && fs.existsSync(candidate)) {
+          try {
+            fs.unlinkSync(candidate);
+          } catch {}
+        }
+      }
+      return res.json({ ok: true });
+    } catch {
+      return res.status(500).json({ ok: false, error: "Failed to delete face portrait" });
+    }
+  });
+
+  // =========================================================================
   // FORM3D DIRECT 3D .GLB UPLOAD & CHARACTER LIBRARY PERSISTENCE
   // =========================================================================
   const FORM3D_GLB_DIR = path.resolve("./public/uploads/form3d-glb");
@@ -12806,12 +12964,21 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
           if (!raw || typeof raw !== "object") continue;
           const cardNumber = Number(raw.cardNumber);
           const dataUrl = typeof raw.dataUrl === "string" ? raw.dataUrl : "";
+          const facePhotoUrl = typeof raw.facePhotoUrl === "string" ? raw.facePhotoUrl.trim() : "";
+          const hasValidDataUrl =
+            Boolean(dataUrl) &&
+            /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(dataUrl) &&
+            dataUrl.length <= 64000;
+          const hasValidPhotoUrl =
+            Boolean(facePhotoUrl) &&
+            facePhotoUrl.startsWith("/uploads/student-faces/") &&
+            !facePhotoUrl.includes("..") &&
+            facePhotoUrl.length <= 300;
           if (
             !Number.isInteger(cardNumber) ||
             cardNumber < 1 ||
             cardNumber > 100 ||
-            !dataUrl.startsWith("data:image/") ||
-            dataUrl.length > 32000
+            (!hasValidDataUrl && !hasValidPhotoUrl)
           ) {
             continue;
           }
@@ -12825,9 +12992,20 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
           const capturedAt = Number.isFinite(Number(raw.capturedAt))
             ? Number(raw.capturedAt)
             : now;
-          const cleanSnap = { studentId, cardNumber, dataUrl, quality, capturedAt };
+          const cleanSnap = {
+            studentId,
+            cardNumber,
+            dataUrl: hasValidDataUrl ? dataUrl : "",
+            ...(hasValidPhotoUrl ? { facePhotoUrl } : {}),
+            quality,
+            capturedAt,
+          };
           const existing = mergedFaces[studentId];
-          if (!existing || quality >= (existing.quality || 0)) {
+          if (
+            !existing ||
+            quality >= (existing.quality || 0) ||
+            (hasValidPhotoUrl && !existing.facePhotoUrl)
+          ) {
             if (existing || Object.keys(mergedFaces).length < 80) {
               mergedFaces[studentId] = cleanSnap;
               validSnapshots.push(cleanSnap);

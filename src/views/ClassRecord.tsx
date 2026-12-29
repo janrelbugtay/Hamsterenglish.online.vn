@@ -5,7 +5,7 @@ import {
   DollarSign, Coins, TrendingUp, Sparkles, UserPlus, Filter,
   CreditCard, Wallet, Edit3, Users, Minus, UserCheck, UserX,
   Cloud, LogIn, CheckCircle2, Bookmark, Gift, UserMinus,
-  Volume2, VolumeX, AlertCircle
+  Volume2, VolumeX, AlertCircle, Camera
 } from 'lucide-react';
 import { ViewState } from '../types';
 import { SquidHamsterSprite, LiveRewardDelta } from '../components/SquidHamsterSprite';
@@ -38,6 +38,11 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../lib/classPersistence';
+import {
+  deleteStudentFaceFromServer,
+  resizeImageFileToFaceDataUrl,
+  uploadStudentFaceToServer,
+} from '../utils/hamscanFaceCapture';
 
 // Types
 export interface DojoStudent {
@@ -47,7 +52,8 @@ export interface DojoStudent {
   number: number; // 1 to 50
   hamscanCardNumber?: number; // Custom HamScan card number (1 to 60)
   equippedGearId?: string | null;
-  avatarStyle?: 'cute' | 'classic';
+  avatarStyle?: 'cute' | 'classic' | 'face';
+  facePhotoUrl?: string;
 }
 
 export interface DeletedStudent extends DojoStudent {
@@ -538,7 +544,15 @@ export function ClassRecord({
             st.number && OFFICIAL_CHARACTER_NUMBERS.includes(st.number)
               ? st.number
               : OFFICIAL_CHARACTER_NUMBERS[idx % OFFICIAL_CHARACTER_NUMBERS.length],
-          avatarStyle: st.avatarStyle === 'classic' ? 'classic' : 'cute',
+          avatarStyle:
+            st.avatarStyle === 'face'
+              ? 'face'
+              : st.avatarStyle === 'classic'
+                ? 'classic'
+                : 'cute',
+          ...(typeof st.facePhotoUrl === 'string' && st.facePhotoUrl.trim()
+            ? { facePhotoUrl: st.facePhotoUrl.trim() }
+            : {}),
         })),
       }))
     );
@@ -1614,6 +1628,7 @@ export function ClassRecord({
       number: st.number,
       equippedGearId: st.equippedGearId,
       avatarStyle: st.avatarStyle,
+      ...(st.facePhotoUrl ? { facePhotoUrl: st.facePhotoUrl } : {}),
     };
 
     const targetClassExists = classes.some(c => c.id === st.classId);
@@ -1766,10 +1781,10 @@ export function ClassRecord({
     setShowNumberPicker(false);
   };
 
-  // Switch between Cute Hamsters and Classic Tracksuit style
+  // Switch between Cute Hamsters, Classic Tracksuit, and Student Face Photo
   const handleChangeStudentAvatarStyle = (
     studentId: string,
-    style: 'cute' | 'classic'
+    style: 'cute' | 'classic' | 'face'
   ) => {
     const updated = classes.map((c) => {
       if (c.id !== activeClass.id) return c;
@@ -1783,6 +1798,141 @@ export function ClassRecord({
     saveClasses(updated);
     setSelectedStudent((prev) =>
       prev && prev.id === studentId ? { ...prev, avatarStyle: style } : prev
+    );
+  };
+
+  // Switch entire active class between Hamster avatars and saved Student Face photos
+  const handleToggleClassAvatarMode = (mode: 'hamster' | 'face') => {
+    if (!activeClass) return;
+    const savedCount = activeClass.students.filter((s) => Boolean(s.facePhotoUrl)).length;
+    if (mode === 'face' && savedCount === 0) {
+      setRecentTransaction({
+        text: 'No student faces saved yet — scan cards in HamScan (or upload a photo in a student card) first!',
+        amount: 0,
+        time: Date.now(),
+      });
+      return;
+    }
+    const resolveAvatarStyle = (s: DojoStudent): 'cute' | 'classic' | 'face' =>
+      mode === 'face'
+        ? s.facePhotoUrl
+          ? 'face'
+          : s.avatarStyle === 'classic'
+            ? 'classic'
+            : 'cute'
+        : s.avatarStyle === 'classic'
+          ? 'classic'
+          : 'cute';
+
+    const updated: DojoClass[] = classes.map((c) => {
+      if (c.id !== activeClass.id) return c;
+      return {
+        ...c,
+        students: c.students.map((s) => ({
+          ...s,
+          avatarStyle: resolveAvatarStyle(s),
+        })),
+      };
+    });
+    saveClasses(updated);
+    setSelectedStudent((prev) =>
+      prev ? { ...prev, avatarStyle: resolveAvatarStyle(prev) } : prev
+    );
+    setRecentTransaction({
+      text:
+        mode === 'face'
+          ? `Showing student face photos (${savedCount}/${activeClass.students.length} ready)`
+          : 'Showing hamster avatars for the class',
+      amount: 0,
+      time: Date.now(),
+    });
+  };
+
+  const faceFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isUploadingFacePhoto, setIsUploadingFacePhoto] = useState(false);
+
+  const handleUploadStudentFaceFile = async (
+    student: DojoStudent,
+    file: File | null | undefined
+  ) => {
+    if (!file || !activeClass) return;
+    setIsUploadingFacePhoto(true);
+    try {
+      const dataUrl = await resizeImageFileToFaceDataUrl(file);
+      if (!dataUrl) {
+        setRecentTransaction({
+          text: 'Could not read image file — please pick a clear JPG, PNG, or WebP photo.',
+          amount: 0,
+          time: Date.now(),
+        });
+        return;
+      }
+      const savedUrl = await uploadStudentFaceToServer({
+        classId: activeClass.id,
+        studentId: student.id,
+        cardNumber: student.hamscanCardNumber || student.number,
+        dataUrl,
+      });
+      if (!savedUrl) {
+        setRecentTransaction({
+          text: 'Could not save face photo right now. Please try again.',
+          amount: 0,
+          time: Date.now(),
+        });
+        return;
+      }
+      const updated = classes.map((c) => {
+        if (c.id !== activeClass.id) return c;
+        return {
+          ...c,
+          students: c.students.map((s) =>
+            s.id === student.id ? { ...s, facePhotoUrl: savedUrl, avatarStyle: 'face' as const } : s
+          ),
+        };
+      });
+      saveClasses(updated);
+      setSelectedStudent((prev) =>
+        prev && prev.id === student.id
+          ? { ...prev, facePhotoUrl: savedUrl, avatarStyle: 'face' }
+          : prev
+      );
+      setRecentTransaction({
+        text: `Saved face photo for ${student.name} 📸`,
+        amount: 0,
+        time: Date.now(),
+      });
+    } finally {
+      setIsUploadingFacePhoto(false);
+    }
+  };
+
+  const handleRemoveStudentFacePhoto = async (student: DojoStudent) => {
+    if (!activeClass) return;
+    await deleteStudentFaceFromServer(activeClass.id, student.id);
+    const updated = classes.map((c) => {
+      if (c.id !== activeClass.id) return c;
+      return {
+        ...c,
+        students: c.students.map((s) =>
+          s.id === student.id
+            ? {
+                ...s,
+                facePhotoUrl: undefined,
+                avatarStyle: s.avatarStyle === 'face' ? 'cute' : s.avatarStyle,
+              }
+            : s
+        ),
+      };
+    });
+    saveClasses(updated);
+    setSelectedStudent((prev) =>
+      prev && prev.id === student.id
+        ? {
+            ...prev,
+            facePhotoUrl: undefined,
+            avatarStyle: prev.avatarStyle === 'face' ? 'cute' : prev.avatarStyle,
+          }
+        : prev
     );
   };
 
@@ -3042,6 +3192,42 @@ export function ClassRecord({
                   >
                     Name
                   </button>
+
+                  {(() => {
+                    const savedFacesCount = activeClass.students.filter((s) => Boolean(s.facePhotoUrl)).length;
+                    const showingFaces =
+                      savedFacesCount > 0 &&
+                      activeClass.students.some((s) => s.avatarStyle === 'face' && Boolean(s.facePhotoUrl));
+                    return (
+                      <div className="ml-2 pl-2 border-l border-slate-200 flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleClassAvatarMode('hamster')}
+                          className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                            !showingFaces
+                              ? 'bg-amber-500 text-white shadow-2xs'
+                              : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                          }`}
+                          title="Show hamster avatars for the whole class"
+                        >
+                          Hamsters
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleClassAvatarMode('face')}
+                          className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1 ${
+                            showingFaces
+                              ? 'bg-blue-600 text-white shadow-2xs'
+                              : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                          }`}
+                          title="Show saved student face photos (students without a photo keep their hamster)"
+                        >
+                          <Camera size={12} />
+                          <span>{savedFacesCount > 0 ? `Faces (${savedFacesCount})` : 'Faces'}</span>
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             </header>
@@ -3228,11 +3414,13 @@ export function ClassRecord({
                                     <div className="relative">
                                       <SquidHamsterSprite 
                                         number={student.number} 
+                                        name={student.name}
                                         dollars={displayedDollars}
                                         size={74} 
                                         showBadge={true}
                                         equippedGearId={student.equippedGearId}
                                         avatarStyle={student.avatarStyle || 'cute'}
+                                        avatarUrl={student.avatarStyle === 'face' ? student.facePhotoUrl : undefined}
                                         liveDelta={studentLiveEffect}
                                       />
                                     </div>
@@ -3422,11 +3610,13 @@ export function ClassRecord({
                         <div className="flex items-center justify-center relative w-full aspect-square max-w-[160px] transition-transform duration-200 group-hover:scale-105 active:scale-95">
                           <SquidHamsterSprite
                             number={student.number}
+                            name={student.name}
                             dollars={displayedDollars}
                             size={150}
                             showBadge={true}
                             showGear={false}
                             avatarStyle={student.avatarStyle || 'cute'}
+                            avatarUrl={student.avatarStyle === 'face' ? student.facePhotoUrl : undefined}
                             liveDelta={studentLiveEffect}
                           />
                         </div>
@@ -3492,11 +3682,13 @@ export function ClassRecord({
                 >
                   <SquidHamsterSprite 
                     number={selectedStudent.number}
+                    name={selectedStudent.name}
                     dollars={selectedStudent.dollars}
                     size={88} 
                     showBadge={false}
                     equippedGearId={selectedStudent.equippedGearId}
                     avatarStyle={selectedStudent.avatarStyle || 'cute'}
+                    avatarUrl={selectedStudent.avatarStyle === 'face' ? selectedStudent.facePhotoUrl : undefined}
                     liveDelta={activeEffectsByStudent[selectedStudent.id] || null}
                   />
                 </div>
@@ -3560,7 +3752,7 @@ export function ClassRecord({
                       Choose cute storybook hamsters or classic tracksuit style
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <button
                       type="button"
                       onClick={() => handleChangeStudentAvatarStyle(selectedStudent.id, 'cute')}
@@ -3570,7 +3762,7 @@ export function ClassRecord({
                           : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      🐹 Cute Fluffy
+                      Cute Fluffy
                     </button>
                     <button
                       type="button"
@@ -3581,7 +3773,25 @@ export function ClassRecord({
                           : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
                       }`}
                     >
-                      🎽 Classic
+                      Classic
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedStudent.facePhotoUrl) {
+                          handleChangeStudentAvatarStyle(selectedStudent.id, 'face');
+                        } else {
+                          faceFileInputRef.current?.click();
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer transition-colors flex items-center gap-1 ${
+                        selectedStudent.avatarStyle === 'face' && selectedStudent.facePhotoUrl
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Camera size={12} />
+                      <span>Face</span>
                     </button>
                     <button 
                       onClick={() => setShowNumberPicker(false)}
@@ -3589,6 +3799,69 @@ export function ClassRecord({
                     >
                       Done
                     </button>
+                  </div>
+                </div>
+
+                {/* STUDENT FACE PHOTO CONTROLS (Upload / Retake / Remove) */}
+                <div className="mb-3 p-3 rounded-2xl bg-white border border-slate-200 flex items-center justify-between gap-3 flex-wrap">
+                  <input
+                    ref={faceFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) {
+                        void handleUploadStudentFaceFile(selectedStudent, file);
+                      }
+                    }}
+                  />
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {selectedStudent.facePhotoUrl ? (
+                      <img
+                        src={selectedStudent.facePhotoUrl}
+                        alt={selectedStudent.name}
+                        className="w-11 h-11 rounded-full object-cover object-top border-2 border-blue-200 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-11 h-11 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 shrink-0">
+                        <Camera size={18} />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-xs font-black text-slate-800">
+                        {selectedStudent.facePhotoUrl ? 'Saved Student Face' : 'No Face Photo Yet'}
+                      </div>
+                      <div className="text-[11px] text-slate-500 leading-tight">
+                        {selectedStudent.facePhotoUrl
+                          ? 'Captured from HamScan or uploaded — switch freely between Hamster and Face.'
+                          : 'Scan this student’s card in HamScan to auto-capture, or upload a photo now.'}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isUploadingFacePhoto}
+                      onClick={() => faceFileInputRef.current?.click()}
+                      className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      {isUploadingFacePhoto
+                        ? 'Saving...'
+                        : selectedStudent.facePhotoUrl
+                          ? 'Retake / Upload'
+                          : 'Upload Photo'}
+                    </button>
+                    {selectedStudent.facePhotoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveStudentFacePhoto(selectedStudent)}
+                        className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -4951,10 +5224,12 @@ export function ClassRecord({
             <div className="my-3 pt-2">
               <SquidHamsterSprite 
                 number={randomStudentModal.number} 
+                name={randomStudentModal.name}
                 size={150} 
                 dollars={randomStudentModal.dollars}
                 equippedGearId={randomStudentModal.equippedGearId}
                 avatarStyle={randomStudentModal.avatarStyle || 'cute'}
+                avatarUrl={randomStudentModal.avatarStyle === 'face' ? randomStudentModal.facePhotoUrl : undefined}
                 showGear={true}
               />
             </div>

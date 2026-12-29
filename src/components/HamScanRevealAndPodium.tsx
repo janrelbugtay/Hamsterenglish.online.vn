@@ -456,7 +456,7 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
   soundEnabled = true,
 }) => {
   const [showFaces, setShowFaces] = useState<boolean>(true);
-  const [failedFaceIds, setFailedFaceIds] = useState<Record<string, boolean>>({});
+  const [failedFaceUrls, setFailedFaceUrls] = useState<Record<string, boolean>>({});
   const viewport = useViewportSize();
   const [celebrationRunId, setCelebrationRunId] = useState<number>(1);
   const [isConfettiRecycling, setIsConfettiRecycling] = useState<boolean>(true);
@@ -466,9 +466,14 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
     const map = new Map<number, StudentFaceSnapshot>();
     if (!faceSnapshots) return map;
     Object.values(faceSnapshots).forEach((snap) => {
-      if (snap && typeof snap.cardNumber === "number" && snap.dataUrl) {
+      const hasImage = Boolean(snap?.dataUrl || snap?.facePhotoUrl);
+      if (snap && typeof snap.cardNumber === "number" && hasImage) {
         const existing = map.get(snap.cardNumber);
-        if (!existing || (snap.quality || 0) >= (existing.quality || 0)) {
+        if (
+          !existing ||
+          (snap.quality || 0) >= (existing.quality || 0) ||
+          (Boolean(snap.facePhotoUrl) && !existing.facePhotoUrl)
+        ) {
           map.set(snap.cardNumber, snap);
         }
       }
@@ -476,25 +481,38 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
     return map;
   }, [faceSnapshots]);
 
+  const resolveRawFaceUrl = useCallback(
+    (stu: HamScanStudent): string | null => {
+      const snap = faceSnapshots?.[stu.id] || faceByCardNumber.get(stu.cardNumber);
+      // Prefer instant live in-memory dataUrl during same session, then saved persistent URL
+      const candidates = [snap?.dataUrl, snap?.facePhotoUrl, stu.facePhotoUrl];
+      for (let i = 0; i < candidates.length; i++) {
+        const url = candidates[i];
+        if (typeof url === "string" && url.trim() && !failedFaceUrls[url]) {
+          return url;
+        }
+      }
+      return null;
+    },
+    [faceSnapshots, faceByCardNumber, failedFaceUrls]
+  );
+
   const capturedFacesCount = useMemo(() => {
-    if (!faceSnapshots) return 0;
     let count = 0;
     for (let i = 0; i < students.length; i++) {
-      const stu = students[i];
-      const snap = faceSnapshots[stu.id] || faceByCardNumber.get(stu.cardNumber);
-      if (snap?.dataUrl && !failedFaceIds[stu.id]) count++;
+      if (resolveRawFaceUrl(students[i])) count++;
     }
     return count;
-  }, [faceSnapshots, faceByCardNumber, students, failedFaceIds]);
+  }, [students, resolveRawFaceUrl]);
 
   const getStudentFaceUrl = (stu: HamScanStudent): string | null => {
-    if (!showFaces || failedFaceIds[stu.id]) return null;
-    const snap = faceSnapshots?.[stu.id] || faceByCardNumber.get(stu.cardNumber);
-    return snap?.dataUrl || null;
+    if (!showFaces) return null;
+    return resolveRawFaceUrl(stu);
   };
 
-  const handleFaceImageError = (studentId: string) => {
-    setFailedFaceIds((prev) => (prev[studentId] ? prev : { ...prev, [studentId]: true }));
+  const handleFaceImageError = (failedUrl: string) => {
+    if (!failedUrl) return;
+    setFailedFaceUrls((prev) => (prev[failedUrl] ? prev : { ...prev, [failedUrl]: true }));
   };
 
   const { rankedScores, totalScoredQuestions, perfectCount, isAllPerfect100 } = useMemo(() => {
@@ -872,8 +890,8 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
                           src={faceUrl}
                           alt={entry.student.name}
                           referrerPolicy="no-referrer"
-                          onError={() => handleFaceImageError(entry.student.id)}
-                          className={`${avatarSizeClass} rounded-full object-cover border-[3px] ${avatarRingClass} shrink-0`}
+                          onError={() => handleFaceImageError(faceUrl)}
+                          className={`${avatarSizeClass} rounded-full object-cover object-top border-[3px] ${avatarRingClass} shrink-0`}
                         />
                       ) : (
                         <div
@@ -970,8 +988,8 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
                           src={faceUrl}
                           alt={item.student.name}
                           referrerPolicy="no-referrer"
-                          onError={() => handleFaceImageError(item.student.id)}
-                          className={`${cardAvatarClass} rounded-full object-cover border-2 shrink-0 shadow-2xs ${
+                          onError={() => handleFaceImageError(faceUrl)}
+                          className={`${cardAvatarClass} rounded-full object-cover object-top border-2 shrink-0 shadow-2xs ${
                             isBelow50
                               ? "border-rose-400"
                               : isPerfect

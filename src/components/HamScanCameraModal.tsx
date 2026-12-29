@@ -74,6 +74,7 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
   const [scanSource, setScanSource] = useState<"phone-pair" | "webcam">("phone-pair");
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [faceCaptureEnabled, setFaceCaptureEnabled] = useState(true);
+  const [capturedFacesCount, setCapturedFacesCount] = useState(0);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   const [detections, setDetections] = useState<DetectedCardBox[]>([]);
@@ -412,7 +413,7 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
                   const prevCap = qualityMap.get(targetId);
                   if (
                     !prevCap ||
-                    (estQuality >= prevCap.quality * 1.2 && now - prevCap.capturedAt >= 2500)
+                    (estQuality >= prevCap.quality * 1.12 && now - prevCap.capturedAt >= 1400)
                   ) {
                     candidates.push({ det: d, studentId: targetId });
                   }
@@ -449,6 +450,7 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
                         }
                       }
                       if (!cancelled && snapped.length > 0) {
+                        setCapturedFacesCount(capturedFaceQualityRef.current.size);
                         onCaptureFaceSnapshotsRef.current?.(snapped);
                       }
                     } finally {
@@ -534,7 +536,13 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
               }`}
             >
               {faceCaptureEnabled ? <UserCheck size={15} /> : <UserX size={15} />}
-              <span>{faceCaptureEnabled ? "Faces On" : "Faces Off"}</span>
+              <span>
+                {faceCaptureEnabled
+                  ? capturedFacesCount > 0
+                    ? `Faces (${capturedFacesCount})`
+                    : "Faces On"
+                  : "Faces Off"}
+              </span>
             </button>
 
             <button

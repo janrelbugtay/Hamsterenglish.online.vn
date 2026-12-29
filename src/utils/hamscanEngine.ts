@@ -52,6 +52,8 @@ export interface HamScanStudent {
   totalCorrect: number;
   badges: string[];
   team?: "Alpha Hamsters" | "Turbo Paws" | "Golden Seeds" | "Quantum Whiskers";
+  facePhotoUrl?: string;
+  avatarStyle?: "cute" | "classic" | "face";
 }
 
 export interface HamScanQuestion {
