@@ -457,55 +457,96 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
     {
       slot: 2,
       entry: top3[1],
-      heightClass: totalStu > 20 ? "h-20 sm:h-24" : "h-28 sm:h-32",
-      medalBg: "from-slate-300 to-slate-400 text-slate-900",
-      ring: "border-slate-300/60",
+      cardBg: "bg-slate-50 border-slate-300",
+      medalBg: "from-slate-300 to-slate-500 text-white",
+      scoreColor: "text-slate-800",
     },
     {
       slot: 1,
       entry: top3[0],
-      heightClass: totalStu > 20 ? "h-24 sm:h-28" : "h-32 sm:h-40",
-      medalBg: "from-amber-300 via-yellow-400 to-amber-500 text-slate-950",
-      ring: "border-amber-300 shadow-[0_0_32px_rgba(251,191,36,0.45)]",
+      cardBg: "bg-amber-50/90 border-amber-400 shadow-[0_6px_22px_rgba(245,158,11,0.18)]",
+      medalBg: "from-amber-400 via-yellow-400 to-amber-500 text-slate-950",
+      scoreColor: "text-amber-600",
     },
     {
       slot: 3,
       entry: top3[2],
-      heightClass: totalStu > 20 ? "h-16 sm:h-20" : "h-24 sm:h-28",
-      medalBg: "from-orange-300 to-amber-600 text-white",
-      ring: "border-orange-300/60",
+      cardBg: "bg-orange-50/75 border-orange-300",
+      medalBg: "from-orange-400 to-amber-600 text-white",
+      scoreColor: "text-orange-700",
     },
   ];
 
-  // Dynamically pick dense grid columns so ALL students (up to 40+) fit on one screen simultaneously
-  const allStudentsGridCols =
-    totalStu <= 8
-      ? "grid-cols-2 md:grid-cols-4"
-      : totalStu <= 15
-      ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
-      : totalStu <= 24
-      ? "grid-cols-2 sm:grid-cols-4 lg:grid-cols-6"
-      : totalStu <= 36
-      ? "grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
-      : "grid-cols-3 sm:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7";
+  // Smart column count & large typography sized so ALL students fit on one screen with maximum name legibility
+  const gridColsClass =
+    totalStu <= 6
+      ? "grid-cols-2"
+      : totalStu <= 12
+      ? "grid-cols-2 md:grid-cols-3"
+      : totalStu <= 20
+      ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4"
+      : totalStu <= 32
+      ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4"
+      : totalStu <= 42
+      ? "grid-cols-2 sm:grid-cols-4 lg:grid-cols-5"
+      : "grid-cols-3 sm:grid-cols-4 lg:grid-cols-6";
 
-  const isUltraDense = totalStu > 24;
+  const nameTextClass =
+    totalStu <= 6
+      ? "text-2xl sm:text-3xl lg:text-4xl"
+      : totalStu <= 12
+      ? "text-xl sm:text-2xl lg:text-3xl"
+      : totalStu <= 20
+      ? "text-lg sm:text-xl lg:text-2xl"
+      : totalStu <= 32
+      ? "text-base sm:text-lg lg:text-xl"
+      : totalStu <= 42
+      ? "text-sm sm:text-base lg:text-lg"
+      : "text-xs sm:text-sm lg:text-base";
+
+  const scoreTextClass =
+    totalStu <= 12
+      ? "text-xl sm:text-2xl"
+      : totalStu <= 24
+      ? "text-base sm:text-xl"
+      : totalStu <= 36
+      ? "text-sm sm:text-lg"
+      : "text-xs sm:text-base";
+
+  const rankBadgeClass =
+    totalStu <= 12
+      ? "w-9 h-9 text-base"
+      : totalStu <= 24
+      ? "w-8 h-8 text-sm"
+      : "w-7 h-7 text-xs";
+
+  const cardPadClass =
+    totalStu <= 12
+      ? "px-4 py-3"
+      : totalStu <= 24
+      ? "px-3.5 py-2"
+      : totalStu <= 36
+      ? "px-3 py-1.5"
+      : "px-2.5 py-1";
 
   return (
-    <div className="fixed inset-0 z-50 h-screen bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 text-white flex flex-col overflow-hidden">
-      {/* Compact Top Podium Bar */}
-      <div className="px-4 sm:px-6 py-2.5 border-b border-white/10 bg-slate-950/60 backdrop-blur-md flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg shrink-0">
-            <Trophy size={18} />
+    <div className="fixed inset-0 z-50 h-screen bg-white text-slate-900 flex flex-col overflow-hidden">
+      {/* Crisp White Top Podium Bar */}
+      <div className="px-4 sm:px-6 py-2.5 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center shadow-sm shrink-0">
+            <Trophy size={20} />
           </div>
           <div>
-            <h2 className="text-base sm:text-lg font-black tracking-tight text-white leading-tight">
+            <h2 className="text-lg sm:text-xl font-black tracking-tight text-slate-900 leading-tight">
               Class Podium · {classNameLabel}
             </h2>
-            <p className="text-[11px] font-semibold text-indigo-200 tabular-nums">
+            <p className="text-xs font-bold text-slate-500 tabular-nums">
               {totalScoredQuestions}{" "}
-              {totalScoredQuestions === 1 ? "Question" : "Questions"} Scored · {students.length} Students
+              {totalScoredQuestions === 1 ? "Question" : "Questions"} Scored · {students.length} Students ·{" "}
+              <span className="text-emerald-600">
+                {rankedScores.filter((s) => s.percentage === 100 && s.totalScoredQuestions > 0).length} at 100%
+              </span>
             </p>
           </div>
         </div>
@@ -514,82 +555,74 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer"
           >
-            <ChevronLeft size={15} />
+            <ChevronLeft size={16} />
             <span>Back</span>
           </button>
           <button
             type="button"
             onClick={onContinue}
-            className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center gap-1.5 shadow-lg transition cursor-pointer"
+            className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer"
           >
             <span>
               {isQuizEnded ? "Done · Setup" : hasNextQuestion ? "Continue Quiz" : "Finish"}
             </span>
-            <ArrowRight size={15} />
+            <ArrowRight size={16} />
           </button>
         </div>
       </div>
 
-      {/* Single-Screen Fit Podium + All Student Scores */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-3 flex flex-col justify-between gap-3">
-        {/* Compact Top 3 Stage */}
+      {/* Full-Viewport White Stage: Compact Top 3 Champions + Auto-Fitted Full-Screen Student Grid */}
+      <div className="flex-1 min-h-0 px-3 sm:px-5 py-2.5 flex flex-col gap-2.5 overflow-y-auto sm:overflow-hidden bg-slate-50/40">
+        {/* Compact Top 3 Champions Bar */}
         {top3.length > 0 && (
-          <div className="w-full max-w-4xl mx-auto grid grid-cols-3 items-end gap-3 sm:gap-4 shrink-0 pt-1">
-            {podiumOrder.map(({ slot, entry, heightClass, medalBg, ring }) => {
+          <div className="w-full max-w-[1760px] mx-auto grid grid-cols-3 items-stretch gap-2.5 sm:gap-4 shrink-0">
+            {podiumOrder.map(({ slot, entry, cardBg, medalBg, scoreColor }) => {
               if (!entry) {
                 return <div key={slot} />;
               }
               return (
                 <motion.div
                   key={entry.student.id}
-                  initial={{ y: 24, opacity: 0 }}
+                  initial={{ y: 16, opacity: 0 }}
                   animate={{ y: 0, opacity: 1 }}
                   transition={{
-                    duration: 0.4,
-                    delay: slot === 1 ? 0.14 : slot === 2 ? 0.06 : 0.22,
+                    duration: 0.35,
+                    delay: slot === 1 ? 0.12 : slot === 2 ? 0.05 : 0.18,
                     ease: "easeOut",
                   }}
-                  className="flex flex-col items-center min-w-0"
+                  className={`rounded-2xl border-2 ${cardBg} px-3 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2.5 min-w-0`}
                 >
-                  {slot === 1 && (
-                    <motion.div
-                      animate={{ y: [0, -4, 0] }}
-                      transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
-                      className="mb-0.5 text-amber-300"
-                    >
-                      <Crown size={24} />
-                    </motion.div>
-                  )}
-
-                  <div className="text-center mb-1.5 px-1 max-w-full">
-                    <div className="text-xs sm:text-sm font-black text-white leading-tight truncate max-w-full">
-                      {entry.student.name}
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div className="relative shrink-0">
+                      {slot === 1 && (
+                        <Crown
+                          size={16}
+                          className="text-amber-500 absolute -top-3.5 left-1/2 -translate-x-1/2"
+                        />
+                      )}
+                      <span
+                        className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-br ${medalBg} font-black text-base sm:text-xl flex items-center justify-center shadow-sm`}
+                      >
+                        {slot}
+                      </span>
                     </div>
-                    <div className="text-[10px] sm:text-[11px] font-bold text-indigo-200 tabular-nums">
-                      {entry.correctCount}/{entry.totalScoredQuestions} correct
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm sm:text-lg lg:text-xl font-black text-slate-900 leading-tight truncate">
+                        {entry.student.name}
+                      </div>
+                      <div className="text-[11px] sm:text-xs font-bold text-slate-500 tabular-nums flex items-center gap-1">
+                        <Award size={12} className="text-amber-500 shrink-0" />
+                        <span>
+                          {entry.correctCount}/{entry.totalScoredQuestions} correct
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  <div
-                    className={`w-full ${heightClass} rounded-t-2xl bg-white/10 backdrop-blur-md border-2 ${ring} px-3 py-2 flex flex-row items-center justify-center gap-3`}
-                  >
-                    <span
-                      className={`w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br ${medalBg} font-black text-sm sm:text-base flex items-center justify-center shadow-md shrink-0`}
-                    >
-                      {slot}
-                    </span>
-
-                    <div className="text-left leading-none">
-                      <div className="text-xl sm:text-3xl font-black tracking-tight tabular-nums text-white">
-                        {entry.percentage}%
-                      </div>
-                      <div className="text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-0.5 mt-0.5">
-                        <Award size={10} />
-                        <span>Score</span>
-                      </div>
-                    </div>
+                  <div className={`text-xl sm:text-3xl font-black tracking-tight tabular-nums shrink-0 ${scoreColor}`}>
+                    {entry.percentage}%
                   </div>
                 </motion.div>
               );
@@ -597,18 +630,9 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
           </div>
         )}
 
-        {/* All Students Grid Fitted On-Screen */}
-        <div className="w-full max-w-[1680px] mx-auto flex-1 min-h-0 flex flex-col gap-2">
-          <div className="flex items-center justify-between px-1 shrink-0">
-            <h3 className="text-xs font-extrabold uppercase tracking-wider text-indigo-200">
-              All Student Scores ({rankedScores.length})
-            </h3>
-            <span className="text-xs font-semibold text-indigo-300 tabular-nums">
-              {rankedScores.filter((s) => s.percentage === 100 && s.totalScoredQuestions > 0).length} at 100%
-            </span>
-          </div>
-
-          <div className={`grid ${allStudentsGridCols} gap-1.5 sm:gap-2 flex-1 content-start`}>
+        {/* All Students Grid — Auto-Stretches Across Remaining Viewport Height So Every Name Is Big & Visible */}
+        <div className="w-full max-w-[1760px] mx-auto flex-1 min-h-0 flex flex-col">
+          <div className={`grid ${gridColsClass} auto-rows-fr gap-2 sm:gap-2.5 flex-1 min-h-0`}>
             {rankedScores.map((item, idx) => {
               const rank = idx + 1;
               const isPerfect = item.percentage === 100 && item.totalScoredQuestions > 0;
@@ -618,69 +642,53 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
                   key={item.student.id}
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.2, delay: Math.min(idx * 0.015, 0.3) }}
+                  transition={{ duration: 0.2, delay: Math.min(idx * 0.012, 0.25) }}
                   title={`${item.student.name} — ${item.correctCount}/${item.totalScoredQuestions} (${item.percentage}%)`}
-                  className={`rounded-xl border ${
-                    isUltraDense ? "px-2.5 py-1.5" : "px-3 py-2"
-                  } flex items-center justify-between gap-2 min-w-0 ${
+                  className={`rounded-2xl border-2 ${cardPadClass} flex items-center justify-between gap-2 min-w-0 h-full shadow-2xs ${
                     isPerfect
-                      ? "bg-emerald-500/15 border-emerald-400/50"
-                      : "bg-white/6 border-white/10"
+                      ? "bg-emerald-50 border-emerald-400"
+                      : isStrong
+                      ? "bg-white border-sky-200"
+                      : "bg-white border-slate-200"
                   }`}
                 >
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
                     <span
-                      className={`w-6 h-6 rounded-md font-mono text-[11px] font-black flex items-center justify-center shrink-0 tabular-nums ${
+                      className={`${rankBadgeClass} rounded-lg font-mono font-black flex items-center justify-center shrink-0 tabular-nums ${
                         rank === 1
-                          ? "bg-amber-400 text-slate-950"
+                          ? "bg-amber-400 text-slate-950 shadow-2xs"
                           : rank === 2
-                          ? "bg-slate-300 text-slate-950"
+                          ? "bg-slate-300 text-slate-900"
                           : rank === 3
-                          ? "bg-orange-400 text-slate-950"
-                          : "bg-white/10 text-indigo-200"
+                          ? "bg-orange-400 text-white"
+                          : "bg-slate-100 text-slate-600"
                       }`}
                     >
                       {rank}
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className={`${
-                          isUltraDense ? "text-[11px] sm:text-xs" : "text-xs sm:text-sm"
-                        } font-extrabold text-white truncate leading-tight`}
-                      >
-                        {item.student.name}
-                      </div>
-                      <div className="mt-0.5 flex items-center gap-1.5">
-                        <div className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all duration-500 ${
-                              isPerfect
-                                ? "bg-emerald-400"
-                                : isStrong
-                                ? "bg-sky-400"
-                                : "bg-amber-400"
-                            }`}
-                            style={{ width: `${item.percentage}%` }}
-                          />
-                        </div>
-                        <span className="text-[10px] font-mono font-bold text-indigo-200 tabular-nums shrink-0">
-                          {item.correctCount}/{item.totalScoredQuestions}
-                        </span>
-                      </div>
+                    <div
+                      className={`${nameTextClass} font-black text-slate-900 leading-tight break-words line-clamp-2 min-w-0 flex-1`}
+                    >
+                      {item.student.name}
                     </div>
                   </div>
 
-                  <div
-                    className={`px-2 py-1 rounded-lg font-mono text-xs font-black tabular-nums shrink-0 flex items-center gap-0.5 ${
-                      isPerfect
-                        ? "bg-emerald-500 text-slate-950"
-                        : isStrong
-                        ? "bg-sky-500/25 text-sky-200 border border-sky-400/40"
-                        : "bg-white/10 text-white"
-                    }`}
-                  >
-                    {isPerfect && <Check size={11} />}
-                    <span>{item.percentage}%</span>
+                  <div className="flex flex-col items-end justify-center shrink-0 leading-none">
+                    <div
+                      className={`px-2 sm:px-2.5 py-1 rounded-xl font-mono ${scoreTextClass} font-black tabular-nums flex items-center gap-0.5 ${
+                        isPerfect
+                          ? "bg-emerald-600 text-white"
+                          : isStrong
+                          ? "bg-sky-100 text-sky-800 border border-sky-200"
+                          : "bg-slate-100 text-slate-700"
+                      }`}
+                    >
+                      {isPerfect && <Check size={13} className="stroke-[3]" />}
+                      <span>{item.percentage}%</span>
+                    </div>
+                    <span className="text-[10px] sm:text-xs font-mono font-bold text-slate-400 tabular-nums mt-0.5">
+                      {item.correctCount}/{item.totalScoredQuestions}
+                    </span>
                   </div>
                 </motion.div>
               );
