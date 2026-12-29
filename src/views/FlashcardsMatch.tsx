@@ -82,6 +82,7 @@ import {
   SpinWheelGame,
   SpellingScrambleGame,
 } from '../components/flashcardGames/FlashcardArcadeGames';
+import { CrossTheBridgeGame } from '../components/flashcardGames/CrossTheBridgeGame';
 import { WhatsMissingStage } from '../components/whatsMissing/WhatsMissingStage';
 import { RevealGuessStage } from '../components/revealGuess/RevealGuessStage';
 import { ZoomGuessStage } from '../components/zoomGuess/ZoomGuessStage';
@@ -5420,6 +5421,7 @@ export function FlashcardsMatch({
                     {playMode === 'speed-match' && <SpeedMatchGame {...sharedProps} />}
                     {playMode === 'spin-wheel' && <SpinWheelGame {...sharedProps} />}
                     {playMode === 'spelling-scramble' && <SpellingScrambleGame {...sharedProps} />}
+                    {playMode === 'cross-the-bridge' && <CrossTheBridgeGame {...sharedProps} />}
                   </React.Fragment>
                 )}
               </div>

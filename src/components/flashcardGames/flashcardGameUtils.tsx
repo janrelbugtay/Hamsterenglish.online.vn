@@ -21,6 +21,7 @@ import speedMatchModeImg from '../../assets/images/flashcard_speed_match_1797184
 import spinWheelModeImg from '../../assets/images/flashcard_spin_wheel_1797184507684.jpg';
 import spellingScrambleModeImg from '../../assets/images/flashcard_spelling_scramble_1797184508994.jpg';
 import zoomGuessModeImg from '../../assets/images/flashcard_zoom_guess.jpg';
+import crossBridgeModeImg from '../../assets/images/flashcard_cross_bridge_card.jpg';
 
 export type FlashcardPlayMode =
   | 'flip'
@@ -31,7 +32,8 @@ export type FlashcardPlayMode =
   | 'listening-tap'
   | 'speed-match'
   | 'spin-wheel'
-  | 'spelling-scramble';
+  | 'spelling-scramble'
+  | 'cross-the-bridge';
 
 export interface FlashcardModeConfig {
   id: FlashcardPlayMode;
@@ -164,6 +166,19 @@ export const FLASHCARD_GAME_MODES: FlashcardModeConfig[] = [
     playBtn: 'bg-white text-emerald-800 group-hover:bg-emerald-50',
     activeTabBg: 'bg-gradient-to-r from-lime-500 to-emerald-600 shadow-[0_3px_0_#14532d]',
     borderActive: 'border-lime-500 ring-lime-500/25',
+  },
+  {
+    id: 'cross-the-bridge',
+    title: 'Cross the Bridge',
+    shortTitle: 'Cross Bridge',
+    subtitle: 'Guess Letters to Cross',
+    image: crossBridgeModeImg,
+    fallbackGrad: 'from-sky-500 via-blue-500 to-emerald-500',
+    ringClass: 'border-sky-300/80 shadow-[0_20px_50px_-14px_rgba(14,165,233,0.5)]',
+    footerBg: 'bg-gradient-to-r from-sky-600 to-emerald-600',
+    playBtn: 'bg-white text-sky-800 group-hover:bg-sky-50',
+    activeTabBg: 'bg-gradient-to-r from-sky-500 to-emerald-500 shadow-[0_3px_0_#075985]',
+    borderActive: 'border-sky-500 ring-sky-500/25',
   },
 ];
 
