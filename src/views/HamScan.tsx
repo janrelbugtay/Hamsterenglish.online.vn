@@ -39,6 +39,7 @@ import {
   Flag,
   UserCheck,
   UserX,
+  Lock,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import Confetti from "react-confetti";
@@ -999,7 +1000,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const soundEnabledRef = useRef<boolean>(true);
   soundEnabledRef.current = soundEnabled;
   const [excludedStudentIds, setExcludedStudentIds] = useState<string[]>([]);
-  const [allowRescanUpdate] = useState<boolean>(true);
+  const [allowRescanUpdate] = useState<boolean>(false);
   const [isScannerModalOpen, setIsScannerModalOpen] = useState<boolean>(false);
   const [showConfetti, setShowConfetti] = useState<boolean>(false);
   const [confettiMode, setConfettiMode] = useState<"normal" | "mega">("normal");
@@ -1298,7 +1299,13 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         batch.forEach((item) => {
           const matchedStu = classStudents.find((s) => s.cardNumber === item.cardNumber);
           const targetId = matchedStu ? matchedStu.id : item.studentId || `card_${item.cardNumber}`;
-          const curr = nextResponses[targetId];
+          const curr =
+            nextResponses[targetId] ||
+            Object.values(nextResponses).find((r) => r.cardNumber === item.cardNumber);
+          // First-scan lock: once a student's card is scanned, re-scanning cannot change the answer
+          if (curr && !item.isManualOverride) {
+            return;
+          }
           if (!curr || curr.answer !== item.answer) {
             changed = true;
           }
@@ -1308,7 +1315,8 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           };
         });
 
-        if (changed && !playedPop) {
+        if (!changed) return prev;
+        if (!playedPop) {
           playedPop = true;
           playCardScannedPopSound(soundEnabledRef.current);
         }
@@ -1652,7 +1660,13 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           if (!item || typeof item.cardNumber !== "number") continue;
           const matchedStu = studentsList.find((s) => s.cardNumber === item.cardNumber);
           const key = matchedStu ? matchedStu.id : item.studentId || `card_${item.cardNumber}`;
-          const curr = merged[key];
+          const curr =
+            merged[key] ||
+            Object.values(merged).find((r) => r.cardNumber === item.cardNumber);
+          // First-scan lock: never overwrite an already scanned card unless teacher manually overrides
+          if (curr && !item.isManualOverride) {
+            continue;
+          }
           if (
             !curr ||
             curr.answer !== item.answer ||
@@ -4933,8 +4947,9 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   const [localResponses, setLocalResponses] = useState<Record<string, ScannedResponse>>({});
   const [localRevealed, setLocalRevealed] = useState<boolean>(false);
   const [localShowPodium, setLocalShowPodium] = useState<boolean>(false);
-  const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
+  const [facingMode] = useState<"environment" | "user">("environment");
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [hideNamesOnScanner, setHideNamesOnScanner] = useState(false);
   const [faceCaptureEnabled, setFaceCaptureEnabled] = useState(true);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [detections, setDetections] = useState<DetectedCardBox[]>([]);
@@ -5357,15 +5372,24 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     (batch: ScannedResponse[]) => {
       if (!roomCode || batch.length === 0) return;
       const nextMap: Record<string, ScannedResponse> = { ...activeResponsesRef.current };
+      const acceptedBatch: ScannedResponse[] = [];
       batch.forEach((item) => {
+        const existing =
+          nextMap[item.studentId] ||
+          Object.values(nextMap).find((r) => r.cardNumber === item.cardNumber);
+        // First-scan lock: ignore re-scans for students already recorded on this question
+        if (existing && !item.isManualOverride) return;
         nextMap[item.studentId] = item;
+        acceptedBatch.push(item);
       });
+
+      if (acceptedBatch.length === 0) return;
 
       // Instant 0ms optimistic local state update on phone camera
       activeResponsesRef.current = nextMap;
       setLocalResponses((prev) => {
         const updated = { ...prev };
-        batch.forEach((item) => {
+        acceptedBatch.forEach((item) => {
           updated[item.studentId] = item;
         });
         return updated;
@@ -5376,7 +5400,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
         type: "scan_delta",
         roomCode,
         questionId: activeQIdRef.current,
-        batch,
+        batch: acceptedBatch,
         phoneConnected: true,
         lastPhonePingAt: now,
       };
@@ -5697,7 +5721,8 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                 const existing =
                   currentRespMap[targetId] ||
                   Object.values(currentRespMap).find((r) => r.cardNumber === d.cardNumber);
-                if (!existing || existing.answer !== d.answer) {
+                // First-scan lock: once scanned, scanning this card again cannot change the answer
+                if (!existing) {
                   validBatch.push({
                     studentId: targetId,
                     cardNumber: d.cardNumber,
@@ -5903,13 +5928,21 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
             {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
           </button>
           <button
-            onClick={() =>
-              setFacingMode(facingMode === "environment" ? "user" : "environment")
+            type="button"
+            onClick={() => setHideNamesOnScanner((prev) => !prev)}
+            className={`p-2 rounded-xl border transition cursor-pointer ${
+              hideNamesOnScanner
+                ? "bg-amber-400/20 border-amber-400/60 text-amber-300"
+                : "bg-slate-800 border-transparent text-slate-200 hover:bg-slate-700"
+            }`}
+            title={
+              hideNamesOnScanner
+                ? "Show student names"
+                : "Hide student names (show only card number and answer)"
             }
-            className="p-2 rounded-xl bg-slate-800 text-slate-200 cursor-pointer"
-            title="Flip Camera"
+            aria-label={hideNamesOnScanner ? "Show student names" : "Hide student names"}
           >
-            <RefreshCw size={16} />
+            {hideNamesOnScanner ? <EyeOff size={16} /> : <Eye size={16} />}
           </button>
         </div>
       </div>
@@ -6015,7 +6048,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                         : "bg-rose-600/95 border-rose-300 text-white"
                     }`}
                   >
-                    {lastScannedBanner.faceUrl && (
+                    {!hideNamesOnScanner && lastScannedBanner.faceUrl && (
                       <img
                         src={lastScannedBanner.faceUrl}
                         alt={lastScannedBanner.name}
@@ -6024,7 +6057,13 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                       />
                     )}
                     <span>{lastScannedBanner.isCorrect ? "✓" : "✗"}</span>
-                    <span className="truncate max-w-[140px]">{lastScannedBanner.name}</span>
+                    {hideNamesOnScanner ? (
+                      <span className="font-mono font-black tabular-nums">
+                        #{String(lastScannedBanner.cardNumber).padStart(2, "0")}
+                      </span>
+                    ) : (
+                      <span className="truncate max-w-[140px]">{lastScannedBanner.name}</span>
+                    )}
                     <span className="font-mono font-black px-1.5 py-0.2 rounded bg-black/25">
                       {lastScannedBanner.answer}
                     </span>
@@ -6040,11 +6079,16 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
               </div>
             )}
 
-            {/* Live AR Bounding Boxes & Floating Student Names (ONLY Name + Answer: Green = Correct, Red = Incorrect, No Card Numbers) */}
+            {/* Live AR Bounding Boxes & Floating Student Tags (Displays Locked First-Scan Answer) */}
             {stickyDetections.map((det) => {
+              const lockedResp =
+                Object.values(activeResponses).find((r) => r.cardNumber === det.cardNumber) ||
+                undefined;
+              const displayedAnswer = lockedResp ? lockedResp.answer : det.answer;
+              const isLocked = Boolean(lockedResp);
               const isCorrect =
                 Boolean(correctAnswerUpper) &&
-                String(det.answer || "").toUpperCase() === correctAnswerUpper;
+                String(displayedAnswer || "").toUpperCase() === correctAnswerUpper;
 
               const boxStyle = isCorrect
                 ? "border-emerald-400 bg-emerald-500/20 shadow-[0_0_24px_rgba(16,185,129,0.55)]"
@@ -6069,9 +6113,16 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                     className={`absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap px-2.5 py-1 rounded-lg border text-xs font-extrabold tracking-tight flex items-center gap-1.5 ${nameTagStyle}`}
                   >
                     <span className="font-black">{isCorrect ? "✓" : "✗"}</span>
-                    <span className="max-w-[180px] truncate">{det.resolvedName}</span>
-                    <span className="font-mono font-black px-1.5 py-0.5 rounded bg-black/25 text-[11px] leading-none">
-                      {det.answer}
+                    {hideNamesOnScanner ? (
+                      <span className="font-mono font-black tabular-nums">
+                        #{String(det.cardNumber).padStart(2, "0")}
+                      </span>
+                    ) : (
+                      <span className="max-w-[180px] truncate">{det.resolvedName}</span>
+                    )}
+                    <span className="font-mono font-black px-1.5 py-0.5 rounded bg-black/25 text-[11px] leading-none inline-flex items-center gap-1">
+                      <span>{displayedAnswer}</span>
+                      {isLocked && <Lock size={10} className="opacity-90" />}
                     </span>
                   </div>
                 </div>
@@ -6289,17 +6340,19 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                     <span className="font-mono text-xs font-bold text-slate-400 tabular-nums shrink-0">
                       #{String(stu.cardNumber).padStart(2, "0")}
                     </span>
-                    <span
-                      className={`text-xs font-bold truncate ${
-                        resp
-                          ? isRespCorrect
-                            ? "text-emerald-400"
-                            : "text-rose-400"
-                          : "text-white"
-                      }`}
-                    >
-                      {stu.name}
-                    </span>
+                    {!hideNamesOnScanner && (
+                      <span
+                        className={`text-xs font-bold truncate ${
+                          resp
+                            ? isRespCorrect
+                              ? "text-emerald-400"
+                              : "text-rose-400"
+                            : "text-white"
+                        }`}
+                      >
+                        {stu.name}
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {(["A", "B", "C", "D"] as AnswerChoice[]).map((letter) => {

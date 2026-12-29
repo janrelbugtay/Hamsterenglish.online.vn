@@ -8010,10 +8010,19 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       if (incoming.isHostSnapshot && Object.keys(incoming.responses).length === 0 && incoming.forceEmptyResponses) {
         mergedResponses = {};
       } else {
-        mergedResponses = {
-          ...(prev.responses || {}),
-          ...incoming.responses,
-        };
+        const nextResp: Record<string, any> = { ...(prev.responses || {}) };
+        Object.entries(incoming.responses).forEach(([k, val]: [string, any]) => {
+          if (!val || typeof val !== "object") return;
+          const existing =
+            nextResp[k] ||
+            Object.values(nextResp).find(
+              (r: any) => typeof r?.cardNumber === "number" && r.cardNumber === val.cardNumber
+            );
+          // First-scan lock: never overwrite an already scanned card unless teacher manually overrides
+          if (existing && !val.isManualOverride) return;
+          nextResp[k] = val;
+        });
+        mergedResponses = nextResp;
       }
     }
 
@@ -12732,11 +12741,20 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
           phoneConnected: true,
         };
         const mergedResponses: Record<string, any> = { ...(prev.responses || {}) };
+        const acceptedBatch: any[] = [];
         for (let i = 0; i < batch.length; i++) {
           const item = batch[i];
           if (item && typeof item.cardNumber === "number") {
             const key = String(item.studentId || `card_${item.cardNumber}`);
+            const existing =
+              mergedResponses[key] ||
+              Object.values(mergedResponses).find(
+                (r: any) => typeof r?.cardNumber === "number" && r.cardNumber === item.cardNumber
+              );
+            // First-scan lock: once scanned for this question, re-scanning cannot change the answer
+            if (existing && !item.isManualOverride) continue;
             mergedResponses[key] = item;
+            acceptedBatch.push(item);
           }
         }
         const nextEntry: Record<string, any> = {
@@ -12750,7 +12768,7 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
         };
         hamscanRoomsMemory.set(activeCode, nextEntry);
 
-        if (!msg.skipHostRelay) {
+        if (!msg.skipHostRelay && acceptedBatch.length > 0) {
           broadcastRoomWs(
             hamscanWsRooms,
             activeCode,
@@ -12758,7 +12776,7 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
               type: "scan_delta",
               roomCode: activeCode,
               questionId: msg.questionId || prev.activeQuestion?.id || "",
-              batch,
+              batch: acceptedBatch,
               phoneConnected: true,
               lastPhonePingAt: now,
               serverNow: now,

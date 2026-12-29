@@ -14,6 +14,7 @@ import {
   Wifi,
   UserCheck,
   UserX,
+  Lock,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -730,17 +731,22 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
                     />
                     <canvas ref={canvasRef} className="hidden" />
 
-                    {/* Live AR Detection Overlays (ONLY Student Name + Answer: Green = Correct, Red = Incorrect, No Card Numbers) */}
+                    {/* Live AR Detection Overlays (Shows Locked First-Scan Answer) */}
                     {detections.map((det) => {
                       const matchedStu = students.find((s) => s.cardNumber === det.cardNumber);
                       if (students.length > 0 && !matchedStu) return null;
                       const displayName = matchedStu?.name || "Student";
+                      const lockedResp =
+                        (matchedStu ? currentResponses[matchedStu.id] : undefined) ||
+                        Object.values(currentResponses).find((r) => r.cardNumber === det.cardNumber);
+                      const displayedAnswer = lockedResp ? lockedResp.answer : det.answer;
+                      const isLocked = Boolean(lockedResp);
                       const correctUpper = String(activeQuestion.correctAnswer || "")
                         .trim()
                         .toUpperCase();
                       const isCorrect =
                         Boolean(correctUpper) &&
-                        String(det.answer || "").toUpperCase() === correctUpper;
+                        String(displayedAnswer || "").toUpperCase() === correctUpper;
                       const boxColor = isCorrect
                         ? "border-emerald-400 bg-emerald-500/20 shadow-[0_0_20px_rgba(16,185,129,0.5)]"
                         : "border-rose-500 bg-rose-500/20 shadow-[0_0_20px_rgba(244,63,94,0.5)]";
@@ -763,8 +769,9 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
                           >
                             <span>{isCorrect ? "✓" : "✗"}</span>
                             <span>{displayName}</span>
-                            <span className="font-mono font-black px-1 rounded bg-black/25">
-                              {det.answer}
+                            <span className="font-mono font-black px-1 rounded bg-black/25 inline-flex items-center gap-0.5">
+                              <span>{displayedAnswer}</span>
+                              {isLocked && <Lock size={9} className="opacity-90" />}
                             </span>
                           </div>
                         </div>
