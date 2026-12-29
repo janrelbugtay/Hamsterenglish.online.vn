@@ -45,6 +45,7 @@ export interface DojoStudent {
   name: string;
   dollars: number;
   number: number; // 1 to 50
+  hamscanCardNumber?: number; // Custom HamScan card number (1 to 60)
   equippedGearId?: string | null;
   avatarStyle?: 'cute' | 'classic';
 }

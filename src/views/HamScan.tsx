@@ -329,20 +329,41 @@ function convertDojoClassesToHamScan(dojoList: DojoClass[]): {
 
     const rawStudents = Array.isArray(cls.students) ? cls.students : [];
     const usedNums = new Set<number>();
+    const resolvedCardNumbers: (number | null)[] = new Array(rawStudents.length).fill(null);
+
+    // Pass 1: Respect explicit host-assigned HamScan card numbers (1..60) first so fallbacks never steal them
     rawStudents.forEach((stu, idx) => {
-      let cardNum =
-        typeof stu.number === "number" && stu.number >= 1 && stu.number <= 60
-          ? stu.number
-          : Math.min(60, idx + 1);
-      if (usedNums.has(cardNum)) {
-        for (let candidate = 1; candidate <= 60; candidate++) {
-          if (!usedNums.has(candidate)) {
-            cardNum = candidate;
-            break;
+      const explicit = Number((stu as any)?.hamscanCardNumber);
+      if (Number.isInteger(explicit) && explicit >= 1 && explicit <= 60 && !usedNums.has(explicit)) {
+        resolvedCardNumbers[idx] = explicit;
+        usedNums.add(explicit);
+      }
+    });
+
+    // Pass 2: Assign remaining students using their existing number (if valid & unused) or lowest free slot (1..60)
+    rawStudents.forEach((stu, idx) => {
+      let cardNum = resolvedCardNumbers[idx];
+      if (cardNum === null) {
+        const fallback =
+          typeof stu.number === "number" &&
+          Number.isInteger(stu.number) &&
+          stu.number >= 1 &&
+          stu.number <= 60
+            ? stu.number
+            : Math.min(60, idx + 1);
+        if (!usedNums.has(fallback)) {
+          cardNum = fallback;
+        } else {
+          cardNum = fallback;
+          for (let candidate = 1; candidate <= 60; candidate++) {
+            if (!usedNums.has(candidate)) {
+              cardNum = candidate;
+              break;
+            }
           }
         }
+        usedNums.add(cardNum);
       }
-      usedNums.add(cardNum);
 
       hsStudents.push({
         id: String(stu.id || `stu-${classId}-${cardNum}`),
@@ -509,6 +530,21 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const [newClassStudentsText, setNewClassStudentsText] = useState<string>("");
   const [showAddClassModal, setShowAddClassModal] = useState<boolean>(false);
   const [addClassAutoOpenRoster, setAddClassAutoOpenRoster] = useState<boolean>(true);
+  const [editingCardStudentId, setEditingCardStudentId] = useState<string | null>(null);
+  const [editingCardValue, setEditingCardValue] = useState<string>("");
+  const [cardEditNotice, setCardEditNotice] = useState<{
+    tone: "saved" | "error";
+    text: string;
+  } | null>(null);
+  const cardEditNoticeTimerRef = useRef<number | null>(null);
+  const cancelCardEditRef = useRef<boolean>(false);
+  useEffect(() => {
+    return () => {
+      if (cardEditNoticeTimerRef.current) {
+        window.clearTimeout(cardEditNoticeTimerRef.current);
+      }
+    };
+  }, []);
   const [folderStore, setFolderStore] = useState<ClassFolderStore>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.classFolders);
@@ -1798,6 +1834,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         name,
         dollars: 0,
         number: idx + 1,
+        hamscanCardNumber: idx + 1,
       }));
     const createdDojo: DojoClass = {
       id: newId,
@@ -2051,13 +2088,20 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     const trimmed = newStudentName.trim();
     if (!trimmed || !activeClass) return;
 
+    const currentResolvedMap = new Map<string, number>();
+    allClassStudents.forEach((s) => currentResolvedMap.set(String(s.id), s.cardNumber));
+
     const nextDojo = dojoClassesRef.current.map((cls) => {
       if (String(cls.id) !== activeClass.id) return cls;
       const existingStudents = Array.isArray(cls.students) ? cls.students : [];
-      const usedNumbers = new Set(
+      const usedNumbers = new Set<number>(
         existingStudents
-          .map((s) => Number(s.number))
-          .filter((n) => Number.isFinite(n) && n >= 1 && n <= 60)
+          .map((s) =>
+            Number.isInteger(Number(s.hamscanCardNumber))
+              ? Number(s.hamscanCardNumber)
+              : currentResolvedMap.get(String(s.id)) ?? Number(s.number)
+          )
+          .filter((n) => Number.isInteger(n) && n >= 1 && n <= 60)
       );
       let nextNum = Math.min(60, existingStudents.length + 1);
       for (let candidate = 1; candidate <= 60; candidate++) {
@@ -2074,7 +2118,8 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
             id: `stu_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             name: trimmed,
             dollars: 0,
-            number: nextNum,
+            number: Math.min(50, nextNum),
+            hamscanCardNumber: nextNum,
           },
         ],
       };
@@ -2092,13 +2137,20 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
       .filter(Boolean);
     if (lines.length === 0) return;
 
+    const currentResolvedMap = new Map<string, number>();
+    allClassStudents.forEach((s) => currentResolvedMap.set(String(s.id), s.cardNumber));
+
     const nextDojo = dojoClassesRef.current.map((cls) => {
       if (String(cls.id) !== activeClass.id) return cls;
       const existingStudents = Array.isArray(cls.students) ? cls.students : [];
-      const usedNumbers = new Set(
+      const usedNumbers = new Set<number>(
         existingStudents
-          .map((s) => Number(s.number))
-          .filter((n) => Number.isFinite(n) && n >= 1 && n <= 60)
+          .map((s) =>
+            Number.isInteger(Number(s.hamscanCardNumber))
+              ? Number(s.hamscanCardNumber)
+              : currentResolvedMap.get(String(s.id)) ?? Number(s.number)
+          )
+          .filter((n) => Number.isInteger(n) && n >= 1 && n <= 60)
       );
       const added = lines.map((name, idx) => {
         let cardNum = Math.min(60, existingStudents.length + idx + 1);
@@ -2113,7 +2165,8 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           id: `stu_${Date.now()}_${idx}`,
           name,
           dollars: 0,
-          number: cardNum,
+          number: Math.min(50, cardNum),
+          hamscanCardNumber: cardNum,
         };
       });
       return {
@@ -2126,6 +2179,119 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     setBulkStudentsText("");
     setShowBulkAddStudents(false);
   };
+
+  const showCardEditNotice = useCallback((tone: "saved" | "error", text: string) => {
+    if (cardEditNoticeTimerRef.current) {
+      window.clearTimeout(cardEditNoticeTimerRef.current);
+    }
+    setCardEditNotice({ tone, text });
+    cardEditNoticeTimerRef.current = window.setTimeout(() => {
+      setCardEditNotice(null);
+      cardEditNoticeTimerRef.current = null;
+    }, tone === "error" ? 4200 : 2600);
+  }, []);
+
+  const handleCommitStudentCardNumber = useCallback(
+    (studentId: string, rawValue: string) => {
+      setEditingCardStudentId(null);
+      if (!activeClass) return;
+
+      const targetStu = allClassStudents.find((s) => s.id === studentId);
+      if (!targetStu) return;
+
+      const cleaned = rawValue.replace(/[^0-9]/g, "").trim();
+      if (!cleaned) {
+        return;
+      }
+      const parsedNum = parseInt(cleaned, 10);
+      if (!Number.isInteger(parsedNum) || parsedNum < 1 || parsedNum > 60) {
+        showCardEditNotice(
+          "error",
+          `Card number must be between #01 and #60. Kept ${targetStu.name} on #${String(targetStu.cardNumber).padStart(2, "0")}.`
+        );
+        return;
+      }
+
+      if (parsedNum === targetStu.cardNumber) {
+        return;
+      }
+
+      // Enforce strict uniqueness within the class — no two students can share the same card number
+      const duplicateStu = allClassStudents.find(
+        (s) => s.id !== studentId && s.cardNumber === parsedNum
+      );
+      if (duplicateStu) {
+        showCardEditNotice(
+          "error",
+          `Card #${String(parsedNum).padStart(2, "0")} is already assigned to ${duplicateStu.name}. No two students can share the same number.`
+        );
+        return;
+      }
+
+      // Lock every student's current resolved cardNumber in this class while updating the edited student
+      const resolvedCardMap = new Map<string, number>();
+      allClassStudents.forEach((s) => {
+        resolvedCardMap.set(String(s.id), s.id === studentId ? parsedNum : s.cardNumber);
+      });
+
+      const nextDojo = dojoClassesRef.current.map((cls) => {
+        if (String(cls.id) !== activeClass.id) return cls;
+        const updatedStudents = (cls.students || []).map((s, idx) => {
+          const fallbackId = `stu-${String(cls.id)}-${
+            typeof s.number === "number" && s.number >= 1 && s.number <= 60
+              ? s.number
+              : Math.min(60, idx + 1)
+          }`;
+          const resolvedNum =
+            resolvedCardMap.get(String(s.id || fallbackId)) ??
+            (Number.isInteger(Number(s.hamscanCardNumber))
+              ? Number(s.hamscanCardNumber)
+              : s.number);
+          return {
+            ...s,
+            hamscanCardNumber: resolvedNum,
+          };
+        });
+        return {
+          ...cls,
+          students: updatedStudents,
+        };
+      });
+
+      persistUpdatedDojoClasses(nextDojo);
+
+      // Keep any in-progress quiz responses for this student aligned with their new card number
+      setSessionResults((prev) => {
+        let changed = false;
+        const nextResults: Record<string, QuestionSessionResult> = {};
+        Object.entries(prev).forEach(([qId, qRes]) => {
+          const existingResp = qRes.responses?.[studentId];
+          if (existingResp && existingResp.cardNumber !== parsedNum) {
+            changed = true;
+            nextResults[qId] = {
+              ...qRes,
+              responses: {
+                ...qRes.responses,
+                [studentId]: {
+                  ...existingResp,
+                  cardNumber: parsedNum,
+                },
+              },
+            };
+          } else {
+            nextResults[qId] = qRes;
+          }
+        });
+        return changed ? nextResults : prev;
+      });
+
+      showCardEditNotice(
+        "saved",
+        `Saved ${targetStu.name} → Card #${String(parsedNum).padStart(2, "0")}`
+      );
+    },
+    [activeClass, allClassStudents, persistUpdatedDojoClasses, showCardEditNotice]
+  );
 
   const handleDeleteStudent = (studentId: string) => {
     if (!activeClass) return;
@@ -2895,6 +3061,8 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
             const themeIdx = Math.max(0, classes.findIndex((c) => c.id === cls.id));
             const theme = getHamScanClassTheme(themeIdx);
             const stuList = students.filter((s) => s.classId === cls.id);
+            const minCard =
+              stuList.length > 0 ? Math.min(...stuList.map((s) => s.cardNumber)) : 0;
             const maxCard =
               stuList.length > 0 ? Math.max(...stuList.map((s) => s.cardNumber)) : 0;
             const currentFid = getFolderIdForClass(cls.id);
@@ -2953,7 +3121,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                     <div className="text-xs text-slate-500 font-medium tabular-nums truncate">
                       {stuList.length} {stuList.length === 1 ? "student" : "students"}
                       {stuList.length > 0 && (
-                        <> · #01–#{String(maxCard).padStart(2, "0")}</>
+                        <> · #{String(minCard).padStart(2, "0")}–#{String(maxCard).padStart(2, "0")}</>
                       )}
                       {query && currentFolderObj && !activeFolder && (
                         <> · {currentFolderObj.name}</>
@@ -3415,7 +3583,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                         {activeClass?.name || "Class"}
                       </h2>
                       <p className="text-xs text-slate-500 tabular-nums">
-                        {allClassStudents.length} {allClassStudents.length === 1 ? "student" : "students"}
+                        {allClassStudents.length} {allClassStudents.length === 1 ? "student" : "students"} · Click any <span className="font-mono font-bold text-blue-600">#</span> badge to edit card number (1–60)
                       </p>
                     </div>
                   </div>
@@ -3453,6 +3621,51 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   </button>
                 </div>
               </div>
+
+              {/* Live Validation / Auto-Save Status Banner for Card Number Edits */}
+              {(() => {
+                let liveWarning: string | null = null;
+                if (editingCardStudentId) {
+                  const cleaned = editingCardValue.replace(/[^0-9]/g, "");
+                  if (cleaned) {
+                    const num = parseInt(cleaned, 10);
+                    if (num < 1 || num > 60) {
+                      liveWarning = "Card number must be between #01 and #60.";
+                    } else {
+                      const conflict = allClassStudents.find(
+                        (s) => s.id !== editingCardStudentId && s.cardNumber === num
+                      );
+                      if (conflict) {
+                        liveWarning = `Card #${String(num).padStart(2, "0")} is already assigned to ${conflict.name} — choose a different number.`;
+                      }
+                    }
+                  }
+                }
+                const bannerTone = liveWarning ? "error" : cardEditNotice?.tone;
+                const bannerText = liveWarning || cardEditNotice?.text;
+                if (!bannerText) return null;
+                return (
+                  <div
+                    className={`rounded-2xl px-4 py-2.5 text-xs sm:text-sm font-bold flex items-center justify-between gap-3 border shadow-2xs shrink-0 ${
+                      bannerTone === "error"
+                        ? "bg-rose-50 border-rose-200 text-rose-700"
+                        : "bg-emerald-50 border-emerald-200 text-emerald-700"
+                    }`}
+                  >
+                    <span>{bannerText}</span>
+                    {!liveWarning && (
+                      <button
+                        type="button"
+                        onClick={() => setCardEditNotice(null)}
+                        className="p-0.5 rounded-lg hover:bg-black/5 cursor-pointer"
+                        aria-label="Dismiss notice"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Optional Inline Add Student / Bulk Paste Bar */}
               {showBulkAddStudents && (
@@ -3501,7 +3714,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                 </div>
               )}
 
-              {/* Projector-Friendly Student Full Name + Card Number Grid */}
+              {/* Projector-Friendly Student Full Name + Editable Card Number Grid */}
               <div className="flex-1 bg-white border border-slate-200 rounded-3xl p-5 sm:p-7 shadow-2xs flex flex-col justify-between gap-6">
                 {allClassStudents.length === 0 ? (
                   <div className="flex-1 py-12 flex flex-col items-center justify-center text-center gap-4">
@@ -3529,30 +3742,111 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   </div>
                 ) : (
                   <div className={`grid ${rosterColsClass} gap-3 sm:gap-4 content-start`}>
-                    {allClassStudents.map((stu) => (
-                      <div
-                        key={stu.id}
-                        className="group px-4 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-white hover:border-slate-300 flex items-center justify-between gap-2.5 transition"
-                      >
-                        <div className="text-base sm:text-lg font-bold text-slate-900 break-words leading-snug flex-1 min-w-0">
-                          {stu.name}
+                    {allClassStudents.map((stu) => {
+                      const isEditingCard = editingCardStudentId === stu.id;
+                      const parsedDraft = parseInt(editingCardValue.replace(/[^0-9]/g, ""), 10);
+                      const isDraftInvalid =
+                        isEditingCard &&
+                        editingCardValue.trim() !== "" &&
+                        (!Number.isInteger(parsedDraft) ||
+                          parsedDraft < 1 ||
+                          parsedDraft > 60 ||
+                          allClassStudents.some(
+                            (other) => other.id !== stu.id && other.cardNumber === parsedDraft
+                          ));
+
+                      return (
+                        <div
+                          key={stu.id}
+                          className={`group px-4 py-3.5 rounded-2xl border flex items-center justify-between gap-2.5 transition ${
+                            isEditingCard
+                              ? isDraftInvalid
+                                ? "border-rose-400 bg-rose-50/40 ring-2 ring-rose-200"
+                                : "border-blue-500 bg-blue-50/30 ring-2 ring-blue-200"
+                              : "border-slate-200 bg-slate-50/70 hover:bg-white hover:border-slate-300"
+                          }`}
+                        >
+                          <div className="text-base sm:text-lg font-bold text-slate-900 break-words leading-snug flex-1 min-w-0">
+                            {stu.name}
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isEditingCard ? (
+                              <div
+                                className={`flex items-center px-2 py-1 rounded-xl border-2 bg-white shadow-xs ${
+                                  isDraftInvalid ? "border-rose-500" : "border-blue-600"
+                                }`}
+                              >
+                                <span
+                                  className={`font-mono text-sm sm:text-base font-black select-none ${
+                                    isDraftInvalid ? "text-rose-600" : "text-blue-600"
+                                  }`}
+                                >
+                                  #
+                                </span>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  maxLength={2}
+                                  autoFocus
+                                  value={editingCardValue}
+                                  onFocus={(e) => e.currentTarget.select()}
+                                  onChange={(e) => {
+                                    const digitsOnly = e.target.value.replace(/[^0-9]/g, "").slice(0, 2);
+                                    setEditingCardValue(digitsOnly);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      cancelCardEditRef.current = true;
+                                      handleCommitStudentCardNumber(stu.id, editingCardValue);
+                                    } else if (e.key === "Escape") {
+                                      e.preventDefault();
+                                      cancelCardEditRef.current = true;
+                                      setEditingCardStudentId(null);
+                                    }
+                                  }}
+                                  onBlur={() => {
+                                    if (cancelCardEditRef.current) {
+                                      cancelCardEditRef.current = false;
+                                      return;
+                                    }
+                                    handleCommitStudentCardNumber(stu.id, editingCardValue);
+                                  }}
+                                  aria-label={`Edit card number for ${stu.name}`}
+                                  className={`w-8 text-center font-mono text-sm sm:text-base font-black tabular-nums focus:outline-none bg-transparent ${
+                                    isDraftInvalid ? "text-rose-700" : "text-slate-900"
+                                  }`}
+                                />
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  cancelCardEditRef.current = false;
+                                  setEditingCardStudentId(stu.id);
+                                  setEditingCardValue(String(stu.cardNumber));
+                                }}
+                                title={`Click to edit card number for ${stu.name} (1–60)`}
+                                aria-label={`Edit card number ${stu.cardNumber} for ${stu.name}`}
+                                className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-mono text-sm sm:text-base font-black tabular-nums shrink-0 flex items-center gap-1 transition cursor-pointer shadow-2xs"
+                              >
+                                <span>#{String(stu.cardNumber).padStart(2, "0")}</span>
+                                <Edit3 size={12} className="opacity-0 group-hover:opacity-90 transition-opacity -mr-0.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteStudent(stu.id)}
+                              title={`Remove ${stu.name}`}
+                              aria-label={`Remove ${stu.name}`}
+                              className="p-1.5 rounded-lg text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer shrink-0"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="px-3 py-1.5 rounded-xl bg-blue-600 text-white font-mono text-sm sm:text-base font-black tabular-nums shrink-0">
-                            #{String(stu.cardNumber).padStart(2, "0")}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteStudent(stu.id)}
-                            title={`Remove ${stu.name}`}
-                            aria-label={`Remove ${stu.name}`}
-                            className="p-1.5 rounded-lg text-slate-300 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer shrink-0"
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

@@ -999,11 +999,20 @@ export const HamScanSetupLobby: React.FC<HamScanSetupLobbyProps> = ({
                                   <Check className="w-3 h-3 stroke-[3.2]" />
                                 </span>
                                 <span
-                                  className={`text-[11px] font-extrabold truncate ${
+                                  className={`text-[11px] font-extrabold truncate flex-1 min-w-0 ${
                                     isIncluded ? "" : "line-through opacity-75"
                                   }`}
                                 >
                                   {stu.name}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-mono font-black px-1.5 py-0.5 rounded-md shrink-0 tabular-nums ${
+                                    isIncluded
+                                      ? "bg-white/90 text-[#0284c7] border border-sky-200"
+                                      : "bg-slate-100 text-slate-400 border border-slate-200"
+                                  }`}
+                                >
+                                  #{String(stu.cardNumber).padStart(2, "0")}
                                 </span>
                               </button>
                             );
