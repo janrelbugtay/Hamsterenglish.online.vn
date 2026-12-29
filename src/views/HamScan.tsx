@@ -37,6 +37,8 @@ import {
   Minus,
   Pause,
   Flag,
+  UserCheck,
+  UserX,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import Confetti from "react-confetti";
@@ -114,6 +116,11 @@ import {
   sliderPosToZoom,
   zoomToSliderPos,
 } from "../utils/cameraZoom";
+import {
+  StudentFaceSnapshot,
+  computeDetectionPortraitQuality,
+  extractStudentFaceSnapshot,
+} from "../utils/hamscanFaceCapture";
 import cardsUpGirlImg from "../assets/images/hamscan_cards_up_girl.jpg";
 
 type NavSection = "live-session" | "classes" | "answer-cards";
@@ -405,6 +412,7 @@ interface CloudRoomState {
     cardNumber: number;
   }[];
   responses: Record<string, ScannedResponse>;
+  faceSnapshots?: Record<string, StudentFaceSnapshot>;
   phoneConnected?: boolean;
   gameStarted?: boolean;
   phoneJoinedAt?: number;
@@ -999,12 +1007,13 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     return generateHamScanRoomCode();
   });
 
-  // Reset student exclusions whenever teacher selects a different class
+  // Reset student exclusions & session-only face snapshots whenever teacher selects a different class
   const prevSelectedClassIdRef = useRef<string>(selectedClassId);
   useEffect(() => {
     if (prevSelectedClassIdRef.current !== selectedClassId) {
       prevSelectedClassIdRef.current = selectedClassId;
       setExcludedStudentIds([]);
+      setFaceSnapshots({});
     }
   }, [selectedClassId]);
 
@@ -1017,6 +1026,8 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   }, []);
 
   const [sessionResults, setSessionResults] = useState<Record<string, QuestionSessionResult>>({});
+  // Session-only student face portraits (in memory only — never written to Firestore or localStorage)
+  const [faceSnapshots, setFaceSnapshots] = useState<Record<string, StudentFaceSnapshot>>({});
   const [phoneConnected, setPhoneConnected] = useState<boolean>(false);
   const [lastPhonePingAt, setLastPhonePingAt] = useState<number | null>(null);
   const lastProcessedCommandNonceRef = useRef<number>(0);
@@ -1641,6 +1652,38 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     []
   );
 
+  // Merge incoming session-only student face snapshots on Host (keeps highest quality per student)
+  const mergeFaceSnapshotsOnHost = useCallback((incomingList: StudentFaceSnapshot[]) => {
+    if (!incomingList || incomingList.length === 0) return;
+    const studentsList = classStudentsRef.current;
+    setFaceSnapshots((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (let i = 0; i < incomingList.length; i++) {
+        const snap = incomingList[i];
+        if (
+          !snap ||
+          typeof snap.cardNumber !== "number" ||
+          typeof snap.dataUrl !== "string" ||
+          !snap.dataUrl.startsWith("data:image/")
+        ) {
+          continue;
+        }
+        const matchedStu = studentsList.find((s) => s.cardNumber === snap.cardNumber);
+        const key = matchedStu ? matchedStu.id : snap.studentId || `card_${snap.cardNumber}`;
+        const existing = next[key];
+        if (!existing || (snap.quality || 0) >= (existing.quality || 0)) {
+          next[key] = {
+            ...snap,
+            studentId: key,
+          };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
+
   // Helper to apply incoming phone state/responses/commands on the Host (ref-backed, zero effect churn)
   const applyIncomingPhoneDataOnHost = useCallback(
     (data: CloudRoomState | null | undefined) => {
@@ -1676,6 +1719,13 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         }
       }
 
+      if (data.faceSnapshots && typeof data.faceSnapshots === "object") {
+        const incomingFaces = Object.values(data.faceSnapshots);
+        if (incomingFaces.length > 0) {
+          mergeFaceSnapshotsOnHost(incomingFaces);
+        }
+      }
+
       if (
         data.remoteCommand &&
         data.remoteCommand.nonce > lastProcessedCommandNonceRef.current
@@ -1705,7 +1755,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         }
       }
     },
-    [applyScanBatchOnHost]
+    [applyScanBatchOnHost, mergeFaceSnapshotsOnHost]
   );
 
   // 2. Persistent Host Realtime Client: Direct Wi-Fi / 4G-5G Hotspot P2P + /ws/hamscan + Adaptive HTTP/Firestore Fallback
@@ -1740,6 +1790,10 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           );
           return;
         }
+        if (msg.type === "face_snapshots" && Array.isArray(msg.snapshots)) {
+          mergeFaceSnapshotsOnHost(msg.snapshots as StudentFaceSnapshot[]);
+          return;
+        }
         if (msg.type === "remote_cmd" && msg.remoteCommand) {
           applyIncomingPhoneDataOnHost({
             roomCode,
@@ -1772,6 +1826,8 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
             bc?.postMessage({ type: "pong_host", roomCode });
           } else if (ev?.data?.type === "scan_delta" && Array.isArray(ev.data.batch)) {
             applyScanBatchOnHost(ev.data.batch as ScannedResponse[], ev.data.questionId, Date.now());
+          } else if (ev?.data?.type === "face_snapshots" && Array.isArray(ev.data.snapshots)) {
+            mergeFaceSnapshotsOnHost(ev.data.snapshots as StudentFaceSnapshot[]);
           } else if (ev?.data?.type === "phone_update" && ev.data.room) {
             applyIncomingPhoneDataOnHost(ev.data.room as CloudRoomState);
           }
@@ -2078,6 +2134,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     qrLobbyOpenedAtRef.current = Date.now();
     setPhoneConnected(false);
     setLastPhonePingAt(null);
+    setFaceSnapshots({});
     setIsRosterFullscreenOverlay(false);
     setRoomCode(freshCode);
     setHostStage("qr-lobby");
@@ -2393,6 +2450,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
           activeQuestion={activeQuestion}
           currentResponses={currentQuestionResult.responses}
           onRecordResponses={handleRecordScannedResponses}
+          onCaptureFaceSnapshots={mergeFaceSnapshotsOnHost}
           allowRescanUpdate={allowRescanUpdate}
           roomCode={roomCode}
           phoneConnected={phoneConnected}
@@ -2956,6 +3014,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
               setQuestions(nextQs);
               setCurrentQuestionIndex(0);
               setSessionResults({});
+              setFaceSnapshots({});
               setShowRevealOverlay(false);
               setShowPodiumOverlay(false);
             }}
@@ -2971,6 +3030,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
               setQuestions(preparedQuestions);
               setCurrentQuestionIndex(0);
               setSessionResults({});
+              setFaceSnapshots({});
               setShowRevealOverlay(false);
               setShowPodiumOverlay(false);
               setIsQuizEndedForPodium(false);
@@ -4731,11 +4791,13 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   students={classStudents}
                   questions={effectiveQuestions}
                   sessionResults={sessionResults}
+                  faceSnapshots={faceSnapshots}
                   onContinue={() => {
                     if (isQuizEndedForPodium) {
                       setShowPodiumOverlay(false);
                       setIsQuizEndedForPodium(false);
                       setIsQuestionOnlyFullScreen(false);
+                      setFaceSnapshots({});
                       setHostStage("setup");
                     } else {
                       handleContinueToNextQuestion();
@@ -4805,6 +4867,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   const [localShowPodium, setLocalShowPodium] = useState<boolean>(false);
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [faceCaptureEnabled, setFaceCaptureEnabled] = useState(true);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [detections, setDetections] = useState<DetectedCardBox[]>([]);
   const [stickyDetections, setStickyDetections] = useState<
@@ -4827,6 +4890,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     cardNumber: number;
     answer: AnswerChoice;
     isCorrect: boolean;
+    faceUrl?: string;
   } | null>(null);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -4853,6 +4917,12 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     Map<number, { answer: AnswerChoice; count: number; seenAt: number }>
   >(new Map());
   const bannerTimeoutRef = useRef<number | null>(null);
+  const faceCaptureEnabledRef = useRef<boolean>(faceCaptureEnabled);
+  faceCaptureEnabledRef.current = faceCaptureEnabled;
+  const capturedFaceQualityRef = useRef<
+    Map<string, { quality: number; capturedAt: number; dataUrl: string }>
+  >(new Map());
+  const faceCaptureInFlightRef = useRef<boolean>(false);
 
   const updateZoomWithToast = useCallback((nextZoom: number) => {
     const clamped = clampCameraZoom(nextZoom);
@@ -5283,6 +5353,56 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   const pushResponsesToCloudRef = useRef(pushResponsesToCloud);
   pushResponsesToCloudRef.current = pushResponsesToCloud;
 
+  // Send session-only student face snapshots to Host via P2P/WebSocket/HTTP memory ONLY (NEVER Firestore!)
+  const pushFaceSnapshotsToHost = useCallback(
+    (batch: StudentFaceSnapshot[]) => {
+      if (!roomCode || batch.length === 0) return;
+      const now = Date.now();
+      const facePacket = {
+        type: "face_snapshots",
+        roomCode,
+        snapshots: batch,
+        phoneConnected: true,
+        lastPhonePingAt: now,
+      };
+
+      const sentRealtime = Boolean(
+        phoneRealtimeRef.current?.sendFromStudent(facePacket, {
+          mirrorToServer: true,
+          queueIfOffline: true,
+        })
+      );
+
+      if (typeof BroadcastChannel !== "undefined") {
+        try {
+          const bc = new BroadcastChannel(`hamscan_net_${roomCode}`);
+          bc.postMessage(facePacket);
+          bc.close();
+        } catch {}
+      }
+
+      if (!sentRealtime) {
+        const snapshotMap: Record<string, StudentFaceSnapshot> = {};
+        batch.forEach((s) => {
+          snapshotMap[s.studentId] = s;
+        });
+        fetch(`/api/hamscan/room/${encodeURIComponent(roomCode)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            roomCode,
+            faceSnapshots: snapshotMap,
+            phoneConnected: true,
+            lastPhonePingAt: now,
+          }),
+        }).catch(() => {});
+      }
+    },
+    [roomCode]
+  );
+  const pushFaceSnapshotsToHostRef = useRef(pushFaceSnapshotsToHost);
+  pushFaceSnapshotsToHostRef.current = pushFaceSnapshotsToHost;
+
   const sendRemoteCommand = (
     type: "reveal" | "next" | "prev" | "reset" | "podium" | "continue" | "close-podium"
   ) => {
@@ -5519,11 +5639,13 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                     responseTimeMs: 1200,
                   });
                   lastBatchCorrect = isCorrect;
+                  const cachedFaceUrl = capturedFaceQualityRef.current.get(targetId)?.dataUrl;
                   setLastScannedBanner({
                     name: targetName,
                     cardNumber: d.cardNumber,
                     answer: d.answer,
                     isCorrect,
+                    faceUrl: cachedFaceUrl,
                   });
                   if (bannerTimeoutRef.current) {
                     window.clearTimeout(bannerTimeoutRef.current);
@@ -5536,6 +5658,72 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
               if (validBatch.length > 0) {
                 playBeepRef.current(lastBatchCorrect);
                 pushResponsesToCloudRef.current(validBatch);
+              }
+
+              // Session-only Podium Face Cam: capture crisp student portrait directly from full-res video
+              if (faceCaptureEnabledRef.current && !faceCaptureInFlightRef.current) {
+                const candidates: Array<{ det: DetectedCardBox; studentId: string }> = [];
+                const qualityMap = capturedFaceQualityRef.current;
+                for (let i = 0; i < confirmedDetections.length && candidates.length < 3; i++) {
+                  const d = confirmedDetections[i];
+                  const matchedStu = currentStudents.find((s) => s.cardNumber === d.cardNumber);
+                  if (currentStudents.length > 0 && !matchedStu) continue;
+                  const targetId = matchedStu?.id || d.studentId || `card_${d.cardNumber}`;
+                  const estQuality = computeDetectionPortraitQuality(d, geom);
+                  const prevCap = qualityMap.get(targetId);
+                  if (
+                    !prevCap ||
+                    (estQuality >= prevCap.quality * 1.2 && now - prevCap.capturedAt >= 2500)
+                  ) {
+                    candidates.push({ det: d, studentId: targetId });
+                  }
+                }
+                if (candidates.length > 0) {
+                  faceCaptureInFlightRef.current = true;
+                  const geomCopy = {
+                    srcX: geom.srcX,
+                    srcY: geom.srcY,
+                    srcW: geom.srcW,
+                    srcH: geom.srcH,
+                  };
+                  void (async () => {
+                    try {
+                      const snapped: StudentFaceSnapshot[] = [];
+                      for (let i = 0; i < candidates.length; i++) {
+                        if (cancelled) break;
+                        const { det, studentId } = candidates[i];
+                        const snap = await extractStudentFaceSnapshot(
+                          video,
+                          det,
+                          geomCopy,
+                          studentId
+                        );
+                        if (snap) {
+                          const prevCap = capturedFaceQualityRef.current.get(studentId);
+                          if (!prevCap || snap.quality >= prevCap.quality) {
+                            capturedFaceQualityRef.current.set(studentId, {
+                              quality: snap.quality,
+                              capturedAt: snap.capturedAt,
+                              dataUrl: snap.dataUrl,
+                            });
+                            snapped.push(snap);
+                          }
+                        }
+                      }
+                      if (!cancelled && snapped.length > 0) {
+                        pushFaceSnapshotsToHostRef.current(snapped);
+                        const latestSnap = snapped[snapped.length - 1];
+                        setLastScannedBanner((prev) =>
+                          prev && prev.cardNumber === latestSnap.cardNumber
+                            ? { ...prev, faceUrl: latestSnap.dataUrl }
+                            : prev
+                        );
+                      }
+                    } finally {
+                      faceCaptureInFlightRef.current = false;
+                    }
+                  })();
+                }
               }
             }
           }
@@ -5623,6 +5811,23 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
               </>
             )}
           </div>
+          <button
+            type="button"
+            onClick={() => setFaceCaptureEnabled((prev) => !prev)}
+            className={`px-2 py-2 rounded-xl border text-[11px] font-bold flex items-center gap-1 transition cursor-pointer ${
+              faceCaptureEnabled
+                ? "bg-emerald-600/25 border-emerald-400/50 text-emerald-300"
+                : "bg-slate-800 border-slate-700 text-slate-400"
+            }`}
+            title={
+              faceCaptureEnabled
+                ? "Face Cam On — capturing student faces for this session's podium"
+                : "Face Cam Off"
+            }
+          >
+            {faceCaptureEnabled ? <UserCheck size={15} /> : <UserX size={15} />}
+            <span className="hidden xs:inline">Faces</span>
+          </button>
           <button
             onClick={() => setSoundEnabled(!soundEnabled)}
             className="p-2 rounded-xl bg-slate-800 text-slate-200 cursor-pointer"
@@ -5742,8 +5947,16 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                         : "bg-rose-600/95 border-rose-300 text-white"
                     }`}
                   >
+                    {lastScannedBanner.faceUrl && (
+                      <img
+                        src={lastScannedBanner.faceUrl}
+                        alt={lastScannedBanner.name}
+                        referrerPolicy="no-referrer"
+                        className="w-6 h-6 rounded-full object-cover border border-white/80 shrink-0"
+                      />
+                    )}
                     <span>{lastScannedBanner.isCorrect ? "✓" : "✗"}</span>
-                    <span className="truncate max-w-[150px]">{lastScannedBanner.name}</span>
+                    <span className="truncate max-w-[140px]">{lastScannedBanner.name}</span>
                     <span className="font-mono font-black px-1.5 py-0.2 rounded bg-black/25">
                       {lastScannedBanner.answer}
                     </span>

@@ -12,6 +12,8 @@ import {
   Check,
   Copy,
   Wifi,
+  UserCheck,
+  UserX,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import {
@@ -36,6 +38,11 @@ import {
   sliderPosToZoom,
   zoomToSliderPos,
 } from "../utils/cameraZoom";
+import {
+  StudentFaceSnapshot,
+  computeDetectionPortraitQuality,
+  extractStudentFaceSnapshot,
+} from "../utils/hamscanFaceCapture";
 
 interface HamScanCameraModalProps {
   isOpen: boolean;
@@ -44,6 +51,7 @@ interface HamScanCameraModalProps {
   activeQuestion: HamScanQuestion;
   currentResponses: Record<string, ScannedResponse>;
   onRecordResponses: (batch: ScannedResponse[]) => void;
+  onCaptureFaceSnapshots?: (batch: StudentFaceSnapshot[]) => void;
   allowRescanUpdate: boolean;
   roomCode: string;
   phoneConnected?: boolean;
@@ -57,12 +65,14 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
   activeQuestion,
   currentResponses,
   onRecordResponses,
+  onCaptureFaceSnapshots,
   allowRescanUpdate,
   roomCode,
   phoneConnected = false,
 }) => {
   const [scanSource, setScanSource] = useState<"phone-pair" | "webcam">("phone-pair");
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [faceCaptureEnabled, setFaceCaptureEnabled] = useState(true);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   const [detections, setDetections] = useState<DetectedCardBox[]>([]);
@@ -228,6 +238,14 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
   allowRescanUpdateRef.current = allowRescanUpdate;
   const onRecordResponsesRef = useRef(onRecordResponses);
   onRecordResponsesRef.current = onRecordResponses;
+  const onCaptureFaceSnapshotsRef = useRef(onCaptureFaceSnapshots);
+  onCaptureFaceSnapshotsRef.current = onCaptureFaceSnapshots;
+  const faceCaptureEnabledRef = useRef(faceCaptureEnabled);
+  faceCaptureEnabledRef.current = faceCaptureEnabled;
+  const capturedFaceQualityRef = useRef<Map<string, { quality: number; capturedAt: number }>>(
+    new Map()
+  );
+  const faceCaptureInFlightRef = useRef<boolean>(false);
   const playScanBeepRef = useRef(playScanBeep);
   playScanBeepRef.current = playScanBeep;
   const lastDetectionsSigRef = useRef<string>("");
@@ -375,6 +393,69 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
                 playScanBeepRef.current();
                 onRecordResponsesRef.current(validBatch);
               }
+
+              // Session-only Podium Face Cam: capture crisp portrait of card holders (non-blocking)
+              if (
+                faceCaptureEnabledRef.current &&
+                onCaptureFaceSnapshotsRef.current &&
+                !faceCaptureInFlightRef.current
+              ) {
+                const candidates: Array<{ det: DetectedCardBox; studentId: string }> = [];
+                const qualityMap = capturedFaceQualityRef.current;
+                for (let i = 0; i < confirmedDetections.length && candidates.length < 3; i++) {
+                  const d = confirmedDetections[i];
+                  const matchedStu = currentStudents.find((s) => s.cardNumber === d.cardNumber);
+                  if (currentStudents.length > 0 && !matchedStu) continue;
+                  const targetId = matchedStu?.id || d.studentId || `card_${d.cardNumber}`;
+                  const estQuality = computeDetectionPortraitQuality(d, geom);
+                  const prevCap = qualityMap.get(targetId);
+                  if (
+                    !prevCap ||
+                    (estQuality >= prevCap.quality * 1.2 && now - prevCap.capturedAt >= 2500)
+                  ) {
+                    candidates.push({ det: d, studentId: targetId });
+                  }
+                }
+                if (candidates.length > 0) {
+                  faceCaptureInFlightRef.current = true;
+                  const geomCopy = {
+                    srcX: geom.srcX,
+                    srcY: geom.srcY,
+                    srcW: geom.srcW,
+                    srcH: geom.srcH,
+                  };
+                  void (async () => {
+                    try {
+                      const snapped: StudentFaceSnapshot[] = [];
+                      for (let i = 0; i < candidates.length; i++) {
+                        if (cancelled) break;
+                        const { det, studentId } = candidates[i];
+                        const snap = await extractStudentFaceSnapshot(
+                          video,
+                          det,
+                          geomCopy,
+                          studentId
+                        );
+                        if (snap) {
+                          const prevCap = capturedFaceQualityRef.current.get(studentId);
+                          if (!prevCap || snap.quality >= prevCap.quality) {
+                            capturedFaceQualityRef.current.set(studentId, {
+                              quality: snap.quality,
+                              capturedAt: snap.capturedAt,
+                            });
+                            snapped.push(snap);
+                          }
+                        }
+                      }
+                      if (!cancelled && snapped.length > 0) {
+                        onCaptureFaceSnapshotsRef.current?.(snapped);
+                      }
+                    } finally {
+                      faceCaptureInFlightRef.current = false;
+                    }
+                  })();
+                }
+              }
             }
           }
         }
@@ -436,6 +517,24 @@ export const HamScanCameraModal: React.FC<HamScanCameraModalProps> = ({
                 <span className="text-white font-bold text-sm">{totalStudents}</span>
               </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setFaceCaptureEnabled((prev) => !prev)}
+              title={
+                faceCaptureEnabled
+                  ? "Face Cam On — automatically captures student faces for this session's podium"
+                  : "Face Cam Off — click to capture student faces for the podium"
+              }
+              className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 border ${
+                faceCaptureEnabled
+                  ? "bg-emerald-600/20 border-emerald-500/50 text-emerald-300 hover:bg-emerald-600/30"
+                  : "bg-slate-800 border-slate-700 text-slate-400 hover:bg-slate-700 hover:text-slate-200"
+              }`}
+            >
+              {faceCaptureEnabled ? <UserCheck size={15} /> : <UserX size={15} />}
+              <span>{faceCaptureEnabled ? "Faces On" : "Faces Off"}</span>
+            </button>
 
             <button
               onClick={() => setSoundEnabled(!soundEnabled)}

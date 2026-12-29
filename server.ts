@@ -8017,14 +8017,62 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
       }
     }
 
+    const sanitizeFaceSnapshot = (raw: any) => {
+      if (!raw || typeof raw !== "object") return null;
+      const cardNumber = Number(raw.cardNumber);
+      const dataUrl = typeof raw.dataUrl === "string" ? raw.dataUrl : "";
+      if (
+        !Number.isInteger(cardNumber) ||
+        cardNumber < 1 ||
+        cardNumber > 100 ||
+        !dataUrl.startsWith("data:image/") ||
+        dataUrl.length > 32000
+      ) {
+        return null;
+      }
+      const studentId =
+        typeof raw.studentId === "string" && raw.studentId.trim()
+          ? raw.studentId.trim().slice(0, 120)
+          : `card_${cardNumber}`;
+      const quality = Number.isFinite(Number(raw.quality))
+        ? Math.max(0, Math.min(2000, Math.round(Number(raw.quality))))
+        : 0;
+      const capturedAt = Number.isFinite(Number(raw.capturedAt))
+        ? Number(raw.capturedAt)
+        : Date.now();
+      return { studentId, cardNumber, dataUrl, quality, capturedAt };
+    };
+
+    let mergedFaceSnapshots: Record<string, any> =
+      incoming.clearFaceSnapshots ? {} : { ...(prev.faceSnapshots || {}) };
+    const acceptedFaceSnapshots: any[] = [];
+    if (incoming.faceSnapshots && typeof incoming.faceSnapshots === "object") {
+      const rawList = Array.isArray(incoming.faceSnapshots)
+        ? incoming.faceSnapshots
+        : Object.values(incoming.faceSnapshots);
+      for (let i = 0; i < rawList.length; i++) {
+        const cleanSnap = sanitizeFaceSnapshot(rawList[i]);
+        if (!cleanSnap) continue;
+        const existingSnap = mergedFaceSnapshots[cleanSnap.studentId];
+        if (!existingSnap || cleanSnap.quality >= (existingSnap.quality || 0)) {
+          if (existingSnap || Object.keys(mergedFaceSnapshots).length < 80) {
+            mergedFaceSnapshots[cleanSnap.studentId] = cleanSnap;
+            acceptedFaceSnapshots.push(cleanSnap);
+          }
+        }
+      }
+    }
+
     const nextEntry: Record<string, any> = {
       ...prev,
       ...incoming,
       roomCode: cleanCode,
       responses: mergedResponses,
+      faceSnapshots: mergedFaceSnapshots,
       updatedAt: Date.now(),
     };
     delete nextEntry.clearResponses;
+    delete nextEntry.clearFaceSnapshots;
     delete nextEntry.isHostSnapshot;
     delete nextEntry.forceEmptyResponses;
 
@@ -8038,7 +8086,24 @@ STRICT VISUAL GROUNDING, PRONOUN & GRAMMAR RULES:
         { type: "host_state", room: nextEntry, serverNow: Date.now() },
         { onlyStudents: true }
       );
-    } else if (incoming.responses || incoming.remoteCommand || incoming.phoneConnected) {
+    } else if (acceptedFaceSnapshots.length > 0 && !incoming.responses && !incoming.remoteCommand) {
+      broadcastRoomWs(
+        hamscanWsRooms,
+        cleanCode,
+        {
+          type: "face_snapshots",
+          roomCode: cleanCode,
+          snapshots: acceptedFaceSnapshots,
+          serverNow: Date.now(),
+        },
+        { onlyHost: true }
+      );
+    } else if (
+      incoming.responses ||
+      incoming.remoteCommand ||
+      incoming.phoneConnected ||
+      acceptedFaceSnapshots.length > 0
+    ) {
       broadcastRoomWs(
         hamscanWsRooms,
         cleanCode,
@@ -12700,6 +12765,79 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
             },
             { onlyHost: true, excludeWs: ws }
           );
+        }
+        return;
+      }
+
+      if (msgType === "face_snapshots") {
+        const rawSnapshots = Array.isArray(msg.snapshots) ? msg.snapshots : [];
+        const validSnapshots: any[] = [];
+        const prev = hamscanRoomsMemory.get(activeCode) || {
+          roomCode: activeCode,
+          questionIndex: 0,
+          totalQuestions: 1,
+          revealed: false,
+          students: [],
+          responses: {},
+          faceSnapshots: {},
+          phoneConnected: true,
+        };
+        const mergedFaces: Record<string, any> = { ...(prev.faceSnapshots || {}) };
+        for (let i = 0; i < rawSnapshots.length; i++) {
+          const raw = rawSnapshots[i];
+          if (!raw || typeof raw !== "object") continue;
+          const cardNumber = Number(raw.cardNumber);
+          const dataUrl = typeof raw.dataUrl === "string" ? raw.dataUrl : "";
+          if (
+            !Number.isInteger(cardNumber) ||
+            cardNumber < 1 ||
+            cardNumber > 100 ||
+            !dataUrl.startsWith("data:image/") ||
+            dataUrl.length > 32000
+          ) {
+            continue;
+          }
+          const studentId =
+            typeof raw.studentId === "string" && raw.studentId.trim()
+              ? raw.studentId.trim().slice(0, 120)
+              : `card_${cardNumber}`;
+          const quality = Number.isFinite(Number(raw.quality))
+            ? Math.max(0, Math.min(2000, Math.round(Number(raw.quality))))
+            : 0;
+          const capturedAt = Number.isFinite(Number(raw.capturedAt))
+            ? Number(raw.capturedAt)
+            : now;
+          const cleanSnap = { studentId, cardNumber, dataUrl, quality, capturedAt };
+          const existing = mergedFaces[studentId];
+          if (!existing || quality >= (existing.quality || 0)) {
+            if (existing || Object.keys(mergedFaces).length < 80) {
+              mergedFaces[studentId] = cleanSnap;
+              validSnapshots.push(cleanSnap);
+            }
+          }
+        }
+        if (validSnapshots.length > 0) {
+          hamscanRoomsMemory.set(activeCode, {
+            ...prev,
+            roomCode: activeCode,
+            faceSnapshots: mergedFaces,
+            phoneConnected: true,
+            lastPhonePingAt: now,
+            updatedAt: now,
+          });
+          if (!msg.skipHostRelay) {
+            broadcastRoomWs(
+              hamscanWsRooms,
+              activeCode,
+              {
+                type: "face_snapshots",
+                roomCode: activeCode,
+                snapshots: validSnapshots,
+                serverNow: now,
+              },
+              { onlyHost: true, excludeWs: ws }
+            );
+          }
         }
         return;
       }
