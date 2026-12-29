@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
+import Confetti from "react-confetti";
 import {
   ArrowRight,
   Award,
@@ -33,6 +34,33 @@ import {
   playRevealWrongSound,
 } from "../utils/hamscanAudio";
 
+const CELEBRATION_COLORS = [
+  "#F59E0B",
+  "#FACC15",
+  "#10B981",
+  "#34D399",
+  "#3B82F6",
+  "#06B6D4",
+  "#F43F5E",
+  "#A855F7",
+  "#FB923C",
+];
+
+function useViewportSize() {
+  const [size, setSize] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== "undefined" ? window.innerWidth : 1280,
+    h: typeof window !== "undefined" ? window.innerHeight : 720,
+  }));
+  useEffect(() => {
+    const onResize = () => {
+      setSize({ w: window.innerWidth, h: window.innerHeight });
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  return size;
+}
+
 /* ============================================================================
  * 1. FULL-SCREEN SEQUENTIAL REVEAL ANSWER OVERLAY (First Student -> Last Student)
  * ============================================================================ */
@@ -46,7 +74,7 @@ interface HamScanRevealOverlayProps {
   onShowPodium: () => void;
   onContinue: () => void;
   onClose: () => void;
-  onSequenceComplete?: (hadCorrect: boolean) => void;
+  onSequenceComplete?: (hadCorrect: boolean, allCorrect?: boolean) => void;
   hasNextQuestion: boolean;
   soundEnabled?: boolean;
   onToggleSound?: () => void;
@@ -101,6 +129,11 @@ export const HamScanRevealOverlay: React.FC<HamScanRevealOverlayProps> = ({
     [orderedEntries]
   );
 
+  const isAllCorrect = useMemo(() => {
+    const answered = orderedEntries.filter((e) => e.answer !== null);
+    return answered.length > 0 && answered.every((e) => e.isCorrect);
+  }, [orderedEntries]);
+
   // Sequential reveal timer: steps smoothly from first student (0) to last student (N-1)
   useEffect(() => {
     setRevealedCount(0);
@@ -123,8 +156,10 @@ export const HamScanRevealOverlay: React.FC<HamScanRevealOverlayProps> = ({
         if (!completedRef.current) {
           completedRef.current = true;
           const anyCorrect = orderedEntries.some((e) => e.isCorrect);
-          playRevealCompleteSound(anyCorrect, soundEnabledRef.current);
-          onSequenceComplete?.(anyCorrect);
+          const answered = orderedEntries.filter((e) => e.answer !== null);
+          const allCorrect = answered.length > 0 && answered.every((e) => e.isCorrect);
+          playRevealCompleteSound(anyCorrect, soundEnabledRef.current, allCorrect);
+          onSequenceComplete?.(anyCorrect, allCorrect);
         }
         return;
       }
@@ -160,7 +195,11 @@ export const HamScanRevealOverlay: React.FC<HamScanRevealOverlayProps> = ({
     setActiveIndex(-1);
     if (!completedRef.current) {
       completedRef.current = true;
-      onSequenceComplete?.(orderedEntries.some((e) => e.isCorrect));
+      const anyCorrect = orderedEntries.some((e) => e.isCorrect);
+      const answered = orderedEntries.filter((e) => e.answer !== null);
+      const allCorrect = answered.length > 0 && answered.every((e) => e.isCorrect);
+      playRevealCompleteSound(anyCorrect, soundEnabledRef.current, allCorrect);
+      onSequenceComplete?.(anyCorrect, allCorrect);
     }
   };
 
@@ -219,6 +258,16 @@ export const HamScanRevealOverlay: React.FC<HamScanRevealOverlayProps> = ({
             <span className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700">
               ✗ {liveWrong}
             </span>
+            {!isAnimating && isAllCorrect && (
+              <motion.span
+                initial={{ scale: 0.7, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                className="px-3 py-1 rounded-lg bg-gradient-to-r from-amber-400 to-yellow-300 border border-amber-500 text-slate-950 font-sans font-black text-xs inline-flex items-center gap-1 shadow-sm"
+              >
+                <Sparkles size={13} />
+                <span>100% ALL CORRECT!</span>
+              </motion.span>
+            )}
           </div>
         </div>
 
@@ -408,10 +457,10 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
 }) => {
   const [showFaces, setShowFaces] = useState<boolean>(true);
   const [failedFaceIds, setFailedFaceIds] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    playPodiumVictoryFanfareSound(soundEnabled);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const viewport = useViewportSize();
+  const [celebrationRunId, setCelebrationRunId] = useState<number>(1);
+  const [isConfettiRecycling, setIsConfettiRecycling] = useState<boolean>(true);
+  const confettiRecycleTimerRef = useRef<number | null>(null);
 
   const faceByCardNumber = useMemo(() => {
     const map = new Map<number, StudentFaceSnapshot>();
@@ -448,7 +497,7 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
     setFailedFaceIds((prev) => (prev[studentId] ? prev : { ...prev, [studentId]: true }));
   };
 
-  const { rankedScores, totalScoredQuestions } = useMemo(() => {
+  const { rankedScores, totalScoredQuestions, perfectCount, isAllPerfect100 } = useMemo(() => {
     // Include every question that has been revealed or has at least 1 recorded response
     const scoredQs = questions.filter((q) => {
       const res = sessionResults[q.id];
@@ -494,8 +543,56 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
       return a.student.cardNumber - b.student.cardNumber;
     });
 
-    return { rankedScores: list, totalScoredQuestions: denominator };
+    const perfect =
+      denominator > 0
+        ? list.filter((s) => s.percentage === 100).length
+        : 0;
+    const answeredList = list.filter((s) => s.answeredCount > 0);
+    const allPerfect =
+      denominator > 0 &&
+      answeredList.length > 0 &&
+      answeredList.every((s) => s.percentage === 100);
+
+    return {
+      rankedScores: list,
+      totalScoredQuestions: denominator,
+      perfectCount: perfect,
+      isAllPerfect100: allPerfect,
+    };
   }, [students, questions, sessionResults]);
+
+  const triggerPodiumCelebration = useCallback(
+    (playSound = true) => {
+      if (playSound) {
+        playPodiumVictoryFanfareSound(soundEnabled, isAllPerfect100);
+      }
+      setCelebrationRunId((id) => id + 1);
+      setIsConfettiRecycling(true);
+      if (confettiRecycleTimerRef.current) {
+        window.clearTimeout(confettiRecycleTimerRef.current);
+      }
+      const burstMs = isAllPerfect100 ? 6800 : 2800;
+      confettiRecycleTimerRef.current = window.setTimeout(() => {
+        setIsConfettiRecycling(false);
+      }, burstMs);
+    },
+    [soundEnabled, isAllPerfect100]
+  );
+
+  // Trigger iconic "TA-DA!" sound + celebration confetti burst on podium open
+  useEffect(() => {
+    playPodiumVictoryFanfareSound(soundEnabled, isAllPerfect100);
+    setIsConfettiRecycling(true);
+    const burstMs = isAllPerfect100 ? 6800 : 2800;
+    confettiRecycleTimerRef.current = window.setTimeout(() => {
+      setIsConfettiRecycling(false);
+    }, burstMs);
+    return () => {
+      if (confettiRecycleTimerRef.current) {
+        window.clearTimeout(confettiRecycleTimerRef.current);
+      }
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const top3 = rankedScores.slice(0, 3);
   const totalStu = rankedScores.length;
@@ -595,6 +692,48 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 h-screen bg-white text-slate-900 flex flex-col overflow-hidden">
+      {/* Celebratory Multi-Wave Confetti Overlay (Extra Grand Dual Cannons on 100% All Correct!) */}
+      <div className="fixed inset-0 z-[75] pointer-events-none overflow-hidden">
+        <Confetti
+          key={`main_${celebrationRunId}`}
+          width={viewport.w}
+          height={viewport.h}
+          recycle={isConfettiRecycling}
+          numberOfPieces={isAllPerfect100 ? 680 : 280}
+          gravity={isAllPerfect100 ? 0.16 : 0.22}
+          initialVelocityY={isAllPerfect100 ? { min: -4, max: 14 } : { min: 2, max: 10 }}
+          colors={CELEBRATION_COLORS}
+        />
+        {isAllPerfect100 && (
+          <>
+            <Confetti
+              key={`cannon_l_${celebrationRunId}`}
+              width={viewport.w}
+              height={viewport.h}
+              recycle={isConfettiRecycling}
+              numberOfPieces={170}
+              gravity={0.2}
+              colors={CELEBRATION_COLORS}
+              confettiSource={{ x: 0, y: viewport.h * 0.72, w: 12, h: 12 }}
+              initialVelocityX={{ min: 5, max: 18 }}
+              initialVelocityY={{ min: -19, max: -7 }}
+            />
+            <Confetti
+              key={`cannon_r_${celebrationRunId}`}
+              width={viewport.w}
+              height={viewport.h}
+              recycle={isConfettiRecycling}
+              numberOfPieces={170}
+              gravity={0.2}
+              colors={CELEBRATION_COLORS}
+              confettiSource={{ x: Math.max(0, viewport.w - 12), y: viewport.h * 0.72, w: 12, h: 12 }}
+              initialVelocityX={{ min: -18, max: -5 }}
+              initialVelocityY={{ min: -19, max: -7 }}
+            />
+          </>
+        )}
+      </div>
+
       {/* Crisp White Top Podium Bar */}
       <div className="px-4 sm:px-6 py-2 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2.5 shrink-0">
         <div className="flex items-center gap-3">
@@ -602,20 +741,43 @@ export const HamScanPodiumOverlay: React.FC<HamScanPodiumOverlayProps> = ({
             <Trophy size={20} />
           </div>
           <div>
-            <h2 className="text-lg sm:text-xl font-black tracking-tight text-slate-900 leading-tight">
-              Class Podium · {classNameLabel}
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg sm:text-xl font-black tracking-tight text-slate-900 leading-tight">
+                Class Podium · {classNameLabel}
+              </h2>
+              {isAllPerfect100 && (
+                <motion.span
+                  initial={{ scale: 0.75, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  className="px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-amber-400 to-yellow-300 border border-amber-500 text-slate-950 text-[11px] font-black inline-flex items-center gap-1 shadow-xs"
+                >
+                  <Sparkles size={12} />
+                  <span>100% ALL CORRECT!</span>
+                </motion.span>
+              )}
+            </div>
             <p className="text-xs font-bold text-slate-500 tabular-nums">
               {totalScoredQuestions}{" "}
               {totalScoredQuestions === 1 ? "Question" : "Questions"} Scored · {students.length} Students ·{" "}
-              <span className="text-emerald-600">
-                {rankedScores.filter((s) => s.percentage === 100 && s.totalScoredQuestions > 0).length} at 100%
-              </span>
+              <span className="text-emerald-600">{perfectCount} at 100%</span>
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => triggerPodiumCelebration(true)}
+            className={`px-3 py-2 rounded-xl border text-xs sm:text-sm font-bold flex items-center gap-1.5 transition cursor-pointer ${
+              isAllPerfect100
+                ? "bg-amber-400 hover:bg-amber-300 border-amber-500 text-slate-950 shadow-xs"
+                : "bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-800"
+            }`}
+            title="Play Ta-Da fanfare and confetti celebration again"
+          >
+            <Sparkles size={15} />
+            <span className="hidden sm:inline">Celebrate</span>
+          </button>
           <button
             type="button"
             onClick={() => setShowFaces((prev) => !prev)}

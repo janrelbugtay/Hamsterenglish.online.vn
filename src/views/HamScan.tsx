@@ -1002,6 +1002,10 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const [allowRescanUpdate] = useState<boolean>(true);
   const [isScannerModalOpen, setIsScannerModalOpen] = useState<boolean>(false);
   const [showConfetti, setShowConfetti] = useState<boolean>(false);
+  const [confettiMode, setConfettiMode] = useState<"normal" | "mega">("normal");
+  const [confettiRecycling, setConfettiRecycling] = useState<boolean>(false);
+  const confettiRecycleTimerRef = useRef<number | null>(null);
+  const confettiHideTimerRef = useRef<number | null>(null);
   const [roomCode, setRoomCode] = useState<string>(() => {
     if (initialUrlRoom) return initialUrlRoom;
     return generateHamScanRoomCode();
@@ -1422,12 +1426,35 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     [activeQuestion, currentQuestionResult.revealed, persistCurrentQuizHistorySnapshot]
   );
 
+  const triggerHostConfetti = useCallback((mode: "normal" | "mega" = "normal") => {
+    if (confettiRecycleTimerRef.current) {
+      window.clearTimeout(confettiRecycleTimerRef.current);
+    }
+    if (confettiHideTimerRef.current) {
+      window.clearTimeout(confettiHideTimerRef.current);
+    }
+    setConfettiMode(mode);
+    setConfettiRecycling(mode === "mega");
+    setShowConfetti(true);
+    if (mode === "mega") {
+      confettiRecycleTimerRef.current = window.setTimeout(() => {
+        setConfettiRecycling(false);
+      }, 6000);
+      confettiHideTimerRef.current = window.setTimeout(() => {
+        setShowConfetti(false);
+      }, 10500);
+    } else {
+      confettiHideTimerRef.current = window.setTimeout(() => {
+        setShowConfetti(false);
+      }, 3600);
+    }
+  }, []);
+
   const handleOpenPodiumOverlay = useCallback(() => {
     setShowRevealOverlay(false);
     setShowPodiumOverlay(true);
-    setShowConfetti(true);
+    setShowConfetti(false);
     persistCurrentQuizHistorySnapshot();
-    window.setTimeout(() => setShowConfetti(false), 3800);
   }, [persistCurrentQuizHistorySnapshot]);
 
   const handleEndQuizToPodium = useCallback(() => {
@@ -2436,8 +2463,48 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   return (
     <div className="min-h-screen w-full bg-slate-100 text-slate-900 flex flex-col font-sans">
       {showConfetti && (
-        <div className="fixed inset-0 z-[70] pointer-events-none">
-          <Confetti recycle={false} numberOfPieces={220} />
+        <div className="fixed inset-0 z-[70] pointer-events-none overflow-hidden">
+          <Confetti
+            width={typeof window !== "undefined" ? window.innerWidth : 1280}
+            height={typeof window !== "undefined" ? window.innerHeight : 720}
+            recycle={confettiMode === "mega" ? confettiRecycling : false}
+            numberOfPieces={confettiMode === "mega" ? 680 : 240}
+            gravity={confettiMode === "mega" ? 0.16 : 0.22}
+          />
+          {confettiMode === "mega" && (
+            <>
+              <Confetti
+                width={typeof window !== "undefined" ? window.innerWidth : 1280}
+                height={typeof window !== "undefined" ? window.innerHeight : 720}
+                recycle={confettiRecycling}
+                numberOfPieces={160}
+                gravity={0.2}
+                confettiSource={{
+                  x: 0,
+                  y: (typeof window !== "undefined" ? window.innerHeight : 720) * 0.72,
+                  w: 12,
+                  h: 12,
+                }}
+                initialVelocityX={{ min: 5, max: 18 }}
+                initialVelocityY={{ min: -19, max: -7 }}
+              />
+              <Confetti
+                width={typeof window !== "undefined" ? window.innerWidth : 1280}
+                height={typeof window !== "undefined" ? window.innerHeight : 720}
+                recycle={confettiRecycling}
+                numberOfPieces={160}
+                gravity={0.2}
+                confettiSource={{
+                  x: Math.max(0, (typeof window !== "undefined" ? window.innerWidth : 1280) - 12),
+                  y: (typeof window !== "undefined" ? window.innerHeight : 720) * 0.72,
+                  w: 12,
+                  h: 12,
+                }}
+                initialVelocityX={{ min: -18, max: -5 }}
+                initialVelocityY={{ min: -19, max: -7 }}
+              />
+            </>
+          )}
         </div>
       )}
 
@@ -4772,10 +4839,11 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   }}
                   onContinue={handleContinueToNextQuestion}
                   onClose={() => setShowRevealOverlay(false)}
-                  onSequenceComplete={(hadCorrect) => {
-                    if (hadCorrect) {
-                      setShowConfetti(true);
-                      window.setTimeout(() => setShowConfetti(false), 3200);
+                  onSequenceComplete={(hadCorrect, allCorrect) => {
+                    if (allCorrect) {
+                      triggerHostConfetti("mega");
+                    } else if (hadCorrect) {
+                      triggerHostConfetti("normal");
                     }
                   }}
                   hasNextQuestion={currentQuestionIndex < effectiveQuestions.length - 1}

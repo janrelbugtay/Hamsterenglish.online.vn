@@ -251,9 +251,113 @@ export function playRevealWrongSound(enabled = true) {
   } catch {}
 }
 
-// 8. Uplifting chord burst when sequential reveal finishes
-export function playRevealCompleteSound(hadCorrect: boolean, enabled = true) {
+// Helper: Soft filtered noise burst for cymbal shimmer / applause sparkle
+function playShimmerBurst(
+  ctx: AudioContext,
+  startTime: number,
+  duration: number,
+  volume: number,
+  filterFreq: number,
+  filterType: BiquadFilterType = "highpass"
+) {
+  const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration));
+  const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < sampleCount; i++) {
+    data[i] = Math.random() * 2 - 1;
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = filterType;
+  filter.frequency.setValueAtTime(filterFreq, startTime);
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.001, startTime);
+  gain.gain.linearRampToValueAtTime(volume, startTime + 0.025);
+  gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  src.start(startTime);
+  src.stop(startTime + duration + 0.02);
+}
+
+// Helper: Iconic brassy orchestral "TA-DA!!" chord synthesizer
+function playTaDaChord(
+  ctx: AudioContext,
+  startTime: number,
+  freqs: number[],
+  duration: number,
+  volume: number,
+  peakFilterFreq: number
+) {
+  const filter = ctx.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.Q.setValueAtTime(1.1, startTime);
+  filter.frequency.setValueAtTime(680, startTime);
+  filter.frequency.exponentialRampToValueAtTime(peakFilterFreq, startTime + 0.055);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(1200, peakFilterFreq * 0.58), startTime + duration);
+  filter.connect(ctx.destination);
+
+  const master = ctx.createGain();
+  master.gain.setValueAtTime(0.001, startTime);
+  master.gain.linearRampToValueAtTime(volume, startTime + 0.022);
+  master.gain.setValueAtTime(volume * 0.88, startTime + Math.min(0.18, duration * 0.35));
+  master.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+  master.connect(filter);
+
+  freqs.forEach((freq, i) => {
+    // Pair slightly detuned sawtooth + clean triangle for warm full horn ensemble texture
+    const detuneCents = i % 2 === 0 ? -5 : 5;
+    const saw = ctx.createOscillator();
+    saw.type = "sawtooth";
+    saw.frequency.setValueAtTime(freq, startTime);
+    saw.detune.setValueAtTime(detuneCents, startTime);
+    const sawGain = ctx.createGain();
+    sawGain.gain.setValueAtTime(0.55 / freqs.length, startTime);
+    saw.connect(sawGain);
+    sawGain.connect(master);
+    saw.start(startTime);
+    saw.stop(startTime + duration + 0.04);
+
+    const tri = ctx.createOscillator();
+    tri.type = "triangle";
+    tri.frequency.setValueAtTime(freq, startTime);
+    const triGain = ctx.createGain();
+    triGain.gain.setValueAtTime(0.65 / freqs.length, startTime);
+    tri.connect(triGain);
+    triGain.connect(master);
+    tri.start(startTime);
+    tri.stop(startTime + duration + 0.04);
+  });
+}
+
+// Helper: Punchy timpani drum accent
+function playTimpaniHit(ctx: AudioContext, startTime: number, startFreq: number, endFreq: number, volume: number) {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(startFreq, startTime);
+  osc.frequency.exponentialRampToValueAtTime(endFreq, startTime + 0.14);
+  gain.gain.setValueAtTime(0.001, startTime);
+  gain.gain.linearRampToValueAtTime(volume, startTime + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.24);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(startTime);
+  osc.stop(startTime + 0.26);
+}
+
+// 8. Uplifting chord burst when sequential reveal finishes (plays Ta-Da flourish on 100% all correct!)
+export function playRevealCompleteSound(hadCorrect: boolean, enabled = true, allCorrect = false) {
   if (!enabled || !hadCorrect) return;
+  if (allCorrect) {
+    playPodiumVictoryFanfareSound(true, true);
+    return;
+  }
   const ctx = getAudioContext();
   if (!ctx) return;
   try {
@@ -276,47 +380,76 @@ export function playRevealCompleteSound(hadCorrect: boolean, enabled = true) {
   } catch {}
 }
 
-// 9. Celebratory Victory Fanfare + Sparkling Chimes for Class Podium
-export function playPodiumVictoryFanfareSound(enabled = true) {
+// 9. Iconic Orchestral "TA-DA!!" Sound Effect for Class Podium (extra sparkling grand celebration on 100% all correct!)
+export function playPodiumVictoryFanfareSound(enabled = true, isAllPerfect = false) {
   if (!enabled) return;
   const ctx = getAudioContext();
   if (!ctx) return;
   try {
     const now = ctx.currentTime;
-    // Fanfare melody: C5 - E5 - G5 - C6 (held) + sparkling high E6 & G6
-    const melody = [
-      { freq: 523.25, t: 0.0, dur: 0.18, vol: 0.15, type: "triangle" as OscillatorType },
-      { freq: 659.25, t: 0.11, dur: 0.18, vol: 0.15, type: "triangle" as OscillatorType },
-      { freq: 783.99, t: 0.22, dur: 0.2, vol: 0.16, type: "triangle" as OscillatorType },
-      { freq: 1046.5, t: 0.34, dur: 0.72, vol: 0.19, type: "triangle" as OscillatorType },
-      // Warm brassy harmony chord under final C6
-      { freq: 523.25, t: 0.34, dur: 0.68, vol: 0.09, type: "sawtooth" as OscillatorType },
-      { freq: 659.25, t: 0.34, dur: 0.68, vol: 0.08, type: "sawtooth" as OscillatorType },
-      { freq: 783.99, t: 0.34, dur: 0.68, vol: 0.08, type: "sawtooth" as OscillatorType },
-      // Confetti bell sparkles
-      { freq: 1318.51, t: 0.5, dur: 0.35, vol: 0.08, type: "sine" as OscillatorType },
-      { freq: 1567.98, t: 0.6, dur: 0.4, vol: 0.09, type: "sine" as OscillatorType },
-      { freq: 2093.0, t: 0.72, dur: 0.45, vol: 0.07, type: "sine" as OscillatorType },
-    ];
 
-    const warmFilter = ctx.createBiquadFilter();
-    warmFilter.type = "lowpass";
-    warmFilter.frequency.setValueAtTime(2400, now);
-    warmFilter.connect(ctx.destination);
+    // Beat 1 — "TA!" (Crisp dominant-chord pickup hit: G4-B4-D5-G5)
+    playTimpaniHit(ctx, now, 138, 92, 0.22);
+    playTaDaChord(
+      ctx,
+      now,
+      [392.0, 493.88, 587.33, 783.99],
+      0.16,
+      0.34,
+      2900
+    );
 
-    melody.forEach(({ freq, t, dur, vol, type }) => {
+    // Beat 2 — "DAAA!!" (Big joyful sustained tonic major chord: C4-G4-C5-E5-G5-C6)
+    const daStart = now + 0.145;
+    playTimpaniHit(ctx, daStart, 185, 118, isAllPerfect ? 0.3 : 0.25);
+    playTaDaChord(
+      ctx,
+      daStart,
+      [261.63, 392.0, 523.25, 659.25, 783.99, 1046.5],
+      isAllPerfect ? 1.35 : 1.05,
+      isAllPerfect ? 0.44 : 0.38,
+      isAllPerfect ? 4200 : 3400
+    );
+
+    // Crisp splash cymbal shimmer right on the "DAAA!" hit
+    playShimmerBurst(ctx, daStart, isAllPerfect ? 0.95 : 0.65, isAllPerfect ? 0.085 : 0.06, 4800, "highpass");
+
+    // Sparkling bell overtones trailing the Ta-Da chord
+    const sparkles = isAllPerfect
+      ? [
+          { freq: 1046.5, t: 0.28, dur: 0.42, vol: 0.1 },
+          { freq: 1318.51, t: 0.36, dur: 0.46, vol: 0.11 },
+          { freq: 1567.98, t: 0.45, dur: 0.52, vol: 0.11 },
+          { freq: 2093.0, t: 0.55, dur: 0.62, vol: 0.12 },
+          { freq: 2637.02, t: 0.66, dur: 0.68, vol: 0.09 },
+          // Extra joyful victory accent burst when everyone gets 100%!
+          { freq: 1567.98, t: 0.88, dur: 0.42, vol: 0.09 },
+          { freq: 2093.0, t: 0.96, dur: 0.65, vol: 0.11 },
+        ]
+      : [
+          { freq: 1318.51, t: 0.34, dur: 0.42, vol: 0.08 },
+          { freq: 1567.98, t: 0.44, dur: 0.46, vol: 0.085 },
+          { freq: 2093.0, t: 0.56, dur: 0.56, vol: 0.075 },
+        ];
+
+    sparkles.forEach(({ freq, t, dur, vol }) => {
       const start = now + t;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = type;
+      osc.type = "sine";
       osc.frequency.setValueAtTime(freq, start);
       gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(vol, start + 0.02);
+      gain.gain.linearRampToValueAtTime(vol, start + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
       osc.connect(gain);
-      gain.connect(type === "sawtooth" ? warmFilter : ctx.destination);
+      gain.connect(ctx.destination);
       osc.start(start);
       osc.stop(start + dur + 0.03);
     });
+
+    // Subtle triumphant second "cheer chime" tail for 100% all-correct celebration mode
+    if (isAllPerfect) {
+      playShimmerBurst(ctx, now + 0.62, 0.72, 0.045, 2200, "bandpass");
+    }
   } catch {}
 }
