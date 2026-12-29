@@ -52,6 +52,7 @@ import { useLanguage } from "./contexts/LanguageContext";
 import { doc, getDoc, setDoc, onSnapshot, increment } from "firebase/firestore";
 import { db, isFirestoreQuotaExhausted, ensureServerQuotaChecked, safeFirestoreWrite } from "./lib/firebase";
 import { setCachedPageVisits, recordGamePlayCount } from "./utils/platformCache";
+import { isStudioViewHiddenForNonAdmin } from "./utils/gamePublishing";
 import { logGamePlayActivity } from "./utils/activityTracker";
 import {
   validateFirestoreConnectionOnce,
@@ -973,7 +974,7 @@ export default function App() {
     const isActiveRoomStudentJoin = Boolean(
       data?.isStudentJoin && (data?.roomCode || data?.scanRoom)
     );
-    if (!isAdmin && publishedGames[view] === false && !isActiveRoomStudentJoin) {
+    if (!isAdmin && isStudioViewHiddenForNonAdmin(view, publishedGames) && !isActiveRoomStudentJoin) {
       setCurrentView("home");
       return;
     }

@@ -26,6 +26,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useLanguage } from "../contexts/LanguageContext";
 import { LanguageSelector } from "./LanguageSelector";
 import { STUDIO_GAMES } from "../data/studioGames";
+import { isStudioGamePublished } from "../utils/gamePublishing";
 import { HamsterBrandLogo } from "./HamsterBrandLogo";
 import { WhatsNewDrawer } from "./WhatsNewDrawer";
 import {
@@ -289,7 +290,7 @@ export function Header({
   const searchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const visibleGames = STUDIO_GAMES.filter(
-      (g) => resolvedIsAdmin || publishedGames[g.id] !== false
+      (g) => resolvedIsAdmin || isStudioGamePublished(g.id, publishedGames)
     );
     if (!q) return visibleGames.slice(0, 6);
     return visibleGames

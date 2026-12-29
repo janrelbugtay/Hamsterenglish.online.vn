@@ -11,6 +11,7 @@ import {
   GAME_CATEGORY_SECTIONS,
   getRecentGameIds,
 } from "../data/studioGames";
+import { isStudioGamePublished } from "../utils/gamePublishing";
 
 import { verifyMultiplayerRoomCode } from "../utils/roomCodeValidator";
 
@@ -158,7 +159,7 @@ function FeaturedGamesSection({
   }, []);
 
   const games = STUDIO_GAMES.filter(
-    (g) => isAdmin || publishedGames[g.id] !== false
+    (g) => isAdmin || isStudioGamePublished(g.id, publishedGames)
   );
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -301,7 +302,7 @@ function FeaturedGamesSection({
                       game={game}
                       delay={idx * 0.06}
                       onViewChange={onViewChange}
-                      isHiddenAdminOnly={isAdmin && publishedGames[game.id] === false}
+                      isHiddenAdminOnly={isAdmin && !isStudioGamePublished(game.id, publishedGames)}
                     />
                   ))}
                 </div>

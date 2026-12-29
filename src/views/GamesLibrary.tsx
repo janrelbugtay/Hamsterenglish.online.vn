@@ -44,6 +44,7 @@ import { GameModeModal, detectOriginalGameMode, PLAYABLE_GAME_OPTIONS, isVideoQu
 import { UNIVERSAL_FORMAT_LIST, UniversalQuestionType } from '../utils/universalGameAdapter';
 import { CreateHomeworkModal } from '../components/CreateHomeworkModal';
 import { openGameInNewTab } from '../utils/gameTabLauncher';
+import { isStudioGamePublished } from '../utils/gamePublishing';
 import { logUserActivity } from '../utils/activityTracker';
 import {
   noiseControlCardImg,
@@ -317,7 +318,9 @@ export const GamesLibrary = ({
     { id: "tic-tac-toe", title: "Tic Tac Toe Battle", icon: ticTacToeCardImg, color: "bg-gray-100 text-gray-800", category: "multiplayer-games" },
   ];
 
-  const gameTemplates = allGameTemplates.filter(g => isAdmin || effectivePublishedGames[g.id] !== false);
+  const gameTemplates = allGameTemplates.filter(
+    (g) => isAdmin || isStudioGamePublished(g.id, effectivePublishedGames)
+  );
 
   useEffect(() => {
     if (user) {

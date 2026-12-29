@@ -20,6 +20,11 @@ import {
 import { isDefaultMockClasses } from "../views/ClassRecord";
 import { recordHammyAuditEntry } from "./hammyMemory";
 import { HammyDepartment } from "./types";
+import { STUDIO_GAMES } from "../data/studioGames";
+import {
+  applyStudioGamePublishState,
+  isStudioGamePublished,
+} from "../utils/gamePublishing";
 
 export interface HammyBridgeContext {
   user: any;
@@ -541,9 +546,12 @@ export async function executeHammyClientTool(
       if (!ctx.isAdmin) {
         return { ok: false, error: "Admin permission required.", summary: "Permission denied" };
       }
-      const entries = Object.entries(ctx.publishedGames || {});
-      const published = entries.filter(([, v]) => v !== false).map(([k]) => k);
-      const hidden = entries.filter(([, v]) => v === false).map(([k]) => k);
+      const published = STUDIO_GAMES.filter((g) =>
+        isStudioGamePublished(g.id, ctx.publishedGames)
+      ).map((g) => g.id);
+      const hidden = STUDIO_GAMES.filter(
+        (g) => !isStudioGamePublished(g.id, ctx.publishedGames)
+      ).map((g) => g.id);
       return {
         ok: true,
         result: { publishedCount: published.length, hiddenCount: hidden.length, published, hidden },
@@ -557,7 +565,7 @@ export async function executeHammyClientTool(
       }
       const appId = String(args.appId || "").trim();
       const published = Boolean(args.published);
-      const updatedMap = { ...(ctx.publishedGames || {}), [appId]: published };
+      const updatedMap = applyStudioGamePublishState(ctx.publishedGames, appId, published);
 
       const writeRes = await safeFirestoreWrite(() =>
         setDoc(

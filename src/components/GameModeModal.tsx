@@ -30,6 +30,7 @@ import { db } from '../lib/firebase';
 import { GameCategoryId } from '../types';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
+import { isStudioGamePublished } from '../utils/gamePublishing';
 import { CreateHomeworkModal } from './CreateHomeworkModal';
 import { UnifiedStudyMode } from './UnifiedStudyMode';
 import {
@@ -720,46 +721,7 @@ export function isGameModePublished(
   modeId: PlayableGameMode,
   publishedMap: Record<string, boolean>
 ): boolean {
-  if (!publishedMap || Object.keys(publishedMap).length === 0) return true;
-  if (publishedMap[modeId] === false) return false;
-  if (modeId === 'treasure-go' && (publishedMap['treasurego'] === false || publishedMap['treasureverse'] === false)) {
-    return false;
-  }
-  if (modeId === 'magic-ball' && publishedMap['magicball'] === false) {
-    return false;
-  }
-  if (modeId === 'listen-up' && publishedMap['listenup'] === false) {
-    return false;
-  }
-  if (modeId === 'sumo' && (publishedMap['sumo-tags'] === false || publishedMap['sumo-showdown'] === false)) {
-    return false;
-  }
-  if (modeId === 'push-wars' && publishedMap['pushwars'] === false) {
-    return false;
-  }
-  if (modeId === 'bubble-sentence-pro' && (publishedMap['bubble-island'] === false || publishedMap['bubblesentencepro'] === false)) {
-    return false;
-  }
-  if (modeId === 'tic-tac-toe' && (publishedMap['tic-tac-toe-battle'] === false || publishedMap['tictactoe'] === false)) {
-    return false;
-  }
-  if (modeId === 'yoga-quiz' && (publishedMap['yoga'] === false || publishedMap['yogaquiz'] === false)) {
-    return false;
-  }
-  if (modeId === 'slap-and-chop' && (publishedMap['slap-chop'] === false || publishedMap['slapandchop'] === false)) {
-    return false;
-  }
-  if (modeId === 'roller-coaster-quiz' && (publishedMap['coasterquiz'] === false || publishedMap['rollercoasterquiz'] === false)) {
-    return false;
-  }
-  if (modeId === 'flashcards-match' && (publishedMap['flashmatch'] === false || publishedMap['flashcardsmatch'] === false)) {
-    return false;
-  }
-  if (modeId === 'hamster-pop-quiz' && (publishedMap['hamsterpop'] === false || publishedMap['hamsterpopquiz'] === false)) {
-    return false;
-  }
-
-  return true;
+  return isStudioGamePublished(modeId, publishedMap);
 }
 
 /**

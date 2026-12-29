@@ -26,30 +26,12 @@ import {
   getUserCreatedGames,
   markUserDeleted,
 } from '../utils/platformCache';
+import { STUDIO_GAMES } from '../data/studioGames';
 import {
-  noiseControlCardImg,
-  hamscanCardImg,
-  treasureGoCardImg,
-  namePickerCardImg,
-  flashcardsCardImg,
-  videoQuizCardImg,
-  phonemicMasterCardImg,
-  mosquitoSlapCardImg,
-  bubblePopCardImg,
-  rollerCoasterQuizCardImg,
-  yogaQuizCardImg,
-  hamsterCombatCardImg,
-  pushWarsCardImg,
-  mysteryBoxCardImg,
-  neonChainCardImg,
-  bubbleIslandCardImg,
-  sharkAttackCardImg,
-  familyFeudCardImg,
-  hamsterPaintballCardImg,
-  ticTacToeCardImg,
-  magicBallCardImg,
-  listenUpCardImg,
-} from '../data/gameCardArt';
+  isStudioGamePublished,
+  applyStudioGamePublishState,
+  STUDIO_GAME_PUBLISH_ALIASES,
+} from '../utils/gamePublishing';
 
 // Helper to safely parse timestamps into epoch milliseconds
 const getTimestampMillis = (val: any): number => {
@@ -330,35 +312,21 @@ const Avatar = ({ src, alt, size = 'md' }: any) => {
   );
 };
 
-// --- APP GAMES CONFIG (Aligned with Home Studio Categories & 3D Artwork) ---
-const APP_GAMES = [
-  // Classroom Tools
-  { id: "squid-game-picker", title: "Name Picker", category: "Classroom Tools", imageUrl: namePickerCardImg, icon: "🎯" },
-  { id: "flashcards-match", title: "Flashcard", category: "Classroom Tools", imageUrl: flashcardsCardImg, icon: "🃏" },
-  { id: "hamster-pop-quiz", title: "Video Quiz", category: "Classroom Tools", imageUrl: videoQuizCardImg, icon: "🎬" },
-  { id: "phonemic-master", title: "Phonemic Master", category: "Classroom Tools", imageUrl: phonemicMasterCardImg, icon: "🗣️" },
-  { id: "sleeping-hamster", title: "Noise Control", category: "Classroom Tools", imageUrl: noiseControlCardImg, icon: "🐹" },
-  // AR Camera Games
-  { id: "hamscan", title: "HamScan", category: "AR Camera Games", imageUrl: hamscanCardImg, icon: "📱" },
-  { id: "treasure-go", title: "TreasureGo", category: "AR Camera Games", imageUrl: treasureGoCardImg, icon: "🧭" },
-  { id: "slap-and-chop", title: "Mosquito Slap", category: "AR Camera Games", imageUrl: mosquitoSlapCardImg, icon: "🦟" },
-  { id: "bubble-pop", title: "Bubble Pop", category: "AR Camera Games", imageUrl: bubblePopCardImg, icon: "🫧" },
-  { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", category: "AR Camera Games", imageUrl: rollerCoasterQuizCardImg, icon: "🎢" },
-  { id: "yoga-quiz", title: "Yoga Quiz", category: "AR Camera Games", imageUrl: yogaQuizCardImg, icon: "🧘" },
-  // Board Trivia & Team Games
-  { id: "sumo", title: "Hamster Combat", category: "Board Trivia & Team Games", imageUrl: hamsterCombatCardImg, icon: "⚔️" },
-  { id: "push-wars", title: "Push Wars", category: "Board Trivia & Team Games", imageUrl: pushWarsCardImg, icon: "💥" },
-  { id: "mystery-box", title: "Mystery Box", category: "Board Trivia & Team Games", imageUrl: mysteryBoxCardImg, icon: "🎁" },
-  { id: "neon-chain", title: "Word Chain", category: "Board Trivia & Team Games", imageUrl: neonChainCardImg, icon: "🔗" },
-  { id: "bubble-sentence-pro", title: "Bubble Island", category: "Board Trivia & Team Games", imageUrl: bubbleIslandCardImg, icon: "🏝️" },
-  { id: "shark-attack", title: "Shark Attack", category: "Board Trivia & Team Games", imageUrl: sharkAttackCardImg, icon: "🦈" },
-  { id: "family-feud", title: "Family Feud", category: "Board Trivia & Team Games", imageUrl: familyFeudCardImg, icon: "👨‍👩‍👧‍👦" },
-  // Multiplayer Games
-  { id: "listen-up", title: "ListenUp!", category: "Multiplayer Games", imageUrl: listenUpCardImg, icon: "🎧" },
-  { id: "magic-ball", title: "Magic Ball", category: "Multiplayer Games", imageUrl: magicBallCardImg, icon: "🔴" },
-  { id: "hamster-paintball", title: "Hamster Paintball", category: "Multiplayer Games", imageUrl: hamsterPaintballCardImg, icon: "🎯" },
-  { id: "tic-tac-toe", title: "Tic Tac Toe Battle", category: "Multiplayer Games", imageUrl: ticTacToeCardImg, icon: "❌" },
-];
+// --- APP GAMES CONFIG (Auto-synced with STUDIO_GAMES so Pháo Đất, Ném Còn & all future games appear automatically) ---
+const ADMIN_CATEGORY_LABELS: Record<string, string> = {
+  'classroom-tools': 'Classroom Tools',
+  'ar-camera': 'AR Camera Games',
+  'board-trivia': 'Board Trivia & Team Games',
+  'multiplayer-games': 'Multiplayer Games',
+};
+
+const APP_GAMES = STUDIO_GAMES.map((g) => ({
+  id: g.id,
+  title: g.title,
+  category: ADMIN_CATEGORY_LABELS[g.category || 'board-trivia'] || 'Board Trivia & Team Games',
+  imageUrl: g.imageUrl,
+  icon: g.icon || '🎮',
+}));
 
 // --- DASHBOARD OVERVIEW ---
 const DashboardOverview = ({ 
@@ -519,7 +487,7 @@ const DashboardOverview = ({
   }, [appCategoryFilter, appSearchQuery]);
 
   const publishedCount = useMemo(
-    () => APP_GAMES.filter((g) => publishedGames[g.id] !== false).length,
+    () => APP_GAMES.filter((g) => isStudioGamePublished(g.id, publishedGames)).length,
     [publishedGames]
   );
 
@@ -691,7 +659,7 @@ const DashboardOverview = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {filteredAppGames.map((game) => {
-            const isGamePublished = publishedGames[game.id] !== false;
+            const isGamePublished = isStudioGamePublished(game.id, publishedGames);
             return (
               <div
                 key={game.id}
@@ -2558,30 +2526,9 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
 
   const toggleGamePublish = async (gameId: string) => {
     try {
-      const isCurrentlyPublished = publishedGames[gameId] !== false;
+      const isCurrentlyPublished = isStudioGamePublished(gameId, publishedGames);
       const nextState = !isCurrentlyPublished;
-      const updated: Record<string, boolean> = {
-        ...publishedGames,
-        [gameId]: nextState
-      };
-      if (gameId === 'hamster-paintball') {
-        updated['hamsterpaintball'] = nextState;
-        updated['paintball'] = nextState;
-      } else if (gameId === 'sumo') {
-        updated['sumo-tags'] = nextState;
-        updated['sumotags'] = nextState;
-      } else if (gameId === 'push-wars') {
-        updated['pushwars'] = nextState;
-      } else if (gameId === 'listen-up') {
-        updated['listenup'] = nextState;
-      } else if (gameId === 'bubble-sentence-pro') {
-        updated['bubble-island'] = nextState;
-        updated['bubblesentencepro'] = nextState;
-      } else if (gameId === 'roller-coaster-quiz') {
-        updated['rollercoasterquiz'] = nextState;
-      } else if (gameId === 'slap-and-chop') {
-        updated['slapandchop'] = nextState;
-      }
+      const updated = applyStudioGamePublishState(publishedGames, gameId, nextState);
       setPublishedGames(updated);
       try {
         localStorage.setItem('publishedGamesV2', JSON.stringify(updated));
@@ -2605,18 +2552,15 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
 
   const publishAllGames = async (publishState: boolean) => {
     try {
-      const updated: Record<string, boolean> = { ...publishedGames };
+      let updated: Record<string, boolean> = { ...publishedGames };
       APP_GAMES.forEach((g) => {
-        updated[g.id] = publishState;
+        updated = applyStudioGamePublishState(updated, g.id, publishState);
       });
-      updated['hamsterpaintball'] = publishState;
-      updated['paintball'] = publishState;
-      updated['sumo-tags'] = publishState;
-      updated['sumotags'] = publishState;
-      updated['bubble-island'] = publishState;
-      updated['bubblesentencepro'] = publishState;
-      updated['rollercoasterquiz'] = publishState;
-      updated['slapandchop'] = publishState;
+      Object.values(STUDIO_GAME_PUBLISH_ALIASES).forEach((aliases) => {
+        aliases.forEach((alias) => {
+          updated[alias] = publishState;
+        });
+      });
 
       setPublishedGames(updated);
       try {
@@ -2631,7 +2575,11 @@ export function AdminDashboard({ onViewChange }: { onViewChange: (view: any, dat
           { merge: true }
         )
       );
-      setSyncMessage(publishState ? 'All 16 Studio apps published!' : 'All Studio apps hidden from non-admins.');
+      setSyncMessage(
+        publishState
+          ? `All ${APP_GAMES.length} Studio apps published!`
+          : `All ${APP_GAMES.length} Studio apps hidden from non-admins.`
+      );
       setTimeout(() => setSyncMessage(null), 4000);
     } catch (error) {
       console.error('Error updating bulk game status:', error);
