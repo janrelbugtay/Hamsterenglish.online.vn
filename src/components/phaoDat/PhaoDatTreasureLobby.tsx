@@ -719,6 +719,28 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
     gamesPickerFilter,
   ]);
 
+  // Preload all 6 Pháo Đất character cutouts immediately on Step 1 so Step 2 character cards appear instantly!
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    PHAO_DAT_CHARACTERS.forEach((c) => {
+      const img = new window.Image();
+      img.decoding = "async";
+      img.src = c.avatarImg;
+    });
+  }, []);
+
+  const handleCharImgError = (e: React.SyntheticEvent<HTMLImageElement>, baseSrc: string) => {
+    const img = e.currentTarget;
+    const retries = Number(img.dataset.retries || "0");
+    if (retries >= 3) return;
+    img.dataset.retries = String(retries + 1);
+    const delayMs = 350 * (retries + 1);
+    window.setTimeout(() => {
+      const sep = baseSrc.includes("?") ? "&" : "?";
+      img.src = `${baseSrc}${sep}retry=${retries + 1}&t=${Date.now()}`;
+    }, delayMs);
+  };
+
   return (
     <MotionConfig reducedMotion="user">
       <div
@@ -1129,6 +1151,9 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
                             <img
                               src={char.avatarImg}
                               alt={char.name}
+                              decoding="async"
+                              fetchPriority="high"
+                              onError={(e) => handleCharImgError(e, char.avatarImg)}
                               className="h-11 sm:h-13 w-auto object-contain"
                             />
                           </div>
@@ -1204,6 +1229,9 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
                               <img
                                 src={char.avatarImg}
                                 alt={char.name}
+                                decoding="async"
+                                fetchPriority="high"
+                                onError={(e) => handleCharImgError(e, char.avatarImg)}
                                 className="h-full w-auto object-contain drop-shadow-[0_8px_12px_rgba(15,23,42,0.24)]"
                               />
                             </div>

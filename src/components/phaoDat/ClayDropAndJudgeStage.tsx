@@ -37,6 +37,21 @@ interface FlyingClayChunk {
   shade: "light" | "mid" | "dark";
 }
 
+interface DetachedClayPiece {
+  id: string;
+  kind: "ribbon" | "chunk";
+  startPts: Point2D[];
+  endPts: Point2D[];
+  thickness: number;
+  whipLift: number;
+  /** For chunky irregular clay clods/lumps */
+  chunkStart?: Point2D;
+  chunkEnd?: Point2D;
+  chunkPoly?: string;
+  chunkScale?: number;
+  chunkRot?: number;
+}
+
 /**
  * Centered courtyard stage coordinates (inside viewBox="0 0 960 430"):
  * - Character stays in the middle (CENTER_X = 480) during throw & impact!
@@ -243,15 +258,208 @@ function buildExplosionChunks(dir: 1 | -1, windSpeed: number, isPowerThrow: bool
   });
 }
 
+/** Deterministic PRNG (0..1) seeded per throw for rich organic variation in detached piece shapes & sizes */
+function createSeededRand(seedInit: number): () => number {
+  let s = Math.floor(Math.abs(seedInit * 9301 + 49297)) % 233280;
+  if (s <= 0) s = 1337;
+  return () => {
+    s = (s * 9301 + 49297) % 233280;
+    return s / 233280;
+  };
+}
+
+function buildDetachedPiece(params: {
+  id: string;
+  archetype: "broken-tip" | "opposite-flank" | "curved-hook" | "bent-elbow" | "splinter" | "chunk";
+  cx: number;
+  cy: number;
+  dir: 1 | -1;
+  mainEndPt: Point2D;
+  maxAllowedLenPx: number;
+  rand: () => number;
+  slotIdx: number;
+}): DetachedClayPiece {
+  const { id, archetype, cx, cy, dir, mainEndPt, maxAllowedLenPx, rand, slotIdx } = params;
+  const clampX = (x: number) => Math.max(36, Math.min(924, x));
+  const clampY = (y: number) => Math.max(248, Math.min(396, y));
+
+  const chunkPolys = [
+    "-15,-7 -6,-14 9,-11 16,-2 11,10 -5,12 -16,4",
+    "-18,-3 -8,-12 7,-13 17,-4 12,9 -3,13 -15,7",
+    "-13,-9 2,-13 14,-5 11,10 -4,11 -14,2",
+    "-17,-5 -4,-11 11,-9 15,3 6,12 -10,10",
+  ];
+
+  // Start detached pieces tucked near the clay saucer rim so they visibly snap & fly outward on BÙM!!
+  const makeStartPts = (count: number, angleOffset: number): Point2D[] =>
+    Array.from({ length: count }, (_, i) => {
+      const u = count > 1 ? i / (count - 1) : 0;
+      const ang = angleOffset + u * 0.55;
+      return {
+        x: cx + Math.cos(ang) * 58,
+        y: cy + Math.sin(ang) * 18,
+      };
+    });
+
+  if (archetype === "chunk") {
+    const sideSign = rand() > 0.42 ? -dir : dir;
+    const distX = 56 + rand() * 145 + slotIdx * 24;
+    const distY = (rand() - 0.35) * 68;
+    const endX = clampX(cx + sideSign * distX);
+    const endY = clampY(cy + 14 + distY);
+    return {
+      id,
+      kind: "chunk",
+      startPts: [],
+      endPts: [],
+      thickness: 12,
+      whipLift: 34 + rand() * 24,
+      chunkStart: { x: cx + sideSign * 26, y: cy + 2 },
+      chunkEnd: { x: endX, y: endY },
+      chunkPoly: chunkPolys[Math.floor(rand() * chunkPolys.length)],
+      chunkScale: 0.72 + rand() * 0.78,
+      chunkRot: (rand() - 0.5) * 140,
+    };
+  }
+
+  // Strictly guarantee every detached ribbon piece is shorter than the longest unbroken piece!
+  const pieceLen = Math.max(26, Math.min(maxAllowedLenPx, 34 + rand() * (maxAllowedLenPx - 30)));
+  const thickness = 8.5 + rand() * 5.2;
+
+  if (archetype === "broken-tip") {
+    // Clearly detached snapped-off tip sitting past a visible 28..44px gap beyond the far tip of the main piece!
+    const gapPx = 28 + rand() * 18;
+    const startX = clampX(mainEndPt.x + dir * gapPx);
+    const canExtendForward =
+      (dir === 1 && startX < 872) || (dir === -1 && startX > 88);
+    const travelDir = canExtendForward ? dir : -dir;
+    const baseY = clampY(mainEndPt.y + (rand() - 0.5) * 28);
+    const arch = (rand() > 0.5 ? 1 : -1) * (10 + rand() * 16);
+    const actualLen = Math.min(pieceLen, canExtendForward ? 95 : 58);
+
+    const endPts: Point2D[] = Array.from({ length: 6 }, (_, i) => {
+      const u = i / 5;
+      return {
+        x: clampX(startX + travelDir * (u * actualLen)),
+        y: clampY(baseY + Math.sin(u * Math.PI) * arch + u * (rand() - 0.5) * 10),
+      };
+    });
+    return {
+      id,
+      kind: "ribbon",
+      startPts: makeStartPts(6, dir === 1 ? -0.2 : Math.PI - 0.3),
+      endPts,
+      thickness,
+      whipLift: 36 + rand() * 20,
+    };
+  }
+
+  if (archetype === "opposite-flank") {
+    // Detached broken piece resting off the OPPOSITE side of the clay pad with a clear gap from the pad & main piece!
+    const startX = clampX(cx - dir * (78 + rand() * 26));
+    const startY = clampY(cy + 16 + (rand() - 0.5) * 22);
+    const swayY = (rand() - 0.5) * 34;
+    const endPts: Point2D[] = Array.from({ length: 6 }, (_, i) => {
+      const u = i / 5;
+      return {
+        x: clampX(startX - dir * (u * pieceLen)),
+        y: clampY(startY + swayY * u + Math.sin(u * Math.PI * 1.4) * (9 + rand() * 8)),
+      };
+    });
+    return {
+      id,
+      kind: "ribbon",
+      startPts: makeStartPts(6, dir === 1 ? Math.PI * 0.85 : -0.15),
+      endPts,
+      thickness: Math.min(13, thickness + 1),
+      whipLift: 28 + rand() * 18,
+    };
+  }
+
+  if (archetype === "curved-hook") {
+    // Distinct C-shaped / crescent broken shard curled off to the side
+    const sideSign = slotIdx % 2 === 0 ? -dir : dir;
+    const anchorX = clampX(cx + sideSign * (92 + rand() * 78));
+    const anchorY = clampY(cy + (rand() > 0.5 ? 30 : -34) + (rand() - 0.5) * 16);
+    const r = Math.max(18, Math.min(38, pieceLen * 0.34));
+    const sweepStart = rand() * Math.PI * 1.4;
+    const sweepSpan = 1.6 + rand() * 1.1;
+    const endPts: Point2D[] = Array.from({ length: 6 }, (_, i) => {
+      const u = i / 5;
+      const a = sweepStart + u * sweepSpan;
+      return {
+        x: clampX(anchorX + Math.cos(a) * r * 1.25),
+        y: clampY(anchorY + Math.sin(a) * r * 0.72),
+      };
+    });
+    return {
+      id,
+      kind: "ribbon",
+      startPts: makeStartPts(6, Math.PI * 0.4 + slotIdx),
+      endPts,
+      thickness,
+      whipLift: 40 + rand() * 18,
+    };
+  }
+
+  if (archetype === "bent-elbow") {
+    // Angled L-bent torn clay segment
+    const sideSign = rand() > 0.5 ? -dir : dir;
+    const ax = clampX(cx + sideSign * (86 + rand() * 96));
+    const ay = clampY(cy + 26 + (rand() - 0.4) * 34);
+    const leg1 = pieceLen * 0.52;
+    const leg2 = pieceLen * 0.44;
+    const bendUp = rand() > 0.5 ? -1 : 1;
+    const endPts: Point2D[] = [
+      { x: ax, y: ay },
+      { x: clampX(ax + sideSign * (leg1 * 0.5)), y: clampY(ay + bendUp * 3) },
+      { x: clampX(ax + sideSign * leg1), y: clampY(ay + bendUp * 6) },
+      { x: clampX(ax + sideSign * (leg1 + 8)), y: clampY(ay + bendUp * (leg2 * 0.45)) },
+      { x: clampX(ax + sideSign * (leg1 + 2)), y: clampY(ay + bendUp * leg2) },
+    ];
+    return {
+      id,
+      kind: "ribbon",
+      startPts: makeStartPts(5, Math.PI * 0.25 + slotIdx * 0.7),
+      endPts,
+      thickness: Math.max(8.5, thickness - 0.6),
+      whipLift: 34 + rand() * 18,
+    };
+  }
+
+  // "splinter": compact tapered curved shard flung outward
+  const angle = -Math.PI * 0.85 + rand() * Math.PI * 1.7;
+  const radius = 84 + rand() * 135;
+  const sx = clampX(cx + Math.cos(angle) * radius);
+  const sy = clampY(cy + Math.sin(angle) * (radius * 0.36) + 12);
+  const len = Math.max(22, Math.min(54, pieceLen * 0.65));
+  const dirAngle = angle + (rand() - 0.5) * 1.1;
+  const endPts: Point2D[] = Array.from({ length: 4 }, (_, i) => {
+    const u = i / 3;
+    return {
+      x: clampX(sx + Math.cos(dirAngle) * len * u),
+      y: clampY(sy + Math.sin(dirAngle) * len * u * 0.55 + Math.sin(u * Math.PI) * 6),
+    };
+  });
+  return {
+    id,
+    kind: "ribbon",
+    startPts: makeStartPts(4, angle),
+    endPts,
+    thickness: 7.5 + rand() * 3.5,
+    whipLift: 44 + rand() * 22,
+  };
+}
+
 function buildExplodedMudGeometry(outcome: ClayDropOutcome) {
   const dir: 1 | -1 = outcome.windDir === -1 ? -1 : 1;
   const cx = CENTER_X + dir * LANDING_OFFSET_X;
   const cy = MUD_ANCHOR_Y;
+  const rand = createSeededRand(outcome.curveSeed);
 
   // Determine which of the 4 authentic Pháo Đất side-rim formations occurs!
   let formation: RimFormation = "straight";
   if (!outcome.isStraight) {
-    // Alternate authentically between curled horseshoe loop around cracked bowl (Ref 3) & dramatic whip-coil!
     formation = Math.floor(outcome.curveSeed) % 2 === 0 ? "curl-around" : "whip-coil";
   } else if (outcome.straightnessScore < 0.87 && outcome.windSpeed >= 18) {
     formation = "curve";
@@ -259,23 +467,22 @@ function buildExplodedMudGeometry(outcome: ClayDropOutcome) {
     formation = "straight";
   }
 
-  // Measurement start right at the clay pad lip on the windward side
-  const stripStartX = cx + dir * 24;
+  // Measurement start right at the outer rim of the exploded clay pad on the windward side
+  const stripStartX = cx + dir * 28;
   const stripStartY = cy + 8;
 
-  // Map 0.5m..10.0m symmetrically to either left (x=42) or right (x=918) of the centered crater
-  const maxReachPx = 342;
+  // Map 0.5m..10.0m symmetrically to either left (x=46) or right (x=914) of the centered crater
+  const maxReachPx = 336;
   const targetLenPx = Math.max(
-    64,
+    68,
     Math.min(maxReachPx, (outcome.measuredMeters / 10.0) * maxReachPx)
   );
-  const clampX = (x: number) => Math.max(38, Math.min(922, x));
+  const clampX = (x: number) => Math.max(42, Math.min(918, x));
   const stripEndX = clampX(stripStartX + dir * targetLenPx);
 
-  // Starting control points for PRIMARY side-rim (hugged tightly around the exploding clay saucer edge!)
+  // Starting control points for the MAIN UNBROKEN side-rim (hugged tightly around the exploding clay saucer edge!)
   const primaryStartPts: Point2D[] = Array.from({ length: 12 }, (_, i) => {
     const u = i / 11;
-    // Starts tucked around the front rim of the clay saucer
     const ang = -Math.PI * 0.25 + u * Math.PI * 0.72;
     return {
       x: cx + dir * (Math.cos(ang) * 76 - 8 + u * 26),
@@ -283,164 +490,164 @@ function buildExplodedMudGeometry(outcome: ClayDropOutcome) {
     };
   });
 
-  // Starting control points for SECONDARY opposite side-rim tail (peels off the opposite side like Ref 1 & 2!)
-  const tailStartPts: Point2D[] = Array.from({ length: 8 }, (_, i) => {
-    const u = i / 7;
-    const ang = Math.PI * 0.75 + u * Math.PI * 0.55;
-    return {
-      x: cx + dir * (Math.cos(ang) * 74),
-      y: cy + Math.sin(ang) * 24 + 6,
-    };
-  });
-
   let primaryEndPts: Point2D[] = [];
-  let tailEndPts: Point2D[] = [];
   let stripEndY = stripStartY;
-  let snappedPiecePath: string | null = null;
   let formationLabel = "Straight Stretched Side";
 
   const seedWave = ((outcome.curveSeed % 10) / 10 - 0.5) * 2; // -1..1
 
   if (formation === "straight") {
     formationLabel = "Straight Line Clay Side";
-    // Long, sleek, subtly organic twisted clay rope shooting straight across the bricks (matches Ref Image 2!)
     const gentleSway = (outcome.driftAmount * 7 + seedWave * 3.5) * dir;
     stripEndY = stripStartY - 4 + gentleSway * 0.25;
+    // Single continuous unbroken clay ribbon starting cleanly at the clay pad edge -> outer tip!
     primaryEndPts = Array.from({ length: 12 }, (_, i) => {
       const u = i / 11;
-      const x =
-        i === 0
-          ? cx - dir * 28
-          : i === 1
-          ? cx + dir * 10
-          : clampX(stripStartX + (stripEndX - stripStartX) * ((i - 1) / 10));
+      const x = clampX(stripStartX + (stripEndX - stripStartX) * u);
       const organicWiggle =
-        i <= 1
-          ? 22 - i * 4
-          : Math.sin(u * Math.PI * 2.2 + seedWave) * (3.5 + outcome.driftAmount * 4.5);
+        Math.sin(u * Math.PI * 2.2 + seedWave) * (3.2 + outcome.driftAmount * 4.2);
       const y = stripStartY + (stripEndY - stripStartY) * u + organicWiggle * (1 - u * 0.35);
-      return { x, y };
-    });
-
-    // Opposite clay rim tail stretches naturally off the back side of the flattened clay pad (matches Ref Image 2!)
-    const tailReach = Math.min(185, 110 + outcome.measuredMeters * 15);
-    tailEndPts = Array.from({ length: 8 }, (_, i) => {
-      const u = i / 7;
-      const x = clampX(cx - dir * (22 + u * tailReach));
-      const y =
-        cy +
-        24 -
-        u * 30 +
-        Math.sin(u * Math.PI * 1.9) * (8 + seedWave * 3);
       return { x, y };
     });
   } else if (formation === "curve") {
     formationLabel = "Curved Wave Clay Side";
-    const archAmp = (28 + outcome.driftAmount * 22) * (seedWave >= 0 ? 1 : -1);
-    stripEndY = stripStartY + archAmp * 0.32;
+    const archAmp = (26 + outcome.driftAmount * 20) * (seedWave >= 0 ? 1 : -1);
+    stripEndY = stripStartY + archAmp * 0.3;
     primaryEndPts = Array.from({ length: 12 }, (_, i) => {
       const u = i / 11;
-      const x =
-        i === 0
-          ? cx - dir * 24
-          : clampX(stripStartX + (stripEndX - stripStartX) * ((i - 0.6) / 10.4));
-      const wave =
-        i === 0
-          ? 20
-          : Math.sin(u * Math.PI * 1.85) * archAmp + Math.sin(u * Math.PI * 3.1) * 6;
+      const x = clampX(stripStartX + (stripEndX - stripStartX) * u);
+      const wave = Math.sin(u * Math.PI * 1.85) * archAmp + Math.sin(u * Math.PI * 3.1) * 5.5;
       return { x, y: stripStartY + wave };
-    });
-
-    tailEndPts = Array.from({ length: 8 }, (_, i) => {
-      const u = i / 7;
-      return {
-        x: clampX(cx - dir * (20 + u * 135)),
-        y: cy + 20 - Math.sin(u * Math.PI * 1.4) * 24 - u * 14,
-      };
     });
   } else if (formation === "curl-around") {
     formationLabel = "Wind-Curled Clay Loop";
-    // Directly mirrors Reference Image 3!
-    // The thick clay side-rim loops all the way around the cracked dark clay bowl shell and hooks back!
     stripEndY = cy - 26;
-    const loopWide = 116 + outcome.driftAmount * 26;
+    const loopWide = 104 + outcome.driftAmount * 24;
     const loopPtsLocal: Array<[number, number]> = [
-      [dir * -34, -44],
-      [dir * 26, -50],
-      [dir * 86, -42],
-      [dir * (loopWide * 0.96), -18],
+      [dir * -26, -42],
+      [dir * 28, -48],
+      [dir * 82, -38],
+      [dir * (loopWide * 0.96), -16],
       [dir * loopWide, 14],
-      [dir * (loopWide * 0.78), 38],
-      [dir * 24, 46],
-      [dir * -44, 44],
-      [dir * -102, 26],
-      [dir * -118, -4],
-      [dir * -92, -32],
-      [dir * -48, -46],
+      [dir * (loopWide * 0.76), 36],
+      [dir * 22, 44],
+      [dir * -42, 40],
+      [dir * -94, 24],
+      [dir * -108, -4],
+      [dir * -84, -30],
+      [dir * -44, -40],
     ];
     primaryEndPts = loopPtsLocal.map(([dx, dy]) => ({
       x: clampX(cx + dx),
       y: cy + dy,
     }));
-
-    // Secondary crossed hook end resting on the far rim (just like Ref Image 3's twisted tip!)
-    tailEndPts = [
-      { x: clampX(cx + dir * 74), y: cy - 42 },
-      { x: clampX(cx + dir * 94), y: cy - 30 },
-      { x: clampX(cx + dir * 116), y: cy - 26 },
-      { x: clampX(cx + dir * 132), y: cy - 16 },
-      { x: clampX(cx + dir * 124), y: cy + 2 },
-      { x: clampX(cx + dir * 108), y: cy + 16 },
-      { x: clampX(cx + dir * 128), y: cy + 24 },
-      { x: clampX(cx + dir * 144), y: cy + 12 },
-    ];
   } else {
     formationLabel = "Wind-Whipped Clay Coil";
-    // Gust blasts side outward partway, then whips it violently back into an S-spiral + snapped clay piece!
-    const reach = Math.max(96, targetLenPx * 1.05);
+    const reach = Math.max(92, targetLenPx * 1.02);
     stripEndY = cy - 22;
     const coilLocal: Array<[number, number]> = [
-      [dir * -20, 18],
-      [dir * 16, 26],
-      [dir * (reach * 0.42), 34],
-      [dir * (reach * 0.76), 44],
-      [dir * (reach * 1.06), 34],
-      [dir * (reach * 1.18), 8],
-      [dir * (reach * 1.06), -20],
-      [dir * (reach * 0.80), -34],
-      [dir * (reach * 0.56), -22],
-      [dir * (reach * 0.62), 2],
-      [dir * (reach * 0.84), 6],
-      [dir * (reach * 0.96), -10],
+      [dir * 16, 22],
+      [dir * (reach * 0.34), 32],
+      [dir * (reach * 0.66), 42],
+      [dir * (reach * 0.96), 34],
+      [dir * (reach * 1.12), 10],
+      [dir * (reach * 1.02), -18],
+      [dir * (reach * 0.76), -32],
+      [dir * (reach * 0.52), -20],
+      [dir * (reach * 0.58), 2],
+      [dir * (reach * 0.78), 8],
+      [dir * (reach * 0.92), -6],
+      [dir * (reach * 0.84), -16],
     ];
     primaryEndPts = coilLocal.map(([dx, dy]) => ({
       x: clampX(cx + dx),
       y: cy + dy,
     }));
-
-    tailEndPts = Array.from({ length: 8 }, (_, i) => {
-      const u = i / 7;
-      return {
-        x: clampX(cx - dir * (22 + u * 92 + Math.sin(u * Math.PI * 1.7) * 18)),
-        y: cy + 18 - u * 26 + Math.cos(u * Math.PI * 2) * 12,
-      };
-    });
-
-    const px = clampX(stripEndX + dir * 24);
-    const py = stripEndY - 6;
-    snappedPiecePath = `M ${px},${py} Q ${clampX(px + dir * 24)},${py - 22} ${clampX(
-      px + dir * 48
-    )},${py + 8} Q ${clampX(px + dir * 56)},${py + 22} ${clampX(px + dir * 38)},${py + 28}`;
   }
 
-  // Authentic Pháo Đất end-to-end measurement path:
-  // - On straight/curve shots, trace end-to-end across the ENTIRE continuous clay side-rim (from far tail tip through the clay rim all the way to the far primary tip)!
-  // - On curled/coiled shots, trace end-to-end accurately along the continuous curved clay side-rim from its true start end to its true far end!
-  const measureControlPts: Point2D[] =
-    formation === "straight" || formation === "curve"
-      ? [...[...tailEndPts].reverse(), ...primaryEndPts.slice(1)]
-      : primaryEndPts;
-  const measureCurve = sampleCurveByArcLength(measureControlPts, 8);
+  // Compute exact true end-to-end arc length of the primary unbroken clay piece
+  const primarySampled = sampleCurveByArcLength(primaryEndPts, 10);
+  const mainEndPt = primaryEndPts[primaryEndPts.length - 1] || { x: stripEndX, y: stripEndY };
+
+  // Build VARIED DETACHED / BROKEN PIECES according to outcome.breakPattern (0, 1, 2, 3, or scattered 4–6 pieces!)
+  // Every detached piece is strictly shorter than the main unbroken piece & separated by a clear visible gap,
+  // and is NEVER included in the measurement!
+  const detachedPieces: DetachedClayPiece[] = [];
+  const maxDetachedLenPx = Math.max(36, Math.min(120, primarySampled.totalLen * 0.62));
+  const pattern = outcome.breakPattern || "unbroken";
+
+  if (!outcome.dogHit && pattern !== "unbroken") {
+    const pickFrom = <T,>(arr: T[]): T => arr[Math.floor(rand() * arr.length)];
+    let archetypes: Array<
+      "broken-tip" | "opposite-flank" | "curved-hook" | "bent-elbow" | "splinter" | "chunk"
+    > = [];
+
+    if (pattern === "one-piece") {
+      archetypes = [pickFrom(["broken-tip", "opposite-flank", "curved-hook", "bent-elbow"])];
+    } else if (pattern === "two-pieces") {
+      const sets: Array<typeof archetypes> = [
+        ["broken-tip", "opposite-flank"],
+        ["opposite-flank", "curved-hook"],
+        ["broken-tip", "chunk"],
+        ["bent-elbow", "opposite-flank"],
+      ];
+      archetypes = pickFrom(sets);
+    } else if (pattern === "three-pieces") {
+      const sets: Array<typeof archetypes> = [
+        ["broken-tip", "opposite-flank", "chunk"],
+        ["opposite-flank", "curved-hook", "splinter"],
+        ["broken-tip", "bent-elbow", "splinter"],
+        ["curved-hook", "opposite-flank", "chunk"],
+      ];
+      archetypes = pickFrom(sets);
+    } else {
+      // "scattered": 4 to 6 broken pieces of wildly varied shapes & sizes!
+      const scatteredCount = Math.max(4, Math.min(6, outcome.detachedCount || 5));
+      const pool: typeof archetypes = [
+        "broken-tip",
+        "opposite-flank",
+        "curved-hook",
+        "bent-elbow",
+        "splinter",
+        "chunk",
+      ];
+      archetypes = Array.from({ length: scatteredCount }, (_, idx) =>
+        idx < 2 ? pool[idx] : pickFrom(pool.slice(2))
+      );
+    }
+
+    archetypes.forEach((arch, idx) => {
+      detachedPieces.push(
+        buildDetachedPiece({
+          id: `detached_${idx}`,
+          archetype: arch,
+          cx,
+          cy,
+          dir,
+          mainEndPt,
+          maxAllowedLenPx: maxDetachedLenPx * (idx === 0 ? 0.92 : 0.72),
+          rand,
+          slotIdx: idx,
+        })
+      );
+    });
+  }
+
+  // AUTHENTIC REAL PHÁO ĐẤT MEASUREMENT RULE:
+  // ONLY measure the SINGLE LONGEST UNBROKEN PIECE from its exact start tip to its exact far tip!
+  // Detached or broken pieces are NEVER bridged across and NEVER added!
+  let measureCurve = primarySampled;
+  let longestPieceId = "primary";
+
+  for (const piece of detachedPieces) {
+    if (piece.kind === "ribbon" && piece.endPts.length >= 2) {
+      const sampled = sampleCurveByArcLength(piece.endPts, 10);
+      if (sampled.totalLen > measureCurve.totalLen) {
+        measureCurve = sampled;
+        longestPieceId = piece.id;
+      }
+    }
+  }
 
   return {
     dir,
@@ -455,10 +662,9 @@ function buildExplodedMudGeometry(outcome: ClayDropOutcome) {
     stripEndY,
     primaryStartPts,
     primaryEndPts,
-    tailStartPts,
-    tailEndPts,
+    detachedPieces,
+    longestPieceId,
     measureCurve,
-    snappedPiecePath,
     chunks: buildExplosionChunks(dir, outcome.windSpeed, outcome.activePowerUp?.id === "power-throw"),
   };
 }
@@ -847,25 +1053,38 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
       ),
     [geom, combinedRimT]
   );
-  const tailMorphed = useMemo(
-    () =>
-      morphWhipSpline(
-        geom.tailStartPts,
-        geom.tailEndPts,
-        combinedRimT,
-        geom.formation === "curl-around" ? 34 : 28
-      ),
-    [geom, combinedRimT]
-  );
 
   const primaryRopePath = useMemo(
     () => pointsToSmoothSvgPath(primaryMorphed.pts),
     [primaryMorphed.pts]
   );
-  const tailRopePath = useMemo(
-    () => pointsToSmoothSvgPath(tailMorphed.pts),
-    [tailMorphed.pts]
-  );
+
+  const detachedRenderables = useMemo(() => {
+    return geom.detachedPieces.map((piece) => {
+      if (piece.kind === "chunk" && piece.chunkStart && piece.chunkEnd) {
+        const eased = easeOutCubic(combinedRimT);
+        const arc = Math.sin(combinedRimT * Math.PI) * piece.whipLift;
+        const x = piece.chunkStart.x + (piece.chunkEnd.x - piece.chunkStart.x) * eased;
+        const y = piece.chunkStart.y + (piece.chunkEnd.y - piece.chunkStart.y) * eased - arc;
+        const rot = (piece.chunkRot || 0) * eased;
+        return {
+          piece,
+          kind: "chunk" as const,
+          x,
+          y,
+          rot,
+          airborne: arc,
+        };
+      }
+      const morphed = morphWhipSpline(piece.startPts, piece.endPts, combinedRimT, piece.whipLift);
+      return {
+        piece,
+        kind: "ribbon" as const,
+        pathD: pointsToSmoothSvgPath(morphed.pts),
+        airborne: morphed.avgAirborne,
+      };
+    });
+  }, [geom.detachedPieces, combinedRimT]);
 
   // Split-shell explosion progress (0 -> 1 during IMPACT)
   const splitProg = phase === "IMPACT" ? easeOutCubic(Math.min(1, impactT * 1.15)) : 1;
@@ -918,12 +1137,18 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
       ? "Oh no! The puppy!!"
       : "Hit the puppy! 0.0 m!"
     : phase === "MEASURING"
-    ? "Measuring..."
+    ? geom.detachedPieces.length > 0
+      ? "Longest piece only..."
+      : "Measuring..."
+    : geom.detachedPieces.length > 0
+    ? outcome.measuredMeters >= 8.5
+      ? "Huge unbroken piece!"
+      : "Longest unbroken!"
     : !outcome.isStraight
     ? "Wind curled it!"
     : outcome.measuredMeters >= 9.0
     ? "LEGENDARY!"
-    : "Clean straight line!";
+    : "Clean unbroken!";
 
   // 0% Puppy walking & impact cartoon animation transforms
   const dogStartX = geom.dir === 1 ? 885 : 75;
@@ -1485,39 +1710,94 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
                   </g>
                 )}
 
-                {/* 3B. REAL-TIME 60FPS WHIPPING DETACHED CLAY SIDE-RIM ("DÂY PHÁO")!
-                    Visibly rips off the saucer on BÙM!! and morphs live into Straight / Curve / Loop / Coil! */}
+                {/* 3B. REAL-TIME 60FPS WHIPPING CLAY SIDE-RIM + VARIED DETACHED PIECES!
+                    Only the SINGLE LONGEST UNBROKEN piece is ever measured; broken/detached pieces are clearly separated and never counted! */}
                 {combinedRimT > 0.01 && (
                   <g>
-                    {/* Opposite side-rim tail */}
-                    <SculptedClayRope
-                      pathD={tailRopePath}
-                      thickness={geom.formation === "curl-around" ? 13 : 12.5}
-                      airborneOffset={tailMorphed.avgAirborne}
-                      mudColors={outcome.mud.colors}
-                    />
-                    {/* Main measured clay side-rim */}
+                    {/* Varied detached / broken pieces (0, 1, 2, 3, or scattered chunks/hooks/splinters) — dimmed slightly during measuring so students clearly see they are excluded! */}
+                    {detachedRenderables.map((item) => {
+                      const isExcludedDim =
+                        (phase === "MEASURING" || phase === "CERTIFIED") &&
+                        item.piece.id !== geom.longestPieceId;
+                      if (item.kind === "chunk") {
+                        const shadowY = 5 + Math.min(18, item.airborne * 0.55);
+                        return (
+                          <g
+                            key={item.piece.id}
+                            opacity={isExcludedDim ? 0.68 : 1}
+                            style={{ transition: "opacity 280ms ease-out" }}
+                          >
+                            <g
+                              transform={`translate(${item.x.toFixed(1)}, ${(
+                                item.y + shadowY
+                              ).toFixed(1)}) rotate(${item.rot.toFixed(1)}) scale(${(
+                                item.piece.chunkScale || 1
+                              ).toFixed(2)})`}
+                            >
+                              <polygon
+                                points={item.piece.chunkPoly}
+                                fill="rgba(24, 9, 2, 0.36)"
+                              />
+                            </g>
+                            <g
+                              transform={`translate(${item.x.toFixed(1)}, ${item.y.toFixed(
+                                1
+                              )}) rotate(${item.rot.toFixed(1)}) scale(${(
+                                item.piece.chunkScale || 1
+                              ).toFixed(2)})`}
+                            >
+                              <polygon
+                                points={item.piece.chunkPoly}
+                                fill={outcome.mud.colors.primary}
+                                stroke="#271206"
+                                strokeWidth="3.2"
+                                strokeLinejoin="round"
+                              />
+                              <path
+                                d="M -8,-5 Q 0,-9 8,-4"
+                                fill="none"
+                                stroke={outcome.mud.colors.rim}
+                                strokeWidth="2.4"
+                                strokeLinecap="round"
+                                opacity="0.68"
+                              />
+                            </g>
+                          </g>
+                        );
+                      }
+
+                      return (
+                        <g
+                          key={item.piece.id}
+                          opacity={isExcludedDim ? 0.72 : 1}
+                          style={{ transition: "opacity 280ms ease-out" }}
+                        >
+                          <SculptedClayRope
+                            pathD={item.pathD}
+                            thickness={item.piece.thickness}
+                            airborneOffset={item.airborne}
+                            mudColors={outcome.mud.colors}
+                          />
+                        </g>
+                      );
+                    })}
+
+                    {/* Single longest unbroken clay side-rim (measured end-to-end!) */}
                     <SculptedClayRope
                       pathD={primaryRopePath}
                       thickness={geom.formation === "curl-around" ? 15.5 : 15}
                       airborneOffset={primaryMorphed.avgAirborne}
                       mudColors={outcome.mud.colors}
                       greenGlowOpacity={
-                        isLuckyBreeze && phase === "PEEL" ? 0.34 * (1 - peelT * 0.65) : 0
+                        isLuckyBreeze && phase === "PEEL"
+                          ? 0.34 * (1 - peelT * 0.65)
+                          : (phase === "MEASURING" || phase === "CERTIFIED") &&
+                            geom.detachedPieces.length > 0 &&
+                            geom.longestPieceId === "primary"
+                          ? 0.22
+                          : 0
                       }
                     />
-
-                    {/* Snapped end chunk on extreme wind whip-coil */}
-                    {geom.snappedPiecePath && peelT > 0.62 && (
-                      <g opacity={Math.min(1, (peelT - 0.62) / 0.38)}>
-                        <SculptedClayRope
-                          pathD={geom.snappedPiecePath}
-                          thickness={10.5}
-                          airborneOffset={0}
-                          mudColors={outcome.mud.colors}
-                        />
-                      </g>
-                    )}
                   </g>
                 )}
 

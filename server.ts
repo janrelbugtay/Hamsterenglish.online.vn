@@ -11138,11 +11138,16 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
   // =========================================================================
   // FORM3D DIRECT 3D .GLB UPLOAD & CHARACTER LIBRARY PERSISTENCE
   // =========================================================================
-  const FORM3D_GLB_DIR = path.resolve("./public/uploads/form3d-glb");
-  app.use("/uploads/form3d-glb", express.static(FORM3D_GLB_DIR));
+  const SERVER_DIR = typeof __dirname !== "undefined" ? __dirname : process.cwd();
+  const PUBLIC_DIR = fs.existsSync(path.resolve("./public"))
+    ? path.resolve("./public")
+    : path.resolve(SERVER_DIR, "..", "public");
 
-  const PUBLIC_MODELS_DIR = path.resolve("./public/models");
-  const gzippedGlbCache = new Map<string, { buf: Buffer; size: number }>();
+  const FORM3D_GLB_DIR = path.join(PUBLIC_DIR, "uploads", "form3d-glb");
+  app.use("/uploads/form3d-glb", express.static(FORM3D_GLB_DIR, { maxAge: "7d", etag: true }));
+
+  const PUBLIC_MODELS_DIR = path.join(PUBLIC_DIR, "models");
+  const compressedGlbCache = new Map<string, { buf: Buffer; size: number }>();
 
   app.get("/models/:fileName", (req, res, next) => {
     const rawName = String(req.params.fileName || "");
@@ -11151,48 +11156,69 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     }
     const safeName = path.basename(rawName);
     const filePath = path.join(PUBLIC_MODELS_DIR, safeName);
-    if (!fs.existsSync(filePath)) {
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(filePath);
+      if (!stat.isFile()) return next();
+    } catch {
       return next();
     }
 
-    const acceptsGzip = String(req.headers["accept-encoding"] || "").includes("gzip");
+    const acceptEnc = String(req.headers["accept-encoding"] || "");
+    const enc: "br" | "gzip" | "identity" = acceptEnc.includes("br")
+      ? "br"
+      : acceptEnc.includes("gzip")
+      ? "gzip"
+      : "identity";
+
     res.setHeader("Content-Type", "model/gltf-binary");
     res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
     res.setHeader("Vary", "Accept-Encoding");
 
-    if (!acceptsGzip) {
+    if (enc === "identity") {
       return res.sendFile(filePath);
     }
 
-    const cached = gzippedGlbCache.get(safeName);
+    const cacheKey = `${safeName}:${enc}:${Math.floor(stat.mtimeMs)}`;
+    const cached = compressedGlbCache.get(cacheKey);
     if (cached) {
-      res.setHeader("Content-Encoding", "gzip");
+      res.setHeader("Content-Encoding", enc);
       res.setHeader("Content-Length", String(cached.buf.length));
       return res.send(cached.buf);
     }
 
     fs.readFile(filePath, (readErr, rawBuf) => {
       if (readErr || !rawBuf) return next();
-      zlib.gzip(rawBuf, { level: 1 }, (zipErr, gzBuf) => {
-        if (zipErr || !gzBuf) {
+      const onCompressed = (zipErr: Error | null, compBuf?: Buffer) => {
+        if (zipErr || !compBuf) {
           return res.send(rawBuf);
         }
-        if (gzippedGlbCache.size >= 24) {
-          const oldestKey = gzippedGlbCache.keys().next().value;
-          if (oldestKey) gzippedGlbCache.delete(oldestKey);
+        if (compressedGlbCache.size >= 28) {
+          const oldestKey = compressedGlbCache.keys().next().value;
+          if (oldestKey) compressedGlbCache.delete(oldestKey);
         }
-        gzippedGlbCache.set(safeName, { buf: gzBuf, size: gzBuf.length });
-        res.setHeader("Content-Encoding", "gzip");
-        res.setHeader("Content-Length", String(gzBuf.length));
-        return res.send(gzBuf);
-      });
+        compressedGlbCache.set(cacheKey, { buf: compBuf, size: compBuf.length });
+        res.setHeader("Content-Encoding", enc);
+        res.setHeader("Content-Length", String(compBuf.length));
+        return res.send(compBuf);
+      };
+
+      if (enc === "br") {
+        zlib.brotliCompress(
+          rawBuf,
+          { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } },
+          onCompressed
+        );
+      } else {
+        zlib.gzip(rawBuf, { level: 6 }, onCompressed);
+      }
     });
   });
 
   app.use(
     "/models",
     express.static(PUBLIC_MODELS_DIR, {
-      maxAge: "7d",
+      maxAge: "365d",
       immutable: true,
       setHeaders: (res, filePath) => {
         if (filePath.endsWith(".glb")) {
@@ -11331,19 +11357,46 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
 
   // Serve /images, /videos, and /favicon.png directly from Express before Vite middleware
   // so image requests never stall behind Vite compilation in dev or break under production cwd differences.
-  const SERVER_DIR = typeof __dirname !== "undefined" ? __dirname : process.cwd();
-  const PUBLIC_DIR = fs.existsSync(path.resolve("./public"))
-    ? path.resolve("./public")
-    : path.resolve(SERVER_DIR, "..", "public");
+  // Also transparently negotiate pre-built WebP twins (~8x-12x smaller) whenever the browser accepts image/webp!
   const PUBLIC_IMAGES_DIR = path.join(PUBLIC_DIR, "images");
+  const PUBLIC_WEBP_IMAGES_DIR = path.join(PUBLIC_DIR, ".webp-cache", "images");
   const PUBLIC_VIDEOS_DIR = path.join(PUBLIC_DIR, "videos");
   if (fs.existsSync(PUBLIC_IMAGES_DIR)) {
+    app.use("/images", (req, res, next) => {
+      if (req.method !== "GET" && req.method !== "HEAD") return next();
+      const accept = String(req.headers.accept || "");
+      if (accept.includes("image/webp") && fs.existsSync(PUBLIC_WEBP_IMAGES_DIR)) {
+        try {
+          const decodedPath = decodeURIComponent(req.path || "");
+          if (decodedPath && !decodedPath.includes("..") && /\.(png|jpe?g)$/i.test(decodedPath)) {
+            const relClean = decodedPath.replace(/^\/+/, "");
+            const webpFile = path.resolve(PUBLIC_WEBP_IMAGES_DIR, `${relClean}.webp`);
+            if (
+              webpFile.startsWith(PUBLIC_WEBP_IMAGES_DIR + path.sep) &&
+              fs.existsSync(webpFile)
+            ) {
+              res.setHeader("Content-Type", "image/webp");
+              res.setHeader("Vary", "Accept");
+              res.setHeader("Cache-Control", "public, max-age=604800, stale-while-revalidate=86400");
+              return res.sendFile(webpFile);
+            }
+          }
+        } catch {
+          // Fall back cleanly to original PNG/JPG
+        }
+      }
+      return next();
+    });
     app.use(
       "/images",
       express.static(PUBLIC_IMAGES_DIR, {
         maxAge: "7d",
         etag: true,
         lastModified: true,
+        setHeaders: (res) => {
+          res.setHeader("Vary", "Accept");
+          res.setHeader("Cache-Control", "public, max-age=604800, stale-while-revalidate=86400");
+        },
       })
     );
   }
@@ -11451,10 +11504,70 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
     const distPath = fs.existsSync(path.join(process.cwd(), "dist"))
       ? path.join(process.cwd(), "dist")
       : SERVER_DIR;
+    const distAssetsDir = path.join(distPath, "assets");
+    const compressedAssetCache = new Map<string, { buf: Buffer; contentType: string }>();
+
+    // Compress production Vite JS/CSS/SVG chunks on-the-fly with Brotli/Gzip + long-term immutable caching
+    app.use("/assets", (req, res, next) => {
+      if (req.method !== "GET" || !fs.existsSync(distAssetsDir)) return next();
+      const rel = String(req.path || "").replace(/^\/+/, "");
+      if (!rel || rel.includes("..") || !/\.(js|css|svg|json)$/i.test(rel)) return next();
+      const acceptEnc = String(req.headers["accept-encoding"] || "");
+      const enc: "br" | "gzip" | "identity" = acceptEnc.includes("br")
+        ? "br"
+        : acceptEnc.includes("gzip")
+        ? "gzip"
+        : "identity";
+      if (enc === "identity") return next();
+
+      const fullFile = path.resolve(distAssetsDir, rel);
+      if (!fullFile.startsWith(distAssetsDir + path.sep) || !fs.existsSync(fullFile)) return next();
+
+      const contentType = rel.endsWith(".js")
+        ? "application/javascript; charset=utf-8"
+        : rel.endsWith(".css")
+        ? "text/css; charset=utf-8"
+        : rel.endsWith(".svg")
+        ? "image/svg+xml"
+        : "application/json; charset=utf-8";
+
+      const key = `${rel}:${enc}`;
+      const hit = compressedAssetCache.get(key);
+      res.setHeader("Content-Type", contentType);
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      res.setHeader("Vary", "Accept-Encoding");
+      if (hit) {
+        res.setHeader("Content-Encoding", enc);
+        res.setHeader("Content-Length", String(hit.buf.length));
+        return res.send(hit.buf);
+      }
+
+      fs.readFile(fullFile, (readErr, rawBuf) => {
+        if (readErr || !rawBuf) return next();
+        const done = (zErr: Error | null, compBuf?: Buffer) => {
+          if (zErr || !compBuf) return res.send(rawBuf);
+          if (compressedAssetCache.size >= 80) {
+            const oldest = compressedAssetCache.keys().next().value;
+            if (oldest) compressedAssetCache.delete(oldest);
+          }
+          compressedAssetCache.set(key, { buf: compBuf, contentType });
+          res.setHeader("Content-Encoding", enc);
+          res.setHeader("Content-Length", String(compBuf.length));
+          return res.send(compBuf);
+        };
+        if (enc === "br") {
+          zlib.brotliCompress(rawBuf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }, done);
+        } else {
+          zlib.gzip(rawBuf, { level: 6 }, done);
+        }
+      });
+    });
+
     app.use(
       express.static(distPath, {
         index: false,
-        maxAge: "7d",
+        maxAge: "365d",
+        immutable: true,
         setHeaders: (res, filePath) => {
           if (filePath.endsWith(".html")) {
             res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
@@ -11462,7 +11575,7 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
         },
       })
     );
-    app.use(express.static(PUBLIC_DIR, { maxAge: "1d" }));
+    app.use(express.static(PUBLIC_DIR, { maxAge: "7d" }));
     app.get("*", (req, res) => {
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
       res.sendFile(path.join(distPath, "index.html"));

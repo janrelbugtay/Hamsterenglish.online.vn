@@ -135,19 +135,19 @@ const PROCEDURAL_FIGHTER_KEYS = new Set<ProceduralFighterKey>([
 ]);
 
 export const SUMO_MODEL_URLS: Partial<Record<SumoFighterKey, string>> = {
-  warrior_mouse: '/models/warrior-mouse.glb?v=10anims',
-  ronaldo: '/models/ronaldo.glb?v=12anims',
-  messi: '/models/messi-goat.glb?v=12anims',
-  mia: '/models/mia.glb?v=14anims',
-  mike: '/models/mike.glb?v=11anims',
-  annie: '/models/annie.glb?v=12anims',
-  finn: '/models/finn.glb?v=27anims',
-  shrimpken: '/models/shrimpken.glb?v=17anims',
-  hamster_english: '/models/hamster-english.glb?v=49anims',
-  red_shooter: '/models/red-shooter.glb?v=26anims',
-  green_shooter: '/models/green-shooter.glb?v=26anims',
-  hamster_blue: '/models/sumo-hamster-blue.glb',
-  hamster_red: '/models/sumo-hamster-red.glb',
+  warrior_mouse: '/models/warrior-mouse.glb?v=10anims-opt1',
+  ronaldo: '/models/ronaldo.glb?v=12anims-opt1',
+  messi: '/models/messi-goat.glb?v=12anims-opt1',
+  mia: '/models/mia.glb?v=14anims-opt1',
+  mike: '/models/mike.glb?v=11anims-opt1',
+  annie: '/models/annie.glb?v=12anims-opt1',
+  finn: '/models/finn.glb?v=27anims-opt1',
+  shrimpken: '/models/shrimpken.glb?v=17anims-opt1',
+  hamster_english: '/models/hamster-english.glb?v=49anims-opt1',
+  red_shooter: '/models/red-shooter.glb?v=26anims-opt1',
+  green_shooter: '/models/green-shooter.glb?v=26anims-opt1',
+  hamster_blue: '/models/sumo-hamster-blue.glb?v=opt1',
+  hamster_red: '/models/sumo-hamster-red.glb?v=opt1',
 };
 
 export const FIGHTER_DISPLAY_NAMES: Record<SumoFighterKey, string> = {
@@ -231,7 +231,11 @@ THREE.Cache.enabled = true;
 const gltfLoader = new GLTFLoader();
 const modelCachePromises = new Map<SumoFighterKey, Promise<CachedGlbAsset>>();
 const modelCacheAccessOrder: SumoFighterKey[] = [];
-const GLB_CACHE_STORAGE_NAME = 'sumo-glb-assets-v2';
+const GLB_CACHE_STORAGE_NAME = 'sumo-glb-assets-v3';
+if (typeof window !== 'undefined' && 'caches' in window) {
+  window.caches.delete('sumo-glb-assets-v2').catch(() => {});
+  window.caches.delete('sumo-glb-assets-v1').catch(() => {});
+}
 const inflightGlbFetches = new Map<string, Promise<ArrayBuffer>>();
 
 function touchModelCacheKey(key: SumoFighterKey) {

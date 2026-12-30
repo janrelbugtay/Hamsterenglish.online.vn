@@ -182,6 +182,13 @@ export function rollMudQualityPercent(): number {
   return highs[Math.floor(Math.random() * highs.length)];
 }
 
+export type ClayBreakPattern =
+  | "unbroken"
+  | "one-piece"
+  | "two-pieces"
+  | "three-pieces"
+  | "scattered";
+
 export interface ClayDropOutcome {
   height: number; // 1..10
   windSpeed: number; // km/h
@@ -190,9 +197,13 @@ export interface ClayDropOutcome {
   moldQuality: number; // 0..100
   /** True when rolled 0%: village puppy wanders under the throw and gets hit (0.0 m, no mud pop!) */
   dogHit: boolean;
+  /** Authentic Pháo Đất breakage pattern: unbroken (0 detached), 1, 2, 3, or scattered detached pieces */
+  breakPattern: ClayBreakPattern;
+  /** Number of detached/broken pieces (never included in measurement!) */
+  detachedCount: number;
   driftAmount: number; // 0..1 lateral wind carry
   isStraight: boolean;
-  /** Measured straight unbroken length in meters (0.0 .. 10.0) */
+  /** Measured length of ONLY the single longest unbroken piece in meters (0.0 .. 10.0) */
   measuredMeters: number;
   /** Any special tile bonus meters added */
   bonusMeters: number;
@@ -206,7 +217,7 @@ export interface ClayDropOutcome {
   verdictSubtitle: string;
   /** Visual ribbon straightness factor (1.0 = laser straight, 0.15 = heavily curled/snapped) */
   straightnessScore: number;
-  /** Deterministic seed for repeatable organic curve rendering */
+  /** Deterministic seed for repeatable organic curve & detached-piece rendering */
   curveSeed: number;
 }
 
@@ -464,6 +475,8 @@ export function simulateClayDrop(params: {
       mud,
       moldQuality: 0,
       dogHit: true,
+      breakPattern: "unbroken",
+      detachedCount: 0,
       driftAmount: 0,
       isStraight: false,
       measuredMeters: 0,
@@ -558,6 +571,74 @@ export function simulateClayDrop(params: {
     }
   }
 
+  // Determine authentic clay breakage pattern (unbroken vs 1, 2, 3, or scattered detached pieces).
+  // Real Pháo Đất rule: ONLY the single longest unbroken portion is ever measured — detached pieces never count!
+  const breakRoll = Math.random();
+  let breakPattern: ClayBreakPattern = "unbroken";
+  let detachedCount = 0;
+
+  if (!isStraight) {
+    // Wind-whipped / curled impacts almost always tear off 1 to scattered broken pieces
+    if (breakRoll < 0.14) {
+      breakPattern = "one-piece";
+      detachedCount = 1;
+    } else if (breakRoll < 0.38) {
+      breakPattern = "two-pieces";
+      detachedCount = 2;
+    } else if (breakRoll < 0.68) {
+      breakPattern = "three-pieces";
+      detachedCount = 3;
+    } else {
+      breakPattern = "scattered";
+      detachedCount = 4 + Math.floor(Math.random() * 3); // 4..6 scattered pieces
+    }
+  } else if (clampedQuality >= 80 && effectiveWind <= 16) {
+    // Well-shaped calm throws have the best chance to stay 1 unbroken piece, while still varying naturally
+    if (breakRoll < 0.36) {
+      breakPattern = "unbroken";
+      detachedCount = 0;
+    } else if (breakRoll < 0.62) {
+      breakPattern = "one-piece";
+      detachedCount = 1;
+    } else if (breakRoll < 0.80) {
+      breakPattern = "two-pieces";
+      detachedCount = 2;
+    } else if (breakRoll < 0.91) {
+      breakPattern = "three-pieces";
+      detachedCount = 3;
+    } else {
+      breakPattern = "scattered";
+      detachedCount = 4 + Math.floor(Math.random() * 3);
+    }
+  } else {
+    // Typical throws frequently snap off 1, 2, 3, or scattered pieces so only the longest unbroken piece counts!
+    if (breakRoll < 0.16) {
+      breakPattern = "unbroken";
+      detachedCount = 0;
+    } else if (breakRoll < 0.40) {
+      breakPattern = "one-piece";
+      detachedCount = 1;
+    } else if (breakRoll < 0.62) {
+      breakPattern = "two-pieces";
+      detachedCount = 2;
+    } else if (breakRoll < 0.82) {
+      breakPattern = "three-pieces";
+      detachedCount = 3;
+    } else {
+      breakPattern = "scattered";
+      detachedCount = 4 + Math.floor(Math.random() * 3);
+    }
+  }
+
+  // Because detached pieces are NEVER included, breaking into more fragments trims the unbroken measured length slightly
+  if (breakPattern === "two-pieces") {
+    measured *= 0.92;
+  } else if (breakPattern === "three-pieces") {
+    measured *= 0.85;
+  } else if (breakPattern === "scattered") {
+    measured *= 0.78;
+  }
+
   measured = Math.round(Math.max(0.5, Math.min(maxCap, measured)) * 10) / 10;
 
   const bonusMeters =
@@ -610,6 +691,8 @@ export function simulateClayDrop(params: {
     mud,
     moldQuality: clampedQuality,
     dogHit: false,
+    breakPattern,
+    detachedCount,
     driftAmount,
     isStraight,
     measuredMeters: measured,
