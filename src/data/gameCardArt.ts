@@ -16,6 +16,7 @@ import yogaQuizCardImg from "../assets/images/cards/yoga-quiz-card.jpg";
 import pushWarsCardImg from "../assets/images/cards/push-wars-card.jpg";
 import phaoDatCardImg from "../assets/images/phao_dat_card_1798556941097.jpg";
 import nemConCardImg from "../assets/images/nem_con_card_cover_1798563762788.jpg";
+import familyHouseCardImg from "../assets/images/family_house_card_1798630631445.jpg";
 import mysteryBoxCardImg from "../assets/images/cards/mystery-box-card.jpg";
 import neonChainCardImg from "../assets/images/word_chain_card_1798437957405.jpg";
 import bubbleIslandCardImg from "../assets/images/cards/bubble-island-card.jpg";
@@ -43,6 +44,7 @@ export {
   pushWarsCardImg,
   phaoDatCardImg,
   nemConCardImg,
+  familyHouseCardImg,
   mysteryBoxCardImg,
   neonChainCardImg,
   bubbleIslandCardImg,
@@ -80,6 +82,8 @@ export const GAME_CARD_IMAGE_BY_ID: Record<string, string> = {
   phaodat: phaoDatCardImg,
   "nem-con": nemConCardImg,
   nemcon: nemConCardImg,
+  "family-house": familyHouseCardImg,
+  familyhouse: familyHouseCardImg,
   "mystery-box": mysteryBoxCardImg,
   "neon-chain": neonChainCardImg,
   "bubble-sentence-pro": bubbleIslandCardImg,

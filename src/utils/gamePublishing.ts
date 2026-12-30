@@ -37,6 +37,7 @@ export const STUDIO_GAME_PUBLISH_ALIASES: Record<string, string[]> = {
   "push-wars": ["pushwars"],
   "phao-dat": ["phaodat"],
   "nem-con": ["nemcon"],
+  "family-house": ["familyhouse", "where-is-everyone"],
   "listen-up": ["listenup"],
   "magic-ball": ["magicball"],
   "treasure-go": ["treasurego", "treasureverse"],

@@ -84,6 +84,7 @@ export const WHATS_NEW_DESTINATION_OPTIONS: Array<{ value: ViewState | ''; label
   { value: 'push-wars', label: 'Push Wars 3D' },
   { value: 'phao-dat', label: 'Pháo Đất Challenge' },
   { value: 'nem-con', label: 'Ném Còn – Con Ball Throwing' },
+  { value: 'family-house', label: 'Where Is Everyone in the House?' },
   { value: 'hamscan', label: 'HamScan Classroom AR' },
   { value: 'ai-3d-character-studio', label: 'AI 3D Character Studio' },
   { value: 'my-slides', label: 'My Slides' },

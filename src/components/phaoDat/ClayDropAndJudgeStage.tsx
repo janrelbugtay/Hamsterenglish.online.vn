@@ -1,22 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Award,
   CheckCircle2,
   ChevronRight,
-  Ruler,
   Trophy,
-  Wind,
 } from "lucide-react";
 import {
   ClayDropOutcome,
   formatMeters,
+  getCharacterThrowPoseImg,
   getPhaoDatCharacter,
-  getWindProfile,
   PHAO_DAT_SPRITES,
   phaoDatSfx,
   PhaoDatTeam,
 } from "./phaoDatData";
+import { PowerUpIcon2D } from "./PhaoDatAnimations2D";
 
 interface ClayDropAndJudgeStageProps {
   outcome: ClayDropOutcome;
@@ -27,7 +25,7 @@ interface ClayDropAndJudgeStageProps {
   onNextTurn: () => void;
 }
 
-type DropSubPhase = "FLIGHT" | "IMPACT" | "MEASURING" | "CERTIFIED";
+type StagePhase = "THROW" | "IMPACT" | "PEEL" | "MEASURING" | "CERTIFIED";
 
 interface BurstParticle {
   id: string;
@@ -39,61 +37,83 @@ interface BurstParticle {
 }
 
 /**
- * Generates an SVG path for the unspooling clay side ribbon ("dây pháo")
- * from originX (slab rim at 0m) to targetX (measured length), either laser-straight
- * or dramatically wind-curved/coiled when strong wind carried the clay off-axis.
+ * Centered courtyard stage coordinates (inside viewBox="0 0 960 430"):
+ * - Character stays in the middle (CENTER_X = 480) during throw & impact!
+ * - Clay lands left (408) or right (552) depending on courtyard wind direction,
+ *   EXPLODES OPEN right there on BÙM!!, and stretches outward in the wind's direction!
  */
-function buildClayRibbonGeometry(outcome: ClayDropOutcome) {
-  const originX = 162;
-  const centerY = 166;
-  const pxPerMeter = 136; // 5.0m = 680px -> reaches x = 842 inside 920px viewBox
-  const endX = Math.min(846, originX + outcome.measuredMeters * pxPerMeter);
+const CENTER_X = 480;
+const MUD_ANCHOR_Y = 334;
+const LANDING_OFFSET_X = 72;
+
+function buildExplodedMudGeometry(outcome: ClayDropOutcome) {
+  const dir: 1 | -1 = outcome.windDir === -1 ? -1 : 1;
+  const cx = CENTER_X + dir * LANDING_OFFSET_X;
+  const cy = MUD_ANCHOR_Y;
+
+  // Measurement starts right at the ruptured explosion lip on the windward side
+  const stripStartX = cx + dir * 18;
+  // Map 0.5m..5.5m symmetrically to either left (x=44) or right (x=916) of the centered crater
+  const maxReachPx = 344;
+  const targetLenPx = Math.max(
+    58,
+    Math.min(maxReachPx, (outcome.measuredMeters / 5.5) * maxReachPx)
+  );
+  const stripEndX = Math.max(44, Math.min(916, stripStartX + dir * targetLenPx));
 
   if (outcome.isStraight) {
-    // Tiny organic hand-made clay undulation (+/- 2.5px) while staying unmistakably straight!
-    const seg1X = originX + (endX - originX) * 0.33;
-    const seg2X = originX + (endX - originX) * 0.68;
-    const sway = (outcome.driftAmount * 5) * outcome.windDir;
-    const mainPath = `M ${originX - 18},${centerY - 22} Q ${originX - 4},${centerY - 4} ${originX + 10},${centerY} C ${seg1X},${centerY + sway * 0.45} ${seg2X},${centerY - sway * 0.35} ${endX},${centerY}`;
+    const gentleSway = outcome.driftAmount * 5 * dir;
+    const mid1X = stripStartX + (stripEndX - stripStartX) * 0.34;
+    const mid2X = stripStartX + (stripEndX - stripStartX) * 0.68;
+    const stripStartY = cy + 2;
+    const stripEndY = cy + gentleSway * 0.35;
+
+    // Continuous exploded pulp body shooting directly out of the burst crater in `dir`
+    const explodedStripPath = `M ${cx - dir * 8},${cy + 2} C ${cx + dir * 24},${cy + 2} ${mid1X},${stripStartY + gentleSway * 0.45} ${mid2X},${stripStartY - gentleSway * 0.35} C ${stripEndX - dir * 28},${stripEndY} ${stripEndX - dir * 10},${stripEndY} ${stripEndX},${stripEndY}`;
+
     return {
-      originX,
-      centerY,
-      pxPerMeter,
-      endX,
-      mainPath,
-      brokenTailPath: null as string | null,
-      slabOffsetY: sway * 0.4,
-      slabRotateDeg: sway * 0.35,
+      dir,
+      cx,
+      cy,
+      stripStartX,
+      stripStartY,
+      stripEndX,
+      stripEndY,
+      explodedStripPath,
+      snappedPiecePath: null as string | null,
+      slabTiltDeg: gentleSway * 0.3,
+      slabOffsetY: 0,
     };
   }
 
-  // Wind carried the falling mud! Slab lands tilted/shifted, and the side ribbon
-  // snakes, loops, and snaps off the straight line (mirroring real crooked Pháo Đất drops).
-  const dir = outcome.windDir;
-  const slabOffsetY = dir * (14 + outcome.driftAmount * 18);
-  const slabRotateDeg = dir * (9 + outcome.driftAmount * 12);
-  const startY = centerY + slabOffsetY;
-  const bendX1 = originX + (endX - originX) * 0.42;
-  const bendX2 = originX + (endX - originX) * 0.85;
-  const curlPeakY = startY + dir * (48 + outcome.driftAmount * 36);
-  const snapY = startY - dir * (22 + outcome.driftAmount * 18);
+  // Strong wind caught a high throw -> exploded mud blasts out in `dir`, curls & snaps!
+  const slabOffsetY = dir * (5 + outcome.driftAmount * 8);
+  const slabTiltDeg = dir * (6 + outcome.driftAmount * 8);
+  const stripStartY = cy + slabOffsetY;
+  const bend1X = stripStartX + dir * (targetLenPx * 0.42);
+  const bend2X = stripStartX + dir * (targetLenPx * 0.88);
+  const loopY = stripStartY + (40 + outcome.driftAmount * 24);
+  const curlBackY = stripStartY - (20 + outcome.driftAmount * 14);
+  const stripEndY = curlBackY;
 
-  const mainPath = `M ${originX - 14},${startY - 18} Q ${originX + 6},${startY + dir * 10} ${bendX1},${startY + dir * 18} C ${bendX2},${curlPeakY} ${endX + 36},${curlPeakY - dir * 12} ${endX},${snapY}`;
+  const explodedStripPath = `M ${cx - dir * 6},${stripStartY} Q ${stripStartX + dir * 8},${stripStartY + 14} ${bend1X},${stripStartY + 22} C ${bend2X + dir * 28},${loopY} ${stripEndX + dir * 32},${loopY - 14} ${stripEndX},${curlBackY}`;
 
-  // Detached snapped clay tail piece flung sideways by the wind
-  const tailStartX = endX + 18;
-  const tailStartY = snapY - dir * 10;
-  const brokenTailPath = `M ${tailStartX},${tailStartY} Q ${tailStartX + 36},${tailStartY - dir * 24} ${tailStartX + 68},${tailStartY + dir * 14}`;
+  const pieceX = Math.max(36, Math.min(924, stripEndX + dir * 18));
+  const pieceY = curlBackY - 8;
+  const snappedPiecePath = `M ${pieceX},${pieceY} Q ${pieceX + dir * 24},${pieceY - 20} ${pieceX + dir * 48},${pieceY + 10} Q ${pieceX + dir * 60},${pieceY + 24} ${pieceX + dir * 44},${pieceY + 30}`;
 
   return {
-    originX,
-    centerY,
-    pxPerMeter,
-    endX,
-    mainPath,
-    brokenTailPath,
+    dir,
+    cx,
+    cy,
+    stripStartX,
+    stripStartY,
+    stripEndX,
+    stripEndY,
+    explodedStripPath,
+    snappedPiecePath,
+    slabTiltDeg,
     slabOffsetY,
-    slabRotateDeg,
   };
 }
 
@@ -105,42 +125,56 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
   onMeasurementCommitted,
   onNextTurn,
 }) => {
-  const [subPhase, setSubPhase] = useState<DropSubPhase>("FLIGHT");
-  const [flightProgress, setFlightProgress] = useState<"RISE" | "FALL">("RISE");
-  const [ribbonExpanded, setRibbonExpanded] = useState<boolean>(false);
-  const [judgeVisible, setJudgeVisible] = useState<boolean>(false);
+  const [phase, setPhase] = useState<StagePhase>("THROW");
+  const [mudReleased, setMudReleased] = useState<boolean>(false);
+  /** 0..1 normalized progress of mud falling from centered hands to left/right ground anchor */
+  const [flightT, setFlightT] = useState<number>(0);
+  /** 0..1 normalized progress of the BÙM!! explosion ripping the landed mud open */
+  const [impactT, setImpactT] = useState<number>(0);
+  /** 0..1 normalized progress of the SAME exploded mud stretching out in wind direction & shedding sides */
+  const [peelT, setPeelT] = useState<number>(0);
+  /** 0..1 normalized progress of the real Village Elder Judge walking & measuring along the exploded mud */
+  const [measureT, setMeasureT] = useState<number>(0);
+  /** Rhythmic step bob for the real Village Elder Judge */
+  const [judgeBob, setJudgeBob] = useState<number>(0);
   const [displayMeters, setDisplayMeters] = useState<number>(0);
   const [particles, setParticles] = useState<BurstParticle[]>([]);
 
   const committedRef = useRef<boolean>(false);
-  const timersRef = useRef<number[]>([]);
-  const rulerIntervalRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const lastTickStepRef = useRef<number>(0);
 
-  const windProfile = getWindProfile(outcome.windSpeed);
   const activeChar = getPhaoDatCharacter(activeTeam.avatarId);
-  const geom = useMemo(() => buildClayRibbonGeometry(outcome), [outcome]);
+  const geom = useMemo(() => buildExplodedMudGeometry(outcome), [outcome]);
+  const powerUpId = outcome.activePowerUp?.id || null;
+  const isPowerThrow = powerUpId === "power-throw";
+  const isWindShield = powerUpId === "wind-shield";
+  const isLuckyBreeze = powerUpId === "lucky-breeze";
+  const isDoublePoints = powerUpId === "double-points";
 
-  const clearTimers = () => {
-    timersRef.current.forEach((id) => window.clearTimeout(id));
-    timersRef.current = [];
-    if (rulerIntervalRef.current) {
-      window.clearInterval(rulerIntervalRef.current);
-      rulerIntervalRef.current = null;
+  const stopAllAnimations = () => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
     }
   };
 
   const commitFinalScore = () => {
     if (committedRef.current) return;
     committedRef.current = true;
+    setPhase("CERTIFIED");
+    setMudReleased(true);
+    setFlightT(1);
+    setImpactT(1);
+    setPeelT(1);
+    setMeasureT(1);
+    setJudgeBob(0);
     setDisplayMeters(outcome.measuredMeters);
-    setSubPhase("CERTIFIED");
-    setRibbonExpanded(true);
-    setJudgeVisible(true);
 
-    if (outcome.isStraight && outcome.measuredMeters >= 4.4) {
+    if (isDoublePoints || (outcome.isStraight && outcome.measuredMeters >= 4.3)) {
       phaoDatSfx.playRecordFanfare();
       phaoDatSfx.playCrowdCheer();
-    } else if (outcome.isStraight && outcome.measuredMeters >= 2.8) {
+    } else if (outcome.isStraight && outcome.measuredMeters >= 2.6) {
       phaoDatSfx.playCorrect();
     } else {
       phaoDatSfx.playWrong();
@@ -149,761 +183,971 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
   };
 
   useEffect(() => {
+    stopAllAnimations();
     committedRef.current = false;
-    setSubPhase("FLIGHT");
-    setFlightProgress("RISE");
-    setRibbonExpanded(false);
-    setJudgeVisible(false);
+    lastTickStepRef.current = 0;
+
+    setPhase("THROW");
+    setMudReleased(false);
+    setFlightT(0);
+    setImpactT(0);
+    setPeelT(0);
+    setMeasureT(0);
+    setJudgeBob(0);
     setDisplayMeters(0);
+    setParticles([]);
 
-    // 1. Throw rises into the courtyard air; wind gust plays if windy!
+    const startTime = performance.now();
+
+    // Timeline milestones (ms)
+    const windupEnd = 240;
+    const flightDuration = 360 + outcome.height * 34;
+    const impactStart = windupEnd + flightDuration;
+    const impactDuration = 520;
+    const peelStart = impactStart + impactDuration;
+    const peelDuration = 720;
+    const measureStart = peelStart + peelDuration;
+    const measureDuration = Math.max(1220, Math.round(900 + outcome.measuredMeters * 270));
+    const certifyAt = measureStart + measureDuration + 240;
+
+    let firedWhoosh = false;
+    let firedWind = false;
+    let firedImpact = false;
+    let firedPeel = false;
+    let firedMeasure = false;
+
     phaoDatSfx.playLiftHeave();
-    if (outcome.windSpeed >= 18) {
-      const gustId = window.setTimeout(() => {
-        phaoDatSfx.playWindGust(Math.min(1, outcome.windSpeed / 42));
-      }, 220);
-      timersRef.current.push(gustId);
-    }
 
-    // 2. Peak -> Fast drop downward
-    const fallId = window.setTimeout(() => {
-      setFlightProgress("FALL");
-      phaoDatSfx.playWhoosh();
-    }, 520);
-    timersRef.current.push(fallId);
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
 
-    // 3. Ground Impact -> Thunderous BÙM!! CRACK!!
-    const impactId = window.setTimeout(() => {
-      setSubPhase("IMPACT");
-      onTriggerScreenShake();
-      const powerIdx = outcome.isStraight
-        ? Math.min(4, Math.floor(outcome.measuredMeters))
-        : 1;
-      phaoDatSfx.playClayExplosion(powerIdx);
-
-      const burst: BurstParticle[] = Array.from({ length: 24 }, (_, idx) => {
-        const angle = (Math.PI * 2 * idx) / 24 + (Math.random() - 0.5) * 0.3;
-        const dist = 65 + Math.random() * 110;
-        return {
-          id: `drop_p_${Date.now()}_${idx}`,
-          tx: Math.cos(angle) * dist + outcome.windDir * outcome.windSpeed * 1.3,
-          ty: Math.sin(angle) * dist - 30,
-          size: 8 + Math.random() * 12,
-          rot: Math.random() * 480 - 240,
-          isDust: idx % 3 === 0,
-        };
-      });
-      setParticles(burst);
-    }, 980);
-    timersRef.current.push(impactId);
-
-    // 4. Transition to Courtyard Floor Ribbon + Village Elder Judge Measuring!
-    const measureId = window.setTimeout(() => {
-      setSubPhase("MEASURING");
-      const expandId = window.setTimeout(() => setRibbonExpanded(true), 80);
-      const judgeId = window.setTimeout(() => setJudgeVisible(true), 240);
-      timersRef.current.push(expandId, judgeId);
-
-      // Animate bamboo measuring rod ticking smoothly from 0.0m -> measuredMeters
-      const startTickId = window.setTimeout(() => {
-        let cur = 0;
-        let step = 0;
-        const target = outcome.measuredMeters;
-        const increment = Math.max(0.1, Math.round((target / 18) * 10) / 10);
-
-        rulerIntervalRef.current = window.setInterval(() => {
-          step += 1;
-          cur = Math.min(target, Math.round((cur + increment) * 10) / 10);
-          setDisplayMeters(cur);
-          if (step % 2 === 1) phaoDatSfx.playRulerTick(step);
-
-          if (cur >= target) {
-            if (rulerIntervalRef.current) {
-              window.clearInterval(rulerIntervalRef.current);
-              rulerIntervalRef.current = null;
-            }
-            const certId = window.setTimeout(() => commitFinalScore(), 260);
-            timersRef.current.push(certId);
+      // 1. CENTERED REAL CHARACTER WINDUP -> MUD RELEASE & ARC LEFT/RIGHT WITH WIND
+      if (elapsed < impactStart) {
+        if (elapsed < windupEnd) {
+          setMudReleased(false);
+          setFlightT(0);
+        } else {
+          if (!firedWhoosh) {
+            firedWhoosh = true;
+            phaoDatSfx.playWhoosh();
           }
-        }, 72);
-      }, 460);
-      timersRef.current.push(startTickId);
-    }, 1680);
-    timersRef.current.push(measureId);
+          if (!firedWind && outcome.windSpeed >= 18 && !isWindShield) {
+            firedWind = true;
+            phaoDatSfx.playWindGust(Math.min(1, outcome.windSpeed / 40));
+          }
+          setMudReleased(true);
+          const ft = Math.min(1, (elapsed - windupEnd) / flightDuration);
+          setFlightT(ft);
+        }
+      }
+      // 2. BÙM!! EXPLOSION OF THAT EXACT MUD AT (geom.cx, geom.cy)
+      else if (elapsed < peelStart) {
+        if (!firedImpact) {
+          firedImpact = true;
+          setPhase("IMPACT");
+          setMudReleased(true);
+          setFlightT(1);
+          onTriggerScreenShake();
+          const powerIdx = isPowerThrow
+            ? 4
+            : outcome.isStraight
+            ? Math.min(4, Math.floor(outcome.measuredMeters))
+            : 1;
+          phaoDatSfx.playClayExplosion(powerIdx);
 
-    return () => clearTimers();
+          const burstCount = isPowerThrow ? 40 : 32;
+          const burst: BurstParticle[] = Array.from({ length: burstCount }, (_, idx) => {
+            const angle = (Math.PI * 2 * idx) / burstCount + (Math.random() - 0.5) * 0.25;
+            const dist = (isPowerThrow ? 90 : 70) + Math.random() * 155;
+            return {
+              id: `impact_${Date.now()}_${idx}`,
+              tx: Math.cos(angle) * dist + geom.dir * outcome.windSpeed * 1.15,
+              ty: Math.sin(angle) * dist - 42,
+              size: 8 + Math.random() * 14,
+              rot: Math.random() * 520 - 260,
+              isDust: idx % 3 === 0,
+            };
+          });
+          setParticles(burst);
+        }
+        const it = Math.min(1, Math.max(0, (elapsed - impactStart) / impactDuration));
+        setImpactT(it);
+      }
+      // 3. THE SAME EXPLODED MUD BLASTS OUTWARD IN WIND DIRECTION & SHEDS SIDE SCRAPS!
+      else if (elapsed < measureStart) {
+        if (!firedPeel) {
+          firedPeel = true;
+          setPhase("PEEL");
+          setImpactT(1);
+          phaoDatSfx.playMudPeel();
+        }
+        const pt = Math.min(1, Math.max(0, (elapsed - peelStart) / peelDuration));
+        setPeelT(1 - Math.pow(1 - pt, 3));
+      }
+      // 4. ORIGINAL VILLAGE ELDER JUDGE MOVING ALONG THE EXPLODED MUD PULP TO MEASURE IT!
+      else if (elapsed < certifyAt) {
+        if (!firedMeasure) {
+          firedMeasure = true;
+          setPhase("MEASURING");
+          setPeelT(1);
+        }
+        const mt = Math.min(1, Math.max(0, (elapsed - measureStart) / measureDuration));
+        setMeasureT(mt);
+        setJudgeBob(Math.sin(((elapsed - measureStart) / 140) * Math.PI) * 5);
+
+        const curMeters = Math.min(
+          outcome.measuredMeters,
+          Math.round(mt * outcome.measuredMeters * 10) / 10
+        );
+        setDisplayMeters(curMeters);
+
+        const tickStep = Math.floor(mt * 14);
+        if (tickStep > lastTickStepRef.current && mt < 0.99) {
+          lastTickStepRef.current = tickStep;
+          phaoDatSfx.playRulerTick(tickStep);
+        }
+      }
+      // 5. CERTIFIED FINAL VERDICT
+      else {
+        commitFinalScore();
+        return;
+      }
+
+      rafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    rafRef.current = window.requestAnimationFrame(tick);
+    return () => stopAllAnimations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [outcome]);
 
   const handleFastForward = () => {
-    if (subPhase === "CERTIFIED") return;
-    clearTimers();
+    if (phase === "CERTIFIED") return;
+    stopAllAnimations();
     commitFinalScore();
   };
 
-  // Visual climb height for FLIGHT stage (Level 1 = low, Level 10 = very high near top)
-  const apexRisePx = 35 + outcome.height * 17;
-  const windPushPx = outcome.windDir * Math.round(outcome.driftAmount * 145);
-  const tiltDeg = outcome.windDir * Math.round(outcome.driftAmount * 36);
+  // ==========================================
+  // CENTERED THROW & WIND-DIRECTIONAL FLIGHT COORDINATES (960 x 430)
+  // Character stays centered at CENTER_X (480); clay falls to left (408) or right (552)
+  // ==========================================
+  const dropStartY = Math.round(284 - ((outcome.height - 1) / 9) * 230);
+  const midAirWindPush =
+    Math.sin(flightT * Math.PI) *
+    geom.dir *
+    (isWindShield ? 8 : outcome.isStraight ? 16 : 56 + outcome.driftAmount * 38);
+  const curMudX = CENTER_X + (geom.cx - CENTER_X) * flightT + midAirWindPush;
+  const curMudY = dropStartY + (geom.cy - dropStartY) * (flightT * flightT);
+  const curMudRot = isWindShield
+    ? Math.sin(flightT * Math.PI) * 4 * geom.dir
+    : outcome.isStraight
+    ? Math.sin(flightT * Math.PI) * 10 * geom.dir
+    : geom.dir * flightT * (26 + outcome.driftAmount * 32);
+  const mudShadowScale = 0.35 + flightT * 0.65;
 
-  // Live ruler tip x coordinate in SVG space
-  const rulerTipX = Math.min(
-    846,
-    geom.originX + displayMeters * geom.pxPerMeter
+  const showChar = phase === "THROW" || phase === "IMPACT";
+  // Character stays right in the center (CENTER_X = 480) with subtle follow-through recoil away from landing side
+  const charCenterOffsetX =
+    phase === "IMPACT" ? -geom.dir * 26 : mudReleased ? -geom.dir * 16 : 0;
+  const charY =
+    phase === "IMPACT"
+      ? 136
+      : mudReleased
+      ? 122
+      : Math.round(142 - ((outcome.height - 1) / 9) * 58);
+
+  // During IMPACT (0..1): intact mud cracks open & bursts apart from impactT = 0.18 -> 0.86!
+  const burstProgress =
+    phase === "IMPACT"
+      ? Math.min(1, Math.max(0, (impactT - 0.18) / 0.68))
+      : phase === "THROW"
+      ? 0
+      : 1;
+  const intactDomeOpacity = Math.max(0, 1 - burstProgress * 1.35);
+
+  // Real Village Elder Judge moves along the exploded mud pulp from start -> tip!
+  const judgeProgress = phase === "CERTIFIED" ? 1 : measureT;
+  const judgeTipX =
+    geom.stripStartX + (geom.stripEndX - geom.stripStartX) * judgeProgress;
+  const judgeTipY =
+    geom.stripStartY + (geom.stripEndY - geom.stripStartY) * judgeProgress;
+  const judgeGroupX = Math.min(
+    766,
+    Math.max(22, judgeTipX - (geom.dir === 1 ? 66 : 106))
   );
+  const judgeGroupY = Math.max(
+    42,
+    judgeTipY - 228 + (phase === "MEASURING" ? judgeBob : 0)
+  );
+  // Keep speech bubble safely inside 960px SVG viewport near left/right edges
+  const speechShiftX =
+    judgeGroupX < 64 ? 46 : judgeGroupX > 710 ? -42 : 0;
 
-  const elderQuote =
-    subPhase === "MEASURING"
-      ? "Hold still! Measuring your clay ribbon from the slab..."
+  const elderSpeech =
+    phase === "MEASURING"
+      ? `Measuring... ${formatMeters(displayMeters)}`
       : !outcome.isStraight
-      ? `Wind carried the mud off-line! Only ${formatMeters(outcome.measuredMeters)} straight.`
-      : outcome.measuredMeters >= 4.8
-      ? `EXTRAORDINARY! ${formatMeters(outcome.measuredMeters)} laser-straight festival legend!`
-      : outcome.measuredMeters >= 3.8
-      ? `Official count: ${formatMeters(outcome.measuredMeters)}! Clean straight ribbon!`
-      : `Official measure: ${formatMeters(outcome.measuredMeters)} straight on the courtyard!`;
+      ? `Wind curled it! ${formatMeters(outcome.measuredMeters)}`
+      : isDoublePoints
+      ? `${formatMeters(outcome.measuredMeters)} × 2 = ${formatMeters(outcome.totalMetersAwarded)}!`
+      : outcome.measuredMeters >= 4.7
+      ? `${formatMeters(outcome.measuredMeters)}! LEGENDARY!`
+      : `${formatMeters(outcome.measuredMeters)} straight!`;
 
   return (
     <div
-      onClick={subPhase !== "CERTIFIED" ? handleFastForward : undefined}
-      className="h-full flex flex-col justify-between bg-gradient-to-b from-amber-50/92 via-amber-50/86 to-amber-100/95 backdrop-blur-[2px] rounded-[2.2rem] border-[6px] border-amber-800 shadow-[0_10px_0_#451a03] p-3.5 sm:p-5 relative overflow-hidden"
+      onClick={phase !== "CERTIFIED" ? handleFastForward : undefined}
+      className="h-full w-full flex flex-col justify-end relative overflow-visible select-none"
     >
-      {/* TOP STATUS BAR */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 z-20">
-        <div className="flex items-center gap-2">
-          <div
-            className="w-9 h-9 rounded-xl border-2 border-white shadow flex items-center justify-center p-0.5 shrink-0"
-            style={{ backgroundColor: activeTeam.color }}
-          >
-            <img
-              src={activeChar.avatarImg}
-              alt={activeTeam.name}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-contain"
-            />
-          </div>
-          <div>
-            <div className="text-sm sm:text-base font-black text-amber-950 leading-tight">
-              {activeTeam.name} · {outcome.mud.name} ({outcome.mud.weightLabel})
-            </div>
-            <div className="text-xs font-bold text-amber-800 tabular-nums">
-              Throw Height {outcome.height}/10 · Wind {outcome.windSpeed} km/h ({windProfile.label}{" "}
-              {outcome.windDir === 1 ? "→" : "←"})
-            </div>
-          </div>
-        </div>
-
-        {/* Dynamic Phase Headline */}
-        {subPhase === "FLIGHT" && (
-          <div className="px-4 py-1 rounded-xl bg-amber-900 text-yellow-300 font-black text-sm sm:text-base border-2 border-amber-950 shadow">
-            {flightProgress === "RISE"
-              ? `Throwing to Height ${outcome.height}/10...`
-              : outcome.driftAmount > 0.42
-              ? "STRONG WIND CARRYING MUD!"
-              : "Dropping Flat!"}
-          </div>
-        )}
-        {subPhase === "IMPACT" && (
-          <div className="px-5 py-1 rounded-xl bg-red-600 text-yellow-200 font-black text-lg sm:text-xl border-2 border-yellow-300 shadow animate-bounce">
-            BÙM!! CRACK!!
-          </div>
-        )}
-        {subPhase === "MEASURING" && (
-          <div className="flex items-center gap-2 px-4 py-1 rounded-xl bg-amber-800 text-yellow-200 font-black text-sm sm:text-base border-2 border-amber-950 shadow tabular-nums">
-            <Ruler className="w-4 h-4" />
-            <span>Judge Measuring: {formatMeters(displayMeters)}</span>
-          </div>
-        )}
-        {subPhase === "CERTIFIED" && (
-          <div
-            className={`flex items-center gap-2 px-4 py-1 rounded-xl font-black text-sm sm:text-lg border-2 shadow ${
-              !outcome.isStraight
-                ? "bg-red-600 text-white border-red-950"
-                : outcome.measuredMeters >= 4.4
-                ? "bg-gradient-to-r from-amber-400 via-yellow-300 to-orange-400 text-amber-950 border-amber-950"
-                : "bg-emerald-600 text-white border-emerald-950"
-            }`}
-          >
-            {outcome.isStraight ? (
-              <Award className="w-5 h-5" />
-            ) : (
-              <AlertTriangle className="w-5 h-5" />
-            )}
-            <span>{outcome.verdictTitle}</span>
-          </div>
-        )}
-      </div>
-
       {/* ===================================================
-          STAGE VIEW 1: FLIGHT & SLAM IMPACT
+          SINGLE CONTINUOUS COURTYARD STAGE (NO TOP NOTICE BANNER!)
+          Centered Character Throws -> Clay Falls Left/Right with Wind & EXPLODES OPEN ->
+          Same Exploded Mud Stretches Outward in Wind Direction ->
+          Original Village Elder Judge Measures the Exploded Mud!
       =================================================== */}
-      {(subPhase === "FLIGHT" || subPhase === "IMPACT") && (
-        <div className="flex-1 min-h-0 relative flex items-center justify-center overflow-hidden my-1 rounded-2xl bg-gradient-to-b from-sky-200/70 via-amber-100/50 to-amber-300/70 border-2 border-amber-700/40">
-          {/* Vertical 1-10 Height Reference Ladder on Left */}
-          <div className="absolute left-3 top-3 bottom-3 w-12 flex flex-col justify-between items-center py-1 bg-amber-950/80 rounded-xl border-2 border-amber-400/70 text-[10px] font-black text-amber-200 tabular-nums z-10">
-            {[10, 8, 6, 4, 2, 1].map((h) => (
-              <span
-                key={h}
-                className={
-                  Math.abs(h - outcome.height) <= 1
-                    ? "text-yellow-300 scale-110"
-                    : "opacity-65"
-                }
+      <div className="flex-1 min-h-0 w-full flex flex-col justify-end gap-2 pb-1 relative overflow-visible">
+        <div className="flex-1 min-h-0 w-full flex items-end justify-center relative overflow-visible">
+          <svg
+            viewBox="0 0 960 430"
+            className="w-full h-auto max-h-[68vh] select-none overflow-visible"
+            role="img"
+            aria-label="Centered 2D Phao Dat throw, wind-directional mud explosion, and Village Elder Judge measurement"
+          >
+            <defs>
+              <linearGradient id="continuousMudGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor={outcome.mud.colors.light} />
+                <stop offset="55%" stopColor={outcome.mud.colors.primary} />
+                <stop offset="100%" stopColor={outcome.mud.colors.dark} />
+              </linearGradient>
+              <radialGradient id="craterHollowGrad" cx="50%" cy="50%" r="55%">
+                <stop offset="0%" stopColor="#3b1d0b" stopOpacity="0.92" />
+                <stop offset="68%" stopColor={outcome.mud.colors.dark} stopOpacity="0.88" />
+                <stop offset="100%" stopColor={outcome.mud.colors.primary} stopOpacity="1" />
+              </radialGradient>
+              <radialGradient id="windShieldDomeGrad" cx="50%" cy="45%" r="55%">
+                <stop offset="0%" stopColor="#a5f3fc" stopOpacity="0.34" />
+                <stop offset="68%" stopColor="#0ea5e9" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.58" />
+              </radialGradient>
+            </defs>
+
+            {/* 1. REAL ILLUSTRATED CHARACTER SPRITE — STAYS CENTERED IN THE MIDDLE (CENTER_X = 480)! */}
+            {showChar && (
+              <g
+                transform={`translate(${CENTER_X + charCenterOffsetX}, ${charY})`}
+                style={{ transition: "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)" }}
               >
-                H{h}
-              </span>
-            ))}
-          </div>
-
-          {/* Active Wind Streaks blowing across flight path */}
-          {outcome.windSpeed >= 14 && (
-            <div className="absolute inset-0 pointer-events-none overflow-hidden">
-              {[0, 1, 2, 3, 4].map((i) => (
-                <div
-                  key={i}
-                  className={`absolute h-1.5 rounded-full bg-gradient-to-r from-transparent via-sky-500/70 to-transparent ${
-                    outcome.windDir === 1 ? "animate-pd-wind-right" : "animate-pd-wind-left"
-                  }`}
-                  style={{
-                    top: `${14 + i * 16}%`,
-                    width: `${90 + outcome.windSpeed * 2}px`,
-                    animationDuration: `${Math.max(0.65, 2.2 - outcome.windSpeed / 26)}s`,
-                    animationDelay: `${i * 0.16}s`,
-                  }}
-                />
-              ))}
-            </div>
-          )}
-
-          {/* Wind Drift Warning Callout mid-air */}
-          {subPhase === "FLIGHT" && outcome.driftAmount > 0.38 && (
-            <div className="absolute top-4 right-4 z-20 flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-red-600 text-white font-black text-xs sm:text-sm border-2 border-yellow-300 shadow-lg animate-pulse">
-              <Wind className="w-4 h-4" />
-              <span>
-                Wind Pushing {outcome.windDir === 1 ? "Right →" : "← Left"}!
-              </span>
-            </div>
-          )}
-
-          {/* Flying Hollow Clay Boat during FLIGHT */}
-          {subPhase === "FLIGHT" && (
-            <div
-              className="relative z-20 transition-all ease-out"
-              style={{
-                transitionDuration: flightProgress === "RISE" ? "480ms" : "420ms",
-                transform:
-                  flightProgress === "RISE"
-                    ? `translate(${Math.round(windPushPx * 0.55)}px, -${apexRisePx}px) rotate(${Math.round(
-                        tiltDeg * 0.6
-                      )}deg) scale(1.08)`
-                    : `translate(${windPushPx}px, 95px) rotate(${tiltDeg}deg) scale(0.96)`,
-              }}
-            >
-              <svg viewBox="0 0 180 100" className="w-36 sm:w-44 h-auto drop-shadow-[0_14px_18px_rgba(45,18,5,0.45)]">
-                <rect
-                  x="16"
-                  y="18"
-                  width="148"
-                  height="64"
-                  rx="28"
-                  fill={outcome.mud.colors.primary}
-                  stroke="#271206"
-                  strokeWidth="5"
-                />
-                <rect
-                  x="28"
-                  y="28"
-                  width="124"
-                  height="42"
-                  rx="20"
-                  fill={outcome.mud.colors.dark}
-                  stroke="#271206"
-                  strokeWidth="3.5"
-                />
-                <path
-                  d="M 46,24 L 134,24"
-                  stroke={outcome.mud.colors.rim}
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                  opacity="0.7"
-                />
-              </svg>
-            </div>
-          )}
-
-          {/* Ground Impact Scene */}
-          {subPhase === "IMPACT" && (
-            <div className="relative flex items-center justify-center">
-              <div className="absolute bottom-2 left-1/3 -translate-x-1/2 w-52 h-20 rounded-full border-[6px] border-yellow-300 animate-pd-shockwave pointer-events-none z-20" />
-              <div
-                className="absolute bottom-2 left-1/3 -translate-x-1/2 w-52 h-20 rounded-full border-[6px] border-orange-500 animate-pd-shockwave pointer-events-none z-20"
-                style={{ animationDelay: "0.09s" }}
-              />
-              {particles.map((p) => (
-                <span
-                  key={p.id}
-                  className="absolute bottom-14 left-1/3 z-30 pointer-events-none animate-pd-particle rounded-full"
-                  style={{
-                    width: p.size,
-                    height: p.size,
-                    backgroundColor: p.isDust ? "#fef3c7" : outcome.mud.colors.primary,
-                    border: p.isDust ? "2px solid #f59e0b" : "2px solid #271206",
-                    ["--tx" as any]: `${p.tx}px`,
-                    ["--ty" as any]: `${p.ty}px`,
-                    ["--rot" as any]: `${p.rot}deg`,
-                  }}
-                />
-              ))}
-              <div className="relative animate-pd-lunge-slam z-10">
-                <img
-                  src={PHAO_DAT_SPRITES.slamming}
-                  alt="Clay slamming onto the courtyard"
-                  referrerPolicy="no-referrer"
-                  className="h-[210px] sm:h-[265px] w-auto object-contain drop-shadow-[0_14px_22px_rgba(45,18,5,0.45)]"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Courtyard Stone Floor Line */}
-          <div className="absolute bottom-0 inset-x-0 h-14 bg-gradient-to-t from-amber-900/45 to-transparent pointer-events-none" />
-        </div>
-      )}
-
-      {/* ===================================================
-          STAGE VIEW 2: COURTYARD CLAY RIBBON & ELDER JUDGE MEASUREMENT
-      =================================================== */}
-      {(subPhase === "MEASURING" || subPhase === "CERTIFIED") && (
-        <div className="flex-1 min-h-0 flex flex-col justify-between gap-2 my-1">
-          {/* Interactive Measuring Arena: Courtyard Floor SVG + Elder Judge Sprite */}
-          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
-            {/* LEFT/CENTER: Courtyard Floor Slab, Unspooling Side Ribbon & 0m-5m Ruler */}
-            <div className="lg:col-span-9 relative rounded-2xl border-4 border-amber-900 bg-gradient-to-b from-[#d8c4a6] via-[#cbb391] to-[#bfa47e] shadow-inner overflow-hidden flex items-center justify-center p-2">
-              <svg
-                viewBox="0 0 920 310"
-                className="w-full h-full max-h-[340px] select-none overflow-visible"
-                role="img"
-                aria-label={`Clay ribbon measured at ${formatMeters(displayMeters)}`}
-              >
-                <defs>
-                  <linearGradient id="slabTopGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stopColor={outcome.mud.colors.light} />
-                    <stop offset="55%" stopColor={outcome.mud.colors.primary} />
-                    <stop offset="100%" stopColor={outcome.mud.colors.dark} />
-                  </linearGradient>
-                  <linearGradient id="bambooRulerGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stopColor="#fde047" />
-                    <stop offset="55%" stopColor="#f59e0b" />
-                    <stop offset="100%" stopColor="#b45309" />
-                  </linearGradient>
-                </defs>
-
-                {/* Courtyard Stone Flagstone Pattern */}
-                <g opacity="0.22" stroke="#5c4328" strokeWidth="1.5">
-                  <line x1="0" y1="62" x2="920" y2="62" />
-                  <line x1="0" y1="124" x2="920" y2="124" />
-                  <line x1="0" y1="186" x2="920" y2="186" />
-                  <line x1="0" y1="248" x2="920" y2="248" />
-                  {[110, 240, 370, 500, 630, 760, 880].map((lx) => (
-                    <line key={lx} x1={lx} y1="0" x2={lx} y2="310" />
-                  ))}
-                </g>
-
-                {/* Official Painted White Chalk Straight-Line Track */}
-                <rect
-                  x={geom.originX}
-                  y={geom.centerY - 38}
-                  width={geom.pxPerMeter * 5}
-                  height="76"
-                  rx="8"
-                  fill="rgba(255,251,235,0.22)"
-                  stroke="rgba(255,255,255,0.72)"
-                  strokeWidth="2.5"
-                  strokeDasharray="10 7"
-                />
-                {/* Center Straight Axis Guide */}
-                <line
-                  x1={geom.originX}
-                  y1={geom.centerY}
-                  x2={geom.originX + geom.pxPerMeter * 5}
-                  y2={geom.centerY}
-                  stroke="rgba(255,255,255,0.58)"
-                  strokeWidth="2"
-                  strokeDasharray="6 6"
-                />
-
-                {/* 0m, 1m, 2m, 3m, 4m, 5m Meter Gridlines & Labels */}
-                {[0, 1, 2, 3, 4, 5].map((m) => {
-                  const mx = geom.originX + m * geom.pxPerMeter;
-                  const reached = displayMeters >= m - 0.05;
-                  return (
-                    <g key={m}>
-                      <line
-                        x1={mx}
-                        y1="38"
-                        x2={mx}
-                        y2="255"
-                        stroke={m === 5 ? "#b45309" : "rgba(92,51,23,0.38)"}
-                        strokeWidth={m === 5 ? "3" : "1.8"}
-                        strokeDasharray={m === 0 || m === 5 ? undefined : "5 5"}
-                      />
-                      {/* Half-meter tick */}
-                      {m < 5 && (
-                        <line
-                          x1={mx + geom.pxPerMeter / 2}
-                          y1="236"
-                          x2={mx + geom.pxPerMeter / 2}
-                          y2="252"
-                          stroke="rgba(92,51,23,0.4)"
-                          strokeWidth="1.5"
-                        />
-                      )}
-                      <rect
-                        x={mx - 24}
-                        y="10"
-                        width="48"
-                        height="24"
-                        rx="7"
-                        fill={
-                          m === 5
-                            ? reached
-                              ? "#eab308"
-                              : "#78350f"
-                            : reached
-                            ? "#15803d"
-                            : "#451a03"
-                        }
-                        stroke="#fffbeb"
-                        strokeWidth="1.8"
-                      />
-                      <text
-                        x={mx}
-                        y="26"
-                        textAnchor="middle"
-                        fill={m === 5 && reached ? "#451a03" : "#fffbeb"}
-                        style={{
-                          fontSize: 13,
-                          fontWeight: 900,
-                          fontFamily: "system-ui, sans-serif",
-                        }}
-                      >
-                        {m}m
-                      </text>
-                    </g>
-                  );
-                })}
-
-                {/* Dropped Flattened Pháo Đất Clay Slab at 0m Origin */}
-                <g
-                  transform={`translate(0, ${geom.slabOffsetY}) rotate(${geom.slabRotateDeg}, 100, ${geom.centerY})`}
-                >
-                  {/* Ground shadow under slab */}
+                <ellipse cx="0" cy="252" rx="70" ry="12" fill="rgba(35,14,3,0.38)" />
+                {/* Power Throw aura ring under feet */}
+                {isPowerThrow && (
                   <ellipse
-                    cx="102"
-                    cy={geom.centerY + 8}
-                    rx="72"
-                    ry="54"
-                    fill="rgba(45,18,5,0.28)"
-                  />
-                  {/* Flat rectangular-oval clay body (like the user's real Pháo Đất photos!) */}
-                  <rect
-                    x="32"
-                    y={geom.centerY - 50}
-                    width="136"
-                    height="98"
-                    rx="38"
-                    fill="url(#slabTopGrad)"
-                    stroke="#271206"
-                    strokeWidth="4.5"
-                  />
-                  {/* Burst rim bevel & tiny clay air-pop cracks */}
-                  <path
-                    d={`M 54,${geom.centerY - 12} L 88,${geom.centerY + 4} L 122,${geom.centerY - 18} M 88,${geom.centerY + 4} L 100,${geom.centerY + 26}`}
-                    stroke="#271206"
-                    strokeWidth="2.8"
+                    cx="0"
+                    cy="250"
+                    rx="82"
+                    ry="16"
                     fill="none"
-                    strokeLinecap="round"
-                    opacity="0.6"
+                    stroke="#facc15"
+                    strokeWidth="4"
+                    strokeDasharray="12 8"
+                    opacity="0.85"
                   />
-                  {/* Clay splash crumbs around the slab */}
-                  <circle cx="48" cy={geom.centerY - 60} r="4.5" fill={outcome.mud.colors.dark} />
-                  <circle cx="144" cy={geom.centerY + 56} r="5.5" fill={outcome.mud.colors.primary} />
-                  <circle cx="24" cy={geom.centerY + 18} r="4" fill={outcome.mud.colors.dark} />
+                )}
+                {/* Mirror sprite cleanly around x=0 when throwing leftward so champion faces wind direction */}
+                <g transform={`scale(${geom.dir}, 1)`}>
+                  <image
+                    href={
+                      !mudReleased
+                        ? getCharacterThrowPoseImg(activeChar, outcome.height)
+                        : activeChar.avatarImg
+                    }
+                    x="-105"
+                    y="0"
+                    width="210"
+                    height="252"
+                    preserveAspectRatio="xMidYMax meet"
+                  />
                 </g>
+              </g>
+            )}
 
-                {/* THE CLAY SIDE RIBBON ("DÂY PHÁO" / STREAK) */}
-                <g>
-                  {/* Soft floor shadow beneath the ribbon */}
-                  <path
-                    d={geom.mainPath}
-                    fill="none"
-                    stroke="rgba(35,14,4,0.34)"
-                    strokeWidth="20"
+            {/* 2. MID-AIR FALLING MUD (Dropping from centered hands left or right with the wind!) */}
+            {phase === "THROW" && mudReleased && (
+              <g>
+                {/* Wind push streaks */}
+                {outcome.windSpeed >= 18 && (
+                  <g opacity={isWindShield ? "0.45" : "0.75"}>
+                    {[0, 1, 2].map((idx) => (
+                      <path
+                        key={idx}
+                        d={
+                          geom.dir === 1
+                            ? `M ${curMudX - 165 - idx * 20},${curMudY - 18 + idx * 20} Q ${curMudX - 105},${curMudY - 26 + idx * 20} ${curMudX - 66},${curMudY - 14 + idx * 20}`
+                            : `M ${curMudX + 165 + idx * 20},${curMudY - 18 + idx * 20} Q ${curMudX + 105},${curMudY - 26 + idx * 20} ${curMudX + 66},${curMudY - 14 + idx * 20}`
+                        }
+                        fill="none"
+                        stroke={isLuckyBreeze ? "#86efac" : "#e0f2fe"}
+                        strokeWidth="4"
+                        strokeLinecap="round"
+                        strokeDasharray="16 9"
+                      />
+                    ))}
+                  </g>
+                )}
+
+                {/* Lucky Breeze emerald tailwind guide arcs */}
+                {isLuckyBreeze && (
+                  <g opacity="0.88">
+                    <path
+                      d={`M ${curMudX - geom.dir * 130},${curMudY - 24} Q ${curMudX - geom.dir * 70},${curMudY - 40} ${curMudX - geom.dir * 20},${curMudY - 10}`}
+                      fill="none"
+                      stroke="#4ade80"
+                      strokeWidth="5"
+                      strokeLinecap="round"
+                    />
+                    <path
+                      d={`M ${curMudX - geom.dir * 115},${curMudY + 18} Q ${curMudX - geom.dir * 55},${curMudY + 4} ${curMudX - geom.dir * 15},${curMudY + 20}`}
+                      fill="none"
+                      stroke="#86efac"
+                      strokeWidth="4"
+                      strokeLinecap="round"
+                    />
+                  </g>
+                )}
+
+                {/* Ground target shadow directly at the windward landing spot */}
+                <ellipse
+                  cx={geom.cx}
+                  cy={geom.cy + 14}
+                  rx={Math.round(80 * mudShadowScale)}
+                  ry={Math.round(28 * mudShadowScale)}
+                  fill="rgba(26, 9, 2, 0.36)"
+                />
+
+                {/* Falling 2D Mud Pillow + Active Power-Up Aura */}
+                <g transform={`translate(${curMudX}, ${curMudY}) rotate(${curMudRot})`}>
+                  {/* Power Throw golden lightning bolts crackling behind falling mud */}
+                  {isPowerThrow && (
+                    <g>
+                      <path
+                        d="M -38,-46 L -22,-82 L -36,-80 L -16,-116"
+                        fill="none"
+                        stroke="#fde047"
+                        strokeWidth="6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M 36,-44 L 22,-78 L 36,-76 L 18,-112"
+                        fill="none"
+                        stroke="#facc15"
+                        strokeWidth="6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <ellipse
+                        cx="0"
+                        cy="-6"
+                        rx="92"
+                        ry="46"
+                        fill="rgba(250, 204, 21, 0.24)"
+                        stroke="#fde047"
+                        strokeWidth="3.5"
+                        strokeDasharray="10 6"
+                      />
+                    </g>
+                  )}
+
+                  <line
+                    x1="-30"
+                    y1="-44"
+                    x2="-36"
+                    y2="-72"
+                    stroke={isPowerThrow ? "#fef08a" : "rgba(255,255,255,0.65)"}
+                    strokeWidth="3.5"
                     strokeLinecap="round"
-                    strokeLinejoin="round"
-                    transform="translate(0, 6)"
-                    pathLength={100}
-                    style={{
-                      strokeDasharray: 100,
-                      strokeDashoffset: ribbonExpanded ? 0 : 100,
-                      transition: "stroke-dashoffset 680ms cubic-bezier(0.16, 1, 0.3, 1)",
-                    }}
                   />
-                  {/* Dark outer cartoon ink outline of the clay ribbon */}
+                  <line
+                    x1="28"
+                    y1="-44"
+                    x2="22"
+                    y2="-70"
+                    stroke={isPowerThrow ? "#fef08a" : "rgba(255,255,255,0.65)"}
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                  />
                   <path
-                    d={geom.mainPath}
-                    fill="none"
+                    d="M -76,4 C -80,-22 -46,-36 0,-36 C 46,-36 80,-22 76,4 C 73,20 42,24 0,24 C -42,24 -73,20 -76,4 Z"
+                    fill="url(#continuousMudGrad)"
                     stroke="#241005"
-                    strokeWidth="21"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    pathLength={100}
-                    style={{
-                      strokeDasharray: 100,
-                      strokeDashoffset: ribbonExpanded ? 0 : 100,
-                      transition: "stroke-dashoffset 680ms cubic-bezier(0.16, 1, 0.3, 1)",
-                    }}
+                    strokeWidth="4.4"
                   />
-                  {/* Inner clay color body */}
                   <path
-                    d={geom.mainPath}
+                    d="M -66,4 C -40,14 40,14 66,4"
                     fill="none"
-                    stroke={outcome.mud.colors.primary}
-                    strokeWidth="14"
+                    stroke={outcome.mud.colors.dark}
+                    strokeWidth="3.2"
                     strokeLinecap="round"
-                    strokeLinejoin="round"
-                    pathLength={100}
-                    style={{
-                      strokeDasharray: 100,
-                      strokeDashoffset: ribbonExpanded ? 0 : 100,
-                      transition: "stroke-dashoffset 680ms cubic-bezier(0.16, 1, 0.3, 1)",
-                    }}
                   />
-                  {/* Raised glossy clay ridge highlight */}
                   <path
-                    d={geom.mainPath}
+                    d="M -44,-20 C -18,-28 18,-28 44,-19"
                     fill="none"
                     stroke={outcome.mud.colors.rim}
-                    strokeWidth="4.2"
+                    strokeWidth="5"
                     strokeLinecap="round"
-                    strokeLinejoin="round"
-                    opacity="0.72"
-                    pathLength={100}
-                    style={{
-                      strokeDasharray: 100,
-                      strokeDashoffset: ribbonExpanded ? 0 : 100,
-                      transition: "stroke-dashoffset 680ms cubic-bezier(0.16, 1, 0.3, 1)",
-                    }}
+                    opacity="0.58"
                   />
 
-                  {/* If wind broke the clay ribbon, show the detached snapped tail piece */}
-                  {geom.brokenTailPath && (
-                    <g
-                      style={{
-                        opacity: ribbonExpanded ? 1 : 0,
-                        transition: "opacity 450ms ease-out 350ms",
-                      }}
-                    >
-                      <path
-                        d={geom.brokenTailPath}
-                        fill="none"
-                        stroke="#241005"
-                        strokeWidth="15"
-                        strokeLinecap="round"
+                  {/* Wind Shield glowing cyan protective dome bubble */}
+                  {isWindShield && (
+                    <g>
+                      <ellipse
+                        cx="0"
+                        cy="-6"
+                        rx="96"
+                        ry="52"
+                        fill="url(#windShieldDomeGrad)"
+                        stroke="#7dd3fc"
+                        strokeWidth="4.5"
                       />
-                      <path
-                        d={geom.brokenTailPath}
+                      <ellipse
+                        cx="0"
+                        cy="-6"
+                        rx="104"
+                        ry="59"
                         fill="none"
-                        stroke={outcome.mud.colors.primary}
-                        strokeWidth="9.5"
-                        strokeLinecap="round"
-                      />
-                      {/* Red break indicator */}
-                      <circle
-                        cx={geom.endX + 8}
-                        cy={geom.centerY + geom.slabOffsetY - outcome.windDir * 14}
-                        r="11"
-                        fill="#dc2626"
-                        stroke="#fffbeb"
+                        stroke="#e0f2fe"
                         strokeWidth="2.5"
+                        strokeDasharray="14 8"
+                        opacity="0.85"
                       />
-                      <text
-                        x={geom.endX + 8}
-                        y={geom.centerY + geom.slabOffsetY - outcome.windDir * 14 + 4}
-                        textAnchor="middle"
-                        fill="#ffffff"
-                        style={{ fontSize: 13, fontWeight: 900 }}
-                      >
-                        ✕
-                      </text>
+                      <path
+                        d="M -52,-34 Q 0,-48 52,-34"
+                        fill="none"
+                        stroke="#ffffff"
+                        strokeWidth="4"
+                        strokeLinecap="round"
+                        opacity="0.72"
+                      />
                     </g>
                   )}
                 </g>
+              </g>
+            )}
 
-                {/* ANIMATED GOLDEN BAMBOO MEASURING ROD ALONG THE FLOOR */}
-                <g>
-                  {/* Rod base rail */}
-                  <rect
-                    x={geom.originX}
-                    y="246"
-                    width={Math.max(8, rulerTipX - geom.originX)}
-                    height="18"
-                    rx="5"
-                    fill="url(#bambooRulerGrad)"
-                    stroke="#451a03"
-                    strokeWidth="2.8"
-                  />
-                  {/* Wooden graduation ticks along measured rod */}
-                  {Array.from({ length: Math.floor(displayMeters * 4) + 1 }).map((_, idx) => {
-                    const tx = geom.originX + idx * (geom.pxPerMeter / 4);
-                    if (tx > rulerTipX - 4) return null;
-                    const isWhole = idx % 4 === 0;
-                    return (
-                      <line
-                        key={idx}
-                        x1={tx}
-                        y1="247"
-                        x2={tx}
-                        y2={isWhole ? "262" : "256"}
-                        stroke="#451a03"
-                        strokeWidth={isWhole ? "2.4" : "1.4"}
-                      />
-                    );
-                  })}
-
-                  {/* Vertical Laser/Plumb Guide from Ruler Tip to Ribbon End */}
-                  <line
-                    x1={rulerTipX}
-                    y1="72"
-                    x2={rulerTipX}
-                    y2="246"
-                    stroke={outcome.isStraight ? "#16a34a" : "#dc2626"}
-                    strokeWidth="3"
-                    strokeDasharray="6 4"
-                  />
-
-                  {/* Live Flag Readout Badge at Ruler Tip */}
-                  <g transform={`translate(${Math.min(820, Math.max(210, rulerTipX))}, 270)`}>
-                    <rect
-                      x="-52"
-                      y="0"
-                      width="104"
-                      height="32"
-                      rx="10"
-                      fill={outcome.isStraight ? "#15803d" : "#dc2626"}
-                      stroke="#fef08a"
-                      strokeWidth="3"
+            {/* 3. SAME MUD EXPLODING OPEN IN-PLACE AT (geom.cx, geom.cy) AND STRETCHING IN WIND DIRECTION! */}
+            {phase !== "THROW" && (
+              <g>
+                {/* 3A. RUPTURED / EXPLODED MUD CRATER BASE (Mirrors cleanly via scale(dir, 1) so open mouth faces wind direction!) */}
+                {burstProgress > 0.05 && (
+                  <g
+                    opacity={Math.min(1, burstProgress * 1.4)}
+                    transform={`translate(0, ${geom.slabOffsetY}) rotate(${geom.slabTiltDeg}, ${geom.cx}, ${geom.cy}) translate(${geom.cx}, ${geom.cy}) scale(${geom.dir}, 1) translate(${-geom.cx}, ${-geom.cy})`}
+                  >
+                    {/* Torn mud splatter shadow */}
+                    <ellipse
+                      cx={geom.cx + 4}
+                      cy={geom.cy + 10}
+                      rx="76"
+                      ry="32"
+                      fill="rgba(26, 9, 2, 0.36)"
                     />
-                    <text
-                      x="0"
-                      y="21"
-                      textAnchor="middle"
-                      fill="#ffffff"
+
+                    {/* Blown-open C-shaped ruptured clay shell crater (OPEN toward wind direction!) */}
+                    <path
+                      d={`M ${geom.cx + 28},${geom.cy - 28}
+                          C ${geom.cx - 8},${geom.cy - 44} ${geom.cx - 64},${geom.cy - 34} ${geom.cx - 72},${geom.cy - 2}
+                          C ${geom.cx - 76},${geom.cy + 26} ${geom.cx - 24},${geom.cy + 42} ${geom.cx + 24},${geom.cy + 28}
+                          L ${geom.cx + 4},${geom.cy + 16}
+                          C ${geom.cx - 28},${geom.cy + 22} ${geom.cx - 48},${geom.cy + 12} ${geom.cx - 46},${geom.cy - 2}
+                          C ${geom.cx - 44},${geom.cy - 18} ${geom.cx - 16},${geom.cy - 24} ${geom.cx + 12},${geom.cy - 14} Z`}
+                      fill="url(#continuousMudGrad)"
+                      stroke="#241005"
+                      strokeWidth="4.4"
+                      strokeLinejoin="round"
+                    />
+
+                    {/* Blown-through dark hollow center crater on the courtyard bricks */}
+                    <path
+                      d={`M ${geom.cx - 42},${geom.cy - 2}
+                          C ${geom.cx - 40},${geom.cy - 16} ${geom.cx - 12},${geom.cy - 20} ${geom.cx + 14},${geom.cy - 12}
+                          L ${geom.cx + 16},${geom.cy + 14}
+                          C ${geom.cx - 12},${geom.cy + 20} ${geom.cx - 42},${geom.cy + 14} ${geom.cx - 42},${geom.cy - 2} Z`}
+                      fill="url(#craterHollowGrad)"
+                      opacity="0.72"
+                    />
+
+                    {/* Jagged torn clay edge highlights where the mud exploded open */}
+                    <path
+                      d={`M ${geom.cx - 56},${geom.cy - 18} L ${geom.cx - 46},${geom.cy - 10} M ${geom.cx - 52},${geom.cy + 20} L ${geom.cx - 38},${geom.cy + 12} M ${geom.cx - 18},${geom.cy - 32} L ${geom.cx - 14},${geom.cy - 22}`}
+                      stroke={outcome.mud.colors.rim}
+                      strokeWidth="3.2"
+                      strokeLinecap="round"
+                      opacity="0.75"
+                    />
+
+                    {/* Small scattered exploded clay bits around the ruptured crater */}
+                    <circle cx={geom.cx - 82} cy={geom.cy - 18} r="5.5" fill={outcome.mud.colors.primary} stroke="#241005" strokeWidth="2.2" />
+                    <circle cx={geom.cx - 64} cy={geom.cy + 38} r="4.5" fill={outcome.mud.colors.dark} stroke="#241005" strokeWidth="2" />
+                    <circle cx={geom.cx - 16} cy={geom.cy - 44} r="5" fill={outcome.mud.colors.primary} stroke="#241005" strokeWidth="2.2" />
+                    <circle cx={geom.cx + 18} cy={geom.cy + 42} r="4" fill={outcome.mud.colors.dark} stroke="#241005" strokeWidth="2" />
+                  </g>
+                )}
+
+                {/* 3B. EXPLODED MUD PULP CONTINUOUSLY BLASTING OUTWARD IN WIND DIRECTION! */}
+                {(phase === "PEEL" || phase === "MEASURING" || phase === "CERTIFIED") && (
+                  <g>
+                    {/* Lucky Breeze green shimmer tailwind along the stretching mud strip */}
+                    {isLuckyBreeze && phase === "PEEL" && (
+                      <path
+                        d={geom.explodedStripPath}
+                        fill="none"
+                        stroke="#4ade80"
+                        strokeWidth="34"
+                        strokeLinecap="round"
+                        opacity={0.35 * (1 - peelT * 0.6)}
+                        pathLength={100}
+                        style={{
+                          strokeDasharray: 100,
+                          strokeDashoffset: Math.max(0, 100 - peelT * 100),
+                        }}
+                      />
+                    )}
+                    {/* Ground contact shadow under exploded mud strip */}
+                    <path
+                      d={geom.explodedStripPath}
+                      fill="none"
+                      stroke="rgba(24, 9, 2, 0.42)"
+                      strokeWidth="25"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      transform="translate(0, 7)"
+                      pathLength={100}
                       style={{
-                        fontSize: 18,
+                        strokeDasharray: 100,
+                        strokeDashoffset: Math.max(0, 100 - peelT * 100),
+                      }}
+                    />
+                    {/* Dark clay outline */}
+                    <path
+                      d={geom.explodedStripPath}
+                      fill="none"
+                      stroke="#241005"
+                      strokeWidth="24"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      pathLength={100}
+                      style={{
+                        strokeDasharray: 100,
+                        strokeDashoffset: Math.max(0, 100 - peelT * 100),
+                      }}
+                    />
+                    {/* Main exploded wet clay pulp fill */}
+                    <path
+                      d={geom.explodedStripPath}
+                      fill="none"
+                      stroke={outcome.mud.colors.primary}
+                      strokeWidth="16"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      pathLength={100}
+                      style={{
+                        strokeDasharray: 100,
+                        strokeDashoffset: Math.max(0, 100 - peelT * 100),
+                      }}
+                    />
+                    {/* Glossy inner wet pulp ridge */}
+                    <path
+                      d={geom.explodedStripPath}
+                      fill="none"
+                      stroke={outcome.mud.colors.rim}
+                      strokeWidth="4.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity="0.78"
+                      pathLength={100}
+                      style={{
+                        strokeDasharray: 100,
+                        strokeDashoffset: Math.max(0, 100 - peelT * 100),
+                      }}
+                    />
+
+                    {/* Torn outer side-rim clay flaps visibly flying off & detaching during PEEL */}
+                    {phase === "PEEL" && (
+                      <g
+                        opacity={Math.max(0, 1 - peelT * 0.9)}
+                        transform={`translate(${geom.cx}, ${geom.cy}) scale(${geom.dir}, 1) translate(${-geom.cx}, ${-geom.cy})`}
+                      >
+                        <path
+                          d={`M ${geom.cx - 12},${geom.cy - 24} Q ${geom.cx + 22},${geom.cy - 44} ${geom.cx + 56},${geom.cy - 22}`}
+                          fill="none"
+                          stroke="#241005"
+                          strokeWidth="13"
+                          strokeLinecap="round"
+                          transform={`translate(${peelT * 28}, ${-peelT * 52}) rotate(${-peelT * 26}, ${geom.cx}, ${geom.cy - 24})`}
+                        />
+                        <path
+                          d={`M ${geom.cx - 12},${geom.cy - 24} Q ${geom.cx + 22},${geom.cy - 44} ${geom.cx + 56},${geom.cy - 22}`}
+                          fill="none"
+                          stroke={outcome.mud.colors.primary}
+                          strokeWidth="8"
+                          strokeLinecap="round"
+                          transform={`translate(${peelT * 28}, ${-peelT * 52}) rotate(${-peelT * 26}, ${geom.cx}, ${geom.cy - 24})`}
+                        />
+                        <path
+                          d={`M ${geom.cx - 10},${geom.cy + 26} Q ${geom.cx + 24},${geom.cy + 44} ${geom.cx + 54},${geom.cy + 24}`}
+                          fill="none"
+                          stroke="#241005"
+                          strokeWidth="12"
+                          strokeLinecap="round"
+                          transform={`translate(${peelT * 20}, ${peelT * 42}) rotate(${peelT * 22}, ${geom.cx}, ${geom.cy + 26})`}
+                        />
+                        <path
+                          d={`M ${geom.cx - 10},${geom.cy + 26} Q ${geom.cx + 24},${geom.cy + 44} ${geom.cx + 54},${geom.cy + 24}`}
+                          fill="none"
+                          stroke={outcome.mud.colors.primary}
+                          strokeWidth="7.5"
+                          strokeLinecap="round"
+                          transform={`translate(${peelT * 20}, ${peelT * 42}) rotate(${peelT * 22}, ${geom.cx}, ${geom.cy + 26})`}
+                        />
+                      </g>
+                    )}
+
+                    {/* Snapped end chunk when strong wind curled & broke the exploded strip */}
+                    {geom.snappedPiecePath && peelT > 0.65 && (
+                      <g opacity={Math.min(1, (peelT - 0.65) / 0.35)}>
+                        <path
+                          d={geom.snappedPiecePath}
+                          fill="none"
+                          stroke="rgba(24, 9, 2, 0.4)"
+                          strokeWidth="15"
+                          strokeLinecap="round"
+                          transform="translate(0, 6)"
+                        />
+                        <path
+                          d={geom.snappedPiecePath}
+                          fill="none"
+                          stroke="#241005"
+                          strokeWidth="15"
+                          strokeLinecap="round"
+                        />
+                        <path
+                          d={geom.snappedPiecePath}
+                          fill="none"
+                          stroke={outcome.mud.colors.primary}
+                          strokeWidth="9.5"
+                          strokeLinecap="round"
+                        />
+                      </g>
+                    )}
+                  </g>
+                )}
+
+                {/* 3C. INTACT MUD DOME CRACKING & VIOLENTLY EXPLODING OPEN DURING BÙM!! (Disappears completely!) */}
+                {phase === "IMPACT" && (
+                  <g>
+                    {/* Expanding shockwave rings (supercharged for Power Throw / cyan for Wind Shield / green for Lucky Breeze) */}
+                    <ellipse
+                      cx={geom.cx}
+                      cy={geom.cy + 6}
+                      rx={(isPowerThrow ? 105 : 85) + impactT * (isPowerThrow ? 155 : 115)}
+                      ry={(isPowerThrow ? 36 : 30) + impactT * (isPowerThrow ? 54 : 42)}
+                      fill={
+                        isWindShield
+                          ? `rgba(56, 189, 248, ${(0.38 * (1 - impactT)).toFixed(2)})`
+                          : isLuckyBreeze
+                          ? `rgba(74, 222, 128, ${(0.38 * (1 - impactT)).toFixed(2)})`
+                          : `rgba(253, 224, 71, ${(0.45 * (1 - impactT)).toFixed(2)})`
+                      }
+                      stroke={isWindShield ? "#38bdf8" : isLuckyBreeze ? "#4ade80" : "#fde047"}
+                      strokeWidth={Math.max(2, (isPowerThrow ? 9 : 7) * (1 - impactT))}
+                      opacity={Math.max(0, 1 - impactT * 0.85)}
+                    />
+                    <ellipse
+                      cx={geom.cx}
+                      cy={geom.cy + 6}
+                      rx={(isPowerThrow ? 125 : 105) + impactT * (isPowerThrow ? 185 : 145)}
+                      ry={(isPowerThrow ? 44 : 38) + impactT * (isPowerThrow ? 66 : 52)}
+                      fill="none"
+                      stroke={isPowerThrow ? "#a855f7" : isWindShield ? "#bae6fd" : "#fb923c"}
+                      strokeWidth="5"
+                      strokeDasharray="16 10"
+                      opacity={Math.max(0, 1 - impactT)}
+                    />
+
+                    {/* Comic explosion starburst flash right at the rupturing mud */}
+                    <g
+                      transform={`translate(${geom.cx}, ${geom.cy - 4}) scale(${(
+                        (isPowerThrow ? 0.72 : 0.55) +
+                        impactT * (isPowerThrow ? 1.0 : 0.85)
+                      ).toFixed(2)})`}
+                      opacity={Math.max(0, 1 - Math.max(0, impactT - 0.35) * 1.65)}
+                    >
+                      <polygon
+                        points="0,-82 18,-36 68,-58 38,-16 92,-4 40,18 68,54 18,30 0,72 -22,30 -70,52 -42,16 -92,-6 -40,-18 -68,-56 -18,-34"
+                        fill={isPowerThrow ? "#fde047" : "#fef08a"}
+                        stroke={isPowerThrow ? "#7e22ce" : "#ea580c"}
+                        strokeWidth="4.5"
+                        strokeLinejoin="round"
+                      />
+                    </g>
+
+                    {/* The landed mud dome splitting into exploding halves & vanishing as it bursts open */}
+                    {intactDomeOpacity > 0.02 && (
+                      <g
+                        opacity={intactDomeOpacity}
+                        transform={`translate(${geom.cx}, ${geom.cy}) scale(${geom.dir}, 1) translate(${-geom.cx}, ${-geom.cy})`}
+                      >
+                        <g
+                          transform={`translate(${-burstProgress * 22}, ${-burstProgress * 28}) rotate(${-burstProgress * 18}, ${geom.cx}, ${geom.cy})`}
+                        >
+                          <path
+                            d={`M ${geom.cx - 76},${geom.cy + 4} C ${geom.cx - 78},${geom.cy - 32} ${geom.cx - 38},${geom.cy - 44} ${geom.cx + 8},${geom.cy - 40} L ${geom.cx - 6},${geom.cy - 8} L ${geom.cx + 12},${geom.cy + 14} C ${geom.cx - 26},${geom.cy + 26} ${geom.cx - 72},${geom.cy + 22} ${geom.cx - 76},${geom.cy + 4} Z`}
+                            fill="url(#continuousMudGrad)"
+                            stroke="#241005"
+                            strokeWidth="4.6"
+                            strokeLinejoin="round"
+                          />
+                        </g>
+                        <g
+                          transform={`translate(${burstProgress * 36}, ${-burstProgress * 24}) rotate(${burstProgress * 24}, ${geom.cx}, ${geom.cy})`}
+                        >
+                          <path
+                            d={`M ${geom.cx + 8},${geom.cy - 40} C ${geom.cx + 50},${geom.cy - 36} ${geom.cx + 78},${geom.cy - 18} ${geom.cx + 74},${geom.cy + 6} C ${geom.cx + 70},${geom.cy + 26} ${geom.cx + 42},${geom.cy + 34} ${geom.cx + 12},${geom.cy + 14} L ${geom.cx - 6},${geom.cy - 8} Z`}
+                            fill="url(#continuousMudGrad)"
+                            stroke="#241005"
+                            strokeWidth="4.6"
+                            strokeLinejoin="round"
+                          />
+                        </g>
+                        <path
+                          d={`M ${geom.cx + 8},${geom.cy - 40} L ${geom.cx - 6},${geom.cy - 8} L ${geom.cx + 12},${geom.cy + 14} L ${geom.cx + 48},${geom.cy + 4}`}
+                          fill="none"
+                          stroke="#fef08a"
+                          strokeWidth="6"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </g>
+                    )}
+
+                    {/* Bold BÙM!! Pop Text right over the exploding mud */}
+                    <text
+                      x={geom.cx}
+                      y={geom.cy - 58 - impactT * 18}
+                      textAnchor="middle"
+                      fill="#fef08a"
+                      stroke={isPowerThrow ? "#581c87" : "#7f1d1d"}
+                      strokeWidth="6.5"
+                      paintOrder="stroke"
+                      opacity={Math.max(0, 1 - Math.max(0, impactT - 0.55) * 2.2)}
+                      style={{
+                        fontSize: Math.round((isPowerThrow ? 46 : 40) + impactT * 10),
                         fontWeight: 900,
                         fontFamily: "system-ui, sans-serif",
                       }}
                     >
-                      {formatMeters(displayMeters)}
+                      {isPowerThrow ? "POWER BÙM!!" : "BÙM!!"}
                     </text>
                   </g>
-                </g>
+                )}
+              </g>
+            )}
 
-                {/* On-Floor Status Stamp */}
-                {subPhase === "CERTIFIED" && (
-                  <g transform="translate(520, 62)">
+            {/* 4. REAL GENERATED VILLAGE ELDER JUDGE WALKING & MEASURING DIRECTLY ALONG THE EXPLODED MUD! */}
+            {(phase === "MEASURING" || phase === "CERTIFIED") && (
+              <g>
+                {/* Natural bamboo pegs & measuring cord laid directly along the exploded mud pulp */}
+                <line
+                  x1={geom.stripStartX}
+                  y1={geom.stripStartY - 14}
+                  x2={geom.stripStartX}
+                  y2={geom.stripStartY + 24}
+                  stroke="#facc15"
+                  strokeWidth="4.5"
+                  strokeLinecap="round"
+                />
+                <line
+                  x1={geom.stripStartX}
+                  y1={geom.stripStartY + 20}
+                  x2={judgeTipX}
+                  y2={judgeTipY + 20}
+                  stroke={outcome.isStraight ? "#fef08a" : "#fca5a5"}
+                  strokeWidth="3.8"
+                  strokeDasharray="10 6"
+                  strokeLinecap="round"
+                />
+                <line
+                  x1={judgeTipX}
+                  y1={judgeTipY - 14}
+                  x2={judgeTipX}
+                  y2={judgeTipY + 24}
+                  stroke={outcome.isStraight ? "#4ade80" : "#ef4444"}
+                  strokeWidth="4.5"
+                  strokeLinecap="round"
+                />
+
+                {/* Original Illustrated Village Elder Judge Sprite Gliding & Leaning Along the Actual Mud Strip */}
+                <g transform={`translate(${judgeGroupX}, ${judgeGroupY})`}>
+                  {/* Speech bubble directly above the Elder Judge (ALWAYS un-flipped for crisp readability!) */}
+                  <g transform={`translate(${88 + speechShiftX}, -10)`}>
                     <rect
-                      x="-135"
-                      y="-20"
-                      width="270"
-                      height="34"
-                      rx="10"
-                      fill={outcome.isStraight ? "rgba(21,128,61,0.92)" : "rgba(185,28,28,0.92)"}
-                      stroke="#fef08a"
+                      x="-116"
+                      y="-38"
+                      width="232"
+                      height="38"
+                      rx="14"
+                      fill="#fffbeb"
+                      stroke="#451a03"
+                      strokeWidth="3.2"
+                    />
+                    <path
+                      d={`M ${-8 - speechShiftX * 0.4},0 L ${4 - speechShiftX * 0.4},0 L ${-2 - speechShiftX * 0.4},10 Z`}
+                      fill="#fffbeb"
+                      stroke="#451a03"
                       strokeWidth="2.5"
                     />
                     <text
                       x="0"
-                      y="2"
+                      y="-13"
                       textAnchor="middle"
-                      fill="#fffbeb"
+                      fill={
+                        phase === "CERTIFIED"
+                          ? outcome.isStraight
+                            ? "#15803d"
+                            : "#b91c1c"
+                          : "#451a03"
+                      }
                       style={{
-                        fontSize: 14,
+                        fontSize: 15,
                         fontWeight: 900,
                         fontFamily: "system-ui, sans-serif",
                       }}
                     >
-                      {outcome.isStraight
-                        ? `STRAIGHT LINE CERTIFIED · ${formatMeters(outcome.measuredMeters)}`
-                        : `WIND CURVED · ONLY ${formatMeters(outcome.measuredMeters)} STRAIGHT`}
+                      {elderSpeech}
                     </text>
                   </g>
-                )}
-              </svg>
-            </div>
 
-            {/* RIGHT PANEL: VILLAGE ELDER JUDGE CHARACTER & OFFICIAL CALLOUT */}
-            <div className="lg:col-span-3 flex lg:flex-col items-center justify-between gap-2 bg-gradient-to-b from-amber-100 to-orange-100/95 rounded-2xl border-4 border-amber-800 p-3 shadow-md relative overflow-hidden">
-              {/* Speech Bubble */}
-              <div className="w-full bg-white rounded-2xl border-[3px] border-amber-900 p-2.5 shadow-sm text-left lg:text-center relative">
-                <div className="text-[11px] font-black uppercase tracking-wide text-red-700">
-                  Village Elder Judge
-                </div>
-                <p className="text-xs sm:text-sm font-extrabold text-amber-950 leading-snug mt-0.5">
-                  “{elderQuote}”
-                </p>
-              </div>
+                  {/* Double Points golden x2 celebration burst floating beside the Elder Judge on certification! */}
+                  {isDoublePoints && phase === "CERTIFIED" && (
+                    <g transform={`translate(${geom.dir === 1 ? -46 : 216}, 46)`}>
+                      <polygon
+                        points="0,-40 11,-14 38,-12 17,6 24,33 0,18 -24,33 -17,6 -38,-12 -11,-14"
+                        fill="#facc15"
+                        stroke="#78350f"
+                        strokeWidth="4"
+                        strokeLinejoin="round"
+                      />
+                      <text
+                        x="0"
+                        y="11"
+                        textAnchor="middle"
+                        fill="#ffffff"
+                        stroke="#78350f"
+                        strokeWidth="6"
+                        paintOrder="stroke"
+                        style={{
+                          fontSize: 28,
+                          fontWeight: 900,
+                          fontFamily: "system-ui, sans-serif",
+                        }}
+                      >
+                        ×2
+                      </text>
+                    </g>
+                  )}
 
-              {/* Generated Push Wars-style Traditional Vietnamese Village Elder Judge Sprite */}
-              <div
-                className={`flex-1 flex items-center justify-center transition-all duration-500 ${
-                  judgeVisible
-                    ? "translate-y-0 opacity-100 scale-100"
-                    : "translate-y-8 opacity-0 scale-90"
-                }`}
-              >
-                <img
-                  src={PHAO_DAT_SPRITES.judgeElder}
-                  alt="Traditional Vietnamese Village Elder Judge holding a bamboo measuring stick"
-                  referrerPolicy="no-referrer"
-                  className="h-32 sm:h-40 lg:h-48 w-auto object-contain drop-shadow-[0_10px_14px_rgba(69,26,3,0.38)]"
+                  <ellipse cx="86" cy="222" rx="54" ry="11" fill="rgba(30,12,2,0.38)" />
+                  {/* Mirror Elder Judge body cleanly when measuring leftward (dir === -1) */}
+                  <g
+                    transform={
+                      geom.dir === -1
+                        ? `translate(86, 0) scale(-1, 1) translate(-86, 0) ${
+                            phase === "MEASURING" ? "rotate(-10, 86, 220)" : ""
+                          }`
+                        : phase === "MEASURING"
+                        ? "rotate(-10, 86, 220)"
+                        : undefined
+                    }
+                    style={{ transition: "transform 260ms ease-out" }}
+                  >
+                    <image
+                      href={PHAO_DAT_SPRITES.judgeElder}
+                      x="0"
+                      y="0"
+                      width="172"
+                      height="226"
+                      preserveAspectRatio="xMidYMax meet"
+                    />
+                  </g>
+                </g>
+              </g>
+            )}
+          </svg>
+
+          {/* Flying Mud & Dust Explosion Particles Anchored Right at the Left/Right Landing Spot */}
+          {phase === "IMPACT" &&
+            particles.map((p) => (
+              <span
+                key={p.id}
+                className={`absolute bottom-16 ${
+                  geom.dir === 1 ? "left-[57%]" : "left-[43%]"
+                } z-30 pointer-events-none animate-pd-particle rounded-full`}
+                style={{
+                  width: p.size,
+                  height: p.size,
+                  backgroundColor: p.isDust
+                    ? isPowerThrow
+                      ? "#fde047"
+                      : "#fef3c7"
+                    : outcome.mud.colors.primary,
+                  border: p.isDust
+                    ? isPowerThrow
+                      ? "2px solid #7e22ce"
+                      : "2px solid #f59e0b"
+                    : "2px solid #271206",
+                  ["--tx" as any]: `${p.tx}px`,
+                  ["--ty" as any]: `${p.ty}px`,
+                  ["--rot" as any]: `${p.rot}deg`,
+                }}
+              />
+            ))}
+        </div>
+
+        {/* SLEEK FLOATING BOTTOM VERDICT & NEXT TURN BAR (Shown once Peel/Measure begins) */}
+        {(phase === "PEEL" || phase === "MEASURING" || phase === "CERTIFIED") && (
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-amber-950/92 text-amber-50 px-4 py-2.5 rounded-2xl border-[3px] border-amber-400 shadow-[0_6px_0_#270e02] z-30">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {outcome.activePowerUp && (
+                <PowerUpIcon2D
+                  id={outcome.activePowerUp.id}
+                  className="w-9 h-9 shrink-0 drop-shadow"
                 />
-              </div>
-
-              {/* Certified Big Meter Score Card */}
-              <div className="w-full rounded-xl bg-amber-950 text-amber-50 px-3 py-2 text-center border-2 border-yellow-400">
-                <div className="text-[10px] font-black uppercase tracking-wider text-amber-300">
-                  Official Distance Added
-                </div>
-                <div className="text-2xl sm:text-3xl font-black text-yellow-300 tabular-nums leading-tight">
-                  +{formatMeters(subPhase === "CERTIFIED" ? outcome.totalMetersAwarded : displayMeters)}
-                </div>
-                {subPhase === "CERTIFIED" && outcome.bonusMeters > 0 && (
-                  <div className="text-[11px] font-black text-emerald-300 tabular-nums">
-                    ({formatMeters(outcome.measuredMeters)} clay + {formatMeters(outcome.bonusMeters)} bonus)
-                  </div>
+              )}
+              <div className="px-3 py-1 rounded-xl bg-yellow-300 text-amber-950 font-black text-base sm:text-xl tabular-nums shrink-0 border-2 border-amber-950 flex items-center gap-1.5">
+                <span>
+                  +{formatMeters(phase === "CERTIFIED" ? outcome.totalMetersAwarded : displayMeters)}
+                </span>
+                {outcome.multiplier === 2 && phase === "CERTIFIED" && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-amber-950 text-yellow-300 text-xs font-black">
+                    ×2
+                  </span>
                 )}
               </div>
-            </div>
-          </div>
-
-          {/* BOTTOM ACTION & BREAKDOWN BAR */}
-          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t-2 border-amber-300">
-            <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-950">
-              {outcome.isStraight ? (
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              ) : (
-                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-              )}
-              <span>{outcome.verdictSubtitle}</span>
+              <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-amber-100 truncate">
+                {outcome.isStraight ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                )}
+                <span className="truncate">{outcome.verdictSubtitle}</span>
+              </div>
             </div>
 
-            {subPhase === "CERTIFIED" ? (
+            {phase === "CERTIFIED" ? (
               <button
                 type="button"
                 onClick={onNextTurn}
-                className="flex items-center gap-1.5 px-6 py-2.5 rounded-2xl bg-gradient-to-b from-green-500 to-emerald-700 hover:from-green-400 hover:to-emerald-600 text-white font-black text-sm sm:text-base border-b-4 border-emerald-950 shadow-lg cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1.5 px-6 py-2 rounded-xl bg-gradient-to-b from-green-500 to-emerald-700 hover:from-green-400 hover:to-emerald-600 text-white font-black text-sm sm:text-base border-b-4 border-emerald-950 shadow-lg cursor-pointer whitespace-nowrap"
               >
                 {remainingTilesCount === 0 ? (
                   <>
@@ -921,14 +1165,14 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
               <button
                 type="button"
                 onClick={handleFastForward}
-                className="px-4 py-1.5 rounded-xl bg-amber-900/90 hover:bg-amber-800 text-amber-100 font-black text-xs border-2 border-amber-950 cursor-pointer whitespace-nowrap"
+                className="px-4 py-1.5 rounded-xl bg-amber-800 hover:bg-amber-700 text-yellow-200 font-black text-xs sm:text-sm border-2 border-amber-400 cursor-pointer whitespace-nowrap"
               >
                 Show Final Measure
               </button>
             )}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 };

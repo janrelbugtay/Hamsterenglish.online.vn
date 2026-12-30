@@ -1,23 +1,17 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
-  AlertTriangle,
   ArrowLeft,
-  ArrowUp,
   CheckCircle2,
   ChevronRight,
-  Clock,
+  Crown,
   Edit3,
   Flame,
-  Gauge,
-  Hand,
   Home,
+  Music,
   RotateCcw,
-  Ruler,
-  Shield,
   Trophy,
   Volume2,
   VolumeX,
-  Wind,
   XCircle,
   Zap,
 } from "lucide-react";
@@ -31,23 +25,27 @@ import { FullscreenButton } from "../components/FullscreenButton";
 import { GameModeModal } from "../components/GameModeModal";
 import { UnifiedStudyMode } from "../components/UnifiedStudyMode";
 import {
-  ArenaThemeId,
-  BoxDifficultyMode,
-  MysteryBox3DLobby,
-} from "../components/MysteryBox3DLobby";
+  PhaoDatQuestionOrder,
+  PhaoDatTreasureLobby,
+} from "../components/phaoDat/PhaoDatTreasureLobby";
 import { PhaoDatGameEditor } from "../components/phaoDat/PhaoDatGameEditor";
 import { ClayDropAndJudgeStage } from "../components/phaoDat/ClayDropAndJudgeStage";
 import {
+  ActivePowerUpTag,
+  CourtyardWindLeavesLayer,
+  EnhancedWindMeter,
+  PowerUpRevealBanner,
+  RealCharacterPatting2D,
+  RealCharacterThrowPose2D,
+} from "../components/phaoDat/PhaoDatAnimations2D";
+import {
   BAAMBOOZLE_POWERUPS,
-  ClayBoatTileSVG,
   ClayDropOutcome,
   ClayTile,
   estimateWindRisk,
   formatMeters,
   getPhaoDatCharacter,
-  getWindProfile,
   MUD_TYPES,
-  MudLumpSVG,
   MudType,
   PHAO_DAT_CHARACTERS,
   PHAO_DAT_SAMPLE_QUESTIONS,
@@ -56,10 +54,11 @@ import {
   PhaoDatQuestion,
   PhaoDatTeam,
   phaoDatSfx,
+  rollRandomThrowPowerUp,
   simulateClayDrop,
   SPECIAL_EVENTS,
+  ThrowPowerUp,
 } from "../components/phaoDat/phaoDatData";
-import phaoDatCardImg from "../assets/images/phao_dat_card_1798556941097.jpg";
 import phaoDatCourtyardBg from "../assets/images/phao_dat_courtyard_bg_1798556940507.jpg";
 
 type ScreenMode = "setup" | "menu" | "study" | "playing" | "end";
@@ -67,7 +66,6 @@ type TurnPhase =
   | "IDLE"
   | "QUESTION"
   | "POWERUP"
-  | "CHOOSE_MUD"
   | "MAKING"
   | "AIM_HEIGHT"
   | "DROPPING";
@@ -80,6 +78,58 @@ interface ClayParticle {
   rot: number;
   isDust: boolean;
 }
+
+/** Smooth live rolling meter counter with pop highlight whenever a team's score changes */
+const LiveMeterScore: React.FC<{ value: number; className?: string }> = ({
+  value,
+  className = "",
+}) => {
+  const [displayed, setDisplayed] = useState<number>(value);
+  const [popping, setPopping] = useState<boolean>(false);
+  const prevRef = useRef<number>(value);
+
+  useEffect(() => {
+    const startVal = prevRef.current;
+    if (Math.abs(value - startVal) < 0.01) {
+      setDisplayed(value);
+      return;
+    }
+    prevRef.current = value;
+    setPopping(true);
+    const startTime = performance.now();
+    const duration = 560;
+    let rafId = 0;
+
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const cur = Math.round((startVal + (value - startVal) * eased) * 10) / 10;
+      setDisplayed(cur);
+      if (t < 1) {
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        setDisplayed(value);
+      }
+    };
+    rafId = window.requestAnimationFrame(step);
+    const popTimer = window.setTimeout(() => setPopping(false), 680);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(popTimer);
+    };
+  }, [value]);
+
+  return (
+    <span
+      className={`inline-block tabular-nums transition-transform duration-200 ${
+        popping ? "scale-125 text-yellow-200" : "scale-100"
+      } ${className}`}
+    >
+      {formatMeters(displayed)}
+    </span>
+  );
+};
 
 function normalizeIncomingQuestions(initialGame: any): PhaoDatQuestion[] {
   const rawList = Array.isArray(initialGame?.customQuestions) && initialGame.customQuestions.length > 0
@@ -170,24 +220,24 @@ export function PhaoDat({
 
   const [activeGame, setActiveGame] = useState<PhaoDatGameData>(() => ({
     id: initialGame?.id || `phao_dat_${Date.now()}`,
-    title: initialGame?.title || initialGame?.name || initialGame?.topic || "Pháo Đất Challenge",
+    title:
+      initialGame?.title ||
+      initialGame?.name ||
+      initialGame?.topic ||
+      "",
     folderId: initialGame?.folderId || "",
     topic: initialGame?.topic || initialGame?.title || initialGame?.name || "",
     classLevel: initialGame?.classLevel || initialGame?.className || "",
-    questions: hasInitialQuestions
-      ? initialNormalizedQuestions
-      : PHAO_DAT_SAMPLE_QUESTIONS.map((q) => ({ ...q, options: [...q.options] })),
+    questions: hasInitialQuestions ? initialNormalizedQuestions : [],
     isPublic: Boolean(initialGame?.isPublic),
   }));
 
   const [screen, setScreen] = useState<ScreenMode>(() =>
-    initialGame?.editMode
-      ? "setup"
-      : initialGame && hasInitialQuestions
-      ? "menu"
-      : "setup"
+    initialGame?.editMode ? "setup" : "menu"
   );
 
+  const [questionOrder, setQuestionOrder] = useState<PhaoDatQuestionOrder>("ordered");
+  const [hasCustomDeck, setHasCustomDeck] = useState<boolean>(hasInitialQuestions);
   const [folders, setFolders] = useState<{ id: string; name: string }[]>([]);
   const [showModeModal, setShowModeModal] = useState(false);
 
@@ -197,19 +247,24 @@ export function PhaoDat({
     const normalized = normalizeIncomingQuestions(initialGame);
     setActiveGame({
       id: initialGame.id || `phao_dat_${Date.now()}`,
-      title: initialGame.title || initialGame.name || initialGame.topic || "Pháo Đất Challenge",
+      title:
+        initialGame.title ||
+        initialGame.name ||
+        initialGame.topic ||
+        "",
       folderId: initialGame.folderId || "",
       topic: initialGame.topic || initialGame.title || initialGame.name || "",
       classLevel: initialGame.classLevel || initialGame.className || "",
-      questions:
-        normalized.length > 0
-          ? normalized
-          : PHAO_DAT_SAMPLE_QUESTIONS.map((q) => ({ ...q, options: [...q.options] })),
+      questions: normalized.length > 0 ? normalized : [],
       isPublic: Boolean(initialGame.isPublic),
     });
+    setHasCustomDeck(normalized.length > 0);
+    if (normalized.length > 0) {
+      setSelectedQuestionLimit(normalized.length);
+    }
     if (initialGame.editMode) {
       setScreen("setup");
-    } else if (normalized.length > 0) {
+    } else {
       setScreen("menu");
     }
   }, [initialGame]);
@@ -239,6 +294,11 @@ export function PhaoDat({
   const savingGameRef = useRef(false);
   const handleSaveGame = async (updatedGame: PhaoDatGameData) => {
     setActiveGame(updatedGame);
+    const hasQs = updatedGame.questions.length > 0;
+    setHasCustomDeck(hasQs);
+    if (hasQs) {
+      setSelectedQuestionLimit(updatedGame.questions.length);
+    }
     if (savingGameRef.current) {
       setScreen("menu");
       return;
@@ -280,7 +340,7 @@ export function PhaoDat({
   };
 
   // ==========================================
-  // 2. LOBBY & GAME SETTINGS (2-6 Teams, Push Wars–Style Champions)
+  // 2. LOBBY & GAME SETTINGS (1-10 Teams, Push Wars–Style Champions)
   // ==========================================
   const [numPlayers, setNumPlayers] = useState<number>(2);
   const [playerNames, setPlayerNames] = useState<string[]>([
@@ -290,26 +350,44 @@ export function PhaoDat({
     "Pink Phoenix",
     "Golden Thunder",
     "Sunset Hawks",
+    "Lotus Stars",
+    "Bamboo Bears",
+    "River Otters",
+    "Storm Eagles",
   ]);
-  const [teamAvatars, setTeamAvatars] = useState<number[]>([1, 2, 3, 4, 5, 6]);
-  const [selectedQuestionLimit, setSelectedQuestionLimit] = useState<number>(10);
+  const [teamAvatars, setTeamAvatars] = useState<number[]>([
+    1, 2, 3, 4, 5, 6, 1, 2, 3, 4,
+  ]);
+  const [selectedQuestionLimit, setSelectedQuestionLimit] = useState<number>(
+    hasInitialQuestions ? initialNormalizedQuestions.length : 0
+  );
   const [timerMinutes, setTimerMinutes] = useState<number>(0);
-  const [lobbyDifficulty, setLobbyDifficulty] = useState<BoxDifficultyMode>("normal");
-  const [answerBonusPoints, setAnswerBonusPoints] = useState<boolean>(true);
-  const [wrongAnswerPenalty, setWrongAnswerPenalty] = useState<boolean>(false);
-  const [selectedTheme, setSelectedTheme] = useState<ArenaThemeId>("theme-sunset");
+  const [gameSecondsLeft, setGameSecondsLeft] = useState<number>(0);
+  const answerBonusPoints = true;
   const [soundMuted, setSoundMuted] = useState<boolean>(false);
   const [soundVolume, setSoundVolume] = useState<number>(0.75);
+  const [musicEnabled, setMusicEnabled] = useState<boolean>(true);
 
-  const [enablePowerUpTiles, setEnablePowerUpTiles] = useState<boolean>(true);
-  const [enableSpecialEvents, setEnableSpecialEvents] = useState<boolean>(true);
-  const [enableQuestionTimer, setEnableQuestionTimer] = useState<boolean>(true);
-  const questionTimerSeconds = lobbyDifficulty === "difficult" ? 15 : lobbyDifficulty === "medium" ? 20 : 25;
+  const enablePowerUpTiles = true;
+  const enableSpecialEvents = true;
 
   useEffect(() => {
     phaoDatSfx.muted = soundMuted;
     phaoDatSfx.volume = soundVolume;
-  }, [soundMuted, soundVolume]);
+    phaoDatSfx.musicEnabled = musicEnabled;
+  }, [soundMuted, soundVolume, musicEnabled]);
+
+  // Joyful Vietnamese village festival background music while playing in the arena
+  useEffect(() => {
+    if (screen === "playing" && musicEnabled && !soundMuted) {
+      phaoDatSfx.startFestivalMusic();
+    } else {
+      phaoDatSfx.stopFestivalMusic();
+    }
+    return () => {
+      phaoDatSfx.stopFestivalMusic();
+    };
+  }, [screen, musicEnabled, soundMuted]);
 
   // ==========================================
   // 3. LIVE ARENA STATE (3-STAGE MAKING -> LIFTING -> SLAMMING)
@@ -327,8 +405,9 @@ export function PhaoDat({
   const [patPulse, setPatPulse] = useState<boolean>(false);
   const [clayDroplets, setClayDroplets] = useState<ClayParticle[]>([]);
 
-  // Stage: Throw Height 1-10 & Wind Physics Drop
+  // Stage: Throw Height 1-10 & Wind Physics Drop + Automatic Turn Power-Up
   const [throwHeight, setThrowHeight] = useState<number>(6);
+  const [activePowerUp, setActivePowerUp] = useState<ThrowPowerUp | null>(null);
   const [dropOutcome, setDropOutcome] = useState<ClayDropOutcome | null>(null);
   const [screenShake, setScreenShake] = useState<boolean>(false);
 
@@ -336,12 +415,15 @@ export function PhaoDat({
   const [windSpeed, setWindSpeed] = useState<number>(14);
   const [windDir, setWindDir] = useState<1 | -1>(1);
 
+  // Shuffled question deck drawn when clicking a standing player icon
+  const [questionQueue, setQuestionQueue] = useState<PhaoDatQuestion[]>([]);
+  const [questionCursor, setQuestionCursor] = useState<number>(0);
+  const [activeQuestion, setActiveQuestion] = useState<PhaoDatQuestion | null>(null);
+
   // Question / PowerUp resolution
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [answerStatus, setAnswerStatus] = useState<"CORRECT" | "WRONG" | "REVEALED" | null>(null);
   const [powerUpResolvedMsg, setPowerUpResolvedMsg] = useState<string>("");
-  const [timeLeft, setTimeLeft] = useState<number>(25);
-  const [timerPaused, setTimerPaused] = useState<boolean>(false);
   const [confettiActive, setConfettiActive] = useState<boolean>(false);
   const [floatingScore, setFloatingScore] = useState<{ teamIdx: number; label: string } | null>(null);
 
@@ -379,21 +461,24 @@ export function PhaoDat({
     setWindDir(Math.random() > 0.5 ? 1 : -1);
   }, []);
 
-  const allQuestionsDB =
-    activeGame.questions.length > 0 ? activeGame.questions : PHAO_DAT_SAMPLE_QUESTIONS;
+  const allQuestionsDB = activeGame.questions;
 
   const effectiveTileCount = useMemo(() => {
-    const desired = selectedQuestionLimit > 0 ? selectedQuestionLimit : 10;
-    return Math.min(Math.max(6, desired), 30);
-  }, [selectedQuestionLimit]);
+    const totalAvailable = allQuestionsDB.length;
+    if (totalAvailable <= 0) return 0;
+    const desired = selectedQuestionLimit > 0 ? selectedQuestionLimit : totalAvailable;
+    return Math.min(Math.max(1, desired), totalAvailable);
+  }, [selectedQuestionLimit, allQuestionsDB.length]);
 
   const startNewGame = useCallback(() => {
+    const playableDeck =
+      allQuestionsDB.length > 0 ? allQuestionsDB : PHAO_DAT_SAMPLE_QUESTIONS;
     clearAllTimers();
     phaoDatSfx.playSelect();
 
-    const safeCount = Math.min(6, Math.max(2, numPlayers));
+    const safeCount = Math.min(10, Math.max(1, numPlayers));
     const initialTeams: PhaoDatTeam[] = Array.from({ length: safeCount }, (_, i) => {
-      const charMeta = getPhaoDatCharacter(teamAvatars[i] || i + 1);
+      const charMeta = getPhaoDatCharacter(teamAvatars[i] || ((i % 6) + 1));
       return {
         id: `team_${i + 1}`,
         name: playerNames[i]?.trim() || `Team ${i + 1}`,
@@ -407,8 +492,11 @@ export function PhaoDat({
       };
     });
 
-    const shuffledQs = [...allQuestionsDB].sort(() => Math.random() - 0.5);
-    const tileTotal = effectiveTileCount;
+    const orderedDeck =
+      questionOrder === "random"
+        ? [...playableDeck].sort(() => Math.random() - 0.5)
+        : [...playableDeck];
+    const tileTotal = Math.max(1, effectiveTileCount || orderedDeck.length);
 
     // Assign ~15% Baamboozle Mystery Power-Up tiles (meter-based)
     const powerUpTileIndices = new Set<number>();
@@ -433,7 +521,7 @@ export function PhaoDat({
           powerUp,
         };
       }
-      const q = shuffledQs[qPointer % shuffledQs.length];
+      const q = orderedDeck[qPointer % orderedDeck.length];
       qPointer += 1;
       const specialEvent =
         enableSpecialEvents && Math.random() < 0.22
@@ -451,9 +539,13 @@ export function PhaoDat({
 
     setTeams(initialTeams);
     setTiles(builtTiles);
+    setQuestionQueue(orderedDeck);
+    setQuestionCursor(0);
+    setActiveQuestion(null);
     setCurrentTeamIdx(0);
     setTurnPhase("IDLE");
     setActiveTile(null);
+    setActivePowerUp(null);
     setDropOutcome(null);
     setSelectedMud(MUD_TYPES[1]);
     setThrowHeight(6);
@@ -461,6 +553,7 @@ export function PhaoDat({
     setAnswerStatus(null);
     setPowerUpResolvedMsg("");
     setConfettiActive(false);
+    setGameSecondsLeft(timerMinutes > 0 ? timerMinutes * 60 : 0);
     randomizeWind();
     setScreen("playing");
   }, [
@@ -471,9 +564,27 @@ export function PhaoDat({
     enableSpecialEvents,
     numPlayers,
     playerNames,
+    questionOrder,
     randomizeWind,
     teamAvatars,
+    timerMinutes,
   ]);
+
+  // Overall Match Countdown Timer (when Game Time slider > OFF)
+  useEffect(() => {
+    if (screen !== "playing" || timerMinutes <= 0) return;
+    if (gameSecondsLeft <= 0) {
+      clearAllTimers();
+      phaoDatSfx.playFanfare();
+      setConfettiActive(true);
+      setScreen("end");
+      return;
+    }
+    const id = window.setInterval(() => {
+      setGameSecondsLeft((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [screen, timerMinutes, gameSecondsLeft, clearAllTimers]);
 
   const activeTeamIdx = currentTeamIdx;
   const activeTeam = teams[activeTeamIdx] || teams[0];
@@ -495,36 +606,46 @@ export function PhaoDat({
   }, []);
 
   // ==========================================
-  // 4. QUESTION-FIRST -> CHOOSE MUD -> MOLD -> HEIGHT 1-10 -> DROP & JUDGE
+  // 4. STANDING PLAYER -> QUESTION -> MUD TABLE -> MAKE -> THROW (1-10) -> DROP & JUDGE
   // ==========================================
-  const handleSelectTile = (tile: ClayTile) => {
-    if (tile.slammed || turnPhase !== "IDLE") return;
+  const handleStartPlayerQuestion = (teamIdx: number) => {
+    if (turnPhase !== "IDLE") return;
     clearAllTimers();
     phaoDatSfx.playSelect();
 
-    setActiveTile(tile);
-    setTiles((prev) =>
-      prev.map((t) => (t.number === tile.number ? { ...t, slammed: true } : t))
-    );
+    const deck = questionQueue.length > 0 ? questionQueue : allQuestionsDB;
+    const nextQ = deck[questionCursor % deck.length];
+    setQuestionCursor((c) => c + 1);
+    setCurrentTeamIdx(teamIdx);
+    setActiveQuestion(nextQ);
+    setActiveTile(null);
+    setActivePowerUp(null);
     setDropOutcome(null);
     setSelectedOption(null);
     setAnswerStatus(null);
     setPowerUpResolvedMsg("");
-
-    if (tile.powerUp) {
-      setTurnPhase("POWERUP");
-    } else {
-      setTimeLeft(questionTimerSeconds);
-      setTimerPaused(false);
-      setTurnPhase("QUESTION");
-    }
+    setTurnPhase("QUESTION");
   };
 
   const awardQuestionOutcome = (isCorrect: boolean) => {
     if (isCorrect) {
       setAnswerStatus("CORRECT");
-      phaoDatSfx.playCorrect();
-      randomizeWind();
+      const wonPowerUp = rollRandomThrowPowerUp(0.55);
+      setActivePowerUp(wonPowerUp);
+      if (wonPowerUp) {
+        phaoDatSfx.playPowerUpReveal();
+      } else {
+        phaoDatSfx.playCorrect();
+      }
+
+      if (wonPowerUp?.id === "lucky-breeze") {
+        // Lucky Breeze immediately calms courtyard wind into a favorable gentle tailwind!
+        setWindSpeed(Math.floor(Math.random() * 3) + 9);
+        setWindDir(Math.random() > 0.5 ? 1 : -1);
+      } else {
+        randomizeWind();
+      }
+
       setTeams((prev) =>
         prev.map((t, idx) =>
           idx === activeTeamIdx
@@ -533,8 +654,9 @@ export function PhaoDat({
         )
       );
     } else {
-      // Confirmed rule: Wrong answer ends the turn with 0.0m, next team goes
+      // Wrong answer ends the turn with 0.0m, next team goes
       setAnswerStatus("WRONG");
+      setActivePowerUp(null);
       phaoDatSfx.playWrong();
       setTeams((prev) =>
         prev.map((t, idx) =>
@@ -547,24 +669,37 @@ export function PhaoDat({
     }
   };
 
-  const handleSubmitAnswer = () => {
-    if (selectedOption === null || !activeTile?.question || answerStatus !== null) return;
-    const isCorrect = selectedOption === activeTile.question.answerIndex;
-    awardQuestionOutcome(isCorrect);
-  };
-
-  const handleTeacherReveal = () => {
-    phaoDatSfx.playSelect();
-    setAnswerStatus("REVEALED");
+  const handleCheckAnswer = () => {
+    if (!activeQuestion || answerStatus !== null) return;
+    if (selectedOption !== null) {
+      const isCorrect = selectedOption === activeQuestion.answerIndex;
+      awardQuestionOutcome(isCorrect);
+    } else {
+      phaoDatSfx.playSelect();
+      setAnswerStatus("REVEALED");
+    }
   };
 
   const handleQuickGrade = (isCorrect: boolean) => {
     awardQuestionOutcome(isCorrect);
   };
 
-  const handleProceedToChooseMud = () => {
-    phaoDatSfx.playSelect();
-    setTurnPhase("CHOOSE_MUD");
+  const handleStartShaping = () => {
+    clearAllTimers();
+    phaoDatSfx.playTilePick();
+    // Advance one turn slot automatically without a mud table
+    const nextSlot = tiles.find((t) => !t.slammed) || null;
+    if (nextSlot) {
+      setActiveTile(nextSlot);
+      setTiles((prev) =>
+        prev.map((t) => (t.number === nextSlot.number ? { ...t, slammed: true } : t))
+      );
+    } else {
+      setActiveTile(null);
+    }
+    setDropOutcome(null);
+    setPowerUpResolvedMsg("");
+    startMakingClay();
   };
 
   const spawnDroplets = useCallback((count = 7) => {
@@ -591,25 +726,24 @@ export function PhaoDat({
       moldIntervalRef.current = null;
     }
     phaoDatSfx.playLiftHeave();
-    // Default suggested starting height in the middle so players consciously choose 1..10
     setThrowHeight(6);
     setTurnPhase("AIM_HEIGHT");
   }, []);
 
-  const handleChooseMud = (mud: MudType) => {
+  const startMakingClay = useCallback(() => {
     clearAllTimers();
+    const defaultMud = MUD_TYPES[1];
     moldEnteredAimRef.current = false;
-    setSelectedMud(mud);
-    setMoldProgress(15);
+    setSelectedMud(defaultMud);
+    setMoldProgress(18);
     setMoldPats(0);
     setClayDroplets([]);
     setTurnPhase("MAKING");
     phaoDatSfx.playMudSquish();
     spawnDroplets(7);
 
-    // Gentle rhythmic shaping assisted by active patting (faster for Light clay, slower for Heavy clay)
     let step = 1;
-    const autoStep = Math.max(4, Math.round(7 * mud.moldSpeed));
+    const autoStep = Math.max(5, Math.round(7 * defaultMud.moldSpeed));
     moldIntervalRef.current = window.setInterval(() => {
       step += 1;
       if (step % 2 === 0) {
@@ -630,7 +764,7 @@ export function PhaoDat({
         return next;
       });
     }, 340);
-  };
+  }, [clearAllTimers, enterAimHeightStage, scheduleTimeout, spawnDroplets]);
 
   const handlePatClay = useCallback(() => {
     if (turnPhase !== "MAKING") return;
@@ -664,10 +798,12 @@ export function PhaoDat({
       moldQuality: moldProgress,
       specialEvent: activeTile?.specialEvent || null,
       allowBonus: answerBonusPoints,
+      activePowerUp,
     });
     setDropOutcome(outcome);
     setTurnPhase("DROPPING");
   }, [
+    activePowerUp,
     activeTile?.specialEvent,
     answerBonusPoints,
     clearAllTimers,
@@ -719,43 +855,32 @@ export function PhaoDat({
           e.preventDefault();
           handleLaunchClayDrop();
         } else if (e.key >= "1" && e.key <= "9") {
-          setThrowHeight(Number(e.key));
-          phaoDatSfx.playSelect();
+          const lvl = Number(e.key);
+          setThrowHeight(lvl);
+          phaoDatSfx.playHeightTick(lvl);
         } else if (e.key === "0") {
           setThrowHeight(10);
-          phaoDatSfx.playSelect();
+          phaoDatSfx.playHeightTick(10);
         } else if (e.key === "ArrowUp" || e.key === "ArrowRight") {
           e.preventDefault();
-          setThrowHeight((h) => Math.min(10, h + 1));
+          setThrowHeight((h) => {
+            const next = Math.min(10, h + 1);
+            phaoDatSfx.playHeightTick(next);
+            return next;
+          });
         } else if (e.key === "ArrowDown" || e.key === "ArrowLeft") {
           e.preventDefault();
-          setThrowHeight((h) => Math.max(1, h - 1));
+          setThrowHeight((h) => {
+            const next = Math.max(1, h - 1);
+            phaoDatSfx.playHeightTick(next);
+            return next;
+          });
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleLaunchClayDrop, handlePatClay, screen, turnPhase]);
-
-  // Question countdown timer (times out -> 0.0m, turn over)
-  useEffect(() => {
-    if (
-      screen !== "playing" ||
-      turnPhase !== "QUESTION" ||
-      !enableQuestionTimer ||
-      timerPaused ||
-      answerStatus !== null
-    ) {
-      return;
-    }
-    if (timeLeft <= 0) {
-      awardQuestionOutcome(false);
-      return;
-    }
-    const id = window.setTimeout(() => setTimeLeft((t) => t - 1), 1000);
-    return () => window.clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answerStatus, enableQuestionTimer, screen, turnPhase, timeLeft, timerPaused]);
 
   // ==========================================
   // 5. METER POWER-UPS & TURN PROGRESSION
@@ -828,8 +953,18 @@ export function PhaoDat({
 
   const handleNextTurn = () => {
     clearAllTimers();
-    const allDone = tiles.every((t) => t.slammed);
-    if (allDone) {
+    // If wrong answer skipped shaping, consume one turn slot so game progresses cleanly
+    let remainingAfter = tiles.filter((t) => !t.slammed).length;
+    if (answerStatus === "WRONG" && !activeTile) {
+      const nextSlot = tiles.find((t) => !t.slammed);
+      if (nextSlot) {
+        remainingAfter -= 1;
+        setTiles((prev) =>
+          prev.map((t) => (t.number === nextSlot.number ? { ...t, slammed: true } : t))
+        );
+      }
+    }
+    if (remainingAfter <= 0) {
       phaoDatSfx.playFanfare();
       setConfettiActive(true);
       setScreen("end");
@@ -837,7 +972,9 @@ export function PhaoDat({
     }
     setCurrentTeamIdx((prev) => (prev + 1) % Math.max(1, teams.length));
     setTurnPhase("IDLE");
+    setActiveQuestion(null);
     setActiveTile(null);
+    setActivePowerUp(null);
     setDropOutcome(null);
     setSelectedOption(null);
     setAnswerStatus(null);
@@ -868,10 +1005,10 @@ export function PhaoDat({
         game={activeGame}
         onSave={handleSaveGame}
         onCancel={() => {
-          if (activeGame.questions.length > 0 && initialGame && !initialGame.editMode) {
-            setScreen("menu");
-          } else {
+          if (initialGame?.editMode) {
             onViewChange("home", { __stepBack: true });
+          } else {
+            setScreen("menu");
           }
         }}
         folders={folders}
@@ -899,7 +1036,7 @@ export function PhaoDat({
   }
 
   // ==========================================
-  // 8. RENDER: PLATFORM GAME LOBBY (MysteryBox3DLobby with Push Wars–style Characters)
+  // 8. RENDER: TREASUREGO-STYLE PHÁO ĐẤT SETUP & TEAM CHARACTER LOBBY
   // ==========================================
   if (screen === "menu") {
     return (
@@ -907,90 +1044,58 @@ export function PhaoDat({
         id="game-container"
         className="w-full min-h-full flex-1 relative select-none flex flex-col"
       >
-        <MysteryBox3DLobby
-          headerBannerSrc={phaoDatCardImg}
-          headerBannerAlt="Pháo Đất Challenge"
-          headerBannerFramed={true}
-          themeVariant="default"
-          showModeAndTheme={false}
-          optionsSubtitle="Configure Pháo Đất teams, clay tiles, pop bonus points, and sound"
-          startButtonText="PLAY PHÁO ĐẤT!"
+        <PhaoDatTreasureLobby
+          user={user}
+          activeDeckTitle={activeGame.title || activeGame.topic || ""}
+          questions={allQuestionsDB}
+          hasCustomSelection={hasCustomDeck && allQuestionsDB.length > 0}
+          questionOrder={questionOrder}
+          onChangeQuestionOrder={setQuestionOrder}
+          onChangeQuestionsDeck={(nextQs, nextTitle, isCustom) => {
+            setActiveGame((prev) => ({
+              ...prev,
+              title: nextTitle,
+              topic: nextTitle,
+              questions: nextQs,
+            }));
+            setHasCustomDeck(isCustom && nextQs.length > 0);
+            setSelectedQuestionLimit(nextQs.length);
+          }}
           numPlayers={numPlayers}
-          onSelectNumPlayers={(count) => setNumPlayers(Math.min(6, Math.max(2, count)))}
-          questionCount={Math.max(10, allQuestionsDB.length)}
+          onChangeNumPlayers={(count) =>
+            setNumPlayers(Math.min(10, Math.max(1, count)))
+          }
           selectedQuestionLimit={effectiveTileCount}
-          onSelectQuestionLimit={(limit) => setSelectedQuestionLimit(limit)}
+          onChangeQuestionLimit={(limit) => setSelectedQuestionLimit(limit)}
           gameTimeMinutes={timerMinutes}
-          onSelectGameTime={(mins) => setTimerMinutes(mins)}
+          onChangeGameTimeMinutes={(mins) => setTimerMinutes(mins)}
           playerNames={playerNames}
           onChangePlayerName={(idx, name) => {
             setPlayerNames((prev) => {
               const next = [...prev];
+              while (next.length <= idx) next.push(`Team ${next.length + 1}`);
               next[idx] = name;
               return next;
             });
           }}
           teamAvatars={teamAvatars}
-          teamsSubtitle="Pick from 10 vibrant Push Wars–style festival champions — mold the clay, hoist it high, and slam it for a thunderous POP!"
-          customCharacterOptions={PHAO_DAT_CHARACTERS.map((char) => ({
-            id: char.id,
-            name: char.name,
-            subtitle: char.subtitle,
-            badge: char.badge,
-            swatches: char.swatches,
-            renderAvatar: () => (
-              <div className="w-full h-full flex items-end justify-center pt-0.5">
-                <img
-                  src={char.avatarImg}
-                  alt={char.name}
-                  referrerPolicy="no-referrer"
-                  className="h-[92%] w-auto max-w-[94%] object-contain drop-shadow"
-                />
-              </div>
-            ),
-            renderShowcase: () => (
-              <div className="w-full h-full flex items-center justify-center px-2 py-1">
-                <img
-                  src={char.avatarImg}
-                  alt={char.name}
-                  referrerPolicy="no-referrer"
-                  className="h-[245px] sm:h-[310px] md:h-[360px] max-h-[96%] w-auto max-w-[94%] object-contain drop-shadow-[0_14px_24px_rgba(15,23,42,0.42)] transition-transform duration-200 group-hover:scale-[1.04]"
-                />
-              </div>
-            ),
-          }))}
           onChangeTeamAvatar={(teamIndex, avatarId) => {
             setTeamAvatars((prev) => {
               const next = [...prev];
+              while (next.length <= teamIndex) next.push((next.length % 6) + 1);
               next[teamIndex] = avatarId;
               return next;
             });
             phaoDatSfx.playSelect();
           }}
           onRandomizeTeamAvatars={() => {
-            const pool = PHAO_DAT_CHARACTERS.map((c) => c.id).sort(
-              () => Math.random() - 0.5
-            );
-            setTeamAvatars(pool.slice(0, 6));
+            const ids = PHAO_DAT_CHARACTERS.map((c) => c.id);
+            const shuffled1 = [...ids].sort(() => Math.random() - 0.5);
+            const shuffled2 = [...ids].sort(() => Math.random() - 0.5);
+            setTeamAvatars([...shuffled1, ...shuffled2].slice(0, 10));
             phaoDatSfx.playSelect();
           }}
-          difficulty={lobbyDifficulty}
-          onSelectDifficulty={(d) => setLobbyDifficulty(d)}
-          answerBonusPoints={answerBonusPoints}
-          onToggleBonus={() => setAnswerBonusPoints((b) => !b)}
-          wrongAnswerPenalty={wrongAnswerPenalty}
-          onTogglePenalty={() => setWrongAnswerPenalty((p) => !p)}
-          isMuted={soundMuted}
-          onToggleMute={() => setSoundMuted((m) => !m)}
-          soundVolume={soundVolume}
-          onChangeSoundVolume={(v) => {
-            setSoundMuted(false);
-            setSoundVolume(v);
-          }}
-          selectedTheme={selectedTheme}
-          onSelectTheme={(t) => setSelectedTheme(t)}
           onStartGame={startNewGame}
-          onOpenStudy={() => setScreen("study")}
           onBack={() => onViewChange("home", { __stepBack: true })}
           onOpenGameSwitcher={() => setShowModeModal(true)}
           onOpenQuizEditor={() => setScreen("setup")}
@@ -1169,13 +1274,8 @@ export function PhaoDat({
   // ==========================================
   // 10. RENDER: LIVE PHÁO ĐẤT COURTYARD ARENA
   // ==========================================
-  const windPercent = Math.min(100, Math.round((windSpeed / 44) * 100));
-  const windProfile = getWindProfile(windSpeed);
-  const windLabel = windProfile.label;
-  const windAnimSec = Math.max(0.9, (52 - windSpeed) / 11);
   const activeChar = getPhaoDatCharacter(activeTeam?.avatarId);
   const remainingTilesCount = tiles.filter((t) => !t.slammed).length;
-  const currentWindRisk = estimateWindRisk(throwHeight, windSpeed, selectedMud);
 
   return (
     <div
@@ -1262,24 +1362,10 @@ export function PhaoDat({
       />
       <div className="absolute inset-0 bg-gradient-to-b from-amber-950/30 via-transparent to-amber-950/40 pointer-events-none" />
 
-      {/* Subtle Courtyard Wind Gust Lines */}
-      <div className="absolute inset-0 pointer-events-none z-10 overflow-hidden">
-        {[0, 1, 2, 3, 4].map((i) => (
-          <div
-            key={`gust-${i}`}
-            className={`absolute h-1 rounded-full bg-gradient-to-r from-transparent via-white/65 to-transparent ${
-              windDir === 1 ? "animate-pd-wind-right" : "animate-pd-wind-left"
-            }`}
-            style={{
-              top: `${16 + i * 16}%`,
-              width: `${100 + (i % 3) * 50}px`,
-              animationDuration: `${windAnimSec + (i % 3) * 0.45}s`,
-              animationDelay: `${i * 0.6}s`,
-              opacity: 0.35 + windPercent / 280,
-            }}
-          />
-        ))}
-      </div>
+      {/* 2D Animated Courtyard Blowing Leaves & Wind Gust Streaks (Hidden during Question screen) */}
+      {turnPhase !== "QUESTION" && (
+        <CourtyardWindLeavesLayer windSpeed={windSpeed} windDir={windDir} />
+      )}
 
       {/* Confetti Celebration Overlay */}
       {confettiActive && (
@@ -1349,17 +1435,26 @@ export function PhaoDat({
           </span>
         </div>
 
-        {/* Right Controls: Power-Ups Toggle, Timer Toggle, Sound, Fullscreen */}
+        {/* Right Controls: Festival Music Toggle, Sound, Volume, Fullscreen */}
         <div className="flex items-center gap-1.5 bg-amber-950/90 px-2 py-1 rounded-2xl border-2 border-amber-400/70 text-amber-100 shadow-md">
           <button
             type="button"
-            onClick={() => setEnableQuestionTimer((v) => !v)}
-            title={enableQuestionTimer ? "Disable Question Timer" : "Enable Question Timer"}
-            className={`p-1.5 rounded-xl transition-colors cursor-pointer ${
-              enableQuestionTimer ? "bg-amber-700 text-yellow-300" : "hover:bg-amber-800 text-amber-400"
+            onClick={() => {
+              const next = !musicEnabled;
+              setMusicEnabled(next);
+              if (next) setSoundMuted(false);
+            }}
+            title={musicEnabled ? "Turn Off Festival Music" : "Turn On Festival Music"}
+            className={`flex items-center gap-1 px-2 py-1 rounded-xl font-black text-xs transition-colors cursor-pointer ${
+              musicEnabled && !soundMuted
+                ? "bg-amber-600/90 text-yellow-200 border border-yellow-300/60"
+                : "hover:bg-amber-800 text-amber-400/75"
             }`}
           >
-            <Clock className="w-4 h-4" />
+            <Music className="w-4 h-4" />
+            <span className="hidden md:inline">
+              {musicEnabled && !soundMuted ? "Music" : "Off"}
+            </span>
           </button>
           <button
             type="button"
@@ -1392,273 +1487,315 @@ export function PhaoDat({
 
       {/* MAIN ARENA CONTENT */}
       <div className="relative z-20 flex-1 min-h-0 w-full max-w-7xl mx-auto px-3 sm:px-5 pb-3 flex flex-col gap-2 overflow-hidden">
-        {/* TOP TEAM CUMULATIVE METER SCOREBOARD BAR */}
-        <div className="shrink-0 bg-gradient-to-b from-amber-800/95 to-amber-950/95 p-1.5 sm:p-2 rounded-2xl border-[3px] border-amber-300 shadow-[0_4px_0_#451a03]">
+        {/* REDESIGNED BIG LIVE TEAM SCOREBOARD BAR */}
+        <div className="shrink-0 bg-gradient-to-b from-amber-900/95 via-amber-950/95 to-[#2b1003]/95 p-1.5 sm:p-2 rounded-[1.45rem] border-[3px] border-amber-300 shadow-[0_6px_0_#381503,0_10px_24px_rgba(0,0,0,0.38)]">
           <div
-            className="grid gap-1.5 sm:gap-2"
-            style={{ gridTemplateColumns: `repeat(${Math.max(1, teams.length)}, minmax(0, 1fr))` }}
+            className="grid gap-1.5 sm:gap-2.5"
+            style={{
+              gridTemplateColumns: `repeat(${
+                teams.length > 5 ? Math.ceil(teams.length / 2) : Math.max(1, teams.length)
+              }, minmax(0, 1fr))`,
+            }}
           >
-            {teams.map((team, idx) => {
-              const isTurn = activeTeamIdx === idx;
-              const rank = teamRankMap[team.id] || 1;
-              const char = getPhaoDatCharacter(team.avatarId);
-              return (
-                <div
-                  key={team.id}
-                  onClick={() => {
-                    if (turnPhase === "IDLE") setCurrentTeamIdx(idx);
-                  }}
-                  className={`cursor-pointer relative flex items-center justify-between gap-1.5 px-2 sm:px-3 py-1 rounded-xl border-2 transition-all ${
-                    isTurn
-                      ? "ring-3 ring-yellow-300 border-white scale-[1.02] shadow-lg"
-                      : "border-amber-950 opacity-85 hover:opacity-100"
-                  }`}
-                  style={{ backgroundColor: team.color }}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white border-2 border-amber-950 overflow-hidden shrink-0 flex items-center justify-center p-0.5">
-                      <img
-                        src={char.avatarImg}
-                        alt={team.name}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-contain"
+            {(() => {
+              const leaderMeters = Math.max(1, ...teams.map((t) => t.score));
+              const hasLeader = teams.some((t) => t.score > 0);
+              return teams.map((team, idx) => {
+                const isTurn = activeTeamIdx === idx;
+                const rank = teamRankMap[team.id] || 1;
+                const isLeader = hasLeader && rank === 1;
+                const char = getPhaoDatCharacter(team.avatarId);
+                const isCompact = teams.length >= 5;
+                const isJustScored = floatingScore?.teamIdx === idx;
+                const meterPct = hasLeader
+                  ? Math.max(6, Math.min(100, Math.round((team.score / leaderMeters) * 100)))
+                  : 0;
+
+                return (
+                  <div
+                    key={team.id}
+                    onClick={() => {
+                      if (turnPhase === "IDLE") {
+                        phaoDatSfx.playSelect();
+                        setCurrentTeamIdx(idx);
+                      }
+                    }}
+                    className={`cursor-pointer relative overflow-visible rounded-2xl border-[3px] transition-all duration-200 flex flex-col justify-between ${
+                      isCompact ? "px-2 py-1.5" : "px-3 sm:px-4 py-2"
+                    } ${
+                      isTurn
+                        ? "ring-3 ring-yellow-300 border-white scale-[1.015] shadow-[0_8px_20px_rgba(0,0,0,0.45)] z-10"
+                        : "border-amber-950/80 opacity-92 hover:opacity-100"
+                    } ${isJustScored ? "ring-4 ring-emerald-300" : ""}`}
+                    style={{
+                      background: `linear-gradient(135deg, ${team.color} 0%, ${char.accent} 100%)`,
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      {/* Avatar + Rank Crown + Team Name */}
+                      <div className={`flex items-center min-w-0 ${isCompact ? "gap-2" : "gap-2.5 sm:gap-3"}`}>
+                        <div className="relative shrink-0">
+                          {isLeader && (
+                            <Crown className="w-4 h-4 text-yellow-300 fill-yellow-300 absolute -top-2.5 left-1/2 -translate-x-1/2 drop-shadow-[0_2px_2px_rgba(0,0,0,0.7)] z-20" />
+                          )}
+                          <div
+                            className={`rounded-full bg-white border-[2.5px] border-amber-950 overflow-hidden flex items-center justify-center p-0.5 shadow-md ${
+                              isCompact ? "w-8 h-8 sm:w-9 sm:h-9" : "w-11 h-11 sm:w-13 sm:h-13"
+                            }`}
+                          >
+                            <img
+                              src={char.avatarImg}
+                              alt={team.name}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-contain"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="px-1.5 py-0.5 rounded-md bg-black/35 text-yellow-200 text-[10px] sm:text-xs font-black tabular-nums shrink-0">
+                              #{rank}
+                            </span>
+                            <span
+                              className={`font-black text-white truncate drop-shadow-[0_2px_2px_rgba(0,0,0,0.45)] leading-tight ${
+                                isCompact ? "text-xs sm:text-sm" : "text-sm sm:text-lg"
+                              }`}
+                              title={team.name}
+                            >
+                              {team.name}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            {isTurn && (
+                              <span className="inline-flex items-center gap-1 bg-yellow-300 text-amber-950 px-2 py-0.5 rounded-full text-[10px] font-black tracking-wide shadow-sm">
+                                <span className="w-1.5 h-1.5 rounded-full bg-red-600 animate-ping" />
+                                <span>LIVE</span>
+                              </span>
+                            )}
+                            {!isCompact && team.bestDropMeters > 0 && (
+                              <span className="text-[11px] font-extrabold text-yellow-100/95 tabular-nums truncate">
+                                Best {formatMeters(team.bestDropMeters)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* BIG LIVE ANIMATED SCORE PILL + TEACHER +/- CONTROLS */}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <div
+                          className={`rounded-xl bg-black/38 border-2 border-white/35 shadow-inner flex items-center justify-center ${
+                            isCompact ? "px-2 py-0.5" : "px-3 sm:px-4 py-1"
+                          }`}
+                        >
+                          <LiveMeterScore
+                            value={team.score}
+                            className={`font-black text-white tracking-tight drop-shadow-[0_3px_2px_rgba(0,0,0,0.75)] ${
+                              isCompact
+                                ? "text-base sm:text-xl"
+                                : "text-2xl sm:text-3xl md:text-4xl"
+                            }`}
+                          />
+                        </div>
+
+                        <div
+                          className="hidden sm:flex flex-col gap-1"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => adjustTeamScore(idx, 0.5)}
+                            className="w-5 h-5 flex items-center justify-center text-xs leading-none bg-black/35 hover:bg-black/60 text-white font-black rounded-md border border-white/25 cursor-pointer"
+                            title="+0.5 m"
+                          >
+                            +
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => adjustTeamScore(idx, -0.5)}
+                            className="w-5 h-5 flex items-center justify-center text-xs leading-none bg-black/35 hover:bg-black/60 text-white font-black rounded-md border border-white/25 cursor-pointer"
+                            title="-0.5 m"
+                          >
+                            -
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Live Relative Lead Progress Bar */}
+                    <div className="mt-1.5 h-1.5 w-full rounded-full bg-black/30 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-yellow-300 via-amber-200 to-white transition-all duration-500 ease-out"
+                        style={{ width: `${meterPct}%` }}
                       />
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1">
-                        <span className="text-[10px] font-black text-yellow-200 tabular-nums">
-                          #{rank}
-                        </span>
-                        <span className="font-black text-white text-xs sm:text-sm truncate drop-shadow">
-                          {team.name}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 text-[10px] font-black">
-                        {isTurn && (
-                          <span className="bg-yellow-300 text-amber-950 px-1.5 rounded leading-tight">
-                            TURN
-                          </span>
-                        )}
-                        {team.bestDropMeters > 0 && (
-                          <span className="text-yellow-100 tabular-nums">
-                            Best {formatMeters(team.bestDropMeters)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    <span className="font-black text-white text-base sm:text-xl tracking-tight tabular-nums drop-shadow-[0_2px_1px_rgba(0,0,0,0.6)]">
-                      {formatMeters(team.score)}
-                    </span>
-                    <div
-                      className="hidden sm:flex flex-col gap-0.5"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => adjustTeamScore(idx, 0.5)}
-                        className="text-[9px] leading-none bg-black/30 hover:bg-black/50 text-white font-black px-1 py-0.5 rounded cursor-pointer"
-                        title="+0.5 m"
-                      >
-                        +
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => adjustTeamScore(idx, -0.5)}
-                        className="text-[9px] leading-none bg-black/30 hover:bg-black/50 text-white font-black px-1 py-0.5 rounded cursor-pointer"
-                        title="-0.5 m"
-                      >
-                        -
-                      </button>
-                    </div>
+                    {/* Floating Live Score Burst Badge */}
+                    {isJustScored && floatingScore && (
+                      <div className="absolute -bottom-7 right-4 z-40 bg-gradient-to-b from-yellow-300 to-amber-400 text-amber-950 font-black text-base sm:text-lg px-3.5 py-0.5 rounded-full border-[3px] border-amber-950 shadow-xl animate-bounce tabular-nums">
+                        {floatingScore.label}
+                      </div>
+                    )}
                   </div>
-
-                  {floatingScore?.teamIdx === idx && (
-                    <div className="absolute -bottom-6 right-2 z-40 bg-yellow-300 text-amber-950 font-black text-sm px-2.5 py-0.5 rounded-full border-2 border-amber-950 shadow-lg animate-bounce tabular-nums">
-                      {floatingScore.label}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                );
+              });
+            })()}
           </div>
         </div>
 
         {/* CENTER PLAY STAGE */}
         <div className="flex-1 min-h-0 flex flex-col justify-center relative">
           {/* ===================================================
-              STEP 1 (IDLE): PICK A TILE ON THE BAMBOO MAT
+              STEP 1 (IDLE): ALL CHARACTERS STANDING ON THE COURTYARD FLOOR
+              CLICK PLAYER 1 / PLAYER 2 ICON TO SHOW QUESTION!
           =================================================== */}
           {turnPhase === "IDLE" && (
-            <div className="h-full flex flex-col justify-center gap-2 sm:gap-3">
-              {/* Active Turn Prompt */}
-              <div className="shrink-0 flex items-center justify-center gap-3">
+            <div className="h-full w-full flex flex-col justify-between items-center py-2 relative">
+              {/* Minimal Top Turn Indicator */}
+              <div className="shrink-0 flex items-center justify-center gap-2 z-20">
                 <div
-                  className="px-5 py-1.5 rounded-full font-black text-sm sm:text-lg text-white border-[3px] border-white shadow-lg flex items-center gap-2"
+                  className="px-5 py-1.5 rounded-2xl font-black text-sm sm:text-lg text-white border-[3px] border-white shadow-[0_4px_0_rgba(0,0,0,0.35)] flex items-center gap-2"
                   style={{ backgroundColor: activeTeam?.color || "#ef4444" }}
                 >
                   <Flame className="w-5 h-5 fill-yellow-300 text-yellow-300" />
-                  <span>
-                    {activeTeam?.name}: Pick a Tile (1 – {tiles.length}) to Answer First!
-                  </span>
+                  <span>{activeTeam?.name}</span>
                 </div>
-                <span className="hidden sm:inline-block text-xs font-black text-amber-950 bg-white/95 px-3 py-1 rounded-full border-2 border-amber-400 tabular-nums">
-                  {remainingTilesCount} / {tiles.length} left
+                <span className="hidden sm:inline-block text-xs font-black text-amber-950 bg-white/95 px-2.5 py-1 rounded-xl border-2 border-amber-500 tabular-nums shadow">
+                  {remainingTilesCount} / {tiles.length}
                 </span>
               </div>
 
-              {/* Left Active Team Champion + Right Bamboo Mat Grid */}
-              <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
-                <div className="hidden lg:flex lg:col-span-3 flex-col items-center justify-center">
-                  <div className="w-48 h-48 xl:w-56 xl:h-56 flex items-center justify-center animate-pd-float">
-                    <img
-                      src={activeChar.avatarImg}
-                      alt={activeTeam?.name || "Active Champion"}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-contain drop-shadow-[0_14px_20px_rgba(45,18,5,0.48)]"
-                    />
-                  </div>
-                  <div className="mt-1 bg-amber-50/95 px-4 py-1.5 rounded-2xl border-[3px] border-amber-800 text-center shadow">
-                    <div className="text-xs font-black text-amber-950 uppercase">
-                      {activeChar.name}
-                    </div>
-                    <div className="text-[11px] font-bold text-amber-700">
-                      Answer · Pick Mud · Drop · Measure!
-                    </div>
-                  </div>
-                </div>
+              {/* Standing Festival Champions Directly on the Brick Courtyard Floor */}
+              <div
+                className={`flex-1 min-h-0 w-full flex items-end justify-center px-2 sm:px-6 pb-3 sm:pb-6 ${
+                  teams.length > 6
+                    ? "flex-wrap gap-x-3 sm:gap-x-6 gap-y-2 content-end"
+                    : "justify-around gap-2 sm:gap-6"
+                }`}
+              >
+                {teams.map((team, idx) => {
+                  const char = getPhaoDatCharacter(team.avatarId);
+                  const isActive = idx === activeTeamIdx;
+                  const spriteHeightClass =
+                    teams.length <= 2
+                      ? "h-[240px] sm:h-[320px] md:h-[380px]"
+                      : teams.length <= 4
+                      ? "h-[190px] sm:h-[260px] md:h-[310px]"
+                      : teams.length <= 6
+                      ? "h-[155px] sm:h-[210px] md:h-[250px]"
+                      : "h-[105px] sm:h-[135px] md:h-[155px]";
 
-                {/* Woven Bamboo Mat with Hollow Clay Boat Tiles */}
-                <div
-                  className="lg:col-span-9 h-full max-h-[60vh] flex flex-col justify-center p-3 sm:p-5 rounded-[2rem] border-[6px] border-amber-800 shadow-[0_8px_0_#5c2d0c]"
-                  style={{
-                    background:
-                      "repeating-linear-gradient(90deg, #f3d098 0px, #f3d098 38px, #e4b874 38px, #e4b874 42px)",
-                  }}
-                >
-                  <div
-                    className={`grid gap-2.5 sm:gap-3.5 h-full items-center ${
-                      tiles.length <= 10
-                        ? "grid-cols-2 sm:grid-cols-5"
-                        : tiles.length <= 12
-                        ? "grid-cols-3 sm:grid-cols-4"
-                        : tiles.length <= 20
-                        ? "grid-cols-4 sm:grid-cols-5"
-                        : "grid-cols-5 sm:grid-cols-6"
-                    }`}
-                  >
-                    {tiles.map((tile) => (
-                      <button
-                        key={tile.number}
-                        type="button"
-                        disabled={tile.slammed}
-                        onClick={() => handleSelectTile(tile)}
-                        className={`group relative w-full h-full max-h-36 rounded-2xl p-1 transition-all flex items-center justify-center ${
-                          tile.slammed
-                            ? "opacity-55 cursor-not-allowed"
-                            : "cursor-pointer hover:bg-amber-400/35 hover:scale-105 active:scale-95"
-                        }`}
-                      >
-                        <ClayBoatTileSVG
-                          number={tile.number}
-                          shapeIndex={tile.shapeIndex}
-                          slammed={tile.slammed}
-                          isPowerUp={Boolean(tile.powerUp)}
+                  return (
+                    <button
+                      key={team.id}
+                      type="button"
+                      onMouseEnter={() => phaoDatSfx.playHover()}
+                      onClick={() => handleStartPlayerQuestion(idx)}
+                      className={`group relative flex flex-col items-center justify-end cursor-pointer transition-all duration-200 focus:outline-none ${
+                        isActive
+                          ? "scale-105 z-20"
+                          : "opacity-85 hover:opacity-100 hover:scale-[1.03] z-10"
+                      }`}
+                    >
+                      {isActive && (
+                        <div className="mb-1.5 px-3.5 py-1 rounded-xl bg-yellow-300 text-amber-950 font-black text-xs sm:text-sm border-[3px] border-amber-950 shadow-lg animate-bounce whitespace-nowrap">
+                          PLAY
+                        </div>
+                      )}
+
+                      {/* Standing Character Sprite Right on the Brick Floor */}
+                      <div className="relative flex items-end justify-center">
+                        <div
+                          className={`absolute -bottom-2 left-1/2 -translate-x-1/2 rounded-full blur-md pointer-events-none transition-all ${
+                            isActive
+                              ? "w-44 h-8 bg-yellow-300/65"
+                              : "w-36 h-6 bg-amber-950/35"
+                          }`}
                         />
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                        <img
+                          src={char.avatarImg}
+                          alt={team.name}
+                          referrerPolicy="no-referrer"
+                          className={`${spriteHeightClass} w-auto object-contain relative z-10 transition-transform duration-200 group-hover:-translate-y-2 ${
+                            isActive
+                              ? "drop-shadow-[0_18px_22px_rgba(45,18,5,0.5)]"
+                              : "drop-shadow-[0_12px_14px_rgba(45,18,5,0.4)]"
+                          }`}
+                        />
+                      </div>
+
+                      {/* Clickable PLAYER 1 / PLAYER 2 Plate Under Their Feet */}
+                      <div
+                        className={`mt-2 px-4 sm:px-6 py-1.5 rounded-2xl border-[3px] font-black text-white text-center transition-all shadow-[0_5px_0_rgba(0,0,0,0.45)] group-hover:brightness-110 active:translate-y-0.5 ${
+                          isActive
+                            ? "border-yellow-300 ring-3 ring-yellow-300/70"
+                            : "border-white/90"
+                        }`}
+                        style={{ backgroundColor: team.color }}
+                      >
+                        <div className="text-sm sm:text-lg tracking-wide leading-none drop-shadow">
+                          PLAYER {idx + 1}
+                        </div>
+                        <div className="text-[11px] font-extrabold text-white/95 mt-0.5 truncate max-w-[130px] tabular-nums">
+                          {team.name} · {formatMeters(team.score)}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
 
           {/* ===================================================
-              STEP 2 (QUESTION FIRST): ANSWER TO EARN YOUR CLAY DROP!
+              STEP 2 (QUESTION): FITS CLEANLY ON SCREEN WITH ZERO SCROLL
+              (BIG READABLE TEXT/OPTIONS, NO TIMER, NO CHARACTER, NO WIND)
           =================================================== */}
-          {turnPhase === "QUESTION" && activeTile?.question && (
-            <div className="h-full flex flex-col justify-between bg-gradient-to-b from-amber-50/96 to-orange-50/96 rounded-[2.2rem] border-[6px] border-amber-800 shadow-[0_8px_0_#451a03] p-4 sm:p-6 overflow-y-auto">
-              {/* Top Question Metadata Row */}
-              <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
-                <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-amber-900 flex-wrap">
-                  <span className="bg-gradient-to-b from-purple-600 to-purple-800 text-white px-3.5 py-1 rounded-xl border-2 border-amber-950 shadow tabular-nums">
-                    Step 1 · Tile #{activeTile.number}
-                  </span>
-                  <span className="text-amber-800">
-                    Answer right to earn a Pháo Đất mud drop!
-                  </span>
-                  {activeTile.question.category && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-sky-900">{activeTile.question.category}</span>
-                    </>
-                  )}
-                </div>
-
-                {enableQuestionTimer && (
-                  <button
-                    type="button"
-                    onClick={() => setTimerPaused((p) => !p)}
-                    title={timerPaused ? "Resume Timer" : "Pause Timer"}
-                    className={`flex items-center gap-1.5 px-3.5 py-1 rounded-xl border-2 border-amber-950 font-black text-sm sm:text-base shadow cursor-pointer tabular-nums ${
-                      timerPaused
-                        ? "bg-slate-700 text-amber-200"
-                        : timeLeft <= 5
-                        ? "bg-red-600 text-white animate-bounce"
-                        : "bg-amber-800 text-yellow-300"
-                    }`}
-                  >
-                    <Clock className="w-4 h-4" />
-                    <span>{timerPaused ? "Paused" : `${timeLeft}s`}</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Special Meter Bonus Banner */}
-              {activeTile.specialEvent && (
-                <div
-                  className={`my-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r ${activeTile.specialEvent.color} text-white flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-black shadow shrink-0`}
+          {turnPhase === "QUESTION" && activeQuestion && (
+            <div className="h-full flex flex-col justify-between bg-gradient-to-b from-amber-50/97 to-orange-50/97 rounded-[2rem] border-[5px] border-amber-800 shadow-[0_8px_0_#451a03] px-4 sm:px-6 py-3 sm:py-4 overflow-hidden">
+              {/* Top Question Header Row */}
+              <div className="flex items-center justify-between gap-2 shrink-0">
+                <span
+                  className="text-white px-3.5 py-1 rounded-xl border-2 border-amber-950 shadow text-xs sm:text-sm font-black"
+                  style={{ backgroundColor: activeTeam?.color || "#ef4444" }}
                 >
-                  <span>
-                    {activeTile.specialEvent.title} — {activeTile.specialEvent.desc}
-                  </span>
-                </div>
-              )}
-
-              {/* Question Prompt + Optional Question Image + Team Champion */}
-              <div className="flex items-center justify-center gap-4 my-1.5">
-                <div className="hidden md:flex w-20 h-20 rounded-2xl bg-white/80 border-2 border-amber-300 p-1 items-center justify-center shrink-0">
-                  <img
-                    src={activeChar.avatarImg}
-                    alt={activeTeam?.name}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-contain"
-                  />
-                </div>
-                <div className="flex flex-col items-center gap-2 max-w-3xl">
-                  {activeTile.question.image && (
-                    <img
-                      src={activeTile.question.image}
-                      alt="Question visual"
-                      referrerPolicy="no-referrer"
-                      className="max-h-32 sm:max-h-40 rounded-xl object-contain border-2 border-amber-300 bg-white p-1 shadow-sm"
-                    />
-                  )}
-                  <h3 className="text-xl sm:text-3xl font-black text-amber-950 text-center leading-snug">
-                    {activeTile.question.text}
-                  </h3>
-                </div>
+                  PLAYER {activeTeamIdx + 1} · {activeTeam?.name}
+                </span>
               </div>
 
-              {/* A, B, C, D Answer Choices (Supports Text + Pictures/GIFs) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 my-1.5">
-                {activeTile.question.options.map((rawOption, optIdx) => {
+              {/* Centered Question Prompt + Optional Visual (Auto-sized so everything fits cleanly!) */}
+              <div className="flex flex-col items-center justify-center gap-2 my-1.5 shrink-0">
+                {activeQuestion.image && (
+                  <img
+                    src={activeQuestion.image}
+                    alt="Question visual"
+                    referrerPolicy="no-referrer"
+                    className="max-h-24 sm:max-h-32 md:max-h-36 rounded-2xl object-contain border-[3px] border-amber-300 bg-white p-1 shadow-sm"
+                  />
+                )}
+                <h3
+                  className={`font-black text-amber-950 text-center leading-tight max-w-4xl ${
+                    activeQuestion.text.length > 60
+                      ? "text-xl sm:text-2xl md:text-3xl"
+                      : activeQuestion.image
+                      ? "text-2xl sm:text-4xl md:text-[2.6rem]"
+                      : "text-3xl sm:text-4xl md:text-5xl"
+                  }`}
+                >
+                  {activeQuestion.text}
+                </h3>
+              </div>
+
+              {/* A, B, C, D Answer Choices — Always Fits Cleanly Above Footer */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 my-1.5 flex-1 min-h-0 content-center">
+                {activeQuestion.options.map((rawOption, optIdx) => {
                   const letter = String.fromCharCode(65 + optIdx);
                   const parsed = parseOptionContent(rawOption);
+                  const isImageOnly = Boolean(parsed.imageUrl && !parsed.text);
+                  const isLongOption = (parsed.text?.length || 0) > 42;
                   const isSelected = selectedOption === optIdx;
-                  const isCorrectOption = activeTile.question?.answerIndex === optIdx;
+                  const isCorrectOption = activeQuestion.answerIndex === optIdx;
                   const showResult = answerStatus !== null;
 
                   let btnStyle =
@@ -1684,30 +1821,43 @@ export function PhaoDat({
                       key={optIdx}
                       type="button"
                       disabled={showResult}
+                      onMouseEnter={() => {
+                        if (!showResult) phaoDatSfx.playHover();
+                      }}
                       onClick={() => {
                         phaoDatSfx.playSelect();
                         setSelectedOption(optIdx);
                       }}
-                      className={`flex items-center gap-3 p-2.5 sm:p-3.5 rounded-2xl border-[3px] text-left font-black text-sm sm:text-lg transition-all active:translate-y-0.5 ${btnStyle} ${
-                        showResult ? "cursor-default" : "cursor-pointer"
-                      }`}
+                      className={`flex items-center gap-3 px-3.5 sm:px-4 py-2.5 sm:py-3 rounded-2xl border-[3px] text-left font-black transition-all active:translate-y-0.5 ${
+                        isLongOption
+                          ? "text-base sm:text-lg md:text-xl"
+                          : "text-lg sm:text-2xl md:text-[1.65rem]"
+                      } ${btnStyle} ${showResult ? "cursor-default" : "cursor-pointer"}`}
                     >
                       <span
-                        className={`w-8 h-8 rounded-full flex items-center justify-center font-black text-sm shrink-0 shadow-sm ${badgeStyle}`}
+                        className={`w-9 h-9 sm:w-11 sm:h-11 rounded-full flex items-center justify-center font-black text-base sm:text-xl shrink-0 shadow-sm ${badgeStyle}`}
                       >
                         {letter}
                       </span>
-                      <div className="flex-1 flex items-center gap-2.5 min-w-0">
+                      <div
+                        className={`flex-1 flex items-center gap-3 min-w-0 ${
+                          isImageOnly ? "justify-center" : ""
+                        }`}
+                      >
                         {parsed.imageUrl && (
                           <img
                             src={parsed.imageUrl}
                             alt={parsed.text || `Option ${letter}`}
                             referrerPolicy="no-referrer"
-                            className="w-12 h-12 sm:w-14 sm:h-14 rounded-lg object-contain bg-white/80 shrink-0"
+                            className={
+                              isImageOnly
+                                ? "h-20 sm:h-28 md:h-32 w-auto max-w-full rounded-xl object-contain bg-white/90 p-1 shadow-sm"
+                                : "w-14 h-14 sm:w-18 sm:h-18 rounded-xl object-contain bg-white/90 p-0.5 shrink-0 shadow-sm"
+                            }
                           />
                         )}
                         {parsed.text && (
-                          <span className="leading-tight break-words">{parsed.text}</span>
+                          <span className="leading-snug break-words">{parsed.text}</span>
                         )}
                       </div>
                     </button>
@@ -1715,58 +1865,50 @@ export function PhaoDat({
                 })}
               </div>
 
-              {/* Feedback & Teacher Grading Controls */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t-2 border-amber-200 shrink-0">
-                <div className="flex-1 min-w-[200px]">
-                  {answerStatus === "CORRECT" && (
-                    <div className="flex items-center gap-2 text-emerald-700 font-black text-base sm:text-xl">
-                      <CheckCircle2 className="w-6 h-6 fill-green-500 text-white shrink-0" />
-                      <span>Correct! Ready to choose your mud and drop!</span>
-                    </div>
-                  )}
-                  {answerStatus === "WRONG" && (
-                    <div className="flex items-center gap-2 text-red-600 font-black text-base sm:text-lg">
-                      <XCircle className="w-6 h-6 fill-red-500 text-white shrink-0" />
-                      <span>0.0 m — Missed! Turn passes to the next team.</span>
-                    </div>
-                  )}
-                  {answerStatus === "REVEALED" && (
-                    <div className="text-sky-800 font-black text-sm sm:text-base">
-                      Correct Answer: Option{" "}
-                      {String.fromCharCode(65 + activeTile.question.answerIndex)} — Grade{" "}
-                      {activeTeam?.name}
-                    </div>
-                  )}
-                  {answerStatus === null && (
-                    <div className="text-xs font-bold text-amber-800">
-                      Pick A–D and click Submit, or click Check Answer for teacher grading.
-                    </div>
-                  )}
-                </div>
+              {/* Centered Check Answer Footer (Always Visible on Screen!) */}
+              <div className="flex flex-col items-center justify-center gap-1.5 pt-2.5 border-t-2 border-amber-200 shrink-0">
+                {answerStatus === "CORRECT" && (
+                  <div className="flex flex-wrap items-center justify-center gap-3 w-full">
+                    {activePowerUp ? (
+                      <PowerUpRevealBanner powerUp={activePowerUp} />
+                    ) : (
+                      <div className="flex items-center gap-2 text-emerald-700 font-black text-base sm:text-xl">
+                        <CheckCircle2 className="w-6 h-6 fill-green-500 text-white shrink-0" />
+                        <span>Correct!</span>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleStartShaping}
+                      className="flex items-center gap-1.5 px-8 py-2.5 rounded-2xl bg-gradient-to-b from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-amber-950 font-black text-base sm:text-lg border-4 border-amber-950 shadow-[0_4px_0_#451a03] cursor-pointer animate-bounce shrink-0"
+                    >
+                      <span>Shape Mud!</span>
+                      <ChevronRight className="w-5 h-5" />
+                    </button>
+                  </div>
+                )}
+                {answerStatus === "WRONG" && (
+                  <div className="flex items-center gap-2 text-red-600 font-black text-base sm:text-lg">
+                    <XCircle className="w-6 h-6 fill-red-500 text-white shrink-0" />
+                    <span>0.0 m</span>
+                  </div>
+                )}
+                {answerStatus === "REVEALED" && (
+                  <div className="text-sky-800 font-black text-sm sm:text-base">
+                    Answer: {String.fromCharCode(65 + activeQuestion.answerIndex)}
+                  </div>
+                )}
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center justify-center gap-3">
                   {answerStatus === null && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={handleSubmitAnswer}
-                        disabled={selectedOption === null}
-                        className={`px-4 py-2 rounded-xl font-black text-sm sm:text-base border-b-4 transition-all ${
-                          selectedOption !== null
-                            ? "bg-green-600 hover:bg-green-500 text-white border-green-900 shadow cursor-pointer"
-                            : "bg-gray-300 text-gray-500 border-gray-400 cursor-not-allowed"
-                        }`}
-                      >
-                        Submit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleTeacherReveal}
-                        className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-black text-sm border-b-4 border-sky-900 shadow cursor-pointer"
-                      >
-                        Check Answer
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onMouseEnter={() => phaoDatSfx.playHover()}
+                      onClick={handleCheckAnswer}
+                      className="px-10 py-2.5 rounded-2xl bg-gradient-to-b from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-black text-base sm:text-lg border-b-4 border-blue-900 shadow-md active:translate-y-0.5 transition-all cursor-pointer"
+                    >
+                      Check Answer
+                    </button>
                   )}
 
                   {answerStatus === "REVEALED" && (
@@ -1774,39 +1916,28 @@ export function PhaoDat({
                       <button
                         type="button"
                         onClick={() => handleQuickGrade(true)}
-                        className="px-4 py-2 rounded-xl bg-green-600 hover:bg-green-500 text-white font-black text-sm sm:text-base border-b-4 border-green-900 shadow cursor-pointer"
+                        className="px-7 py-2.5 rounded-2xl bg-green-600 hover:bg-green-500 text-white font-black text-base border-b-4 border-green-900 shadow cursor-pointer"
                       >
-                        Correct (Drop Clay!)
+                        Correct
                       </button>
                       <button
                         type="button"
                         onClick={() => handleQuickGrade(false)}
-                        className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-black text-sm sm:text-base border-b-4 border-red-900 shadow cursor-pointer"
+                        className="px-7 py-2.5 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-black text-base border-b-4 border-red-900 shadow cursor-pointer"
                       >
-                        Wrong (0.0 m)
+                        Wrong
                       </button>
                     </>
-                  )}
-
-                  {answerStatus === "CORRECT" && (
-                    <button
-                      type="button"
-                      onClick={handleProceedToChooseMud}
-                      className="flex items-center gap-1.5 px-6 py-2.5 rounded-2xl bg-gradient-to-b from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-amber-950 font-black text-base sm:text-lg border-4 border-amber-950 shadow-[0_4px_0_#451a03] cursor-pointer animate-bounce"
-                    >
-                      <span>Choose Your Mud</span>
-                      <ChevronRight className="w-5 h-5" />
-                    </button>
                   )}
 
                   {answerStatus === "WRONG" && (
                     <button
                       type="button"
                       onClick={handleNextTurn}
-                      className="flex items-center gap-1 px-5 py-2.5 rounded-xl bg-gradient-to-b from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white font-black text-sm sm:text-base border-b-4 border-amber-950 shadow cursor-pointer"
+                      className="flex items-center gap-1 px-7 py-2.5 rounded-2xl bg-gradient-to-b from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white font-black text-base border-b-4 border-amber-950 shadow cursor-pointer"
                     >
-                      <span>{remainingTilesCount === 0 ? "See Podium" : "Next Team Turn"}</span>
-                      <ChevronRight className="w-4 h-4" />
+                      <span>{remainingTilesCount === 0 ? "Podium" : "Next Team"}</span>
+                      <ChevronRight className="w-5 h-5" />
                     </button>
                   )}
                 </div>
@@ -1815,199 +1946,17 @@ export function PhaoDat({
           )}
 
           {/* ===================================================
-              STEP 3 (CHOOSE_MUD): READ THE WIND & PICK CLAY WEIGHT
-          =================================================== */}
-          {turnPhase === "CHOOSE_MUD" && (
-            <div className="h-full flex flex-col justify-between bg-gradient-to-b from-amber-50/94 via-amber-50/90 to-orange-100/95 backdrop-blur-[2px] rounded-[2.2rem] border-[6px] border-amber-800 shadow-[0_10px_0_#451a03] p-4 sm:p-6 overflow-y-auto">
-              {/* Top Stepper + Live Courtyard Wind Briefing */}
-              <div className="shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 pb-2 border-b-2 border-amber-300/80">
-                <div>
-                  <div className="text-xs font-black uppercase tracking-wide text-amber-700">
-                    Step 2 of 4 · {activeTeam?.name}
-                  </div>
-                  <h2 className="text-2xl sm:text-3xl font-black text-amber-950 leading-tight">
-                    Choose Your Mud Weight!
-                  </h2>
-                  <p className="text-xs sm:text-sm font-bold text-amber-800">
-                    Check the courtyard wind below — light mud stretches to 5.0 m in calm air, heavy clay resists strong gusts!
-                  </p>
-                </div>
-
-                {/* Live Wind Forecast Box */}
-                <div className="shrink-0 bg-amber-950 text-amber-50 px-4 py-2.5 rounded-2xl border-[3px] border-amber-400 shadow-md min-w-[235px]">
-                  <div className="flex items-center justify-between gap-2 text-xs font-black uppercase">
-                    <span className="flex items-center gap-1.5 text-sky-300">
-                      <Wind className="w-4 h-4" />
-                      Live Wind Meter
-                    </span>
-                    <span className={`tabular-nums ${windProfile.textClass}`}>
-                      {windDir === 1 ? "→" : "←"} {windSpeed} km/h
-                    </span>
-                  </div>
-                  <div className="relative h-2.5 w-full rounded-full bg-amber-900 my-1.5 overflow-hidden border border-amber-600">
-                    <div
-                      className={`h-full rounded-full bg-gradient-to-r ${windProfile.barGradient} transition-all duration-500`}
-                      style={{ width: `${windPercent}%` }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] font-extrabold">
-                    <span className={windProfile.textClass}>{windProfile.label}</span>
-                    <span className="text-amber-200">
-                      {windProfile.severity >= 2
-                        ? "Heavy clay recommended!"
-                        : "Great for high throws!"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* 3 Clay Weight Selection Cards */}
-              <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4 my-3 items-stretch">
-                {MUD_TYPES.map((mud) => {
-                  const isRecommended =
-                    (windProfile.severity >= 2 && mud.id === "red-heavy") ||
-                    (windProfile.severity === 0 && mud.id === "river-light") ||
-                    (windProfile.severity === 1 && mud.id === "village-balanced");
-
-                  return (
-                    <button
-                      key={mud.id}
-                      type="button"
-                      onClick={() => handleChooseMud(mud)}
-                      className={`group relative flex flex-col justify-between text-left bg-white hover:bg-amber-50/90 rounded-3xl border-4 p-4 transition-all duration-150 hover:-translate-y-1 hover:shadow-xl cursor-pointer ${
-                        isRecommended
-                          ? "border-amber-600 ring-4 ring-yellow-300/80 shadow-lg"
-                          : "border-amber-900/70 shadow-md"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-lg sm:text-xl font-black text-amber-950 leading-tight">
-                            {mud.name}
-                          </div>
-                          <div className="text-xs font-bold text-amber-700">
-                            {mud.vietnameseName} · {mud.weightLabel} Weight
-                          </div>
-                        </div>
-                        {isRecommended && (
-                          <span className="px-2.5 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wide shrink-0">
-                            Best Fit
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Hand-crafted Mud Lump SVG */}
-                      <div className="h-24 sm:h-28 w-full flex items-center justify-center my-1 transition-transform duration-150 group-hover:scale-105">
-                        <div className="w-40 h-24">
-                          <MudLumpSVG mud={mud} />
-                        </div>
-                      </div>
-
-                      {/* Trade-Off Stat Bars */}
-                      <div className="space-y-2 text-xs font-extrabold text-amber-950">
-                        <div>
-                          <div className="flex justify-between tabular-nums mb-0.5">
-                            <span className="flex items-center gap-1">
-                              <Ruler className="w-3.5 h-3.5 text-amber-700" />
-                              Max Straight Line
-                            </span>
-                            <span className="text-emerald-700 font-black">
-                              Up to {mud.maxMeters.toFixed(1)} m
-                            </span>
-                          </div>
-                          <div className="h-2 w-full rounded-full bg-amber-100 overflow-hidden">
-                            <div
-                              className="h-full rounded-full bg-emerald-500"
-                              style={{ width: `${(mud.maxMeters / 5) * 100}%` }}
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <div className="flex justify-between mb-0.5">
-                            <span className="flex items-center gap-1">
-                              <Shield className="w-3.5 h-3.5 text-sky-700" />
-                              Wind Resistance
-                            </span>
-                            <span
-                              className={
-                                mud.windResistance >= 0.75
-                                  ? "text-emerald-700 font-black"
-                                  : mud.windResistance >= 0.45
-                                  ? "text-amber-700 font-black"
-                                  : "text-red-600 font-black"
-                              }
-                            >
-                              {mud.windStabilityLabel}
-                            </span>
-                          </div>
-                          <div className="h-2 w-full rounded-full bg-amber-100 overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${
-                                mud.windResistance >= 0.75
-                                  ? "bg-sky-600"
-                                  : mud.windResistance >= 0.45
-                                  ? "bg-amber-500"
-                                  : "bg-red-500"
-                              }`}
-                              style={{ width: `${Math.round(mud.windResistance * 100)}%` }}
-                            />
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between pt-0.5 text-[11px] text-amber-800">
-                          <span>Mold Speed: {mud.moldSpeedLabel}</span>
-                        </div>
-                      </div>
-
-                      <p className="text-[11px] font-bold text-amber-800/90 leading-snug mt-2">
-                        {mud.tagline}
-                      </p>
-
-                      <div
-                        className={`mt-3 w-full py-2 rounded-xl bg-gradient-to-b ${mud.colors.badgeBg} text-white text-center font-black text-sm border-b-4 border-black/25 shadow-sm`}
-                      >
-                        Pick {mud.weightLabel} Mud →
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* ===================================================
-              STEP 4 (MAKING): MOLD THE HOLLOW CLAY BOAT (NẶN PHÁO)
+              STEP 3 (MAKING): REAL CHARACTER WITH CONTINUOUS PATTING
+              AND SHAPING MOVEMENT DIRECTLY ON THE COURTYARD FLOOR!
           =================================================== */}
           {turnPhase === "MAKING" && (
-            <div className="h-full flex flex-col justify-between bg-gradient-to-b from-amber-50/92 via-amber-50/84 to-amber-100/94 backdrop-blur-[2px] rounded-[2.2rem] border-[6px] border-amber-800 shadow-[0_10px_0_#451a03] p-4 sm:p-5 relative overflow-hidden">
-              {/* Stepper Header */}
-              <div className="shrink-0 flex flex-col items-center gap-1.5 z-20">
-                <div className="flex items-center justify-center gap-2 text-xs sm:text-sm font-black">
-                  <span className="px-3 py-1 rounded-xl bg-emerald-600 text-white border-2 border-emerald-900">
-                    ✓ 1. Question
-                  </span>
-                  <span className="px-3 py-1 rounded-xl bg-emerald-600 text-white border-2 border-emerald-900">
-                    ✓ 2. {selectedMud.name}
-                  </span>
-                  <span className="px-3 py-1 rounded-xl bg-red-600 text-white border-2 border-yellow-300 shadow">
-                    3. Make Clay (Nặn Pháo)
-                  </span>
-                  <span className="hidden sm:inline-block px-3 py-1 rounded-xl bg-white/80 text-amber-900/70 border-2 border-amber-300">
-                    4. Throw Height 1–10
-                  </span>
-                </div>
-                <div className="text-xl sm:text-2xl font-black text-amber-950 text-center">
-                  {activeTeam?.name}: Pat &amp; Shape your {selectedMud.name} to seal the air pocket!
-                </div>
-              </div>
-
-              {/* Center Character Molding Sprite */}
-              <div className="flex-1 min-h-0 relative flex items-center justify-center my-1">
+            <div className="h-full w-full flex flex-col justify-end items-center py-1 relative overflow-visible">
+              {/* BIG Kneeling Real Character Continuously Patting & Shaping the Wet Mud */}
+              <div className="flex-1 min-h-0 w-full flex items-end justify-center pb-2 relative">
                 {clayDroplets.map((d) => (
                   <span
                     key={d.id}
-                    className="absolute bottom-14 right-1/3 z-30 pointer-events-none animate-pd-particle rounded-full"
+                    className="absolute bottom-28 left-1/2 z-30 pointer-events-none animate-pd-particle rounded-full"
                     style={{
                       width: d.size,
                       height: d.size,
@@ -2020,209 +1969,115 @@ export function PhaoDat({
                   />
                 ))}
 
-                <div
-                  onClick={handlePatClay}
-                  className={`relative cursor-pointer transition-transform duration-150 ${
-                    patPulse ? "scale-[1.06] -translate-y-1.5" : "scale-100"
-                  }`}
-                  title="Click or press Space to pat and hollow the clay!"
-                >
-                  <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-56 h-8 rounded-full bg-amber-950/25 blur-sm pointer-events-none" />
-                  <img
-                    src={PHAO_DAT_SPRITES.making}
-                    alt="Shaping the hollow Pháo Đất clay boat"
-                    referrerPolicy="no-referrer"
-                    className="h-[220px] sm:h-[280px] md:h-[310px] w-auto object-contain relative z-10 drop-shadow-[0_12px_18px_rgba(45,18,5,0.35)]"
-                  />
-                  {patPulse && (
-                    <div className="absolute top-6 right-2 z-20 bg-yellow-300 text-amber-950 font-black text-sm px-3 py-1 rounded-xl border-2 border-amber-950 rotate-6 shadow">
-                      PAT! +SEAL
-                    </div>
-                  )}
-                </div>
+                <RealCharacterPatting2D
+                  character={activeChar}
+                  teamName={activeTeam?.name || "Champion"}
+                  patPulse={patPulse}
+                  onPatClick={handlePatClay}
+                />
               </div>
 
-              {/* Bottom Molding Meter & Buttons */}
-              <div className="shrink-0 w-full max-w-lg mx-auto flex flex-col items-center gap-2 z-20">
-                <div className="w-full bg-gradient-to-b from-amber-800 to-amber-950 p-2.5 rounded-2xl border-4 border-amber-950 shadow">
+              {/* Compact Automatic Shaping Progress Bar (No PAT or THROW buttons!) */}
+              <div className="shrink-0 w-full max-w-lg mx-auto flex flex-col items-center gap-2 z-20 pb-2">
+                <div className="w-full bg-amber-950/92 p-2.5 rounded-2xl border-[3px] border-amber-400 shadow-[0_5px_0_#270e02]">
                   <div className="flex justify-between text-xs font-black text-amber-200 px-1 mb-1 tabular-nums">
-                    <span>
-                      AIR-POCKET SEAL ({selectedMud.weightLabel} · Pats: {moldPats})
-                    </span>
+                    <span>SHAPING MUD...</span>
                     <span>{moldProgress}%</span>
                   </div>
-                  <div className="relative h-5 w-full rounded-full bg-amber-950 p-0.5 border-2 border-amber-500 overflow-hidden">
+                  <div className="relative h-3.5 w-full rounded-full bg-amber-900 p-0.5 border border-amber-500 overflow-hidden">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-emerald-400 transition-all duration-150"
                       style={{ width: `${moldProgress}%` }}
                     />
                   </div>
                 </div>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handlePatClay}
-                    className="flex items-center gap-2 px-7 py-2.5 rounded-2xl bg-gradient-to-b from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-amber-950 font-black text-base sm:text-lg border-4 border-amber-950 shadow-[0_5px_0_#451a03] active:translate-y-0.5 transition-all cursor-pointer"
-                  >
-                    <Hand className="w-5 h-5" />
-                    <span>PAT &amp; SHAPE CLAY! (SPACE)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={enterAimHeightStage}
-                    className="px-4 py-2.5 rounded-2xl bg-amber-900 hover:bg-amber-800 text-amber-100 font-black text-sm border-2 border-amber-950 cursor-pointer"
-                  >
-                    Lift Now →
-                  </button>
-                </div>
               </div>
             </div>
           )}
 
           {/* ===================================================
-              STEP 5 (AIM_HEIGHT): LIFT & CHOOSE THROW HEIGHT 1 TO 10
+              STEP 5 (AIM_HEIGHT): REAL TEAM CHARACTER HOLDING MUD AT
+              EVERY DISTINCT POSITION 1 (LOW) -> 10 (FULL HANDS UP)!
           =================================================== */}
           {turnPhase === "AIM_HEIGHT" && (
-            <div className="h-full flex flex-col justify-between bg-gradient-to-b from-amber-50/92 via-amber-50/86 to-orange-100/95 backdrop-blur-[2px] rounded-[2.2rem] border-[6px] border-amber-800 shadow-[0_10px_0_#451a03] p-4 sm:p-5 relative overflow-hidden">
-              {/* Top Header */}
-              <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pb-2 border-b-2 border-amber-300/80 z-20">
-                <div>
-                  <div className="text-xs font-black uppercase text-amber-700">
-                    Step 4 of 4 · {activeTeam?.name} · {selectedMud.name} ({moldProgress}% Seal)
-                  </div>
-                  <h2 className="text-xl sm:text-2xl font-black text-amber-950">
-                    Choose Throw Height (1 – 10) &amp; Watch the Wind!
-                  </h2>
-                </div>
-                <div className="flex items-center gap-2 bg-amber-950 text-amber-50 px-3.5 py-1.5 rounded-xl border-2 border-amber-400 text-xs sm:text-sm font-black tabular-nums">
-                  <Wind className="w-4 h-4 text-sky-300" />
-                  <span>
-                    Wind: {windSpeed} km/h ({windProfile.label} {windDir === 1 ? "→" : "←"})
-                  </span>
+            <div className="h-full w-full flex flex-col justify-end items-center py-1 relative overflow-visible">
+              {/* REAL Team Character Holding Mud From 1 (Very Low) -> 10 (Hands All The Way Up!) */}
+              <div className="flex-1 min-h-0 flex flex-col items-center justify-end pb-1 relative z-20">
+                <div
+                  className={`relative flex items-end justify-center ${
+                    throwHeight >= 8 &&
+                    windSpeed >= 24 &&
+                    activePowerUp?.id !== "wind-shield" &&
+                    activePowerUp?.id !== "lucky-breeze"
+                      ? "animate-pd-heave"
+                      : ""
+                  }`}
+                >
+                  <RealCharacterThrowPose2D
+                    character={activeChar}
+                    mud={selectedMud}
+                    heightLevel={throwHeight}
+                    windSpeed={windSpeed}
+                    windDir={windDir}
+                    teamName={activeTeam?.name}
+                    activePowerUp={activePowerUp}
+                  />
                 </div>
               </div>
 
-              {/* Center Split: Left Hoisting Character + Right 1-10 Height Selector & Wind Physics */}
-              <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center my-2 z-20">
-                {/* Left: Character Lifting Clay with Visual Height Lift */}
-                <div className="lg:col-span-5 flex flex-col items-center justify-center relative h-full">
-                  <div
-                    className="relative transition-transform duration-200 ease-out"
-                    style={{
-                      transform: `translateY(${-(throwHeight - 5) * 4}px) scale(${
-                        0.94 + throwHeight * 0.012
-                      })`,
-                    }}
-                  >
-                    <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-48 h-7 rounded-full bg-amber-950/25 blur-sm pointer-events-none" />
-                    <img
-                      src={PHAO_DAT_SPRITES.lifting}
-                      alt="Hoisting the molded Pháo Đất clay dome"
-                      referrerPolicy="no-referrer"
-                      className="h-[205px] sm:h-[260px] md:h-[295px] w-auto object-contain relative z-10 drop-shadow-[0_14px_20px_rgba(45,18,5,0.42)] animate-pd-heave"
-                    />
-                  </div>
-                  <div className="mt-1 flex items-center gap-2 text-xs font-black text-amber-900 bg-white/90 px-3.5 py-1 rounded-xl border-2 border-amber-700 tabular-nums">
-                    <ArrowUp className="w-4 h-4 text-red-600" />
-                    <span>Selected Height: {throwHeight} / 10</span>
-                    <span>·</span>
-                    <span>Max Reach: {selectedMud.maxMeters.toFixed(1)} m</span>
-                  </div>
+              {/* OPTIONS 1 (LOW) TO 10 (HIGH) DIRECTLY UNDER CHARACTER + BIG THROW BUTTON */}
+              <div className="shrink-0 w-full max-w-3xl mx-auto flex flex-col items-center gap-2 z-30 pb-1">
+                <div className="w-full flex items-center justify-between px-2 text-[11px] sm:text-xs font-black text-yellow-200 drop-shadow-[0_2px_2px_rgba(0,0,0,0.85)]">
+                  <span>1 · LOW (Beats Strong Wind)</span>
+                  <span>10 · HIGH (Max Distance in Calm Wind)</span>
                 </div>
-
-                {/* Right: 1-10 Height Buttons, Slider & Live Wind Carry Warning */}
-                <div className="lg:col-span-7 flex flex-col justify-center gap-3 bg-white/90 rounded-3xl border-[3px] border-amber-800/80 p-4 shadow-md">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm sm:text-base font-black text-amber-950 flex items-center gap-1.5">
-                      <Gauge className="w-5 h-5 text-red-600" />
-                      Throw Height (1 = Low &amp; Safe · 10 = Sky-High Power)
-                    </span>
-                    <span className="text-2xl font-black text-red-600 tabular-nums">
-                      {throwHeight}/10
-                    </span>
-                  </div>
-
-                  {/* 1 to 10 Tactile Rung Grid */}
-                  <div className="grid grid-cols-5 sm:grid-cols-10 gap-1.5">
-                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((lvl) => {
-                      const risk = estimateWindRisk(lvl, windSpeed, selectedMud);
-                      const isSelected = throwHeight === lvl;
-                      const dotColor =
-                        risk.level === "DANGER"
-                          ? "bg-red-500"
-                          : risk.level === "RISKY"
-                          ? "bg-orange-400"
-                          : risk.level === "CAUTION"
-                          ? "bg-amber-400"
-                          : "bg-emerald-500";
-                      return (
-                        <button
-                          key={lvl}
-                          type="button"
-                          onClick={() => {
-                            setThrowHeight(lvl);
-                            phaoDatSfx.playSelect();
-                          }}
-                          className={`relative flex flex-col items-center justify-center py-2.5 rounded-xl border-[3px] font-black text-base sm:text-lg tabular-nums transition-all cursor-pointer ${
-                            isSelected
-                              ? "bg-red-600 text-white border-yellow-300 scale-105 shadow-lg ring-2 ring-amber-950"
-                              : "bg-amber-50 hover:bg-amber-100 text-amber-950 border-amber-300"
+                <div className="w-full grid grid-cols-5 sm:grid-cols-10 gap-1.5 sm:gap-2 px-1">
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((lvl) => {
+                    const risk = estimateWindRisk(lvl, windSpeed, selectedMud, activePowerUp);
+                    const isSelected = throwHeight === lvl;
+                    const dotColor =
+                      risk.level === "DANGER"
+                        ? "bg-red-500"
+                        : risk.level === "RISKY"
+                        ? "bg-orange-400"
+                        : risk.level === "CAUTION"
+                        ? "bg-amber-400"
+                        : "bg-emerald-500";
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onMouseEnter={() => phaoDatSfx.playHover()}
+                        onClick={() => {
+                          setThrowHeight(lvl);
+                          phaoDatSfx.playHeightTick(lvl);
+                        }}
+                        className={`relative flex flex-col items-center justify-center py-2 sm:py-2.5 rounded-2xl border-[3px] font-black text-lg sm:text-xl tabular-nums transition-all cursor-pointer shadow-[0_4px_0_rgba(45,18,5,0.6)] active:translate-y-0.5 ${
+                          isSelected
+                            ? "bg-red-600 text-white border-yellow-300 scale-110 ring-3 ring-amber-950 z-10"
+                            : "bg-amber-50/95 hover:bg-yellow-100 text-amber-950 border-amber-900"
+                        }`}
+                      >
+                        <span className="leading-none">{lvl}</span>
+                        <span
+                          className={`mt-1 w-5 h-1.5 rounded-full ${
+                            isSelected ? "bg-yellow-300" : dotColor
                           }`}
-                        >
-                          <span>{lvl}</span>
-                          <span
-                            className={`mt-1 w-4 h-1.5 rounded-full ${
-                              isSelected ? "bg-yellow-300" : dotColor
-                            }`}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Smooth Range Slider */}
-                  <input
-                    type="range"
-                    min={1}
-                    max={10}
-                    step={1}
-                    value={throwHeight}
-                    onChange={(e) => setThrowHeight(Number(e.target.value))}
-                    aria-label="Throw height from 1 to 10"
-                    className="w-full accent-red-600 cursor-pointer h-2.5"
-                  />
-
-                  {/* Live Wind Drift & Straight-Line Forecast Box */}
-                  <div
-                    className={`rounded-2xl border-[3px] p-3 flex items-start gap-3 transition-colors ${currentWindRisk.colorClass}`}
-                  >
-                    <div className="mt-0.5 shrink-0">
-                      {currentWindRisk.level === "DANGER" || currentWindRisk.level === "RISKY" ? (
-                        <AlertTriangle className="w-6 h-6" />
-                      ) : (
-                        <CheckCircle2 className="w-6 h-6" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-black text-sm sm:text-base leading-tight">
-                        {currentWindRisk.label}
-                      </div>
-                      <div className="text-xs font-bold opacity-95 mt-0.5">
-                        {currentWindRisk.subtext}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Primary Drop Action */}
-                  <button
-                    type="button"
-                    onClick={handleLaunchClayDrop}
-                    className="w-full py-3 rounded-2xl bg-gradient-to-b from-red-500 to-red-700 hover:from-red-400 hover:to-red-600 text-white font-black text-lg sm:text-xl border-4 border-yellow-300 shadow-[0_6px_0_#7f1d1d] active:translate-y-0.5 transition-all cursor-pointer flex items-center justify-center gap-2"
-                  >
-                    <Zap className="w-6 h-6 fill-yellow-300 text-yellow-300" />
-                    <span>THROW &amp; DROP CLAY! (Height {throwHeight}/10 · SPACE)</span>
-                  </button>
+                        />
+                      </button>
+                    );
+                  })}
                 </div>
+
+                <button
+                  type="button"
+                  onMouseEnter={() => phaoDatSfx.playHover()}
+                  onClick={handleLaunchClayDrop}
+                  className="px-12 sm:px-16 py-3 rounded-2xl bg-gradient-to-b from-red-500 to-red-700 hover:from-red-400 hover:to-red-600 text-white font-black text-xl sm:text-2xl border-4 border-yellow-300 shadow-[0_6px_0_#7f1d1d] active:translate-y-0.5 transition-all cursor-pointer flex items-center justify-center gap-2.5"
+                >
+                  <Zap className="w-6 h-6 fill-yellow-300 text-yellow-300" />
+                  <span>THROW!</span>
+                </button>
               </div>
             </div>
           )}
@@ -2246,99 +2101,82 @@ export function PhaoDat({
               MYSTERY METER POWER-UP TILE
           =================================================== */}
           {turnPhase === "POWERUP" && activeTile?.powerUp && (
-            <div className="h-full flex flex-col items-center justify-center bg-gradient-to-b from-amber-50/95 to-orange-50/95 rounded-[2.2rem] border-[6px] border-amber-800 shadow-[0_8px_0_#451a03] p-5 text-center space-y-5">
+            <div className="h-full flex flex-col items-center justify-center p-5 text-center space-y-5">
               <div
-                className={`inline-block px-8 py-5 rounded-3xl bg-gradient-to-r ${activeTile.powerUp.color} text-white border-4 border-white shadow-xl max-w-xl`}
+                className={`inline-block px-8 sm:px-12 py-6 rounded-[2rem] bg-gradient-to-r ${activeTile.powerUp.color} text-white border-[5px] border-white shadow-[0_14px_30px_rgba(45,18,5,0.48)] max-w-xl animate-pd-float`}
               >
-                <div className="text-5xl mb-1 animate-bounce">{activeTile.powerUp.icon}</div>
-                <h3 className="text-2xl sm:text-4xl font-black tracking-wide drop-shadow">
+                <div className="text-6xl mb-2 drop-shadow">{activeTile.powerUp.icon}</div>
+                <h3 className="text-3xl sm:text-4xl font-black tracking-wide drop-shadow">
                   {activeTile.powerUp.title}
                 </h3>
-                <p className="text-sm sm:text-base font-bold opacity-95 mt-1">
+                <p className="text-sm sm:text-lg font-extrabold opacity-95 mt-1.5 drop-shadow">
                   {activeTile.powerUp.desc}
                 </p>
               </div>
 
               {!powerUpResolvedMsg ? (
                 activeTile.powerUp.needsTarget ? (
-                  <div className="space-y-2.5">
-                    <div className="text-sm font-black text-amber-950 uppercase">
-                      Choose a target team:
-                    </div>
-                    <div className="flex flex-wrap items-center justify-center gap-3">
-                      {teams.map((t, idx) =>
-                        idx !== currentTeamIdx ? (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => handleApplyPowerUp(idx)}
-                            className="px-5 py-2.5 rounded-2xl text-white font-black text-base border-4 border-white shadow-md hover:scale-105 transition-transform cursor-pointer tabular-nums"
-                            style={{ backgroundColor: t.color }}
-                          >
-                            {t.name} ({formatMeters(t.score)})
-                          </button>
-                        ) : null
-                      )}
-                    </div>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    {teams.map((t, idx) =>
+                      idx !== currentTeamIdx ? (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onMouseEnter={() => phaoDatSfx.playHover()}
+                          onClick={() => handleApplyPowerUp(idx)}
+                          className="px-6 py-2.5 rounded-2xl text-white font-black text-base border-4 border-white shadow-lg hover:scale-105 transition-transform cursor-pointer tabular-nums"
+                          style={{ backgroundColor: t.color }}
+                        >
+                          {t.name} ({formatMeters(t.score)})
+                        </button>
+                      ) : null
+                    )}
                   </div>
                 ) : (
                   <button
                     type="button"
+                    onMouseEnter={() => phaoDatSfx.playHover()}
                     onClick={() => handleApplyPowerUp()}
-                    className="px-8 py-3 rounded-3xl bg-gradient-to-b from-yellow-300 to-amber-500 text-amber-950 font-black text-xl border-4 border-amber-950 shadow-[0_5px_0_#451a03] hover:scale-105 transition-transform cursor-pointer"
+                    className="px-10 py-3 rounded-3xl bg-gradient-to-b from-yellow-300 to-amber-500 text-amber-950 font-black text-xl border-4 border-amber-950 shadow-[0_6px_0_#451a03] hover:scale-105 transition-transform cursor-pointer"
                   >
-                    Apply Power-Up
+                    Apply
                   </button>
                 )
               ) : (
                 <div className="space-y-3">
-                  <div className="text-xl sm:text-2xl font-black text-amber-950 animate-bounce">
+                  <div className="inline-block px-5 py-2 rounded-2xl bg-amber-950/90 text-yellow-300 text-xl sm:text-2xl font-black border-2 border-yellow-300 shadow-lg animate-bounce">
                     {powerUpResolvedMsg}
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleNextTurn}
-                    className="inline-flex items-center gap-1.5 px-7 py-3 rounded-2xl bg-gradient-to-b from-green-400 to-emerald-600 text-white font-black text-lg border-b-4 border-emerald-900 shadow-md cursor-pointer"
-                  >
-                    <span>Next Team Turn</span>
-                    <ChevronRight className="w-5 h-5" />
-                  </button>
+                  <div>
+                    <button
+                      type="button"
+                      onClick={handleNextTurn}
+                      className="inline-flex items-center gap-1.5 px-8 py-3 rounded-2xl bg-gradient-to-b from-green-400 to-emerald-600 text-white font-black text-lg border-b-4 border-emerald-900 shadow-lg cursor-pointer"
+                    >
+                      <span>Next Team</span>
+                      <ChevronRight className="w-5 h-5" />
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
           )}
         </div>
 
-        {/* LOWER-LEFT COURTYARD WIND METER */}
-        {turnPhase !== "DROPPING" && (
-          <button
-            type="button"
-            onClick={randomizeWind}
-            title="Click to shift courtyard wind"
-            className="fixed bottom-3 left-3 z-30 text-left cursor-pointer select-none bg-gradient-to-b from-amber-800/95 to-amber-950/95 px-3 py-2 rounded-2xl border-[3px] border-amber-300 shadow-[0_5px_0_#270e02] w-44 sm:w-52 hover:scale-105 transition-transform"
-          >
-            <div className="flex items-center justify-between gap-1.5 mb-1">
-              <div className="flex items-center gap-1.5">
-                <Wind className="w-4 h-4 text-sky-300" />
-                <span className="font-black text-white text-[11px] sm:text-xs tracking-wide uppercase">
-                  Wind Meter
-                </span>
-              </div>
-              <span className="text-[11px] font-black text-yellow-300 tabular-nums">
-                {windDir === 1 ? "→" : "←"} {windSpeed} km/h
-              </span>
-            </div>
-            <div className="relative h-2.5 w-full rounded-full bg-amber-950 p-0.5 border border-amber-500 overflow-hidden">
-              <div
-                className={`h-full rounded-full bg-gradient-to-r ${windProfile.barGradient} transition-all duration-500`}
-                style={{ width: `${windPercent}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between mt-1 text-[10px] font-extrabold text-amber-200">
-              <span className={windProfile.textClass}>{windLabel}</span>
-              <span>{windDir === 1 ? "East Gust" : "West Gust"}</span>
-            </div>
-          </button>
+        {/* ACTIVE AUTOMATIC THROW POWER-UP BADGE (Bottom-left during Making, Aiming & Throwing) */}
+        {activePowerUp &&
+          (turnPhase === "MAKING" || turnPhase === "AIM_HEIGHT" || turnPhase === "DROPPING") && (
+            <ActivePowerUpTag powerUp={activePowerUp} />
+          )}
+
+        {/* LOWER-RIGHT REDESIGNED BAR WIND METER (Hidden on Question & Dropping screens) */}
+        {turnPhase !== "DROPPING" && turnPhase !== "QUESTION" && (
+          <EnhancedWindMeter
+            windSpeed={windSpeed}
+            windDir={windDir}
+            onShiftWind={randomizeWind}
+            interactive={turnPhase === "IDLE" || turnPhase === "AIM_HEIGHT" || turnPhase === "MAKING"}
+          />
         )}
       </div>
     </div>

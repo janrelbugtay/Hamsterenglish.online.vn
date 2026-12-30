@@ -106,6 +106,7 @@ const VIEW_LABELS: Partial<Record<ViewState, string>> = {
   "push-wars": "Push Wars",
   "phao-dat": "Pháo Đất",
   "nem-con": "Ném Còn",
+  "family-house": "Where Is Everyone in the House?",
   "yoga-quiz": "Yoga Quiz",
   "shark-attack": "Shark Attack",
   "family-feud": "Family Feud",

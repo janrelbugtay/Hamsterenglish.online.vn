@@ -52,6 +52,7 @@ import {
   pushWarsCardImg,
   phaoDatCardImg,
   nemConCardImg,
+  familyHouseCardImg,
   mysteryBoxCardImg,
   bubblePopCardImg,
   rollerCoasterQuizCardImg,
@@ -567,6 +568,7 @@ export function PublicDashboard({
     { id: "push-wars", title: "Push Wars", color: "text-pink-600", icon: pushWarsCardImg },
     { id: "phao-dat", title: "Pháo Đất", color: "text-red-600", icon: phaoDatCardImg },
     { id: "nem-con", title: "Ném Còn", color: "text-rose-600", icon: nemConCardImg },
+    { id: "family-house", title: "Where Is Everyone in the House?", color: "text-emerald-600", icon: familyHouseCardImg },
     { id: "mystery-box", title: "Mystery Box", color: "text-orange-600", icon: mysteryBoxCardImg },
     { id: "bubble-pop", title: "Bubble Pop", color: "text-blue-600", icon: bubblePopCardImg },
     { id: "roller-coaster-quiz", title: "Roller Coaster Quiz", color: "text-amber-600", icon: rollerCoasterQuizCardImg },
@@ -598,6 +600,7 @@ export function PublicDashboard({
     if (clean === "pushwars") return "push-wars";
     if (clean === "phaodat") return "phao-dat";
     if (clean === "nemcon") return "nem-con";
+    if (clean === "familyhouse" || clean === "whereiseveryone") return "family-house";
     if (clean === "yoga" || clean === "yogaquiz") return "yoga-quiz";
     if (clean === "bubbleisland" || clean === "bubblesentencepro") return "bubble-sentence-pro";
     if (clean === "familyfeud") return "family-feud";

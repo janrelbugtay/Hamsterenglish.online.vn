@@ -19,6 +19,7 @@ export type ViewState =
   | "push-wars"
   | "phao-dat"
   | "nem-con"
+  | "family-house"
   | "hamster-pop-quiz"
   | "student-race"
   | "letter-lock"

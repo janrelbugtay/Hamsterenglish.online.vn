@@ -34,6 +34,10 @@ export interface PhaoDatCharacterOption {
   accent: string;
   swatches: [string, string, string, string];
   avatarImg: string;
+  patImg: string;
+  actionImg: string;
+  poseImgs: string[];
+  slamImg?: string;
 }
 
 export interface PhaoDatTeam {
@@ -85,6 +89,75 @@ export interface WindRiskPreview {
   driftRatio: number; // 0..1
 }
 
+export type ThrowPowerUpId =
+  | "power-throw"
+  | "wind-shield"
+  | "lucky-breeze"
+  | "double-points";
+
+export interface ThrowPowerUp {
+  id: ThrowPowerUpId;
+  name: string;
+  description: string;
+  shortEffect: string;
+  cardBg: string;
+  borderColor: string;
+  badgeBg: string;
+  accentHex: string;
+}
+
+export const THROW_POWERUPS: ThrowPowerUp[] = [
+  {
+    id: "power-throw",
+    name: "Power Throw",
+    description: "Increases throwing force for a longer, stronger mud explosion!",
+    shortEffect: "+Force & Extra Distance",
+    cardBg: "from-violet-950 via-purple-900 to-indigo-950",
+    borderColor: "border-yellow-300",
+    badgeBg: "from-purple-700 to-indigo-800",
+    accentHex: "#facc15",
+  },
+  {
+    id: "wind-shield",
+    name: "Wind Shield",
+    description: "Reduces wind interference so even high throws stay straight!",
+    shortEffect: "-75% Wind Drift",
+    cardBg: "from-sky-600 via-cyan-600 to-blue-700",
+    borderColor: "border-cyan-200",
+    badgeBg: "from-sky-500 to-blue-600",
+    accentHex: "#38bdf8",
+  },
+  {
+    id: "lucky-breeze",
+    name: "Lucky Breeze",
+    description: "Shifts the courtyard into a gentle, favorable tailwind!",
+    shortEffect: "Calm Favorable Wind",
+    cardBg: "from-emerald-600 via-green-600 to-teal-700",
+    borderColor: "border-lime-200",
+    badgeBg: "from-emerald-500 to-green-600",
+    accentHex: "#4ade80",
+  },
+  {
+    id: "double-points",
+    name: "Double Points",
+    description: "Doubles the meters earned from this throw on the scoreboard!",
+    shortEffect: "2x Throw Score",
+    cardBg: "from-amber-500 via-orange-500 to-yellow-600",
+    borderColor: "border-yellow-200",
+    badgeBg: "from-amber-500 to-orange-600",
+    accentHex: "#fbbf24",
+  },
+];
+
+/**
+ * Random bonus chance (~55%) after answering a question correctly.
+ * Returns one of the 4 throw power-ups or null for a normal throw.
+ */
+export function rollRandomThrowPowerUp(chance = 0.55): ThrowPowerUp | null {
+  if (Math.random() > chance) return null;
+  return THROW_POWERUPS[Math.floor(Math.random() * THROW_POWERUPS.length)];
+}
+
 export interface ClayDropOutcome {
   height: number; // 1..10
   windSpeed: number; // km/h
@@ -93,11 +166,15 @@ export interface ClayDropOutcome {
   moldQuality: number; // 0..100
   driftAmount: number; // 0..1 lateral wind carry
   isStraight: boolean;
-  /** Measured straight unbroken length in meters (0.4 .. 5.0, or higher with event bonus) */
+  /** Measured straight unbroken length in meters (0.4 .. 5.5) */
   measuredMeters: number;
   /** Any special tile bonus meters added */
   bonusMeters: number;
-  /** Total meters awarded to scoreboard */
+  /** Active turn power-up applied to this throw (if won on correct answer) */
+  activePowerUp: ThrowPowerUp | null;
+  /** Score multiplier (2 when Double Points is active, otherwise 1) */
+  multiplier: 1 | 2;
+  /** Total meters awarded to scoreboard (includes multiplier) */
   totalMetersAwarded: number;
   verdictTitle: string;
   verdictSubtitle: string;
@@ -179,16 +256,16 @@ export const MUD_TYPES: MudType[] = [
   },
   {
     id: "village-balanced",
-    name: "Village Loam Mud",
-    vietnameseName: "Đất Thịt Làng",
+    name: "Village Festival Clay",
+    vietnameseName: "Đất Pháo Làng",
     weightLabel: "Balanced",
-    moldSpeed: 1.0,
-    maxMeters: 4.6,
-    windResistance: 0.54,
+    moldSpeed: 1.08,
+    maxMeters: 5.0,
+    windResistance: 0.36,
     windStabilityLabel: "Medium",
     moldSpeedLabel: "Steady",
     tagline:
-      "Classic village competition mud. Reliable straight ribbon up to 4.6 m in light-to-moderate breezes.",
+      "Authentic village Pháo Đất river clay! Reaches up to 5.0 m in calm air, while strong winds carry high throws off-line.",
     colors: {
       primary: "#6e472b",
       dark: "#422715",
@@ -260,31 +337,51 @@ export function getWindProfile(windSpeed: number): WindProfile {
 export function estimateWindRisk(
   height: number,
   windSpeed: number,
-  mud: MudType
+  mud: MudType,
+  activePowerUp?: ThrowPowerUp | null
 ): WindRiskPreview {
-  const hFactor = Math.max(0.1, Math.min(1, height / 10));
-  const stress = (windSpeed / 42) * Math.pow(hFactor, 1.72) * (1 - mud.windResistance);
-  const driftRatio = Math.min(1, Math.max(0, (stress - 0.16) / 0.42));
+  const clampedH = Math.max(1, Math.min(10, Math.round(height)));
+  const hFactor = clampedH / 10;
+  const hasWindShield = activePowerUp?.id === "wind-shield";
+  const hasLuckyBreeze = activePowerUp?.id === "lucky-breeze";
 
-  if (stress >= 0.42) {
+  // Wind Shield cuts wind interference by 75%; Lucky Breeze keeps wind calm & favorable
+  const effectiveWind = hasWindShield
+    ? windSpeed * 0.25
+    : hasLuckyBreeze
+    ? Math.min(windSpeed, 10)
+    : windSpeed;
+
+  const rawStress =
+    (effectiveWind / 36) * Math.pow(hFactor, 1.55) * (1 - mud.windResistance * 0.72);
+  const guaranteedCurve =
+    !hasWindShield &&
+    !hasLuckyBreeze &&
+    ((effectiveWind >= 24 && clampedH >= 9) ||
+      (effectiveWind >= 30 && clampedH >= 8) ||
+      (effectiveWind >= 34 && clampedH >= 7));
+  const stress = guaranteedCurve ? Math.max(rawStress, 0.56) : rawStress;
+  const driftRatio = Math.min(1, Math.max(0, (stress - 0.14) / 0.44));
+
+  if (stress >= 0.44) {
     return {
       level: "DANGER",
-      label: "High Wind Carry! Line Will Curve",
-      subtext: "Throwing this high in strong wind will blow the mud off-axis!",
+      label: "Too High! Wind Will Ruin Straight Line",
+      subtext: "Strong wind at this height will curl and snap the mud!",
       colorClass: "bg-red-600 text-white border-red-900",
-      driftRatio,
+      driftRatio: Math.max(0.75, driftRatio),
     };
   }
-  if (stress >= 0.28) {
+  if (stress >= 0.30) {
     return {
       level: "RISKY",
       label: "Wind Sway Risk",
-      subtext: "Gusts may bend the clay ribbon—lower your height for a cleaner line.",
+      subtext: "Gusts may bend the mud strip—lower your height for a cleaner line.",
       colorClass: "bg-orange-500 text-white border-orange-900",
       driftRatio,
     };
   }
-  if (stress >= 0.17) {
+  if (stress >= 0.18) {
     return {
       level: "CAUTION",
       label: "Light Breeze Sway",
@@ -295,8 +392,12 @@ export function estimateWindRisk(
   }
   return {
     level: "SAFE",
-    label: "Straight Line Ready",
-    subtext: "Clean vertical drop—ideal for a long, unbroken clay line!",
+    label: hasWindShield
+      ? "Wind Shield Protected!"
+      : hasLuckyBreeze
+      ? "Lucky Breeze Favorable!"
+      : "Straight Line Ready",
+    subtext: "Clean vertical drop—ideal for a long, straight mud strip!",
     colorClass: "bg-emerald-500 text-white border-emerald-900",
     driftRatio,
   };
@@ -309,84 +410,141 @@ export function simulateClayDrop(params: {
   mud: MudType;
   moldQuality: number;
   specialEvent?: SpecialClayEvent | null;
+  activePowerUp?: ThrowPowerUp | null;
   allowBonus?: boolean;
 }): ClayDropOutcome {
-  const { height, windSpeed, windDir, mud, moldQuality, specialEvent, allowBonus = true } = params;
+  const {
+    height,
+    windSpeed,
+    windDir,
+    mud,
+    moldQuality,
+    specialEvent,
+    activePowerUp = null,
+    allowBonus = true,
+  } = params;
   const clampedHeight = Math.max(1, Math.min(10, Math.round(height)));
   const hFactor = clampedHeight / 10;
-  const moldFactor = 0.78 + (Math.max(0, Math.min(100, moldQuality)) / 100) * 0.22;
+  const moldFactor = 0.8 + (Math.max(0, Math.min(100, moldQuality)) / 100) * 0.2;
 
-  // Potential length increases dramatically with height (1..10) & mud stretchiness
-  const basePotential = 0.85 + Math.pow(hFactor, 0.88) * (mud.maxMeters - 0.85) * moldFactor;
+  const hasPowerThrow = activePowerUp?.id === "power-throw";
+  const hasWindShield = activePowerUp?.id === "wind-shield";
+  const hasLuckyBreeze = activePowerUp?.id === "lucky-breeze";
+  const hasDoublePoints = activePowerUp?.id === "double-points";
 
-  // Wind stress scales steeply with height and drops with heavy mud's windResistance
-  const windStress =
-    (windSpeed / 42) * Math.pow(hFactor, 1.72) * (1 - mud.windResistance);
+  // Power Throw boosts throwing force (+28% length stretch up to 5.5 m!); Lucky Breeze adds smooth tailwind carry
+  const maxCap = hasPowerThrow ? 5.5 : 5.0;
+  const basePotentialRaw =
+    1.05 + Math.pow(hFactor, 0.92) * (mud.maxMeters - 1.05) * moldFactor;
+  const basePotential = hasPowerThrow
+    ? basePotentialRaw * 1.24 + 0.35
+    : hasLuckyBreeze
+    ? basePotentialRaw + 0.45
+    : basePotentialRaw;
 
-  // Subtle natural organic variance (+/- 0.12 m)
-  const organicJitter = (Math.random() - 0.45) * 0.22;
+  // Wind Shield cuts wind interference by 75%; Lucky Breeze keeps wind gentle & favorable
+  const effectiveWind = hasWindShield
+    ? windSpeed * 0.25
+    : hasLuckyBreeze
+    ? Math.min(windSpeed, 10)
+    : windSpeed;
+
+  const rawStress =
+    (effectiveWind / 36) * Math.pow(hFactor, 1.55) * (1 - mud.windResistance * 0.72);
+  const guaranteedCurve =
+    !hasWindShield &&
+    !hasLuckyBreeze &&
+    ((effectiveWind >= 24 && clampedHeight >= 9) ||
+      (effectiveWind >= 30 && clampedHeight >= 8) ||
+      (effectiveWind >= 34 && clampedHeight >= 7));
+  const windStress = guaranteedCurve ? Math.max(rawStress, 0.56) : rawStress;
+
+  // Subtle natural organic variance (+/- 0.09 m)
+  const organicJitter = (Math.random() - 0.45) * 0.18;
 
   let isStraight = true;
   let straightnessScore = 1.0;
-  let driftAmount = Math.min(1, Math.max(0, windStress * 1.15));
+  let driftAmount = Math.min(1, Math.max(0, windStress * 1.18));
   let measured = basePotential + organicJitter;
 
-  if (windStress >= 0.40) {
-    // Wind carries the clay strongly off-line! Tilts on impact -> curved / broken ribbon
-    isStraight = false;
-    const excess = Math.min(1, (windStress - 0.34) / 0.42);
-    straightnessScore = Math.max(0.18, 0.56 - excess * 0.36);
-    driftAmount = Math.min(1, 0.62 + excess * 0.38);
-    // Ribbon curls/snaps early so valid straight length drops sharply (0.7m - 2.1m)
-    measured = Math.max(0.6, Math.min(2.2, basePotential * (0.46 - excess * 0.22) + organicJitter));
-  } else if (windStress >= 0.27) {
-    // Moderate wind sway — slight wobble, either slightly curved or trimmed straight line
-    const wobble = (windStress - 0.27) / 0.13; // 0..1
-    isStraight = wobble < 0.55;
-    straightnessScore = 0.88 - wobble * 0.32;
-    driftAmount = 0.34 + wobble * 0.28;
-    measured = basePotential * (0.86 - wobble * 0.24) + organicJitter;
-  } else {
-    // Clean flat impact -> straight unbroken ribbon shooting across the courtyard!
+  if (clampedHeight <= 3 || hasWindShield || hasLuckyBreeze) {
+    // Low drop OR protected by Wind Shield / Lucky Breeze -> stays straight!
     isStraight = true;
-    straightnessScore = Math.max(0.92, 1 - windStress * 0.25);
+    straightnessScore = Math.max(0.94, 1 - windStress * 0.12);
+    driftAmount = Math.min(0.14, windStress * 0.4);
+    if (clampedHeight >= 9 && (hasWindShield || hasLuckyBreeze)) {
+      measured = Math.max(measured, 4.4 + Math.random() * 0.55);
+    }
+  } else if (guaranteedCurve || windStress >= 0.44) {
+    // Strong wind carries high mud off-axis! It CANNOT form a straight strip—curls & loops on impact!
+    isStraight = false;
+    const excess = Math.min(1, Math.max(0.15, (windStress - 0.36) / 0.42));
+    straightnessScore = Math.max(0.14, 0.46 - excess * 0.30);
+    driftAmount = Math.min(1, 0.72 + excess * 0.28);
+    measured = Math.max(
+      0.5,
+      Math.min(1.6, basePotential * (0.34 - excess * 0.14) + organicJitter)
+    );
+  } else if (windStress >= 0.30) {
+    const wobble = (windStress - 0.30) / 0.14;
+    isStraight = wobble < 0.48;
+    straightnessScore = 0.85 - wobble * 0.35;
+    driftAmount = 0.38 + wobble * 0.30;
+    measured = isStraight
+      ? basePotential * (0.86 - wobble * 0.20) + organicJitter
+      : Math.max(0.7, basePotential * (0.52 - wobble * 0.18) + organicJitter);
+  } else {
+    isStraight = true;
+    straightnessScore = Math.max(0.92, 1 - windStress * 0.24);
     driftAmount = Math.min(0.24, windStress * 0.75);
-    // Reward height 10 + calm + River Silt + strong molding with true 4.8m - 5.0m potential
-    if (clampedHeight === 10 && mud.id === "river-light" && moldQuality >= 88 && windStress < 0.18) {
-      measured = Math.max(measured, 4.8 + Math.random() * 0.2);
+    if (clampedHeight === 10 && moldQuality >= 80 && effectiveWind <= 14) {
+      measured = Math.max(measured, (hasPowerThrow ? 5.1 : 4.7) + Math.random() * 0.35);
     }
   }
 
-  measured = Math.round(Math.max(0.5, Math.min(5.0, measured)) * 10) / 10;
+  measured = Math.round(Math.max(0.5, Math.min(maxCap, measured)) * 10) / 10;
 
   const bonusMeters =
     allowBonus && specialEvent && specialEvent.bonusMeters > 0
       ? specialEvent.bonusMeters
       : 0;
 
-  const totalMetersAwarded = Math.round((measured + bonusMeters) * 10) / 10;
+  const multiplier: 1 | 2 = hasDoublePoints ? 2 : 1;
+  const totalMetersAwarded = Math.round((measured + bonusMeters) * multiplier * 10) / 10;
 
   let verdictTitle = "GOOD CLAY LINE!";
-  let verdictSubtitle = "Clean drop with a steady unbroken streak.";
+  let verdictSubtitle = "Clean drop with a steady straight mud strip.";
 
   if (!isStraight) {
-    verdictTitle = "WIND CARRIED! NOT STRAIGHT!";
-    verdictSubtitle = `Strong ${windSpeed} km/h wind pushed the mud off-axis at height ${clampedHeight}/10—the line curved and broke early.`;
+    verdictTitle = "WIND CURLED THE MUD!";
+    verdictSubtitle = `Strong ${windSpeed} km/h wind bent the mud at Height ${clampedHeight}/10—it could not form a straight line.`;
+  } else if (hasDoublePoints) {
+    verdictTitle = "DOUBLE POINTS BONUS!!";
+    verdictSubtitle = `Double Points multiplied ${formatMeters(measured)} × 2 into +${formatMeters(totalMetersAwarded)}!`;
+  } else if (hasPowerThrow) {
+    verdictTitle = "POWER THROW BLAST!!";
+    verdictSubtitle = `Supercharged force blasted the clay straight across the bricks for ${formatMeters(measured)}!`;
+  } else if (hasWindShield) {
+    verdictTitle = "WIND SHIELD STRAIGHT LINE!";
+    verdictSubtitle = `Wind Shield blocked the gusts—clean straight ${formatMeters(measured)} landing!`;
+  } else if (hasLuckyBreeze) {
+    verdictTitle = "LUCKY BREEZE STREAK!";
+    verdictSubtitle = `Favorable breeze carried the exploded clay cleanly to ${formatMeters(measured)}!`;
   } else if (measured >= 4.9) {
     verdictTitle = "5-METER FESTIVAL LEGEND!!";
-    verdictSubtitle = "Laser-straight, thunderous flat drop—the village crowd goes wild!";
-  } else if (measured >= 4.4) {
+    verdictSubtitle = "Laser-straight flat slam—the exploded mud shot right across the yard!";
+  } else if (measured >= 4.3) {
     verdictTitle = "MASTER STRAIGHT LINE!";
-    verdictSubtitle = "Superb flat landing! The clay rim blasted out cleanly across the yard.";
-  } else if (measured >= 3.4) {
+    verdictSubtitle = "Superb flat landing! The exploded clay stretched cleanly out.";
+  } else if (measured >= 3.3) {
     verdictTitle = "STRONG STRAIGHT STREAK!";
-    verdictSubtitle = "Solid air pocket and balanced height against the breeze.";
-  } else if (measured >= 2.2) {
+    verdictSubtitle = "Great height matched to the wind—clean straight mud pulp!";
+  } else if (measured >= 2.1) {
     verdictTitle = "STEADY SAFE DROP!";
-    verdictSubtitle = "Controlled height kept the clay straight on the ground.";
+    verdictSubtitle = "Controlled height kept the exploded mud straight on the bricks.";
   } else {
-    verdictTitle = "SHORT CLAY POP!";
-    verdictSubtitle = "A low drop stayed straight, though higher elevation gives longer reach.";
+    verdictTitle = "LOW SAFE DROP!";
+    verdictSubtitle = "Low throw beat the wind cleanly, though higher drops reach farther in calm air.";
   }
 
   return {
@@ -399,6 +557,8 @@ export function simulateClayDrop(params: {
     isStraight,
     measuredMeters: measured,
     bonusMeters,
+    activePowerUp,
+    multiplier,
     totalMetersAwarded,
     verdictTitle,
     verdictSubtitle,
@@ -408,124 +568,110 @@ export function simulateClayDrop(params: {
 }
 
 // ==========================================
-// 3. PUSH WARS–STYLE CHARACTER ROSTER (10 CHAMPIONS)
+// 3. MATCHING PHÁO ĐẤT VILLAGE FESTIVAL ROSTER (6 CHAMPIONS)
 // ==========================================
+function buildCharacterPoseImgs(slug: string): string[] {
+  return Array.from({ length: 10 }, (_, idx) => `/images/phaodat/poses/${slug}/pose-${idx + 1}.png`);
+}
+
 export const PHAO_DAT_CHARACTERS: PhaoDatCharacterOption[] = [
   {
     id: 1,
-    key: "minh_festival",
-    name: "Minh (Clay Master)",
-    subtitle: "Crimson Festival",
-    badge: "FESTIVAL HERO",
+    key: "minh_dragon",
+    name: "Minh",
+    subtitle: "Red Dragon",
+    badge: "VILLAGE HERO",
     color: "#ef4444",
     accent: "#b91c1c",
     swatches: ["#ef4444", "#facc15", "#1e293b", "#7c2d12"],
-    avatarImg: "/images/phaodat/hero-slamming.png",
+    avatarImg: "/images/phaodat/char-minh.png",
+    patImg: "/images/phaodat/pat-minh.png",
+    actionImg: "/images/phaodat/action-minh.png",
+    poseImgs: buildCharacterPoseImgs("minh"),
   },
   {
     id: 2,
-    key: "linh_festival",
-    name: "Linh (Festival Star)",
-    subtitle: "Emerald Jade",
-    badge: "FESTIVAL HERO",
+    key: "nam_tiger",
+    name: "Nam",
+    subtitle: "Jade Tiger",
+    badge: "VILLAGE HERO",
     color: "#10b981",
     accent: "#047857",
-    swatches: ["#10b981", "#facc15", "#ef4444", "#1e293b"],
-    avatarImg: "/images/phaodat/girl-champion.png",
+    swatches: ["#10b981", "#facc15", "#1e293b", "#065f46"],
+    avatarImg: "/images/phaodat/char-nam.png",
+    patImg: "/images/phaodat/pat-nam.png",
+    actionImg: "/images/phaodat/action-nam.png",
+    poseImgs: buildCharacterPoseImgs("nam"),
   },
   {
     id: 3,
-    key: "pw_boy",
-    name: "Blue Champion",
-    subtitle: "Electric Blue",
-    badge: "2D CHAMPION",
+    key: "linh_phoenix",
+    name: "Linh",
+    subtitle: "Golden Phoenix",
+    badge: "VILLAGE HERO",
     color: "#2563eb",
     accent: "#1d4ed8",
-    swatches: ["#38bdf8", "#2563eb", "#facc15", "#0f172a"],
-    avatarImg: "/images/pushwars/boy-ready.png",
+    swatches: ["#38bdf8", "#2563eb", "#facc15", "#1e293b"],
+    avatarImg: "/images/phaodat/char-linh.png",
+    patImg: "/images/phaodat/pat-linh.png",
+    actionImg: "/images/phaodat/action-linh.png",
+    poseImgs: buildCharacterPoseImgs("linh"),
   },
   {
     id: 4,
-    key: "pw_girl",
-    name: "Pink Champion",
-    subtitle: "Hot Pink",
-    badge: "2D CHAMPION",
+    key: "hoa_lotus",
+    name: "Hoa",
+    subtitle: "Pink Lotus",
+    badge: "VILLAGE HERO",
     color: "#ec4899",
     accent: "#be185d",
     swatches: ["#f472b6", "#db2777", "#fde047", "#ffffff"],
-    avatarImg: "/images/pushwars/girl-ready.png",
+    avatarImg: "/images/phaodat/char-hoa.png",
+    patImg: "/images/phaodat/pat-hoa.png",
+    actionImg: "/images/phaodat/action-hoa.png",
+    poseImgs: buildCharacterPoseImgs("hoa"),
   },
   {
     id: 5,
-    key: "pw_volt",
-    name: "Volt",
-    subtitle: "Golden Thunder",
-    badge: "2D CHAMPION",
+    key: "tuan_carp",
+    name: "Tuấn",
+    subtitle: "Thunder Carp",
+    badge: "VILLAGE HERO",
     color: "#eab308",
     accent: "#a16207",
     swatches: ["#facc15", "#ca8a04", "#fef08a", "#1e293b"],
-    avatarImg: "/images/pushwars/volt-ready.png",
+    avatarImg: "/images/phaodat/char-tuan.png",
+    patImg: "/images/phaodat/pat-tuan.png",
+    actionImg: "/images/phaodat/action-tuan.png",
+    poseImgs: buildCharacterPoseImgs("tuan"),
   },
   {
     id: 6,
-    key: "pw_blaze",
-    name: "Blaze",
-    subtitle: "Fire Striker",
-    badge: "2D CHAMPION",
-    color: "#f97316",
-    accent: "#c2410c",
-    swatches: ["#f97316", "#ef4444", "#facc15", "#1e293b"],
-    avatarImg: "/images/pushwars/blaze-ready.png",
-  },
-  {
-    id: 7,
-    key: "pw_jade",
-    name: "Jade",
-    subtitle: "Bamboo Force",
-    badge: "2D CHAMPION",
-    color: "#16a34a",
-    accent: "#15803d",
-    swatches: ["#22c55e", "#15803d", "#a855f7", "#052e16"],
-    avatarImg: "/images/pushwars/jade-ready.png",
-  },
-  {
-    id: 8,
-    key: "pw_nova",
-    name: "Nova",
-    subtitle: "Royal Purple",
-    badge: "2D CHAMPION",
+    key: "binh_crane",
+    name: "Bình",
+    subtitle: "Purple Crane",
+    badge: "VILLAGE HERO",
     color: "#9333ea",
     accent: "#7e22ce",
     swatches: ["#a855f7", "#7e22ce", "#facc15", "#ffffff"],
-    avatarImg: "/images/pushwars/nova-ready.png",
-  },
-  {
-    id: 9,
-    key: "pw_aqua",
-    name: "Aqua",
-    subtitle: "River Splash",
-    badge: "2D CHAMPION",
-    color: "#0d9488",
-    accent: "#115e59",
-    swatches: ["#14b8a6", "#0f766e", "#99f6e4", "#ffffff"],
-    avatarImg: "/images/pushwars/aqua-ready.png",
-  },
-  {
-    id: 10,
-    key: "pw_tango",
-    name: "Tango",
-    subtitle: "Sunset Burst",
-    badge: "2D CHAMPION",
-    color: "#ea580c",
-    accent: "#9a3412",
-    swatches: ["#fb923c", "#ea580c", "#fed7aa", "#1e293b"],
-    avatarImg: "/images/pushwars/tango-ready.png",
+    avatarImg: "/images/phaodat/char-binh.png",
+    patImg: "/images/phaodat/pat-binh.png",
+    actionImg: "/images/phaodat/action-binh.png",
+    poseImgs: buildCharacterPoseImgs("binh"),
   },
 ];
 
 export function getPhaoDatCharacter(avatarId?: number): PhaoDatCharacterOption {
   const safeId = ((Math.max(1, avatarId || 1) - 1) % PHAO_DAT_CHARACTERS.length) + 1;
   return PHAO_DAT_CHARACTERS[safeId - 1] || PHAO_DAT_CHARACTERS[0];
+}
+
+export function getCharacterThrowPoseImg(
+  character: PhaoDatCharacterOption,
+  heightLevel: number
+): string {
+  const idx = Math.max(0, Math.min(9, Math.round(heightLevel) - 1));
+  return character.poseImgs?.[idx] || character.actionImg || character.avatarImg;
 }
 
 // ==========================================
@@ -693,21 +839,175 @@ class PhaoDatSoundEngine {
     snapSrc.start(now);
   }
 
+  /** Crisp tactile bamboo pop + chime for selections */
   playSelect() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.exponentialRampToValueAtTime(840, now + 0.085);
+    gain.gain.setValueAtTime(this.volume * 0.42, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+
+    // Subtle crisp wood click overtone
+    const click = ctx.createOscillator();
+    const cGain = ctx.createGain();
+    click.type = "sine";
+    click.frequency.setValueAtTime(1180, now);
+    click.frequency.exponentialRampToValueAtTime(620, now + 0.04);
+    cGain.gain.setValueAtTime(this.volume * 0.22, now);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    click.connect(cGain);
+    cGain.connect(ctx.destination);
+    click.start(now);
+    click.stop(now + 0.05);
+  }
+
+  /** Soft wooden tick on hover */
+  playHover() {
     const ctx = this.ensureCtx();
     if (!ctx) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = "sine";
-    osc.frequency.setValueAtTime(320, now);
-    osc.frequency.exponentialRampToValueAtTime(620, now + 0.13);
-    gain.gain.setValueAtTime(this.volume * 0.4, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.frequency.setValueAtTime(580, now);
+    osc.frequency.exponentialRampToValueAtTime(760, now + 0.03);
+    gain.gain.setValueAtTime(this.volume * 0.1, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + 0.16);
+    osc.stop(now + 0.04);
+  }
+
+  /** Rich clay knock + rising sparkle when picking a numbered mud tile */
+  playTilePick() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const thump = ctx.createOscillator();
+    const tGain = ctx.createGain();
+    thump.type = "sine";
+    thump.frequency.setValueAtTime(220, now);
+    thump.frequency.exponentialRampToValueAtTime(78, now + 0.11);
+    tGain.gain.setValueAtTime(this.volume * 0.55, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    thump.connect(tGain);
+    tGain.connect(ctx.destination);
+    thump.start(now);
+    thump.stop(now + 0.13);
+
+    [523.25, 783.99].forEach((freq, i) => {
+      const start = now + i * 0.055;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(this.volume * 0.34, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.19);
+    });
+  }
+
+  /** Musical rising marimba pitch when selecting throw height 1 to 10 */
+  playHeightTick(level = 5) {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const scale = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99, 987.77];
+    const freq = scale[Math.max(0, Math.min(9, Math.round(level) - 1))];
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.06, now + 0.08);
+    gain.gain.setValueAtTime(this.volume * 0.48, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  /** Wet clay side-rim peeling off the mud body on the ground */
+  playMudPeel() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const duration = 0.42;
+    const len = Math.floor(ctx.sampleRate * duration);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const env = Math.sin((i / len) * Math.PI);
+      ch[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(340, now);
+    filter.frequency.exponentialRampToValueAtTime(920, now + duration);
+    filter.Q.value = 2.8;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(this.volume * 0.44, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start(now);
+  }
+
+  /** Sparkling festival arpeggio when revealing a bonus power-up tile */
+  playPowerUpReveal() {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    notes.forEach((f, idx) => {
+      const t = ctx.currentTime + idx * 0.055;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(this.volume * 0.4, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.3);
+    });
+  }
+
+  /** Final countdown tick for question timer */
+  playTimerTick(urgent = false) {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "square";
+    osc.frequency.setValueAtTime(urgent ? 940 : 680, now);
+    gain.gain.setValueAtTime(this.volume * (urgent ? 0.16 : 0.09), now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.055);
   }
 
   playCorrect() {
@@ -895,6 +1195,123 @@ class PhaoDatSoundEngine {
       osc.start(now);
       osc.stop(now + 0.48);
     });
+  }
+
+  // ==========================================
+  // JOYFUL VIETNAMESE VILLAGE FESTIVAL BACKGROUND MUSIC LOOP
+  // (Pentatonic Đàn Tranh Zither + Warm Bamboo Flute + Soft Trống Hội Drum)
+  // ==========================================
+  public musicEnabled = true;
+  private musicInterval: number | null = null;
+  private musicStep = 0;
+
+  startFestivalMusic() {
+    if (typeof window === "undefined") return;
+    if (this.musicInterval !== null) return;
+
+    // Joyful 16-beat Vietnamese pentatonic melody (C5-D5-E5-G5-A5-C6)
+    const melodyNotes = [
+      523.25, 659.25, 783.99, 659.25,
+      880.0, 783.99, 659.25, 587.33,
+      523.25, 587.33, 659.25, 783.99,
+      1046.5, 880.0, 783.99, 659.25,
+      880.0, 1046.5, 880.0, 783.99,
+      659.25, 783.99, 587.33, 523.25,
+      587.33, 659.25, 783.99, 880.0,
+      783.99, 659.25, 587.33, 523.25,
+    ];
+    const bassNotes = [
+      261.63, 0, 196.0, 0,
+      220.0, 0, 196.0, 0,
+      261.63, 0, 220.0, 0,
+      196.0, 0, 261.63, 0,
+    ];
+
+    const playBeat = () => {
+      if (this.muted || !this.musicEnabled || this.volume <= 0.01) return;
+      const ctx = this.ensureCtx();
+      if (!ctx || ctx.state !== "running") return;
+
+      const now = ctx.currentTime;
+      const step = this.musicStep % melodyNotes.length;
+      const bassStep = this.musicStep % bassNotes.length;
+      this.musicStep += 1;
+
+      const bgVol = Math.min(0.24, this.volume * 0.22);
+
+      // 1. Plucked Đàn Tranh pentatonic melody note
+      const freq = melodyNotes[step];
+      if (freq > 0) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(bgVol * 0.62, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.34);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.36);
+
+        // Soft sparkle harmonic on phrase starts
+        if (step % 4 === 0) {
+          const harm = ctx.createOscillator();
+          const hGain = ctx.createGain();
+          harm.type = "sine";
+          harm.frequency.setValueAtTime(freq * 2, now);
+          hGain.gain.setValueAtTime(bgVol * 0.14, now);
+          hGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.26);
+          harm.connect(hGain);
+          hGain.connect(ctx.destination);
+          harm.start(now);
+          harm.stop(now + 0.28);
+        }
+      }
+
+      // 2. Warm low bamboo bass / flute drone on strong beats
+      const bassFreq = bassNotes[bassStep];
+      if (bassFreq > 0) {
+        const bOsc = ctx.createOscillator();
+        const bGain = ctx.createGain();
+        bOsc.type = "sine";
+        bOsc.frequency.setValueAtTime(bassFreq, now);
+        bGain.gain.setValueAtTime(0.001, now);
+        bGain.gain.linearRampToValueAtTime(bgVol * 0.42, now + 0.04);
+        bGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.48);
+        bOsc.connect(bGain);
+        bGain.connect(ctx.destination);
+        bOsc.start(now);
+        bOsc.stop(now + 0.5);
+      }
+
+      // 3. Soft festive Trống Hội wood-drum tap on beats 1 & 3
+      if (step % 4 === 0 || step % 4 === 2) {
+        const drum = ctx.createOscillator();
+        const dGain = ctx.createGain();
+        drum.type = "sine";
+        const isDownbeat = step % 4 === 0;
+        drum.frequency.setValueAtTime(isDownbeat ? 132 : 190, now);
+        drum.frequency.exponentialRampToValueAtTime(isDownbeat ? 58 : 115, now + 0.085);
+        dGain.gain.setValueAtTime(bgVol * (isDownbeat ? 0.55 : 0.26), now);
+        dGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.095);
+        drum.connect(dGain);
+        dGain.connect(ctx.destination);
+        drum.start(now);
+        drum.stop(now + 0.11);
+      }
+    };
+
+    // Upbeat 150 BPM eighth-note groove (265ms per beat)
+    playBeat();
+    this.musicInterval = window.setInterval(playBeat, 265);
+  }
+
+  stopFestivalMusic() {
+    if (this.musicInterval !== null && typeof window !== "undefined") {
+      window.clearInterval(this.musicInterval);
+      this.musicInterval = null;
+    }
   }
 }
 

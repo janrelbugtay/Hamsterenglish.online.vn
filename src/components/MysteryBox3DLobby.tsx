@@ -43,6 +43,7 @@ export interface MysteryBox3DLobbyProps {
   fitToScreen?: boolean;
   initialStep?: 'sliders' | 'teams';
   numPlayers: number;
+  maxPlayers?: number;
   onSelectNumPlayers: (count: number) => void;
   playerNames: string[];
   onChangePlayerName: (index: number, value: string) => void;
@@ -1485,6 +1486,7 @@ export function MysteryBox3DLobby({
   fitToScreen = false,
   initialStep = 'sliders',
   numPlayers,
+  maxPlayers = 8,
   onSelectNumPlayers,
   playerNames,
   onChangePlayerName,
@@ -2436,7 +2438,7 @@ export function MysteryBox3DLobby({
                   ) : (
                     <BaamboozleSlider
                       min={1}
-                      max={8}
+                      max={maxPlayers}
                       value={effectiveNumPlayers}
                       displayValue={effectiveNumPlayers}
                       onChange={(val) => onSelectNumPlayers(val)}
