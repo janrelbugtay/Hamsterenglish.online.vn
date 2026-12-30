@@ -1,11 +1,9 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
   ArrowLeft,
-  CheckCircle2,
   ChevronRight,
   Crown,
   Edit3,
-  Flame,
   Home,
   Music,
   RotateCcw,
@@ -54,6 +52,7 @@ import {
   PhaoDatQuestion,
   PhaoDatTeam,
   phaoDatSfx,
+  rollMudQualityPercent,
   rollRandomThrowPowerUp,
   simulateClayDrop,
   SPECIAL_EVENTS,
@@ -400,6 +399,7 @@ export function PhaoDat({
 
   // Stage: Choose Mud & Make (Nặn Pháo)
   const [selectedMud, setSelectedMud] = useState<MudType>(MUD_TYPES[1]);
+  const [rolledMudPercent, setRolledMudPercent] = useState<number>(100);
   const [moldProgress, setMoldProgress] = useState<number>(0);
   const [moldPats, setMoldPats] = useState<number>(0);
   const [patPulse, setPatPulse] = useState<boolean>(false);
@@ -546,6 +546,7 @@ export function PhaoDat({
     setTurnPhase("IDLE");
     setActiveTile(null);
     setActivePowerUp(null);
+    setRolledMudPercent(100);
     setDropOutcome(null);
     setSelectedMud(MUD_TYPES[1]);
     setThrowHeight(6);
@@ -609,7 +610,7 @@ export function PhaoDat({
   // 4. STANDING PLAYER -> QUESTION -> MUD TABLE -> MAKE -> THROW (1-10) -> DROP & JUDGE
   // ==========================================
   const handleStartPlayerQuestion = (teamIdx: number) => {
-    if (turnPhase !== "IDLE") return;
+    if (turnPhase !== "IDLE" || teamIdx !== activeTeamIdx) return;
     clearAllTimers();
     phaoDatSfx.playSelect();
 
@@ -630,9 +631,15 @@ export function PhaoDat({
   const awardQuestionOutcome = (isCorrect: boolean) => {
     if (isCorrect) {
       setAnswerStatus("CORRECT");
-      const wonPowerUp = rollRandomThrowPowerUp(0.55);
+      const rolledPct = rollMudQualityPercent();
+      setRolledMudPercent(rolledPct);
+      // In some cases (~48% when rolledPct > 0), players also win a Power-Up together with the %!
+      const wonPowerUp = rolledPct > 0 ? rollRandomThrowPowerUp(0.48) : null;
       setActivePowerUp(wonPowerUp);
-      if (wonPowerUp) {
+
+      if (rolledPct === 0) {
+        phaoDatSfx.playDogBark();
+      } else if (wonPowerUp || rolledPct >= 90) {
         phaoDatSfx.playPowerUpReveal();
       } else {
         phaoDatSfx.playCorrect();
@@ -657,6 +664,7 @@ export function PhaoDat({
       // Wrong answer ends the turn with 0.0m, next team goes
       setAnswerStatus("WRONG");
       setActivePowerUp(null);
+      setRolledMudPercent(0);
       phaoDatSfx.playWrong();
       setTeams((prev) =>
         prev.map((t, idx) =>
@@ -733,17 +741,27 @@ export function PhaoDat({
   const startMakingClay = useCallback(() => {
     clearAllTimers();
     const defaultMud = MUD_TYPES[1];
+    const targetPct = Math.max(0, Math.min(100, rolledMudPercent));
     moldEnteredAimRef.current = false;
     setSelectedMud(defaultMud);
-    setMoldProgress(18);
+    setMoldProgress(0);
     setMoldPats(0);
     setClayDroplets([]);
     setTurnPhase("MAKING");
+
+    // 0% roll: mud stays unshaped at 0% briefly, then advances straight to throwing!
+    if (targetPct <= 0) {
+      phaoDatSfx.playDogBark();
+      scheduleTimeout(() => enterAimHeightStage(), 950);
+      return;
+    }
+
     phaoDatSfx.playMudSquish();
     spawnDroplets(7);
 
     let step = 1;
-    const autoStep = Math.max(5, Math.round(7 * defaultMud.moldSpeed));
+    // Scale step size so every target percentage (10%..100%) animates smoothly in ~1.2s–2.2s and stops cleanly at targetPct!
+    const autoStep = Math.max(3, Math.ceil(targetPct / 8));
     moldIntervalRef.current = window.setInterval(() => {
       step += 1;
       if (step % 2 === 0) {
@@ -753,21 +771,26 @@ export function PhaoDat({
         window.setTimeout(() => setPatPulse(false), 140);
       }
       setMoldProgress((prev) => {
-        const next = Math.min(100, prev + autoStep);
-        if (next >= 100) {
+        const next = Math.min(targetPct, prev + autoStep);
+        if (next >= targetPct) {
           if (moldIntervalRef.current) {
             window.clearInterval(moldIntervalRef.current);
             moldIntervalRef.current = null;
           }
-          scheduleTimeout(() => enterAimHeightStage(), 240);
+          scheduleTimeout(() => enterAimHeightStage(), 420);
         }
         return next;
       });
-    }, 340);
-  }, [clearAllTimers, enterAimHeightStage, scheduleTimeout, spawnDroplets]);
+    }, 240);
+  }, [clearAllTimers, enterAimHeightStage, rolledMudPercent, scheduleTimeout, spawnDroplets]);
 
   const handlePatClay = useCallback(() => {
     if (turnPhase !== "MAKING") return;
+    const targetPct = Math.max(0, Math.min(100, rolledMudPercent));
+    if (targetPct <= 0) {
+      enterAimHeightStage();
+      return;
+    }
     setMoldPats((prev) => {
       const next = prev + 1;
       phaoDatSfx.playClayPat(next);
@@ -777,15 +800,19 @@ export function PhaoDat({
     spawnDroplets(8);
     window.setTimeout(() => setPatPulse(false), 150);
 
-    const patGain = Math.round(18 * selectedMud.moldSpeed);
+    const patGain = Math.max(8, Math.ceil(targetPct / 4));
     setMoldProgress((prev) => {
-      const next = Math.min(100, prev + patGain);
-      if (next >= 100) {
-        scheduleTimeout(() => enterAimHeightStage(), 180);
+      const next = Math.min(targetPct, prev + patGain);
+      if (next >= targetPct) {
+        if (moldIntervalRef.current) {
+          window.clearInterval(moldIntervalRef.current);
+          moldIntervalRef.current = null;
+        }
+        scheduleTimeout(() => enterAimHeightStage(), 260);
       }
       return next;
     });
-  }, [enterAimHeightStage, scheduleTimeout, selectedMud.moldSpeed, spawnDroplets, turnPhase]);
+  }, [enterAimHeightStage, rolledMudPercent, scheduleTimeout, spawnDroplets, turnPhase]);
 
   const handleLaunchClayDrop = useCallback(() => {
     if (turnPhase !== "AIM_HEIGHT") return;
@@ -795,7 +822,7 @@ export function PhaoDat({
       windSpeed,
       windDir,
       mud: selectedMud,
-      moldQuality: moldProgress,
+      moldQuality: rolledMudPercent,
       specialEvent: activeTile?.specialEvent || null,
       allowBonus: answerBonusPoints,
       activePowerUp,
@@ -807,7 +834,7 @@ export function PhaoDat({
     activeTile?.specialEvent,
     answerBonusPoints,
     clearAllTimers,
-    moldProgress,
+    rolledMudPercent,
     selectedMud,
     throwHeight,
     turnPhase,
@@ -834,8 +861,8 @@ export function PhaoDat({
             : t
         )
       );
-      flashScoreDelta(activeTeamIdx, `+${formatMeters(awarded)}`);
-      if (outcome.isStraight && outcome.measuredMeters >= 4.2) {
+      flashScoreDelta(activeTeamIdx, awarded > 0 ? `+${formatMeters(awarded)}` : "0.0 m");
+      if (outcome.isStraight && outcome.measuredMeters >= 7.5) {
         setConfettiActive(true);
         window.setTimeout(() => setConfettiActive(false), 2400);
       }
@@ -980,20 +1007,6 @@ export function PhaoDat({
     setAnswerStatus(null);
     setPowerUpResolvedMsg("");
     randomizeWind();
-  };
-
-  const adjustTeamScore = (teamIdx: number, deltaMeters: number) => {
-    setTeams((prev) =>
-      prev.map((t, idx) =>
-        idx === teamIdx
-          ? { ...t, score: Math.max(0, Math.round((t.score + deltaMeters) * 10) / 10) }
-          : t
-      )
-    );
-    flashScoreDelta(
-      teamIdx,
-      deltaMeters >= 0 ? `+${deltaMeters.toFixed(1)} m` : `${deltaMeters.toFixed(1)} m`
-    );
   };
 
   // ==========================================
@@ -1351,6 +1364,18 @@ export function PhaoDat({
           100% { transform: translateX(-25vw); opacity: 0; }
         }
         .animate-pd-wind-left { animation: pd-wind-left 2.4s linear infinite; }
+
+        @keyframes pd-standby-mold {
+          0%, 100% { transform: translateY(0px) scaleX(1) scaleY(1) rotate(0deg); }
+          32% { transform: translateY(-4px) scaleX(0.985) scaleY(1.02) rotate(-1.2deg); }
+          52% { transform: translateY(4px) scaleX(1.035) scaleY(0.96) rotate(1deg); }
+          74% { transform: translateY(-2px) scaleX(0.995) scaleY(1.01) rotate(-0.6deg); }
+        }
+
+        @keyframes pd-auto-return-bar {
+          0% { transform: scaleX(1); }
+          100% { transform: scaleX(0); }
+        }
       `}</style>
 
       {/* Sunlit Vietnamese Village Festival Courtyard Background */}
@@ -1430,8 +1455,11 @@ export function PhaoDat({
           <span className="text-base sm:text-2xl font-black tracking-wider text-yellow-300 drop-shadow-[0_2px_0_#78350f]">
             PHÁO ĐẤT
           </span>
-          <span className="hidden sm:inline text-xs font-black text-amber-200 border-l border-amber-500/60 pl-2 truncate max-w-[200px]">
+          <span className="hidden sm:inline text-xs font-black text-amber-200 border-l border-amber-500/60 pl-2 truncate max-w-[180px]">
             {activeGame.title}
+          </span>
+          <span className="text-xs font-black text-amber-950 bg-yellow-300 px-2 py-0.5 rounded-lg tabular-nums">
+            {remainingTilesCount}/{tiles.length}
           </span>
         </div>
 
@@ -1487,60 +1515,55 @@ export function PhaoDat({
 
       {/* MAIN ARENA CONTENT */}
       <div className="relative z-20 flex-1 min-h-0 w-full max-w-7xl mx-auto px-3 sm:px-5 pb-3 flex flex-col gap-2 overflow-hidden">
-        {/* REDESIGNED BIG LIVE TEAM SCOREBOARD BAR */}
-        <div className="shrink-0 bg-gradient-to-b from-amber-900/95 via-amber-950/95 to-[#2b1003]/95 p-1.5 sm:p-2 rounded-[1.45rem] border-[3px] border-amber-300 shadow-[0_6px_0_#381503,0_10px_24px_rgba(0,0,0,0.38)]">
-          <div
-            className="grid gap-1.5 sm:gap-2.5"
-            style={{
-              gridTemplateColumns: `repeat(${
-                teams.length > 5 ? Math.ceil(teams.length / 2) : Math.max(1, teams.length)
-              }, minmax(0, 1fr))`,
-            }}
-          >
-            {(() => {
-              const leaderMeters = Math.max(1, ...teams.map((t) => t.score));
-              const hasLeader = teams.some((t) => t.score > 0);
-              return teams.map((team, idx) => {
-                const isTurn = activeTeamIdx === idx;
-                const rank = teamRankMap[team.id] || 1;
-                const isLeader = hasLeader && rank === 1;
-                const char = getPhaoDatCharacter(team.avatarId);
-                const isCompact = teams.length >= 5;
-                const isJustScored = floatingScore?.teamIdx === idx;
-                const meterPct = hasLeader
-                  ? Math.max(6, Math.min(100, Math.round((team.score / leaderMeters) * 100)))
-                  : 0;
+        {/* COMPACT CLEAN TEAM SCOREBOARD CARDS (No +/- buttons, no extra clutter, aligned above each character!) */}
+        {(() => {
+          const teamCols =
+            teams.length > 5 ? Math.ceil(teams.length / 2) : Math.max(1, teams.length);
+          const hasLeader = teams.some((t) => t.score > 0);
+          const isCompact = teams.length >= 5;
 
-                return (
-                  <div
-                    key={team.id}
-                    onClick={() => {
-                      if (turnPhase === "IDLE") {
-                        phaoDatSfx.playSelect();
-                        setCurrentTeamIdx(idx);
-                      }
-                    }}
-                    className={`cursor-pointer relative overflow-visible rounded-2xl border-[3px] transition-all duration-200 flex flex-col justify-between ${
-                      isCompact ? "px-2 py-1.5" : "px-3 sm:px-4 py-2"
-                    } ${
-                      isTurn
-                        ? "ring-3 ring-yellow-300 border-white scale-[1.015] shadow-[0_8px_20px_rgba(0,0,0,0.45)] z-10"
-                        : "border-amber-950/80 opacity-92 hover:opacity-100"
-                    } ${isJustScored ? "ring-4 ring-emerald-300" : ""}`}
-                    style={{
-                      background: `linear-gradient(135deg, ${team.color} 0%, ${char.accent} 100%)`,
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      {/* Avatar + Rank Crown + Team Name */}
-                      <div className={`flex items-center min-w-0 ${isCompact ? "gap-2" : "gap-2.5 sm:gap-3"}`}>
+          return (
+            <div className="shrink-0 w-full px-1 sm:px-4 pt-1">
+              <div
+                className="grid gap-2 sm:gap-4 justify-items-center items-center"
+                style={{
+                  gridTemplateColumns: `repeat(${teamCols}, minmax(0, 1fr))`,
+                }}
+              >
+                {teams.map((team, idx) => {
+                  const isTurn = activeTeamIdx === idx;
+                  const rank = teamRankMap[team.id] || 1;
+                  const isLeader = hasLeader && rank === 1;
+                  const char = getPhaoDatCharacter(team.avatarId);
+                  const isJustScored = floatingScore?.teamIdx === idx;
+
+                  return (
+                    <div
+                      key={team.id}
+                      className={`relative overflow-visible w-full rounded-2xl border-[3px] transition-all duration-200 flex items-center justify-between gap-2 ${
+                        isCompact
+                          ? "max-w-[195px] px-2.5 py-1.5"
+                          : teams.length <= 2
+                          ? "max-w-[275px] px-3.5 py-2"
+                          : "max-w-[235px] px-3 py-1.5"
+                      } ${
+                        isTurn
+                          ? "ring-4 ring-yellow-300 border-white scale-[1.04] shadow-[0_8px_20px_rgba(0,0,0,0.42)] z-10"
+                          : "border-amber-950/85 opacity-90 shadow-[0_5px_12px_rgba(0,0,0,0.3)]"
+                      } ${isJustScored ? "ring-4 ring-emerald-300" : ""}`}
+                      style={{
+                        background: `linear-gradient(135deg, ${team.color} 0%, ${char.accent} 100%)`,
+                      }}
+                    >
+                      {/* Avatar + Leader Crown + Team Name Only */}
+                      <div className="flex items-center gap-2 min-w-0">
                         <div className="relative shrink-0">
                           {isLeader && (
                             <Crown className="w-4 h-4 text-yellow-300 fill-yellow-300 absolute -top-2.5 left-1/2 -translate-x-1/2 drop-shadow-[0_2px_2px_rgba(0,0,0,0.7)] z-20" />
                           )}
                           <div
-                            className={`rounded-full bg-white border-[2.5px] border-amber-950 overflow-hidden flex items-center justify-center p-0.5 shadow-md ${
-                              isCompact ? "w-8 h-8 sm:w-9 sm:h-9" : "w-11 h-11 sm:w-13 sm:h-13"
+                            className={`rounded-full bg-white border-[2.5px] border-amber-950 overflow-hidden flex items-center justify-center p-0.5 shadow-sm ${
+                              isCompact ? "w-8 h-8" : "w-10 h-10 sm:w-11 sm:h-11"
                             }`}
                           >
                             <img
@@ -1552,194 +1575,112 @@ export function PhaoDat({
                           </div>
                         </div>
 
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="px-1.5 py-0.5 rounded-md bg-black/35 text-yellow-200 text-[10px] sm:text-xs font-black tabular-nums shrink-0">
-                              #{rank}
-                            </span>
-                            <span
-                              className={`font-black text-white truncate drop-shadow-[0_2px_2px_rgba(0,0,0,0.45)] leading-tight ${
-                                isCompact ? "text-xs sm:text-sm" : "text-sm sm:text-lg"
-                              }`}
-                              title={team.name}
-                            >
-                              {team.name}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5 mt-0.5">
-                            {isTurn && (
-                              <span className="inline-flex items-center gap-1 bg-yellow-300 text-amber-950 px-2 py-0.5 rounded-full text-[10px] font-black tracking-wide shadow-sm">
-                                <span className="w-1.5 h-1.5 rounded-full bg-red-600 animate-ping" />
-                                <span>LIVE</span>
-                              </span>
-                            )}
-                            {!isCompact && team.bestDropMeters > 0 && (
-                              <span className="text-[11px] font-extrabold text-yellow-100/95 tabular-nums truncate">
-                                Best {formatMeters(team.bestDropMeters)}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* BIG LIVE ANIMATED SCORE PILL + TEACHER +/- CONTROLS */}
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <div
-                          className={`rounded-xl bg-black/38 border-2 border-white/35 shadow-inner flex items-center justify-center ${
-                            isCompact ? "px-2 py-0.5" : "px-3 sm:px-4 py-1"
+                        <span
+                          className={`font-black text-white truncate drop-shadow-[0_2px_2px_rgba(0,0,0,0.45)] leading-tight ${
+                            isCompact ? "text-xs sm:text-sm" : "text-sm sm:text-lg"
                           }`}
+                          title={team.name}
                         >
-                          <LiveMeterScore
-                            value={team.score}
-                            className={`font-black text-white tracking-tight drop-shadow-[0_3px_2px_rgba(0,0,0,0.75)] ${
-                              isCompact
-                                ? "text-base sm:text-xl"
-                                : "text-2xl sm:text-3xl md:text-4xl"
-                            }`}
-                          />
-                        </div>
-
-                        <div
-                          className="hidden sm:flex flex-col gap-1"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => adjustTeamScore(idx, 0.5)}
-                            className="w-5 h-5 flex items-center justify-center text-xs leading-none bg-black/35 hover:bg-black/60 text-white font-black rounded-md border border-white/25 cursor-pointer"
-                            title="+0.5 m"
-                          >
-                            +
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => adjustTeamScore(idx, -0.5)}
-                            className="w-5 h-5 flex items-center justify-center text-xs leading-none bg-black/35 hover:bg-black/60 text-white font-black rounded-md border border-white/25 cursor-pointer"
-                            title="-0.5 m"
-                          >
-                            -
-                          </button>
-                        </div>
+                          {team.name}
+                        </span>
                       </div>
-                    </div>
 
-                    {/* Live Relative Lead Progress Bar */}
-                    <div className="mt-1.5 h-1.5 w-full rounded-full bg-black/30 overflow-hidden">
+                      {/* Clean Big Live Meter Score */}
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-yellow-300 via-amber-200 to-white transition-all duration-500 ease-out"
-                        style={{ width: `${meterPct}%` }}
-                      />
-                    </div>
-
-                    {/* Floating Live Score Burst Badge */}
-                    {isJustScored && floatingScore && (
-                      <div className="absolute -bottom-7 right-4 z-40 bg-gradient-to-b from-yellow-300 to-amber-400 text-amber-950 font-black text-base sm:text-lg px-3.5 py-0.5 rounded-full border-[3px] border-amber-950 shadow-xl animate-bounce tabular-nums">
-                        {floatingScore.label}
+                        className={`rounded-xl bg-black/38 border-2 border-white/35 shadow-inner flex items-center justify-center shrink-0 ${
+                          isCompact ? "px-2 py-0.5" : "px-2.5 sm:px-3 py-1"
+                        }`}
+                      >
+                        <LiveMeterScore
+                          value={team.score}
+                          className={`font-black text-white tracking-tight drop-shadow-[0_2px_2px_rgba(0,0,0,0.75)] ${
+                            isCompact
+                              ? "text-sm sm:text-lg"
+                              : "text-xl sm:text-2xl md:text-[1.7rem]"
+                          }`}
+                        />
                       </div>
-                    )}
-                  </div>
-                );
-              });
-            })()}
-          </div>
-        </div>
+
+                      {/* Floating Live Score Burst Badge */}
+                      {isJustScored && floatingScore && (
+                        <div className="absolute -bottom-7 right-3 z-40 bg-gradient-to-b from-yellow-300 to-amber-400 text-amber-950 font-black text-base sm:text-lg px-3 py-0.5 rounded-full border-[3px] border-amber-950 shadow-xl animate-bounce tabular-nums">
+                          {floatingScore.label}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* CENTER PLAY STAGE */}
         <div className="flex-1 min-h-0 flex flex-col justify-center relative">
           {/* ===================================================
-              STEP 1 (IDLE): ALL CHARACTERS STANDING ON THE COURTYARD FLOOR
-              CLICK PLAYER 1 / PLAYER 2 ICON TO SHOW QUESTION!
+              STEP 1 (IDLE / STANDBY): PLAYERS MOLDING THE MUD ON THE COURTYARD FLOOR,
+              SPACED DIRECTLY BENEATH THE MIDDLE OF THEIR TEAM CARDS (NO PLAYER 1/2 PLATES!)
           =================================================== */}
           {turnPhase === "IDLE" && (
-            <div className="h-full w-full flex flex-col justify-between items-center py-2 relative">
-              {/* Minimal Top Turn Indicator */}
-              <div className="shrink-0 flex items-center justify-center gap-2 z-20">
-                <div
-                  className="px-5 py-1.5 rounded-2xl font-black text-sm sm:text-lg text-white border-[3px] border-white shadow-[0_4px_0_rgba(0,0,0,0.35)] flex items-center gap-2"
-                  style={{ backgroundColor: activeTeam?.color || "#ef4444" }}
-                >
-                  <Flame className="w-5 h-5 fill-yellow-300 text-yellow-300" />
-                  <span>{activeTeam?.name}</span>
-                </div>
-                <span className="hidden sm:inline-block text-xs font-black text-amber-950 bg-white/95 px-2.5 py-1 rounded-xl border-2 border-amber-500 tabular-nums shadow">
-                  {remainingTilesCount} / {tiles.length}
-                </span>
-              </div>
-
-              {/* Standing Festival Champions Directly on the Brick Courtyard Floor */}
+            <div className="h-full w-full flex flex-col justify-end items-center pb-4 sm:pb-7 px-1 sm:px-4 relative">
               <div
-                className={`flex-1 min-h-0 w-full flex items-end justify-center px-2 sm:px-6 pb-3 sm:pb-6 ${
-                  teams.length > 6
-                    ? "flex-wrap gap-x-3 sm:gap-x-6 gap-y-2 content-end"
-                    : "justify-around gap-2 sm:gap-6"
-                }`}
+                className="w-full flex-1 min-h-0 grid gap-x-4 sm:gap-x-8 gap-y-4 justify-items-center items-end content-end"
+                style={{
+                  gridTemplateColumns: `repeat(${
+                    teams.length > 5 ? Math.ceil(teams.length / 2) : Math.max(1, teams.length)
+                  }, minmax(0, 1fr))`,
+                }}
               >
                 {teams.map((team, idx) => {
                   const char = getPhaoDatCharacter(team.avatarId);
                   const isActive = idx === activeTeamIdx;
                   const spriteHeightClass =
                     teams.length <= 2
-                      ? "h-[240px] sm:h-[320px] md:h-[380px]"
+                      ? "h-[230px] sm:h-[300px] md:h-[350px]"
                       : teams.length <= 4
-                      ? "h-[190px] sm:h-[260px] md:h-[310px]"
+                      ? "h-[180px] sm:h-[240px] md:h-[285px]"
                       : teams.length <= 6
-                      ? "h-[155px] sm:h-[210px] md:h-[250px]"
+                      ? "h-[145px] sm:h-[195px] md:h-[230px]"
                       : "h-[105px] sm:h-[135px] md:h-[155px]";
 
                   return (
                     <button
                       key={team.id}
                       type="button"
-                      onMouseEnter={() => phaoDatSfx.playHover()}
-                      onClick={() => handleStartPlayerQuestion(idx)}
-                      className={`group relative flex flex-col items-center justify-end cursor-pointer transition-all duration-200 focus:outline-none ${
+                      disabled={!isActive}
+                      onMouseEnter={() => {
+                        if (isActive) phaoDatSfx.playHover();
+                      }}
+                      onClick={() => {
+                        if (isActive) handleStartPlayerQuestion(idx);
+                      }}
+                      title={isActive ? `Start ${team.name}'s turn` : `Waiting for ${activeTeam?.name || "current team"}'s turn`}
+                      className={`group relative flex flex-col items-center justify-end transition-all duration-200 focus:outline-none ${
                         isActive
-                          ? "scale-105 z-20"
-                          : "opacity-85 hover:opacity-100 hover:scale-[1.03] z-10"
+                          ? "scale-105 z-20 cursor-pointer"
+                          : "opacity-85 z-10 cursor-default"
                       }`}
                     >
                       {isActive && (
-                        <div className="mb-1.5 px-3.5 py-1 rounded-xl bg-yellow-300 text-amber-950 font-black text-xs sm:text-sm border-[3px] border-amber-950 shadow-lg animate-bounce whitespace-nowrap">
+                        <div className="mb-1.5 px-4 py-1 rounded-xl bg-yellow-300 text-amber-950 font-black text-xs sm:text-sm border-[3px] border-amber-950 shadow-lg animate-bounce whitespace-nowrap">
                           PLAY
                         </div>
                       )}
 
-                      {/* Standing Character Sprite Right on the Brick Floor */}
-                      <div className="relative flex items-end justify-center">
-                        <div
-                          className={`absolute -bottom-2 left-1/2 -translate-x-1/2 rounded-full blur-md pointer-events-none transition-all ${
-                            isActive
-                              ? "w-44 h-8 bg-yellow-300/65"
-                              : "w-36 h-6 bg-amber-950/35"
-                          }`}
-                        />
-                        <img
-                          src={char.avatarImg}
-                          alt={team.name}
-                          referrerPolicy="no-referrer"
-                          className={`${spriteHeightClass} w-auto object-contain relative z-10 transition-transform duration-200 group-hover:-translate-y-2 ${
-                            isActive
-                              ? "drop-shadow-[0_18px_22px_rgba(45,18,5,0.5)]"
-                              : "drop-shadow-[0_12px_14px_rgba(45,18,5,0.4)]"
-                          }`}
-                        />
-                      </div>
-
-                      {/* Clickable PLAYER 1 / PLAYER 2 Plate Under Their Feet */}
+                      {/* Character Squatting Still While ONLY Their Pháo Đất Mud Saucer Glows & Moves! */}
                       <div
-                        className={`mt-2 px-4 sm:px-6 py-1.5 rounded-2xl border-[3px] font-black text-white text-center transition-all shadow-[0_5px_0_rgba(0,0,0,0.45)] group-hover:brightness-110 active:translate-y-0.5 ${
-                          isActive
-                            ? "border-yellow-300 ring-3 ring-yellow-300/70"
-                            : "border-white/90"
+                        className={`relative flex items-end justify-center transition-transform duration-200 ${
+                          isActive ? "group-hover:scale-[1.03]" : ""
                         }`}
-                        style={{ backgroundColor: team.color }}
                       >
-                        <div className="text-sm sm:text-lg tracking-wide leading-none drop-shadow">
-                          PLAYER {idx + 1}
-                        </div>
-                        <div className="text-[11px] font-extrabold text-white/95 mt-0.5 truncate max-w-[130px] tabular-nums">
-                          {team.name} · {formatMeters(team.score)}
-                        </div>
+                        <RealCharacterPatting2D
+                          character={char}
+                          teamName={team.name}
+                          mode="standby"
+                          heightClassName={spriteHeightClass}
+                          animDelaySec={idx * 0.23}
+                          isHighlighted={isActive}
+                        />
                       </div>
                     </button>
                   );
@@ -1869,14 +1810,7 @@ export function PhaoDat({
               <div className="flex flex-col items-center justify-center gap-1.5 pt-2.5 border-t-2 border-amber-200 shrink-0">
                 {answerStatus === "CORRECT" && (
                   <div className="flex flex-wrap items-center justify-center gap-3 w-full">
-                    {activePowerUp ? (
-                      <PowerUpRevealBanner powerUp={activePowerUp} />
-                    ) : (
-                      <div className="flex items-center gap-2 text-emerald-700 font-black text-base sm:text-xl">
-                        <CheckCircle2 className="w-6 h-6 fill-green-500 text-white shrink-0" />
-                        <span>Correct!</span>
-                      </div>
-                    )}
+                    <PowerUpRevealBanner mudPercent={rolledMudPercent} powerUp={activePowerUp} />
                     <button
                       type="button"
                       onClick={handleStartShaping}
@@ -1974,19 +1908,28 @@ export function PhaoDat({
                   teamName={activeTeam?.name || "Champion"}
                   patPulse={patPulse}
                   onPatClick={handlePatClay}
+                  moldPercent={moldProgress}
                 />
               </div>
 
-              {/* Compact Automatic Shaping Progress Bar (No PAT or THROW buttons!) */}
+              {/* Compact Automatic Shaping Progress Bar (Shapes up to Rolled Percentage 0%..100%) */}
               <div className="shrink-0 w-full max-w-lg mx-auto flex flex-col items-center gap-2 z-20 pb-2">
                 <div className="w-full bg-amber-950/92 p-2.5 rounded-2xl border-[3px] border-amber-400 shadow-[0_5px_0_#270e02]">
                   <div className="flex justify-between text-xs font-black text-amber-200 px-1 mb-1 tabular-nums">
                     <span>SHAPING MUD...</span>
-                    <span>{moldProgress}%</span>
+                    <span className={rolledMudPercent <= 0 ? "text-rose-300" : "text-yellow-300"}>
+                      {moldProgress}%
+                    </span>
                   </div>
                   <div className="relative h-3.5 w-full rounded-full bg-amber-900 p-0.5 border border-amber-500 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-emerald-400 transition-all duration-150"
+                      className={`h-full rounded-full transition-all duration-150 ${
+                        rolledMudPercent <= 0
+                          ? "bg-rose-500"
+                          : rolledMudPercent <= 30
+                          ? "bg-gradient-to-r from-orange-400 to-amber-400"
+                          : "bg-gradient-to-r from-amber-400 via-yellow-300 to-emerald-400"
+                      }`}
                       style={{ width: `${moldProgress}%` }}
                     />
                   </div>
@@ -2163,11 +2106,10 @@ export function PhaoDat({
           )}
         </div>
 
-        {/* ACTIVE AUTOMATIC THROW POWER-UP BADGE (Bottom-left during Making, Aiming & Throwing) */}
-        {activePowerUp &&
-          (turnPhase === "MAKING" || turnPhase === "AIM_HEIGHT" || turnPhase === "DROPPING") && (
-            <ActivePowerUpTag powerUp={activePowerUp} />
-          )}
+        {/* ACTIVE ROLLED % + OPTIONAL POWER-UP BADGE (Bottom-left during Making, Aiming & Throwing) */}
+        {(turnPhase === "MAKING" || turnPhase === "AIM_HEIGHT" || turnPhase === "DROPPING") && (
+          <ActivePowerUpTag mudPercent={rolledMudPercent} powerUp={activePowerUp} />
+        )}
 
         {/* LOWER-RIGHT REDESIGNED BAR WIND METER (Hidden on Question & Dropping screens) */}
         {turnPhase !== "DROPPING" && turnPhase !== "QUESTION" && (

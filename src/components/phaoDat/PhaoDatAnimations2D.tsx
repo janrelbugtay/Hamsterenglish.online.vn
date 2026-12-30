@@ -3,6 +3,7 @@ import { Wind } from "lucide-react";
 import {
   getWindProfile,
   MudType,
+  PHAO_DAT_SPRITES,
   PhaoDatCharacterOption,
   ThrowPowerUp,
   ThrowPowerUpId,
@@ -301,164 +302,206 @@ export const EnhancedWindMeter: React.FC<EnhancedWindMeterProps> = ({
 };
 
 // ==========================================
-// 3. CONTINUOUS 2D PATTING & SHAPING MOVEMENT (REAL TEAM CHARACTER)
+// 3. LAYERED 2D SHAPING MUD (CHARACTER STATIC, ONLY THE MUD GLOWS & MOVES!)
 // ==========================================
 interface RealCharacterPatting2DProps {
   character: PhaoDatCharacterOption;
   teamName: string;
-  patPulse: boolean;
+  patPulse?: boolean;
   onPatClick?: () => void;
+  /** "active" for the Shaping Mud stage, "standby" for the Courtyard Idle players */
+  mode?: "active" | "standby";
+  heightClassName?: string;
+  animDelaySec?: number;
+  isHighlighted?: boolean;
+  /** Active shaping percentage (0..100). At 0% the mud stays dull/unshaped! */
+  moldPercent?: number;
 }
 
 export const RealCharacterPatting2D: React.FC<RealCharacterPatting2DProps> = ({
   character,
   teamName,
-  patPulse,
+  patPulse = false,
   onPatClick,
+  mode = "active",
+  heightClassName,
+  animDelaySec = 0,
+  isHighlighted = true,
+  moldPercent = 100,
 }) => {
+  const isActiveMode = mode === "active";
+  const isZeroMold = isActiveMode && moldPercent <= 0;
+  const imgHeightClass =
+    heightClassName || "h-[285px] sm:h-[365px] md:h-[425px]";
+
   return (
     <div
       onClick={onPatClick}
-      className="relative flex items-end justify-center cursor-pointer select-none"
+      className="relative inline-flex items-end justify-center cursor-pointer select-none"
     >
       <style>{`
-        @keyframes pd-pat-motion {
-          0%   { transform: translateY(-7px) rotate(2.6deg) scaleX(0.98) scaleY(1.03); }
-          36%  { transform: translateY(9px) rotate(-3.4deg) scaleX(1.055) scaleY(0.93); }
-          52%  { transform: translateY(-4px) rotate(1.8deg) scaleX(0.99) scaleY(1.02); }
-          82%  { transform: translateY(7px) rotate(-2.4deg) scaleX(1.04) scaleY(0.945); }
-          100% { transform: translateY(-7px) rotate(2.6deg) scaleX(0.98) scaleY(1.03); }
+        @keyframes pd-mud-only-active {
+          0%   {
+            transform: translate3d(0px, 0px, 0) scaleX(0.98) scaleY(1.035) skewX(-1.3deg);
+            filter: drop-shadow(0 0 10px rgba(254, 240, 138, 0.85)) drop-shadow(0 0 22px rgba(245, 158, 11, 0.72)) brightness(1.05);
+          }
+          34%  {
+            transform: translate3d(2px, 3px, 0) scaleX(1.045) scaleY(0.945) skewX(1.6deg);
+            filter: drop-shadow(0 0 18px rgba(254, 240, 138, 1)) drop-shadow(0 0 36px rgba(251, 146, 60, 0.92)) brightness(1.19);
+          }
+          55%  {
+            transform: translate3d(-2px, -2px, 0) scaleX(0.985) scaleY(1.03) skewX(-1.1deg);
+            filter: drop-shadow(0 0 12px rgba(253, 224, 71, 0.9)) drop-shadow(0 0 26px rgba(245, 158, 11, 0.78)) brightness(1.08);
+          }
+          82%  {
+            transform: translate3d(1px, 2.5px, 0) scaleX(1.035) scaleY(0.955) skewX(1.2deg);
+            filter: drop-shadow(0 0 16px rgba(254, 240, 138, 0.96)) drop-shadow(0 0 32px rgba(249, 115, 22, 0.86)) brightness(1.15);
+          }
+          100% {
+            transform: translate3d(0px, 0px, 0) scaleX(0.98) scaleY(1.035) skewX(-1.3deg);
+            filter: drop-shadow(0 0 10px rgba(254, 240, 138, 0.85)) drop-shadow(0 0 22px rgba(245, 158, 11, 0.72)) brightness(1.05);
+          }
         }
-        @keyframes pd-pat-ripple {
-          0%, 28% { transform: scale(0.55); opacity: 0; }
-          38%     { transform: scale(1.02); opacity: 0.9; }
-          66%     { transform: scale(1.42); opacity: 0; }
-          100%    { transform: scale(1.42); opacity: 0; }
+        @keyframes pd-mud-only-standby {
+          0%, 100% {
+            transform: translate3d(0px, 0px, 0) scaleX(0.99) scaleY(1.02) skewX(-0.8deg);
+            filter: drop-shadow(0 0 7px rgba(254, 240, 138, 0.68)) drop-shadow(0 0 16px rgba(245, 158, 11, 0.52)) brightness(1.04);
+          }
+          48% {
+            transform: translate3d(0px, 2px, 0) scaleX(1.032) scaleY(0.965) skewX(0.9deg);
+            filter: drop-shadow(0 0 14px rgba(254, 240, 138, 0.95)) drop-shadow(0 0 26px rgba(251, 146, 60, 0.78)) brightness(1.14);
+          }
         }
-        @keyframes pd-pat-arcs {
-          0%, 22% { transform: translateY(-10px) scale(0.8); opacity: 0; }
-          38%     { transform: translateY(2px) scale(1.08); opacity: 1; }
-          60%     { transform: translateY(-6px) scale(1.18); opacity: 0; }
-          100%    { transform: translateY(-6px) scale(1.18); opacity: 0; }
+        @keyframes pd-mud-aura-pulse {
+          0%, 100% { transform: translateX(-50%) scale(0.94); opacity: 0.58; }
+          50%      { transform: translateX(-50%) scale(1.08); opacity: 0.92; }
         }
-        @keyframes pd-pat-spark {
+        @keyframes pd-mud-ripple {
+          0%, 24% { transform: scale(0.76); opacity: 0; }
+          40%     { transform: scale(1.02); opacity: 0.9; }
+          74%     { transform: scale(1.18); opacity: 0; }
+          100%    { transform: scale(1.18); opacity: 0; }
+        }
+        @keyframes pd-mud-spark {
           0%, 26% { transform: translate(0px, 0px) scale(0.4); opacity: 0; }
-          42%     { transform: translate(var(--sx), var(--sy)) scale(1.15); opacity: 1; }
-          74%     { transform: translate(calc(var(--sx) * 1.65), calc(var(--sy) * 1.5)) scale(0.35); opacity: 0; }
+          44%     { transform: translate(var(--sx), var(--sy)) scale(1.1); opacity: 1; }
+          78%     { transform: translate(calc(var(--sx) * 1.55), calc(var(--sy) * 1.4)) scale(0.3); opacity: 0; }
           100%    { opacity: 0; }
         }
       `}</style>
 
-      {/* Soft ground shadow pulsing with pat rhythm */}
-      <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-[310px] sm:w-[390px] h-9 rounded-full bg-amber-950/40 blur-md pointer-events-none" />
+      {/* Warm glowing aura strictly underneath the clay saucer (never around the character!) */}
+      {!isZeroMold && (
+        <div
+          className={`absolute bottom-0 left-1/2 rounded-full blur-lg pointer-events-none ${
+            isActiveMode
+              ? "w-[86%] h-[20%] bg-amber-300/75"
+              : isHighlighted
+              ? "w-[82%] h-[18%] bg-yellow-300/65"
+              : "w-[76%] h-[15%] bg-amber-400/40"
+          }`}
+          style={{
+            animation: `pd-mud-aura-pulse ${isActiveMode ? "0.82s" : "1.45s"} ease-in-out ${animDelaySec.toFixed(
+              2
+            )}s infinite`,
+            opacity: isActiveMode ? Math.max(0.28, Math.min(1, moldPercent / 100)) : undefined,
+          }}
+        />
+      )}
 
-      {/* Continuous rhythmic patting character container */}
-      <div
-        className="relative"
-        style={{
-          transformOrigin: "50% 88%",
-          animation: "pd-pat-motion 0.68s cubic-bezier(0.34, 1.25, 0.64, 1) infinite",
-        }}
-      >
+      {/* Exact pixel-aligned layered sprite stack:
+          - Static invisible spacer sets exact container bounds
+          - Mud saucer layer (z-10) GLOWS & MOVES independently
+          - Character layer (z-20) stays 100% STILL with ZERO glow! */}
+      <div className="relative inline-block">
+        {/* Invisible layout sizer matching exact cropped dimensions */}
         <img
           src={character.patImg}
-          alt={`${teamName} patting and shaping mud`}
+          alt=""
+          aria-hidden="true"
           referrerPolicy="no-referrer"
-          className={`h-[275px] sm:h-[360px] md:h-[420px] w-auto object-contain relative z-10 drop-shadow-[0_18px_22px_rgba(45,18,5,0.5)] transition-transform duration-100 ${
-            patPulse ? "scale-x-[1.03] scale-y-[0.96]" : ""
+          className={`${imgHeightClass} w-auto object-contain opacity-0 pointer-events-none block`}
+        />
+
+        {/* LAYER 1 (z-10): ONLY THE PHÁO ĐẤT MUD SAUCER — GLOWING & MOVING! */}
+        <img
+          src={character.patMudImg}
+          alt=""
+          aria-hidden="true"
+          referrerPolicy="no-referrer"
+          style={{
+            transformOrigin: "50% 82%",
+            animation: isZeroMold
+              ? undefined
+              : `${
+                  isActiveMode ? "pd-mud-only-active" : "pd-mud-only-standby"
+                } ${isActiveMode ? "0.78s" : isHighlighted ? "1.25s" : "1.65s"} ease-in-out ${animDelaySec.toFixed(
+                  2
+                )}s infinite`,
+            filter: isZeroMold ? "saturate(0.75) brightness(0.88)" : undefined,
+            willChange: "transform, filter",
+          }}
+          className={`absolute inset-0 w-full h-full object-contain z-10 pointer-events-none transition-transform duration-100 ${
+            patPulse && !isZeroMold ? "scale-x-[1.04] scale-y-[0.95]" : ""
           }`}
         />
 
-        {/* Animated 2D Patting Impact Arcs, Compression Rings & Wet Clay Splashes */}
-        <svg
-          viewBox="0 0 360 320"
-          className="absolute inset-0 w-full h-full pointer-events-none z-20 overflow-visible"
-        >
-          {/* Left-hand & right-hand slap impact arcs synchronized with pat beat */}
-          <g
-            style={{
-              transformOrigin: "170px 186px",
-              animation: "pd-pat-arcs 0.68s ease-out infinite",
-            }}
+        {/* LAYER 2 (z-20): STATIC CHARACTER ONLY — ZERO GLOW, ZERO MOVEMENT! */}
+        <img
+          src={character.patCharImg}
+          alt={`${teamName} shaping Pháo Đất clay`}
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-contain z-20 pointer-events-none drop-shadow-[0_10px_14px_rgba(45,18,5,0.34)]"
+        />
+
+        {/* Active Shaping Mode: Golden Clay-Rim Ripple & Wet Clay Shimmer strictly over the mud saucer */}
+        {isActiveMode && !isZeroMold && (
+          <svg
+            viewBox="0 0 360 360"
+            className="absolute inset-0 w-full h-full pointer-events-none z-30 overflow-visible"
+            style={{ opacity: Math.max(0.35, Math.min(1, moldPercent / 100)) }}
           >
-            <path
-              d="M 102,162 Q 124,142 152,150"
+            {/* Glowing golden ring hugging the oval Pháo Đất mud saucer */}
+            <ellipse
+              cx="180"
+              cy="296"
+              rx="142"
+              ry="42"
               fill="none"
               stroke="#fef08a"
-              strokeWidth="5"
-              strokeLinecap="round"
-            />
-            <path
-              d="M 90,178 Q 112,164 134,170"
-              fill="none"
-              stroke="#fde047"
-              strokeWidth="3.5"
-              strokeLinecap="round"
-            />
-            <path
-              d="M 192,154 Q 218,144 238,164"
-              fill="none"
-              stroke="#fef08a"
-              strokeWidth="5"
-              strokeLinecap="round"
-            />
-            <path
-              d="M 206,174 Q 226,166 244,180"
-              fill="none"
-              stroke="#fde047"
-              strokeWidth="3.5"
-              strokeLinecap="round"
-            />
-            {/* Comic slap starbursts where palms press clay */}
-            <path
-              d="M 150,180 L 142,166 L 156,174 L 164,160 L 168,176 L 182,170 L 172,184"
-              fill="#fde047"
-              stroke="#78350f"
-              strokeWidth="2.4"
-              strokeLinejoin="round"
-            />
-          </g>
-
-          {/* Expanding mud-squish ripple ring */}
-          <ellipse
-            cx="155"
-            cy="245"
-            rx="92"
-            ry="28"
-            fill="none"
-            stroke="#fef08a"
-            strokeWidth="4"
-            strokeDasharray="14 10"
-            style={{
-              transformOrigin: "155px 245px",
-              animation: "pd-pat-ripple 0.68s ease-out infinite",
-            }}
-          />
-
-          {/* Continuous flying wet clay droplets on every pat beat */}
-          {[
-            { cx: 132, cy: 190, r: 5.5, sx: "-42px", sy: "-34px", delay: "0s" },
-            { cx: 162, cy: 184, r: 4.5, sx: "-12px", sy: "-48px", delay: "0.06s" },
-            { cx: 194, cy: 192, r: 5, sx: "44px", sy: "-32px", delay: "0.1s" },
-            { cx: 118, cy: 214, r: 4, sx: "-52px", sy: "-14px", delay: "0.34s" },
-            { cx: 205, cy: 212, r: 4.5, sx: "48px", sy: "-18px", delay: "0.38s" },
-          ].map((sp, i) => (
-            <circle
-              key={i}
-              cx={sp.cx}
-              cy={sp.cy}
-              r={sp.r}
-              fill={i % 2 === 0 ? "#8a5a36" : "#fde68a"}
-              stroke="#3b1d0a"
-              strokeWidth="1.8"
+              strokeWidth="4"
+              strokeDasharray="16 12"
               style={{
-                ["--sx" as any]: sp.sx,
-                ["--sy" as any]: sp.sy,
-                animation: `pd-pat-spark 0.68s ease-out ${sp.delay} infinite`,
+                transformOrigin: "180px 296px",
+                animation: "pd-mud-ripple 0.78s ease-out infinite",
               }}
             />
-          ))}
-        </svg>
+
+            {/* Tiny golden/clay shaping sparks rising gently from the mud rim */}
+            {[
+              { cx: 92, cy: 282, r: 4.2, sx: "-26px", sy: "-24px", delay: "0s" },
+              { cx: 180, cy: 274, r: 4.6, sx: "0px", sy: "-30px", delay: "0.14s" },
+              { cx: 268, cy: 284, r: 4.2, sx: "28px", sy: "-22px", delay: "0.24s" },
+              { cx: 132, cy: 316, r: 3.8, sx: "-22px", sy: "-16px", delay: "0.42s" },
+              { cx: 234, cy: 314, r: 3.8, sx: "24px", sy: "-18px", delay: "0.52s" },
+            ].map((sp, i) => (
+              <circle
+                key={i}
+                cx={sp.cx}
+                cy={sp.cy}
+                r={sp.r}
+                fill={i % 2 === 0 ? "#fef08a" : "#fbbf24"}
+                stroke="#78350f"
+                strokeWidth="1.5"
+                style={{
+                  ["--sx" as any]: sp.sx,
+                  ["--sy" as any]: sp.sy,
+                  animation: `pd-mud-spark 0.78s ease-out ${sp.delay} infinite`,
+                }}
+              />
+            ))}
+          </svg>
+        )}
       </div>
     </div>
   );
@@ -782,45 +825,124 @@ export const PowerUpIcon2D: React.FC<{
   );
 };
 
-export const PowerUpRevealBanner: React.FC<{ powerUp: ThrowPowerUp }> = ({ powerUp }) => (
-  <div
-    className={`flex items-center gap-3 px-4 py-2 rounded-2xl bg-gradient-to-r ${powerUp.cardBg} border-[3px] ${powerUp.borderColor} text-white shadow-[0_5px_0_rgba(39,14,2,0.55)] max-w-xl`}
-  >
-    <PowerUpIcon2D id={powerUp.id} className="w-12 h-12 sm:w-14 sm:h-14 shrink-0 drop-shadow" />
-    <div className="min-w-0 text-left">
-      <div className="flex items-center gap-2">
-        <span className="text-[10px] sm:text-xs font-black uppercase tracking-wider text-yellow-200">
-          BONUS POWER-UP ACTIVE!
+function getPercentTone(mudPercent: number) {
+  if (mudPercent <= 0) {
+    return {
+      bg: "from-rose-700 via-red-700 to-rose-900",
+      border: "border-rose-300",
+      numColor: "text-rose-100",
+    };
+  }
+  if (mudPercent <= 30) {
+    return {
+      bg: "from-amber-700 via-orange-700 to-amber-900",
+      border: "border-amber-300",
+      numColor: "text-amber-100",
+    };
+  }
+  if (mudPercent <= 70) {
+    return {
+      bg: "from-emerald-600 via-teal-600 to-emerald-800",
+      border: "border-emerald-200",
+      numColor: "text-white",
+    };
+  }
+  return {
+    bg: "from-violet-800 via-purple-700 to-amber-600",
+    border: "border-yellow-300",
+    numColor: "text-yellow-200",
+  };
+}
+
+export const PowerUpRevealBanner: React.FC<{
+  mudPercent: number;
+  powerUp?: ThrowPowerUp | null;
+}> = ({ mudPercent, powerUp = null }) => {
+  const tone = getPercentTone(mudPercent);
+
+  return (
+    <div
+      className={`inline-flex items-center gap-3 px-4 py-2 rounded-2xl bg-gradient-to-r ${
+        powerUp ? powerUp.cardBg : tone.bg
+      } border-[3px] ${
+        powerUp ? powerUp.borderColor : tone.border
+      } text-white shadow-[0_5px_0_rgba(39,14,2,0.55)] select-none`}
+    >
+      {/* Clean Rolled Percentage (0% to 100%) — Zero Filler Text */}
+      <div className="flex items-center gap-2 shrink-0">
+        {mudPercent <= 0 && (
+          <img
+            src={PHAO_DAT_SPRITES.dogWalk}
+            alt="Village puppy"
+            referrerPolicy="no-referrer"
+            className="w-10 h-10 object-contain drop-shadow shrink-0"
+          />
+        )}
+        <span
+          className={`text-2xl sm:text-3xl font-black tracking-tight tabular-nums leading-none drop-shadow ${tone.numColor}`}
+        >
+          {mudPercent}%
         </span>
       </div>
-      <div className="text-base sm:text-lg font-black leading-tight text-white">
-        {powerUp.name}
-      </div>
-      <div className="text-xs font-bold text-white/90 leading-snug">
-        {powerUp.description}
-      </div>
-    </div>
-  </div>
-);
 
-export const ActivePowerUpTag: React.FC<{ powerUp: ThrowPowerUp }> = ({ powerUp }) => (
-  <div
-    className={`fixed bottom-3 left-3 z-30 flex items-center gap-2.5 px-3 py-2 rounded-[1.25rem] bg-gradient-to-r ${powerUp.cardBg} border-[3px] ${powerUp.borderColor} text-white shadow-[0_6px_0_#270e02,0_10px_20px_rgba(0,0,0,0.42)] select-none`}
-  >
-    <PowerUpIcon2D id={powerUp.id} className="w-11 h-11 shrink-0 drop-shadow" />
-    <div className="pr-1">
-      <div className="text-[10px] font-black uppercase tracking-wider text-yellow-200 leading-none">
-        Active Power-Up
-      </div>
-      <div className="text-sm sm:text-base font-black text-white leading-tight mt-0.5">
-        {powerUp.name}
-      </div>
-      <div className="text-[11px] font-bold text-white/90 leading-none mt-0.5">
-        {powerUp.shortEffect}
-      </div>
+      {/* Optional Paired Power-Up (Icon + Short Name Only) */}
+      {powerUp && (
+        <>
+          <span className="text-xl font-black text-yellow-200 leading-none">+</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <PowerUpIcon2D id={powerUp.id} className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 drop-shadow" />
+            <span className="text-base sm:text-lg font-black text-white whitespace-nowrap leading-none">
+              {powerUp.name}
+            </span>
+          </div>
+        </>
+      )}
     </div>
-  </div>
-);
+  );
+};
+
+export const ActivePowerUpTag: React.FC<{
+  mudPercent: number;
+  powerUp?: ThrowPowerUp | null;
+}> = ({ mudPercent, powerUp = null }) => {
+  const tone = getPercentTone(mudPercent);
+
+  return (
+    <div
+      className={`fixed bottom-3 left-3 z-30 flex items-center gap-2.5 px-3.5 py-2 rounded-[1.25rem] bg-gradient-to-r ${
+        powerUp ? powerUp.cardBg : tone.bg
+      } border-[3px] ${
+        powerUp ? powerUp.borderColor : tone.border
+      } text-white shadow-[0_6px_0_#270e02,0_10px_20px_rgba(0,0,0,0.42)] select-none`}
+    >
+      <div className="flex items-center gap-1.5 shrink-0">
+        {mudPercent <= 0 && (
+          <img
+            src={PHAO_DAT_SPRITES.dogWalk}
+            alt="Village puppy"
+            referrerPolicy="no-referrer"
+            className="w-8 h-8 object-contain drop-shadow shrink-0"
+          />
+        )}
+        <span className={`text-xl sm:text-2xl font-black tabular-nums leading-none ${tone.numColor}`}>
+          {mudPercent}%
+        </span>
+      </div>
+
+      {powerUp && (
+        <>
+          <span className="text-base font-black text-yellow-200 leading-none">+</span>
+          <div className="flex items-center gap-1.5 pr-0.5 shrink-0">
+            <PowerUpIcon2D id={powerUp.id} className="w-9 h-9 shrink-0 drop-shadow" />
+            <span className="text-sm sm:text-base font-black text-white leading-none whitespace-nowrap">
+              {powerUp.name}
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
 
 // ==========================================
 // 6. REAL-CHARACTER HEIGHT STANCE HELPER (1 = LOW -> 10 = HIGH)
