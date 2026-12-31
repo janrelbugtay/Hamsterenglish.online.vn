@@ -30,6 +30,7 @@ import { PhaoDatGameEditor } from "../components/phaoDat/PhaoDatGameEditor";
 import { ClayDropAndJudgeStage } from "../components/phaoDat/ClayDropAndJudgeStage";
 import {
   ActivePowerUpTag,
+  CourtyardRoamingDog,
   CourtyardWindLeavesLayer,
   EnhancedWindMeter,
   PowerUpRevealBanner,
@@ -239,6 +240,12 @@ export function PhaoDat({
   const [hasCustomDeck, setHasCustomDeck] = useState<boolean>(hasInitialQuestions);
   const [folders, setFolders] = useState<{ id: string; name: string }[]>([]);
   const [showModeModal, setShowModeModal] = useState(false);
+  const [isCreatingNewGame, setIsCreatingNewGame] = useState(false);
+  const [previousGameBeforeNew, setPreviousGameBeforeNew] = useState<{
+    game: PhaoDatGameData;
+    hasCustomDeck: boolean;
+    questionLimit: number;
+  } | null>(null);
 
   // Sync if initialGame changes externally
   useEffect(() => {
@@ -291,7 +298,27 @@ export function PhaoDat({
   }, [user?.uid]);
 
   const savingGameRef = useRef(false);
+  const handleCreateNewGame = () => {
+    setPreviousGameBeforeNew({
+      game: activeGame,
+      hasCustomDeck,
+      questionLimit: selectedQuestionLimit,
+    });
+    setIsCreatingNewGame(true);
+    setActiveGame({
+      id: `phao_dat_${Date.now()}`,
+      title: "",
+      folderId: "",
+      topic: "",
+      classLevel: "",
+      questions: [],
+      isPublic: false,
+    });
+    setScreen("setup");
+  };
+
   const handleSaveGame = async (updatedGame: PhaoDatGameData) => {
+    const creatingNew = isCreatingNewGame;
     setActiveGame(updatedGame);
     const hasQs = updatedGame.questions.length > 0;
     setHasCustomDeck(hasQs);
@@ -299,6 +326,8 @@ export function PhaoDat({
       setSelectedQuestionLimit(updatedGame.questions.length);
     }
     if (savingGameRef.current) {
+      setIsCreatingNewGame(false);
+      setPreviousGameBeforeNew(null);
       setScreen("menu");
       return;
     }
@@ -321,19 +350,31 @@ export function PhaoDat({
             user?.displayName || user?.email?.split("@")[0] || "Teacher",
           creatorEmail: user?.email || "",
           updatedAt: now,
-          publishedAt: isPublicBool ? now : initialGame?.publishedAt || null,
-          createdAt: initialGame?.createdAt || now,
+          publishedAt: isPublicBool
+            ? now
+            : creatingNew
+            ? null
+            : initialGame?.publishedAt || null,
+          createdAt: creatingNew ? now : initialGame?.createdAt || now,
           isPublic: isPublicBool,
         })
       );
 
-      await persistUserGameToCloudAndCache(db, user, gameToSave, {
-        existingGame: initialGame,
+      const saved = await persistUserGameToCloudAndCache(db, user, gameToSave, {
+        existingGame: creatingNew ? undefined : initialGame,
       });
+      if (saved?.id) {
+        setActiveGame((prev) => ({
+          ...prev,
+          id: saved.id,
+        }));
+      }
     } catch {
       // Offline / permission fallback — local state already updated
     } finally {
       savingGameRef.current = false;
+      setIsCreatingNewGame(false);
+      setPreviousGameBeforeNew(null);
       setScreen("menu");
     }
   };
@@ -431,6 +472,7 @@ export function PhaoDat({
   const timersRef = useRef<number[]>([]);
   const moldIntervalRef = useRef<number | null>(null);
   const moldEnteredAimRef = useRef<boolean>(false);
+  const roamingDogPosRef = useRef<{ x: number; dir: 1 | -1 }>({ x: -0.75, dir: 1 });
 
   const clearAllTimers = useCallback(() => {
     timersRef.current.forEach((id) => window.clearTimeout(id));
@@ -785,7 +827,7 @@ export function PhaoDat({
             window.clearInterval(moldIntervalRef.current);
             moldIntervalRef.current = null;
           }
-          scheduleTimeout(() => enterAimHeightStage(), 420);
+          scheduleTimeout(() => enterAimHeightStage(), 640);
         }
         return next;
       });
@@ -816,7 +858,7 @@ export function PhaoDat({
           window.clearInterval(moldIntervalRef.current);
           moldIntervalRef.current = null;
         }
-        scheduleTimeout(() => enterAimHeightStage(), 260);
+        scheduleTimeout(() => enterAimHeightStage(), 520);
       }
       return next;
     });
@@ -834,6 +876,8 @@ export function PhaoDat({
       specialEvent: activeTile?.specialEvent || null,
       allowBonus: answerBonusPoints,
       activePowerUp,
+      dogPosX: roamingDogPosRef.current.x,
+      dogWalkDir: roamingDogPosRef.current.dir,
     });
     setDropOutcome(outcome);
     setTurnPhase("DROPPING");
@@ -869,8 +913,15 @@ export function PhaoDat({
             : t
         )
       );
-      flashScoreDelta(activeTeamIdx, awarded > 0 ? `+${formatMeters(awarded)}` : "0.0 m");
-      if (outcome.isStraight && outcome.measuredMeters >= 7.5) {
+      flashScoreDelta(
+        activeTeamIdx,
+        awarded > 0
+          ? outcome.dogDodged
+            ? `+${formatMeters(awarded)} (×2!)`
+            : `+${formatMeters(awarded)}`
+          : "0.0 m"
+      );
+      if (outcome.dogDodged || (outcome.isStraight && outcome.measuredMeters >= 7.5)) {
         setConfettiActive(true);
         window.setTimeout(() => setConfettiActive(false), 2400);
       }
@@ -1023,9 +1074,19 @@ export function PhaoDat({
   if (screen === "setup") {
     return (
       <PhaoDatGameEditor
+        key={isCreatingNewGame ? `new_${activeGame.id}` : `edit_${activeGame.id}`}
         game={activeGame}
         onSave={handleSaveGame}
         onCancel={() => {
+          if (isCreatingNewGame && previousGameBeforeNew) {
+            setActiveGame(previousGameBeforeNew.game);
+            setHasCustomDeck(previousGameBeforeNew.hasCustomDeck);
+            setSelectedQuestionLimit(previousGameBeforeNew.questionLimit);
+            setIsCreatingNewGame(false);
+            setPreviousGameBeforeNew(null);
+            setScreen("menu");
+            return;
+          }
           if (initialGame?.editMode) {
             onViewChange("home", { __stepBack: true });
           } else {
@@ -1118,7 +1179,7 @@ export function PhaoDat({
           }}
           onStartGame={startNewGame}
           onBack={() => onViewChange("home", { __stepBack: true })}
-          onOpenGameSwitcher={() => setShowModeModal(true)}
+          onCreateNewGame={handleCreateNewGame}
           onOpenQuizEditor={() => setScreen("setup")}
         />
 
@@ -1957,6 +2018,9 @@ export function PhaoDat({
           =================================================== */}
           {turnPhase === "AIM_HEIGHT" && (
             <div className="h-full w-full flex flex-col justify-end items-center pt-1 pb-0.5 relative overflow-visible">
+              {/* DOG MODE: Village puppy happily walks around the courtyard while player picks 1..10! */}
+              {rolledMudPercent <= 0 && <CourtyardRoamingDog posRef={roamingDogPosRef} />}
+
               {/* REAL Team Character Holding Mud — Feet Planted Firmly on the Courtyard Bricks! */}
               <div className="flex-1 min-h-0 flex flex-col items-center justify-end relative z-20 -mb-2 sm:-mb-11 md:-mb-12 pointer-events-none">
                 <div
@@ -1973,6 +2037,7 @@ export function PhaoDat({
                     character={activeChar}
                     mud={selectedMud}
                     heightLevel={throwHeight}
+                    moldQuality={rolledMudPercent}
                     windSpeed={windSpeed}
                     windDir={windDir}
                     teamName={activeTeam?.name}

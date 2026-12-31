@@ -12,14 +12,12 @@ import {
   Eye,
   Folder,
   FolderOpen,
-  Gamepad2,
   HelpCircle,
   Library,
   Loader2,
   Play,
   Plus,
   Shuffle,
-  Trophy,
   Users,
   X,
 } from "lucide-react";
@@ -56,7 +54,7 @@ import {
   PhaoDatQuestion,
   phaoDatSfx,
 } from "./phaoDatData";
-import phaoDatLobbyBg from "../../assets/images/phao_dat_lobby_mud_bg_1798648490966.jpg";
+import phaoDatLobbyBg from "../../assets/images/phao_dat_lobby_2d_1798724177885.jpg";
 
 export type PhaoDatQuestionOrder = "ordered" | "random";
 
@@ -88,7 +86,7 @@ export interface PhaoDatTreasureLobbyProps {
   onRandomizeTeamAvatars: () => void;
   onStartGame: () => void;
   onBack: () => void;
-  onOpenGameSwitcher: () => void;
+  onCreateNewGame: () => void;
   onOpenQuizEditor: () => void;
 }
 
@@ -317,7 +315,7 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
   onRandomizeTeamAvatars,
   onStartGame,
   onBack,
-  onOpenGameSwitcher,
+  onCreateNewGame,
   onOpenQuizEditor,
 }) => {
   const [step, setStep] = useState<"setup" | "characters">("setup");
@@ -766,28 +764,14 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <MagneticButton
               type="button"
-              onClick={onOpenGameSwitcher}
-              className="px-3.5 sm:px-4 py-2 rounded-full bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 hover:brightness-105 text-[#0c2d57] font-black text-xs sm:text-sm border-2 border-white shadow-[0_6px_18px_rgba(180,83,9,0.3)] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Gamepad2 className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">Switch Game</span>
-            </MagneticButton>
-
-            <MagneticButton
-              type="button"
-              onClick={(e) => {
-                if (!hasQuestionsSelected) {
-                  openGamesPicker(e);
-                  return;
-                }
-                setShowPreviewModal(true);
+              onClick={() => {
+                phaoDatSfx.playSelect();
+                onCreateNewGame();
               }}
-              className="px-4 py-2 rounded-full bg-gradient-to-b from-[#1e3a8a] to-[#0f1f4b] hover:brightness-110 text-white font-black text-xs sm:text-sm shadow-[0_6px_18px_rgba(12,45,87,0.35)] border-2 border-sky-200/90 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="px-4 sm:px-5 py-2.5 rounded-2xl bg-gradient-to-b from-[#6f6cf8] to-[#5652ee] hover:from-[#7c79ff] hover:to-[#4f4ae8] text-white font-black text-xs sm:text-sm shadow-[0_6px_18px_rgba(86,82,238,0.42)] border border-indigo-200/50 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
-              <Trophy className="w-4 h-4 text-[#fde047] shrink-0" />
-              <span>
-                <RollingNumber value={questions.length} /> Questions
-              </span>
+              <Plus className="w-4 h-4 stroke-[2.8] shrink-0" />
+              <span>New Game</span>
             </MagneticButton>
 
             <FullscreenButton
@@ -802,7 +786,7 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
           className={`relative z-20 w-full mx-auto my-auto pt-2 pb-2 flex flex-col items-center transition-all duration-300 ${
             step === "characters"
               ? "max-w-[980px] xl:max-w-[1060px]"
-              : "max-w-[740px] xl:max-w-[780px]"
+              : "max-w-[830px] lg:max-w-[860px] xl:max-w-[900px]"
           }`}
         >
           <motion.div
@@ -833,7 +817,7 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
             initial={{ opacity: 0, y: 18, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={LISTENUP_SOFT}
-            className="w-full rounded-[32px] border-[3px] border-white/95 ring-4 ring-sky-300/80 shadow-[0_24px_64px_rgba(12,45,87,0.42),inset_0_2px_12px_rgba(255,255,255,0.88)] bg-gradient-to-b from-[#6ec6ff]/92 via-[#dff3ff]/94 to-[#b6e3ff]/95 backdrop-blur-md px-4 sm:px-6 pt-9 sm:pt-11 pb-5"
+            className="w-full rounded-[34px] border-[3px] border-white/95 ring-4 ring-sky-300/80 shadow-[0_24px_64px_rgba(12,45,87,0.42),inset_0_2px_12px_rgba(255,255,255,0.88)] bg-gradient-to-b from-[#6ec6ff]/90 via-[#dff3ff]/93 to-[#b6e3ff]/94 backdrop-blur-md px-5 sm:px-8 pt-10 sm:pt-12 pb-6 sm:pb-7"
           >
             <AnimatePresence mode="wait">
               {step === "setup" ? (
@@ -843,7 +827,7 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: -18 }}
                   transition={{ duration: 0.2 }}
-                  className="space-y-4"
+                  className="space-y-5"
                 >
                   {/* 1. NOTICEABLE SELECT QUESTIONS BANNER (No CHOOSE QUESTIONS label, no icon) */}
                   <div className="space-y-2">
@@ -901,7 +885,7 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
                       <VelocityTiltCard
                         active={hasQuestionsSelected}
                         onClick={openGamesPicker}
-                        className={`w-full px-5 sm:px-6 py-4 sm:py-5 rounded-[22px] border-[3px] text-left transition-all cursor-pointer flex flex-col gap-2.5 ${
+                        className={`w-full px-6 sm:px-7 py-5 sm:py-6 rounded-[24px] border-[3px] text-left transition-all cursor-pointer flex flex-col gap-3 ${
                           hasQuestionsSelected
                             ? "bg-gradient-to-r from-[#2563eb] via-[#1d4ed8] to-[#1e40af] text-white border-[#fde047] shadow-[0_10px_28px_rgba(29,78,216,0.42),inset_0_2px_6px_rgba(255,255,255,0.28)]"
                             : chooseQuestionsWarning
@@ -911,12 +895,12 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
                       >
                         <div className="flex items-center justify-between gap-4 w-full">
                           <div className="min-w-0">
-                            <div className="font-black text-lg sm:text-xl leading-tight tracking-tight truncate drop-shadow-[0_1px_1px_rgba(0,0,0,0.25)]">
+                            <div className="font-black text-xl sm:text-2xl leading-tight tracking-tight truncate drop-shadow-[0_1px_1px_rgba(0,0,0,0.25)]">
                               {hasQuestionsSelected
                                 ? activeDeckTitle || "Selected Questions"
                                 : "Select Questions"}
                             </div>
-                            <div className="text-xs sm:text-sm font-extrabold text-white/90 truncate mt-0.5">
+                            <div className="text-sm sm:text-[15px] font-extrabold text-white/90 truncate mt-1">
                               {hasQuestionsSelected
                                 ? `${questions.length} ${
                                     questions.length === 1 ? "question" : "questions"
@@ -931,7 +915,7 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
                             </div>
                           </div>
                           <span
-                            className={`px-4 sm:px-5 py-2 rounded-xl text-sm font-black whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 shadow-sm ${
+                            className={`px-5 sm:px-6 py-2.5 rounded-xl text-sm sm:text-base font-black whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 shadow-sm ${
                               hasQuestionsSelected
                                 ? "bg-white/20 hover:bg-white/30 text-white border border-white/35"
                                 : "bg-white text-[#c2410c] border-b-[3px] border-amber-200"
@@ -973,14 +957,14 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
                   </div>
 
                   {/* 2. GLOSSY SLIDERS PANEL (TEAMS 1-10, QUESTIONS dynamic max + Edit, GAME TIME) */}
-                  <div className="rounded-[24px] bg-white/90 border-2 border-white shadow-[inset_0_2px_10px_rgba(14,165,233,0.12)] px-4 sm:px-6 py-4 space-y-3">
+                  <div className="rounded-[26px] bg-white/92 border-2 border-white shadow-[inset_0_2px_10px_rgba(14,165,233,0.12)] px-5 sm:px-7 py-5 sm:py-6 space-y-4 sm:space-y-5">
                     {/* TEAMS Slider (1 to 10) */}
-                    <div className="flex items-center gap-3 sm:gap-5">
-                      <div className="w-[122px] sm:w-[144px] flex items-center gap-2.5 shrink-0">
-                        <div className="w-9 h-9 rounded-xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white shadow-sm flex items-center justify-center shrink-0">
-                          <Users className="w-4 h-4" />
+                    <div className="flex items-center gap-3.5 sm:gap-6">
+                      <div className="w-[130px] sm:w-[154px] flex items-center gap-3 shrink-0">
+                        <div className="w-10 h-10 rounded-xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white shadow-sm flex items-center justify-center shrink-0">
+                          <Users className="w-5 h-5" />
                         </div>
-                        <span className="font-black text-xs sm:text-sm tracking-wide text-[#0f295c] uppercase">
+                        <span className="font-black text-sm sm:text-[15px] tracking-wide text-[#0f295c] uppercase">
                           TEAMS
                         </span>
                       </div>
@@ -999,16 +983,16 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
                     </div>
 
                     {/* QUESTIONS Slider (Dynamic 1..questions.length, maxed on selection) + Edit button */}
-                    <div className="flex items-center gap-3 sm:gap-5">
-                      <div className="w-[122px] sm:w-[144px] flex items-center gap-2.5 shrink-0">
-                        <div className="w-9 h-9 rounded-xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white shadow-sm flex items-center justify-center shrink-0">
-                          <HelpCircle className="w-4 h-4" />
+                    <div className="flex items-center gap-3.5 sm:gap-6">
+                      <div className="w-[130px] sm:w-[154px] flex items-center gap-3 shrink-0">
+                        <div className="w-10 h-10 rounded-xl bg-gradient-to-b from-[#38bdf8] to-[#0284c7] text-white shadow-sm flex items-center justify-center shrink-0">
+                          <HelpCircle className="w-5 h-5" />
                         </div>
                         <div className="leading-tight">
-                          <div className="font-black text-xs sm:text-sm tracking-wide text-[#0f295c] uppercase">
+                          <div className="font-black text-sm sm:text-[15px] tracking-wide text-[#0f295c] uppercase">
                             QUESTIONS
                           </div>
-                          <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full bg-sky-100 text-[#0369a1] font-extrabold text-[10px] tabular-nums">
+                          <span className="inline-block mt-0.5 px-2.5 py-0.5 rounded-full bg-sky-100 text-[#0369a1] font-extrabold text-[11px] tabular-nums">
                             {hasQuestionsSelected ? `${perTeamCount} each` : "None selected"}
                           </span>
                         </div>
@@ -1028,9 +1012,9 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
                         type="button"
                         whileTap={{ scale: 0.94 }}
                         onClick={onOpenQuizEditor}
-                        className="shrink-0 px-3.5 py-2 rounded-xl bg-gradient-to-b from-[#38bdf8] via-[#0284c7] to-[#0369a1] hover:brightness-105 text-white font-black text-xs sm:text-sm border-b-[3px] border-[#0c4a6e] shadow-md inline-flex items-center gap-1.5 cursor-pointer"
+                        className="shrink-0 px-4 py-2.5 rounded-xl bg-gradient-to-b from-[#38bdf8] via-[#0284c7] to-[#0369a1] hover:brightness-105 text-white font-black text-xs sm:text-sm border-b-[3px] border-[#0c4a6e] shadow-md inline-flex items-center gap-1.5 cursor-pointer"
                       >
-                        <Edit3 className="w-3.5 h-3.5" />
+                        <Edit3 className="w-4 h-4" />
                         <span>Edit</span>
                       </motion.button>
                     </div>
@@ -1064,7 +1048,7 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
                         setActiveTeamSlot(0);
                         setStep("characters");
                       }}
-                      className={`min-w-[220px] sm:min-w-[250px] px-8 py-3 rounded-full font-black text-base sm:text-lg border-[3px] inline-flex items-center justify-center gap-2 cursor-pointer transition-all ${
+                      className={`min-w-[240px] sm:min-w-[280px] px-9 py-3.5 rounded-full font-black text-lg sm:text-xl border-[3px] inline-flex items-center justify-center gap-2.5 cursor-pointer transition-all ${
                         hasQuestionsSelected
                           ? "bg-gradient-to-b from-[#3b82f6] via-[#1d4ed8] to-[#1e40af] text-white border-[#fde047] shadow-[0_10px_28px_rgba(29,78,216,0.45),inset_0_2px_4px_rgba(255,255,255,0.4)]"
                           : "bg-gradient-to-b from-slate-400 to-slate-500 text-white/95 border-white/80 shadow-md"

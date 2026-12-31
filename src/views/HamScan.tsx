@@ -41,6 +41,9 @@ import {
   UserCheck,
   UserX,
   Lock,
+  ScanLine,
+  ZoomIn,
+  FileText,
 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import Confetti from "react-confetti";
@@ -408,6 +411,19 @@ function convertDojoClassesToHamScan(dojoList: DojoClass[]): {
   return { classes: hsClasses, students: hsStudents };
 }
 
+type HamScanRemoteCommandType =
+  | "reveal"
+  | "next"
+  | "prev"
+  | "reset"
+  | "podium"
+  | "continue"
+  | "close-podium"
+  | "fullscreen-on"
+  | "fullscreen-off"
+  | "image-fullscreen-on"
+  | "image-fullscreen-off";
+
 interface CloudRoomState {
   roomCode: string;
   classId?: string;
@@ -417,11 +433,16 @@ interface CloudRoomState {
   activeQuestion: {
     id: string;
     text: string;
+    imageUrl?: string;
     options: Record<AnswerChoice, string>;
+    optionImages?: Partial<Record<AnswerChoice, string>>;
     correctAnswer: AnswerChoice;
   };
   revealed: boolean;
   showPodium?: boolean;
+  questionFullScreen?: boolean;
+  fullscreenImageUrl?: string | null;
+  fullscreenImageLabel?: string | null;
   students: {
     id: string;
     name: string;
@@ -434,8 +455,10 @@ interface CloudRoomState {
   phoneJoinedAt?: number;
   lastPhonePingAt?: number;
   remoteCommand?: {
-    type: "reveal" | "next" | "prev" | "reset" | "podium" | "continue" | "close-podium";
+    type: HamScanRemoteCommandType;
     nonce: number;
+    imageUrl?: string;
+    imageLabel?: string;
   } | null;
 }
 
@@ -1016,6 +1039,10 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   const [showPodiumOverlay, setShowPodiumOverlay] = useState<boolean>(false);
   const [isQuizEndedForPodium, setIsQuizEndedForPodium] = useState<boolean>(false);
   const [isQuestionOnlyFullScreen, setIsQuestionOnlyFullScreen] = useState<boolean>(false);
+  const [hostFullscreenImage, setHostFullscreenImage] = useState<{
+    url: string;
+    label?: string;
+  } | null>(null);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const soundEnabledRef = useRef<boolean>(true);
   soundEnabledRef.current = soundEnabled;
@@ -1596,12 +1623,37 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   currentQuestionResultRef.current = currentQuestionResult;
   const showPodiumOverlayRef = useRef<boolean>(showPodiumOverlay);
   showPodiumOverlayRef.current = showPodiumOverlay;
+  const isQuestionOnlyFullScreenRef = useRef<boolean>(isQuestionOnlyFullScreen);
+  isQuestionOnlyFullScreenRef.current = isQuestionOnlyFullScreen;
+  const hostFullscreenImageRef = useRef<{ url: string; label?: string } | null>(hostFullscreenImage);
+  hostFullscreenImageRef.current = hostFullscreenImage;
   const handleToggleRevealRef = useRef(handleToggleReveal);
   handleToggleRevealRef.current = handleToggleReveal;
   const handleOpenPodiumRef = useRef(handleOpenPodiumOverlay);
   handleOpenPodiumRef.current = handleOpenPodiumOverlay;
   const handleContinueNextRef = useRef(handleContinueToNextQuestion);
   handleContinueNextRef.current = handleContinueToNextQuestion;
+
+  // Clear host full-screen image lightbox when switching questions or opening overlays
+  useEffect(() => {
+    setHostFullscreenImage(null);
+  }, [currentQuestionIndex, showRevealOverlay, showPodiumOverlay, hostStage]);
+
+  // Allow Escape key to dismiss host full-screen image or exit full-screen question presentation
+  useEffect(() => {
+    if (isPhoneScannerMode) return;
+    if (!hostFullscreenImage && !isQuestionOnlyFullScreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (hostFullscreenImageRef.current) {
+        setHostFullscreenImage(null);
+      } else if (isQuestionOnlyFullScreenRef.current) {
+        setIsQuestionOnlyFullScreen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isPhoneScannerMode, hostFullscreenImage, isQuestionOnlyFullScreen]);
 
   const activeClassIdRef = useRef<string>("");
   activeClassIdRef.current = activeClass?.id || selectedClassId || "";
@@ -1610,6 +1662,18 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     (override?: Partial<CloudRoomState>): Partial<CloudRoomState> | null => {
       const q = activeQuestionRef.current;
       if (!q || !roomCode) return null;
+      const cleanOptionImages: Partial<Record<AnswerChoice, string>> = {};
+      if (q.optionImages) {
+        (["A", "B", "C", "D"] as AnswerChoice[]).forEach((letter) => {
+          const val = q.optionImages?.[letter];
+          if (typeof val === "string" && val.trim()) {
+            cleanOptionImages[letter] = val.trim();
+          }
+        });
+      }
+      const cleanQuestionImg =
+        typeof q.imageUrl === "string" && q.imageUrl.trim() ? q.imageUrl.trim() : "";
+
       return {
         roomCode,
         classId: activeClassIdRef.current || undefined,
@@ -1619,11 +1683,18 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         activeQuestion: {
           id: q.id,
           text: q.text,
+          ...(cleanQuestionImg ? { imageUrl: cleanQuestionImg } : {}),
           options: q.options,
+          ...(Object.keys(cleanOptionImages).length > 0
+            ? { optionImages: cleanOptionImages }
+            : {}),
           correctAnswer: q.correctAnswer,
         },
         revealed: currentQuestionResultRef.current.revealed,
         showPodium: showPodiumOverlayRef.current,
+        questionFullScreen: isQuestionOnlyFullScreenRef.current,
+        fullscreenImageUrl: hostFullscreenImageRef.current?.url || null,
+        fullscreenImageLabel: hostFullscreenImageRef.current?.label || null,
         students: classStudentsRef.current.map((s) => ({
           id: s.id,
           name: s.name,
@@ -1715,7 +1786,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   // ============================================================================
   // HOST REAL-TIME MULTI-TIER SYNC (Direct Wi-Fi / 4G-5G Hotspot P2P -> /ws/hamscan -> HTTP/Firestore Fallback)
   // ============================================================================
-  // 1. Host publishes question, roster, stage, reveal, or podium changes (NEVER triggered by incoming scans to prevent write storms!)
+  // 1. Host publishes question, roster, stage, reveal, full-screen, or podium changes (NEVER triggered by incoming scans to prevent write storms!)
   useEffect(() => {
     if (isPhoneScannerMode || !activeQuestion || !roomCode) return;
     pushHostStateToPeers({ includeHttpFallback: true });
@@ -1728,6 +1799,8 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
     activeQuestion,
     currentQuestionResult.revealed,
     showPodiumOverlay,
+    isQuestionOnlyFullScreen,
+    hostFullscreenImage,
     classStudents,
     pushHostStateToPeers,
   ]);
@@ -2024,25 +2097,58 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         lastProcessedCommandNonceRef.current = data.remoteCommand.nonce;
         const cmd = data.remoteCommand.type;
         if (cmd === "reveal") {
+          setHostFullscreenImage(null);
           handleToggleRevealRef.current(true);
         } else if (cmd === "podium") {
+          setHostFullscreenImage(null);
           handleOpenPodiumRef.current();
         } else if (cmd === "close-podium") {
           setShowPodiumOverlay(false);
         } else if (cmd === "continue") {
+          setHostFullscreenImage(null);
           handleContinueNextRef.current();
         } else if (cmd === "next") {
+          setHostFullscreenImage(null);
           setShowRevealOverlay(false);
           setShowPodiumOverlay(false);
           setCurrentQuestionIndex((prev) =>
             Math.min(effectiveQuestionsLenRef.current - 1, prev + 1)
           );
         } else if (cmd === "prev") {
+          setHostFullscreenImage(null);
           setShowRevealOverlay(false);
           setShowPodiumOverlay(false);
           setCurrentQuestionIndex((prev) => Math.max(0, prev - 1));
         } else if (cmd === "reset") {
+          setHostFullscreenImage(null);
           handleClearResponsesRef.current();
+        } else if (cmd === "fullscreen-on") {
+          if (hostStageRef.current === "qr-lobby") {
+            setHostStage("live-quiz");
+            setIsScannerModalOpen(false);
+            setIsRosterFullscreenOverlay(false);
+          }
+          setIsQuestionOnlyFullScreen(true);
+        } else if (cmd === "fullscreen-off") {
+          setIsQuestionOnlyFullScreen(false);
+        } else if (cmd === "image-fullscreen-on") {
+          const imgUrl =
+            typeof data.remoteCommand.imageUrl === "string"
+              ? data.remoteCommand.imageUrl.trim()
+              : "";
+          if (imgUrl) {
+            if (hostStageRef.current === "qr-lobby") {
+              setHostStage("live-quiz");
+              setIsScannerModalOpen(false);
+              setIsRosterFullscreenOverlay(false);
+            }
+            setHostFullscreenImage({
+              url: imgUrl,
+              label: data.remoteCommand.imageLabel || undefined,
+            });
+          }
+        } else if (cmd === "image-fullscreen-off") {
+          setHostFullscreenImage(null);
         }
       }
     },
@@ -4654,10 +4760,18 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   isDraggingSplit ? "select-none cursor-col-resize" : ""
                 }`}
               >
-                {/* Left Panel: Dynamically Scaled Projector Question & Answer Stage (Expands 100% in Full Screen) */}
+                {/* Left Panel: Dynamically Scaled Projector Question & Answer Stage (True Full-Screen Viewport Mode when toggled from Host or Scanning Phone) */}
                 <div
-                  style={{ width: isQuestionOnlyFullScreen ? "100%" : `${questionSplitPct}%` }}
-                  className="max-xl:!w-full bg-white border border-slate-200 rounded-3xl p-5 sm:p-7 lg:p-9 shadow-2xs flex flex-col justify-between gap-6 transition-[padding,width] duration-150 min-w-0"
+                  style={
+                    isQuestionOnlyFullScreen
+                      ? undefined
+                      : { width: `${questionSplitPct}%` }
+                  }
+                  className={
+                    isQuestionOnlyFullScreen
+                      ? "fixed inset-0 z-40 w-screen h-screen bg-white p-5 sm:p-8 lg:p-10 flex flex-col justify-between gap-6 overflow-y-auto"
+                      : "max-xl:!w-full bg-white border border-slate-200 rounded-3xl p-5 sm:p-7 lg:p-9 shadow-2xs flex flex-col justify-between gap-6 transition-[padding,width] duration-150 min-w-0"
+                  }
                 >
                   <div className="flex-1 flex flex-col justify-between gap-6">
                     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -4665,6 +4779,63 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                         <span className="px-3.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 font-mono text-xs sm:text-sm font-bold uppercase tracking-wider">
                           Question {currentQuestionIndex + 1} of {effectiveQuestions.length}
                         </span>
+                        {isQuestionOnlyFullScreen && (
+                          <div className="hidden sm:flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                persistCurrentQuizHistorySnapshot();
+                                setShowRevealOverlay(false);
+                                setShowPodiumOverlay(false);
+                                setIsQuizEndedForPodium(false);
+                                playQuestionChangeSound(soundEnabled);
+                                setCurrentQuestionIndex((p) => Math.max(0, p - 1));
+                              }}
+                              disabled={currentQuestionIndex === 0}
+                              className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+                            >
+                              <ChevronLeft size={14} />
+                              <span>Prev</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                unlockHamScanAudio();
+                                handleToggleReveal(true);
+                              }}
+                              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                                currentQuestionResult.revealed
+                                  ? "bg-emerald-600 hover:bg-emerald-500 text-white"
+                                  : "bg-amber-500 hover:bg-amber-400 text-slate-950"
+                              }`}
+                            >
+                              <Eye size={14} />
+                              <span>
+                                {!currentQuestionResult.revealed
+                                  ? "Reveal Answer"
+                                  : "Student Answers"}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                persistCurrentQuizHistorySnapshot();
+                                setShowRevealOverlay(false);
+                                setShowPodiumOverlay(false);
+                                setIsQuizEndedForPodium(false);
+                                playQuestionChangeSound(soundEnabled);
+                                setCurrentQuestionIndex((p) =>
+                                  Math.min(effectiveQuestions.length - 1, p + 1)
+                                );
+                              }}
+                              disabled={currentQuestionIndex >= effectiveQuestions.length - 1}
+                              className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+                            >
+                              <span>Next</span>
+                              <ChevronRight size={14} />
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -4695,7 +4866,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                             <Maximize2 size={15} />
                           )}
                           <span>
-                            {isQuestionOnlyFullScreen ? "Show Students" : "Full Screen"}
+                            {isQuestionOnlyFullScreen ? "Exit Full Screen" : "Full Screen"}
                           </span>
                         </button>
                       </div>
@@ -4750,12 +4921,31 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                         <div className="py-2 sm:py-3 px-1 space-y-4">
                           {questionImgUrl && (
                             <div className="flex justify-center">
-                              <img
-                                src={questionImgUrl}
-                                alt={questionPromptText || `Question ${currentQuestionIndex + 1}`}
-                                style={{ maxHeight: `${Math.round(250 * questionScale)}px` }}
-                                className="max-w-full object-contain rounded-2xl border border-slate-100 bg-slate-50/60 p-2 shadow-2xs select-none"
-                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setHostFullscreenImage({
+                                    url: questionImgUrl,
+                                    label:
+                                      questionPromptText ||
+                                      `Question ${currentQuestionIndex + 1}`,
+                                  })
+                                }
+                                title="Click to view image full screen"
+                                className="group relative rounded-2xl border border-slate-200/90 hover:border-blue-400 bg-slate-50/70 p-2 shadow-2xs transition cursor-zoom-in"
+                              >
+                                <img
+                                  src={questionImgUrl}
+                                  alt={questionPromptText || `Question ${currentQuestionIndex + 1}`}
+                                  referrerPolicy="no-referrer"
+                                  style={{ maxHeight: `${Math.round(250 * questionScale)}px` }}
+                                  className="max-w-full object-contain rounded-xl select-none"
+                                />
+                                <span className="absolute bottom-3 right-3 px-2.5 py-1 rounded-lg bg-slate-900/75 text-white text-xs font-bold flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                  <ZoomIn size={13} />
+                                  <span>Full Screen</span>
+                                </span>
+                              </button>
                             </div>
                           )}
                           {questionPromptText && (
@@ -4833,17 +5023,33 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
 
                                     <div className="flex-1 min-w-0 flex flex-col sm:flex-row items-center gap-3">
                                       {optImageUrl && (
-                                        <div className="flex items-center justify-center bg-white/90 border border-slate-200/80 rounded-2xl p-2 shadow-2xs shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setHostFullscreenImage({
+                                              url: optImageUrl,
+                                              label: optDisplayText
+                                                ? `Option ${letter} · ${optDisplayText}`
+                                                : `Option ${letter}`,
+                                            })
+                                          }
+                                          title={`Click to view Option ${letter} image full screen`}
+                                          className="group relative flex items-center justify-center bg-white/90 border border-slate-200/80 hover:border-blue-400 rounded-2xl p-2 shadow-2xs shrink-0 transition cursor-zoom-in"
+                                        >
                                           <img
                                             src={optImageUrl}
                                             alt={optDisplayText || `Option ${letter}`}
+                                            referrerPolicy="no-referrer"
                                             style={{
                                               height: `${Math.round(112 * questionScale)}px`,
                                               width: `${Math.round(112 * questionScale)}px`,
                                             }}
                                             className="object-contain select-none"
                                           />
-                                        </div>
+                                          <span className="absolute bottom-1.5 right-1.5 p-1 rounded-md bg-slate-900/75 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                                            <ZoomIn size={12} />
+                                          </span>
+                                        </button>
                                       )}
                                       {optDisplayText && (
                                         <div
@@ -5160,6 +5366,51 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
                   soundEnabled={soundEnabled}
                 />
               )}
+              {/* FULL-SCREEN IMAGE LIGHTBOX ON HOST LAPTOP (Triggered from Host click OR Scanning Phone tap) */}
+              {hostFullscreenImage && (
+                <div
+                  onClick={() => setHostFullscreenImage(null)}
+                  className="fixed inset-0 z-[60] bg-slate-950/95 backdrop-blur-md flex flex-col justify-between p-4 sm:p-8 select-none"
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex items-center justify-between gap-4 shrink-0"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-mono font-bold uppercase tracking-wider text-slate-400">
+                        Question {currentQuestionIndex + 1} of {effectiveQuestions.length}
+                      </div>
+                      {hostFullscreenImage.label && (
+                        <div className="text-base sm:text-xl font-extrabold text-white truncate">
+                          {hostFullscreenImage.label}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setHostFullscreenImage(null)}
+                      className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-sm font-bold flex items-center gap-2 transition cursor-pointer shrink-0 whitespace-nowrap"
+                    >
+                      <X size={18} />
+                      <span>Close Image</span>
+                    </button>
+                  </div>
+
+                  <div className="flex-1 min-h-0 flex items-center justify-center py-4">
+                    <img
+                      src={hostFullscreenImage.url}
+                      alt={hostFullscreenImage.label || "Full screen question image"}
+                      referrerPolicy="no-referrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="max-w-[94vw] max-h-[82vh] w-auto h-auto object-contain rounded-2xl shadow-2xl bg-black/30"
+                    />
+                  </div>
+
+                  <div className="text-center text-xs font-medium text-slate-400 shrink-0">
+                    Click outside or press Esc to return to the question
+                  </div>
+                </div>
+              )}
             </div>
           );
         })()}
@@ -5207,6 +5458,13 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   onExitPhoneMode,
 }) => {
   const [roomState, setRoomState] = useState<CloudRoomState | null>(null);
+  const [phoneViewMode, setPhoneViewMode] = useState<"question" | "camera">("question");
+  const [localHostFullScreen, setLocalHostFullScreen] = useState<boolean>(false);
+  const [phoneFullscreenImage, setPhoneFullscreenImage] = useState<{
+    url: string;
+    label?: string;
+  } | null>(null);
+  const [phoneImageZoomed, setPhoneImageZoomed] = useState<boolean>(false);
   const [localResponses, setLocalResponses] = useState<Record<string, ScannedResponse>>({});
   const [localRevealed, setLocalRevealed] = useState<boolean>(false);
   const [localStudentsRevealed, setLocalStudentsRevealed] = useState<boolean>(false);
@@ -5248,6 +5506,8 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const lastBeepRef = useRef<number>(0);
   const activeQuestionIdRef = useRef<string>("");
+  const lastLocalFsToggleAtRef = useRef<number>(0);
+  const lastLocalImageToggleAtRef = useRef<number>(0);
   const cameraZoomRef = useRef<number>(DEFAULT_CAMERA_ZOOM);
   cameraZoomRef.current = cameraZoom;
   const hwZoomCapsRef = useRef<HardwareZoomCaps>(hwZoomCaps);
@@ -5334,6 +5594,26 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     if (typeof incoming.showPodium === "boolean") {
       setLocalShowPodium(incoming.showPodium);
     }
+    if (
+      typeof incoming.questionFullScreen === "boolean" &&
+      Date.now() - lastLocalFsToggleAtRef.current > 850
+    ) {
+      setLocalHostFullScreen(incoming.questionFullScreen);
+    }
+    if (
+      "fullscreenImageUrl" in incoming &&
+      Date.now() - lastLocalImageToggleAtRef.current > 850
+    ) {
+      if (typeof incoming.fullscreenImageUrl === "string" && incoming.fullscreenImageUrl.trim()) {
+        setPhoneFullscreenImage({
+          url: incoming.fullscreenImageUrl.trim(),
+          label: incoming.fullscreenImageLabel || undefined,
+        });
+      } else {
+        setPhoneFullscreenImage(null);
+        setPhoneImageZoomed(false);
+      }
+    }
     const nextQId = incoming.activeQuestion?.id || "";
     if (nextQId && activeQuestionIdRef.current && nextQId !== activeQuestionIdRef.current) {
       activeQuestionIdRef.current = nextQId;
@@ -5341,6 +5621,9 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
       setLocalRevealed(Boolean(incoming.revealed));
       setLocalStudentsRevealed(false);
       setLocalShowPodium(Boolean(incoming.showPodium));
+      setPhoneFullscreenImage(null);
+      setPhoneImageZoomed(false);
+      setPhoneViewMode("question");
       setLastScannedBanner(null);
       stickyDetectionsMapRef.current.clear();
       confirmBufferRef.current.clear();
@@ -5483,8 +5766,24 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     };
   }, [roomCode, applyIncomingRoomStateOnPhone]);
 
-  // 2. Start Rear Smartphone Camera (High-Res 1080p for crisp 0.5x–24x zoom scanning)
+  // 2. Start Rear Smartphone Camera ONLY when teacher clicks Scan (phoneViewMode === "camera")
   useEffect(() => {
+    if (phoneViewMode !== "camera") {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
+      }
+      setCameraError(null);
+      setDetections([]);
+      setStickyDetections([]);
+      stickyDetectionsMapRef.current.clear();
+      confirmBufferRef.current.clear();
+      return;
+    }
+
     let cancelled = false;
     setCameraError(null);
     setCameraZoom(DEFAULT_CAMERA_ZOOM);
@@ -5548,7 +5847,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
         streamRef.current = null;
       }
     };
-  }, [facingMode, cameraReloadKey]);
+  }, [phoneViewMode, facingMode, cameraReloadKey]);
 
   // Apply native hardware optical/sensor zoom whenever cameraZoom changes
   useEffect(() => {
@@ -5560,6 +5859,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
 
   // Track viewport size for exact video transform & AR overlay alignment across all zoom levels
   useEffect(() => {
+    if (phoneViewMode !== "camera") return;
     const el = viewportRef.current;
     if (!el) return;
     const syncSize = () => {
@@ -5576,7 +5876,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     }
     window.addEventListener("resize", syncSize);
     return () => window.removeEventListener("resize", syncSize);
-  }, []);
+  }, [phoneViewMode]);
 
   useEffect(() => {
     return () => {
@@ -5618,7 +5918,9 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   const activeQ = roomState?.activeQuestion || {
     id: fallbackQuestion.id,
     text: fallbackQuestion.text,
+    imageUrl: fallbackQuestion.imageUrl,
     options: fallbackQuestion.options,
+    optionImages: fallbackQuestion.optionImages,
     correctAnswer: fallbackQuestion.correctAnswer,
   };
 
@@ -5782,9 +6084,11 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   pushFaceSnapshotsToHostRef.current = pushFaceSnapshotsToHost;
 
   const sendRemoteCommand = (
-    type: "reveal" | "next" | "prev" | "reset" | "podium" | "continue" | "close-podium"
+    type: HamScanRemoteCommandType,
+    extra?: { imageUrl?: string; imageLabel?: string }
   ) => {
     if (!roomCode) return;
+    const now = Date.now();
     if (type === "reveal") {
       if (localRevealed) {
         setLocalStudentsRevealed(true);
@@ -5793,28 +6097,56 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
         setLocalStudentsRevealed(false);
       }
       setLocalShowPodium(false);
+      setPhoneFullscreenImage(null);
+      setPhoneImageZoomed(false);
     } else if (type === "podium") {
       setLocalShowPodium(true);
+      setPhoneFullscreenImage(null);
+      setPhoneImageZoomed(false);
     } else if (type === "close-podium") {
       setLocalShowPodium(false);
     } else if (type === "continue" || type === "next" || type === "prev") {
       setLocalRevealed(false);
       setLocalStudentsRevealed(false);
       setLocalShowPodium(false);
+      setPhoneFullscreenImage(null);
+      setPhoneImageZoomed(false);
+      setPhoneViewMode("question");
     } else if (type === "reset") {
       setLocalRevealed(false);
       setLocalStudentsRevealed(false);
       setLocalShowPodium(false);
+      setPhoneFullscreenImage(null);
+      setPhoneImageZoomed(false);
       setLocalResponses({});
       activeResponsesRef.current = {};
       setLastScannedBanner(null);
       stickyDetectionsMapRef.current.clear();
       setStickyDetections([]);
+    } else if (type === "fullscreen-on") {
+      lastLocalFsToggleAtRef.current = now;
+      setLocalHostFullScreen(true);
+    } else if (type === "fullscreen-off") {
+      lastLocalFsToggleAtRef.current = now;
+      setLocalHostFullScreen(false);
+    } else if (type === "image-fullscreen-on" && extra?.imageUrl) {
+      lastLocalImageToggleAtRef.current = now;
+      setPhoneImageZoomed(false);
+      setPhoneFullscreenImage({
+        url: extra.imageUrl,
+        label: extra.imageLabel,
+      });
+    } else if (type === "image-fullscreen-off") {
+      lastLocalImageToggleAtRef.current = now;
+      setPhoneFullscreenImage(null);
+      setPhoneImageZoomed(false);
     }
-    const now = Date.now();
-    const remoteCommand = {
+
+    const remoteCommand: NonNullable<CloudRoomState["remoteCommand"]> = {
       type,
       nonce: now,
+      ...(extra?.imageUrl ? { imageUrl: extra.imageUrl } : {}),
+      ...(extra?.imageLabel ? { imageLabel: extra.imageLabel } : {}),
     };
 
     // Tier 1 & 2: Instant P2P / WebSocket remote control
@@ -5859,8 +6191,34 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
     }
   };
 
-  // 3. Real-Time 6x6 HamTag Optical Recognition Loop (Non-Overlapping rAF-Paced Fast Scanner)
+  const handleToggleHostFullScreen = () => {
+    sendRemoteCommand(localHostFullScreen ? "fullscreen-off" : "fullscreen-on");
+  };
+
+  const handleOpenFullscreenImage = (url: string, label?: string) => {
+    const cleanUrl = url.trim();
+    if (!cleanUrl) return;
+    sendRemoteCommand("image-fullscreen-on", {
+      imageUrl: cleanUrl,
+      imageLabel: label,
+    });
+  };
+
+  const handleCloseFullscreenImage = () => {
+    sendRemoteCommand("image-fullscreen-off");
+  };
+
+  const handleOpenCameraScanner = () => {
+    if (phoneFullscreenImage) {
+      sendRemoteCommand("image-fullscreen-off");
+    }
+    setShowManualSheet(false);
+    setPhoneViewMode("camera");
+  };
+
+  // 3. Real-Time 6x6 HamTag Optical Recognition Loop (Runs ONLY while Camera Scanner is open)
   useEffect(() => {
+    if (phoneViewMode !== "camera") return;
     let cancelled = false;
     let rafId = 0;
     let lastScanTs = 0;
@@ -6153,7 +6511,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
         bannerTimeoutRef.current = null;
       }
     };
-  }, []);
+  }, [phoneViewMode]);
 
   // Compact top-bar scan counters (only counting assigned class students when roster is loaded)
   const { scannedCount, correctCount, incorrectCount } = useMemo(() => {
@@ -6184,96 +6542,351 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
   }, [activeResponses, activeStudents, correctAnswerUpper]);
   const totalCount = activeStudents.length;
 
+  // Parse question & option media identically to Host stage
+  const phoneQHasMediaUrl = isMediaUrlValue(activeQ.text);
+  const phoneQParsed = splitEmbeddedMediaString(activeQ.text);
+  const phoneQuestionImgUrl =
+    activeQ.imageUrl || (phoneQHasMediaUrl ? activeQ.text.trim() : phoneQParsed.media);
+  const phoneQuestionPromptText = phoneQHasMediaUrl
+    ? ""
+    : phoneQParsed.media
+    ? phoneQParsed.text
+    : activeQ.text;
+  const phoneAllLetters: AnswerChoice[] = ["A", "B", "C", "D"];
+  const phoneNonEmptyLetters = phoneAllLetters.filter((letter) => {
+    const rawText = (activeQ.options?.[letter] || "").trim();
+    const rawImg = (activeQ.optionImages?.[letter] || "").trim();
+    return Boolean(rawText || rawImg);
+  });
+  const phoneVisibleLetters =
+    phoneNonEmptyLetters.length > 0 ? phoneNonEmptyLetters : phoneAllLetters;
+
+  const phoneAnswerCounts = useMemo(() => {
+    const counts: Record<AnswerChoice, number> = { A: 0, B: 0, C: 0, D: 0 };
+    Object.values(activeResponses).forEach((r) => {
+      const a = String(r.answer || "").toUpperCase() as AnswerChoice;
+      if (a in counts) counts[a]++;
+    });
+    return counts;
+  }, [activeResponses]);
+
+  const currentQNumber = (roomState?.questionIndex ?? 0) + 1;
+  const totalQNumber = roomState?.totalQuestions ?? 1;
+
   return (
     <div className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col justify-between select-none overflow-hidden">
       {/* Compact Mobile Top Bar */}
-      <div className="px-4 py-3 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+      <div className="px-3.5 py-2.5 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <button
-            onClick={onExitPhoneMode}
-            className="p-2 rounded-xl bg-slate-800 text-slate-200 cursor-pointer"
-            title="Exit Mobile Scanner"
-          >
-            <ArrowLeft size={18} />
-          </button>
+          {phoneViewMode === "camera" ? (
+            <button
+              type="button"
+              onClick={() => setPhoneViewMode("question")}
+              className="min-h-[40px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+              title="Back to Question View"
+            >
+              <ArrowLeft size={16} />
+              <span>Question</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onExitPhoneMode}
+              className="min-w-[40px] min-h-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
+              title="Exit Mobile Scanner"
+              aria-label="Exit Mobile Scanner"
+            >
+              <ArrowLeft size={18} />
+            </button>
+          )}
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono font-bold text-emerald-400">
-                ROOM {roomCode}
-              </span>
-              <span className="text-xs text-slate-400">·</span>
-              <span className="text-xs font-mono font-bold text-white tabular-nums">
-                Q{(roomState?.questionIndex ?? 0) + 1}/{roomState?.totalQuestions ?? 1}
+            <div className="flex items-center gap-1.5 text-xs font-mono font-bold">
+              <span className="text-emerald-400">ROOM {roomCode}</span>
+              <span className="text-slate-500">·</span>
+              <span className="text-white tabular-nums">
+                Q{currentQNumber}/{totalQNumber}
               </span>
             </div>
-            <div className="text-xs font-semibold text-slate-200 truncate">
-              {activeQ.text}
+            <div className="text-[11px] font-medium text-slate-400 tabular-nums truncate">
+              {scannedCount}/{totalCount} scanned
+              {phoneViewMode === "camera" && phoneQuestionPromptText
+                ? ` · ${phoneQuestionPromptText}`
+                : ""}
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Host Laptop Full-Screen Question Toggle */}
           <button
             type="button"
-            onClick={() => {
-              setCameraError(null);
-              setIsRefreshingCamera(true);
-              setCameraReloadKey((k) => k + 1);
-              window.setTimeout(() => setIsRefreshingCamera(false), 600);
-            }}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition cursor-pointer"
-            title="Refresh camera"
-            aria-label="Refresh camera"
-          >
-            <RefreshCw size={16} className={isRefreshingCamera ? "animate-spin" : ""} />
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              setFacingMode((prev) => (prev === "environment" ? "user" : "environment"))
-            }
-            className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer"
+            onClick={handleToggleHostFullScreen}
+            className={`min-h-[40px] px-3 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+              localHostFullScreen
+                ? "bg-blue-600 hover:bg-blue-500 border-blue-400 text-white shadow-sm"
+                : "bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-100"
+            }`}
             title={
-              facingMode === "environment" ? "Switch to front camera" : "Switch to back camera"
-            }
-            aria-label={
-              facingMode === "environment" ? "Switch to front camera" : "Switch to back camera"
+              localHostFullScreen
+                ? "Exit Full Screen on Host Laptop"
+                : "Show Question Full Screen on Host Laptop"
             }
           >
-            <SwitchCamera size={16} className="text-sky-400" />
-            <span>{facingMode === "environment" ? "Back" : "Front"}</span>
+            {localHostFullScreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+            <span>{localHostFullScreen ? "Exit Full" : "Full Screen"}</span>
           </button>
+
+          {phoneViewMode === "camera" && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setCameraError(null);
+                  setIsRefreshingCamera(true);
+                  setCameraReloadKey((k) => k + 1);
+                  window.setTimeout(() => setIsRefreshingCamera(false), 600);
+                }}
+                className="min-w-[40px] min-h-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center transition cursor-pointer"
+                title="Refresh camera"
+                aria-label="Refresh camera"
+              >
+                <RefreshCw size={16} className={isRefreshingCamera ? "animate-spin" : ""} />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setFacingMode((prev) => (prev === "environment" ? "user" : "environment"))
+                }
+                className="min-w-[40px] min-h-[40px] px-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer"
+                title={
+                  facingMode === "environment" ? "Switch to front camera" : "Switch to back camera"
+                }
+                aria-label={
+                  facingMode === "environment" ? "Switch to front camera" : "Switch to back camera"
+                }
+              >
+                <SwitchCamera size={16} className="text-sky-400" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setHideNamesOnScanner((prev) => !prev)}
+                className={`min-w-[40px] min-h-[40px] rounded-xl border flex items-center justify-center transition cursor-pointer ${
+                  hideNamesOnScanner
+                    ? "bg-amber-400/20 border-amber-400/60 text-amber-300"
+                    : "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700"
+                }`}
+                title={
+                  hideNamesOnScanner
+                    ? "Show student names"
+                    : "Hide student names (show only card number and answer)"
+                }
+                aria-label={hideNamesOnScanner ? "Show student names" : "Hide student names"}
+              >
+                {hideNamesOnScanner ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </>
+          )}
+
           <button
             type="button"
             onClick={() => setSoundEnabled(!soundEnabled)}
-            className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition cursor-pointer"
+            className="min-w-[40px] min-h-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center transition cursor-pointer"
             title={soundEnabled ? "Mute scan sound" : "Enable scan sound"}
             aria-label={soundEnabled ? "Mute scan sound" : "Enable scan sound"}
           >
             {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
           </button>
-          <button
-            type="button"
-            onClick={() => setHideNamesOnScanner((prev) => !prev)}
-            className={`p-2 rounded-xl border transition cursor-pointer ${
-              hideNamesOnScanner
-                ? "bg-amber-400/20 border-amber-400/60 text-amber-300"
-                : "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700"
-            }`}
-            title={
-              hideNamesOnScanner
-                ? "Show student names"
-                : "Hide student names (show only card number and answer)"
-            }
-            aria-label={hideNamesOnScanner ? "Show student names" : "Hide student names"}
-          >
-            {hideNamesOnScanner ? <EyeOff size={16} /> : <Eye size={16} />}
-          </button>
         </div>
       </div>
 
-      {/* Center Live Camera Viewport with 0.5x–24x Pinch-to-Zoom */}
-      {(() => {
+      {/* CENTER STAGE: QUESTIONS FIRST VIEW OR LIVE CAMERA SCANNER */}
+      {phoneViewMode === "question" ? (
+        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-4 bg-slate-950">
+          {/* Question Card (Clickable to open full-screen image when question contains an image) */}
+          <div
+            onClick={() => {
+              if (phoneQuestionImgUrl) {
+                handleOpenFullscreenImage(
+                  phoneQuestionImgUrl,
+                  phoneQuestionPromptText || `Question ${currentQNumber}`
+                );
+              }
+            }}
+            role={phoneQuestionImgUrl ? "button" : undefined}
+            tabIndex={phoneQuestionImgUrl ? 0 : undefined}
+            onKeyDown={(e) => {
+              if (phoneQuestionImgUrl && (e.key === "Enter" || e.key === " ")) {
+                e.preventDefault();
+                handleOpenFullscreenImage(
+                  phoneQuestionImgUrl,
+                  phoneQuestionPromptText || `Question ${currentQNumber}`
+                );
+              }
+            }}
+            className={`rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3.5 transition ${
+              phoneQuestionImgUrl
+                ? "cursor-pointer active:scale-[0.99] hover:border-blue-500/70"
+                : ""
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+              <span className="font-mono font-bold text-sky-400">
+                Question {currentQNumber} of {totalQNumber}
+              </span>
+              {phoneQuestionImgUrl && (
+                <span className="inline-flex items-center gap-1 text-blue-400 font-semibold">
+                  <ZoomIn size={13} />
+                  <span>Tap image for Full Screen</span>
+                </span>
+              )}
+            </div>
+
+            {phoneQuestionImgUrl && (
+              <div className="relative rounded-xl overflow-hidden bg-slate-950 border border-slate-800 flex items-center justify-center p-2">
+                <img
+                  src={phoneQuestionImgUrl}
+                  alt={phoneQuestionPromptText || `Question ${currentQNumber}`}
+                  referrerPolicy="no-referrer"
+                  className="max-h-56 w-auto max-w-full object-contain rounded-lg select-none"
+                />
+                <span className="absolute bottom-2.5 right-2.5 p-2 rounded-xl bg-slate-950/80 border border-white/20 text-white shadow-lg">
+                  <Maximize2 size={15} />
+                </span>
+              </div>
+            )}
+
+            {phoneQuestionPromptText && (
+              <h2 className="text-lg sm:text-xl font-extrabold text-white leading-snug break-words">
+                {phoneQuestionPromptText}
+              </h2>
+            )}
+          </div>
+
+          {/* Answer Options List (Options containing images also open full-screen when tapped) */}
+          <div className="space-y-2.5 pb-2">
+            {phoneVisibleLetters.map((letter) => {
+              const rawOptVal = (activeQ.options?.[letter] || "").trim();
+              const parsedOpt = splitEmbeddedMediaString(rawOptVal);
+              const optImgUrl =
+                (activeQ.optionImages?.[letter] || "").trim() ||
+                (isMediaUrlValue(rawOptVal) ? rawOptVal : parsedOpt.media);
+              const optDisplayText = isMediaUrlValue(rawOptVal)
+                ? ""
+                : parsedOpt.media
+                ? parsedOpt.text
+                : rawOptVal;
+              const isCorrect = Boolean(correctAnswerUpper) && letter === correctAnswerUpper;
+              const letterCount = phoneAnswerCounts[letter] || 0;
+              const letterPct =
+                scannedCount > 0 ? Math.round((letterCount / scannedCount) * 100) : 0;
+
+              const badgeColor =
+                localRevealed && isCorrect
+                  ? "bg-emerald-500 text-slate-950"
+                  : letter === "A"
+                  ? "bg-blue-600 text-white"
+                  : letter === "B"
+                  ? "bg-violet-600 text-white"
+                  : letter === "C"
+                  ? "bg-teal-600 text-white"
+                  : "bg-amber-500 text-slate-950";
+
+              return (
+                <div
+                  key={letter}
+                  onClick={() => {
+                    if (optImgUrl) {
+                      handleOpenFullscreenImage(
+                        optImgUrl,
+                        optDisplayText ? `Option ${letter} · ${optDisplayText}` : `Option ${letter}`
+                      );
+                    }
+                  }}
+                  role={optImgUrl ? "button" : undefined}
+                  tabIndex={optImgUrl ? 0 : undefined}
+                  onKeyDown={(e) => {
+                    if (optImgUrl && (e.key === "Enter" || e.key === " ")) {
+                      e.preventDefault();
+                      handleOpenFullscreenImage(
+                        optImgUrl,
+                        optDisplayText ? `Option ${letter} · ${optDisplayText}` : `Option ${letter}`
+                      );
+                    }
+                  }}
+                  className={`rounded-2xl border p-3.5 transition space-y-2 ${
+                    localRevealed && isCorrect
+                      ? "bg-emerald-950/45 border-emerald-500/70"
+                      : isCorrect
+                      ? "bg-slate-900 border-emerald-500/35"
+                      : "bg-slate-900 border-slate-800"
+                  } ${optImgUrl ? "cursor-pointer active:scale-[0.99] hover:border-blue-500/70" : ""}`}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <span
+                        className={`w-10 h-10 rounded-xl font-mono text-base font-black flex items-center justify-center shrink-0 ${badgeColor}`}
+                      >
+                        {letter}
+                      </span>
+
+                      {optImgUrl && (
+                        <div className="relative w-16 h-16 rounded-xl bg-slate-950 border border-slate-700/80 p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                          <img
+                            src={optImgUrl}
+                            alt={optDisplayText || `Option ${letter}`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-contain rounded-lg select-none"
+                          />
+                          <span className="absolute bottom-1 right-1 p-0.5 rounded bg-slate-950/85 text-white">
+                            <ZoomIn size={11} />
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="min-w-0 flex-1">
+                        {optDisplayText ? (
+                          <div className="text-sm sm:text-base font-bold text-slate-100 leading-snug break-words">
+                            {optDisplayText}
+                          </div>
+                        ) : optImgUrl ? (
+                          <div className="text-xs font-semibold text-blue-400">
+                            Tap to view Option {letter} full screen
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col items-end gap-0.5 shrink-0 font-mono tabular-nums">
+                      {isCorrect && (
+                        <span className="text-[11px] font-bold text-emerald-400 flex items-center gap-0.5">
+                          <Check size={12} />
+                          <span>Answer</span>
+                        </span>
+                      )}
+                      {scannedCount > 0 && (
+                        <span className="text-xs font-bold text-slate-300">
+                          {letterCount} ({letterPct}%)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {scannedCount > 0 && (
+                    <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          isCorrect ? "bg-emerald-500" : "bg-sky-500/70"
+                        }`}
+                        style={{ width: `${letterPct}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : (() => {
         const zoomSplit = computeZoomSplit(cameraZoom, hwZoomCaps);
         const renderGeom = computeZoomViewportGeometry(
           videoDims.w,
@@ -6500,13 +7113,25 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
         );
       })()}
 
-      {/* Bottom Ergonomic Thumb-Zone Remote Control Bar (Reveal Answer -> Show Podium / Continue) */}
-      <div className="bg-slate-900 border-t border-slate-800 p-3.5 space-y-2.5 shrink-0">
+      {/* Bottom Ergonomic Thumb-Zone Remote Control Bar (Prominent Scan Button Under Question + Remote Controls) */}
+      <div className="bg-slate-900 border-t border-slate-800 px-3.5 pt-3 pb-3.5 space-y-2.5 shrink-0">
+        {phoneViewMode === "question" && (
+          <button
+            type="button"
+            onClick={handleOpenCameraScanner}
+            className="w-full min-h-[54px] rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-black text-base flex items-center justify-center gap-2.5 shadow-[0_8px_24px_rgba(16,185,129,0.32)] active:scale-[0.98] transition cursor-pointer"
+          >
+            <ScanLine size={22} />
+            <span>Scan Cards</span>
+            <Camera size={19} className="opacity-85" />
+          </button>
+        )}
+
         {localShowPodium ? (
           <div className="grid grid-cols-2 gap-2.5">
             <button
               onClick={() => sendRemoteCommand("close-podium")}
-              className="min-h-[50px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition"
+              className="min-h-[48px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition"
             >
               <ChevronLeft size={16} />
               <span>Back</span>
@@ -6514,7 +7139,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
 
             <button
               onClick={() => sendRemoteCommand("continue")}
-              className="min-h-[50px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition shadow-md"
+              className="min-h-[48px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition shadow-md"
             >
               <span>Continue</span>
               <ArrowRight size={16} />
@@ -6524,7 +7149,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
           <div className="grid grid-cols-3 gap-2">
             <button
               onClick={() => sendRemoteCommand("reveal")}
-              className="min-h-[50px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition shadow-md px-1"
+              className="min-h-[48px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition shadow-md px-1"
             >
               <Users size={15} />
               <span>Students</span>
@@ -6532,7 +7157,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
 
             <button
               onClick={() => sendRemoteCommand("podium")}
-              className="min-h-[50px] rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition shadow-md px-1"
+              className="min-h-[48px] rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition shadow-md px-1"
             >
               <Trophy size={15} />
               <span>Podium</span>
@@ -6540,7 +7165,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
 
             <button
               onClick={() => sendRemoteCommand("continue")}
-              className="min-h-[50px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition shadow-md px-1"
+              className="min-h-[48px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition shadow-md px-1"
             >
               <span>Next</span>
               <ArrowRight size={15} />
@@ -6550,7 +7175,7 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
           <div className="grid grid-cols-2 gap-2.5">
             <button
               onClick={() => sendRemoteCommand("podium")}
-              className="min-h-[50px] rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition shadow-md"
+              className="min-h-[48px] rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition shadow-md"
             >
               <Trophy size={16} />
               <span>Show Podium</span>
@@ -6558,17 +7183,17 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
 
             <button
               onClick={() => sendRemoteCommand("continue")}
-              className="min-h-[50px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition shadow-md"
+              className="min-h-[48px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition shadow-md"
             >
               <span>Continue</span>
               <ArrowRight size={16} />
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-3 gap-2">
             <button
               onClick={() => sendRemoteCommand("prev")}
-              className="min-h-[48px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition"
+              className="min-h-[46px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition"
             >
               <ChevronLeft size={16} />
               <span>Prev Q</span>
@@ -6576,15 +7201,15 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
 
             <button
               onClick={() => sendRemoteCommand("reveal")}
-              className="min-h-[48px] rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition"
+              className="min-h-[46px] rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition"
             >
               <Eye size={16} />
-              <span>Reveal Answer</span>
+              <span>Reveal</span>
             </button>
 
             <button
               onClick={() => sendRemoteCommand("next")}
-              className="min-h-[48px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition"
+              className="min-h-[46px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer active:scale-95 transition"
             >
               <span>Next Q</span>
               <ChevronRight size={16} />
@@ -6592,17 +7217,30 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
           </div>
         )}
 
-        <button
-          onClick={() => setShowManualSheet(!showManualSheet)}
-          className="w-full min-h-[44px] rounded-xl bg-slate-800/90 hover:bg-slate-800 text-slate-200 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
-        >
-          <Users size={15} className="text-blue-400" />
-          <span>
-            {showManualSheet
-              ? "Hide Student Tap List"
-              : `Student Tap Checklist (${scannedCount}/${totalCount} Scanned)`}
-          </span>
-        </button>
+        <div className="flex items-center gap-2">
+          {phoneViewMode === "camera" && (
+            <button
+              type="button"
+              onClick={() => setPhoneViewMode("question")}
+              className="min-h-[44px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <FileText size={15} className="text-sky-400" />
+              <span>Question</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowManualSheet(!showManualSheet)}
+            className="flex-1 min-h-[44px] rounded-xl bg-slate-800/90 hover:bg-slate-800 text-slate-200 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Users size={15} className="text-blue-400" />
+            <span>
+              {showManualSheet
+                ? "Hide Student Tap List"
+                : `Student Tap Checklist (${scannedCount}/${totalCount} Scanned)`}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* Slide-Up Student Manual Tap Drawer */}
@@ -6699,6 +7337,76 @@ const MobilePhoneScannerHUD: React.FC<MobilePhoneScannerHUDProps> = ({
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {/* Full-Screen Image Lightbox on Scanning Device (Also mirrored full-screen on Host Laptop) */}
+      {phoneFullscreenImage && (
+        <div
+          onClick={handleCloseFullscreenImage}
+          className="fixed inset-0 z-[70] bg-black/95 backdrop-blur-md flex flex-col justify-between p-4 select-none"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex items-center justify-between gap-3 shrink-0"
+          >
+            <div className="min-w-0">
+              <div className="text-[11px] font-mono font-bold text-emerald-400">
+                Full Screen on Host · Q{currentQNumber}/{totalQNumber}
+              </div>
+              {phoneFullscreenImage.label && (
+                <div className="text-sm font-bold text-white truncate">
+                  {phoneFullscreenImage.label}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={handleCloseFullscreenImage}
+              className="min-w-[44px] min-h-[44px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+              aria-label="Close full screen image"
+            >
+              <X size={18} />
+              <span>Close</span>
+            </button>
+          </div>
+
+          <div className="flex-1 min-h-0 flex items-center justify-center overflow-auto py-4">
+            <img
+              src={phoneFullscreenImage.url}
+              alt={phoneFullscreenImage.label || "Full screen question image"}
+              referrerPolicy="no-referrer"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPhoneImageZoomed((z) => !z);
+              }}
+              className={`max-w-full max-h-full object-contain rounded-xl transition-transform duration-200 cursor-zoom-in ${
+                phoneImageZoomed ? "scale-150 cursor-zoom-out" : "scale-100"
+              }`}
+            />
+          </div>
+
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="grid grid-cols-2 gap-2.5 shrink-0"
+          >
+            <button
+              type="button"
+              onClick={handleCloseFullscreenImage}
+              className="min-h-[48px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Minimize2 size={16} />
+              <span>Back to Question</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenCameraScanner}
+              className="min-h-[48px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-sm flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <ScanLine size={18} />
+              <span>Scan Cards</span>
+            </button>
           </div>
         </div>
       )}

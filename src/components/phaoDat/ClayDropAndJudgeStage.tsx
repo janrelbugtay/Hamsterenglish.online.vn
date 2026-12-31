@@ -3,6 +3,7 @@ import {
   ClayDropOutcome,
   formatMeters,
   getCharacterThrowPoseImg,
+  getMudConsistencyTier,
   getPhaoDatCharacter,
   PHAO_DAT_SPRITES,
   phaoDatSfx,
@@ -802,11 +803,22 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
   const activeChar = getPhaoDatCharacter(activeTeam.avatarId);
   const geom = useMemo(() => buildExplodedMudGeometry(outcome), [outcome]);
   const isDogHit = Boolean(outcome.dogHit);
+  const isDogDodged = Boolean(outcome.dogDodged);
+  const visualMoldQuality = outcome.effectiveMoldQuality ?? outcome.moldQuality;
+  const mudTier = getMudConsistencyTier(visualMoldQuality);
+  const mudBodyScale =
+    mudTier === "raw" || mudTier === "incomplete"
+      ? 0.72
+      : mudTier === "half"
+      ? 0.86
+      : mudTier === "formed"
+      ? 0.95
+      : 1.04;
   const powerUpId = outcome.activePowerUp?.id || null;
   const isPowerThrow = powerUpId === "power-throw";
   const isWindShield = powerUpId === "wind-shield";
   const isLuckyBreeze = powerUpId === "lucky-breeze";
-  const isDoublePoints = powerUpId === "double-points";
+  const isDoublePoints = powerUpId === "double-points" || outcome.multiplier >= 2;
 
   // Preload dog animation sprites so impact swap has zero flicker
   useEffect(() => {
@@ -906,9 +918,9 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
     const tick = (now: number) => {
       const elapsed = now - startTime;
 
-      // 1. CENTERED REAL CHARACTER WINDUP -> PHÁO ĐẤT SAUCER RELEASE & WIND ARC (plus 0% Dog Trot-In!)
+      // 1. CENTERED REAL CHARACTER WINDUP -> PHÁO ĐẤT SAUCER RELEASE & WIND ARC (plus Dog Trot-In or Safe Scamper!)
       if (elapsed < impactStart) {
-        if (isDogHit) {
+        if (isDogHit || isDogDodged) {
           setDogWalkT(Math.min(1, elapsed / impactStart));
           if (!firedDogBark && elapsed >= 150) {
             firedDogBark = true;
@@ -1143,6 +1155,10 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
     ? phase === "MEASURING"
       ? "Oh no! The puppy!!"
       : "Hit the puppy! 0.0 m!"
+    : isDogDodged
+    ? phase === "MEASURING"
+      ? "Missed the puppy!"
+      : "Safe puppy! ×2!!"
     : phase === "MEASURING"
     ? geom.detachedPieces.length > 0
       ? "Longest piece only..."
@@ -1157,13 +1173,39 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
     ? "LEGENDARY!"
     : "Clean unbroken!";
 
-  // 0% Puppy walking & impact cartoon animation transforms
+  // Dog Mode puppy walking & impact/dodge cartoon animation transforms
   const dogStartX = geom.dir === 1 ? 885 : 75;
   const dogCurX = dogStartX + (geom.cx - dogStartX) * dogWalkT;
   const dogWalkHopY = -Math.abs(Math.sin(dogWalkT * Math.PI * 5.5)) * 13;
   const dogWalkTilt = Math.sin(dogWalkT * Math.PI * 5.5) * 6;
   // dog-walk.png naturally faces LEFT; when walking RIGHT (geom.dir === -1), flip horizontally!
   const dogFaceScaleX = geom.dir === 1 ? 1 : -1;
+
+  // When the player MISSED the puppy (isDogDodged), the puppy trots safely AWAY from the drop zone onto the clear side!
+  const dogSafeEndX = geom.dir === 1 ? 92 : 868;
+  const rawDodgeStartX =
+    typeof outcome.dogStartPosX === "number"
+      ? 480 + outcome.dogStartPosX * 360
+      : geom.dir === 1
+      ? 240
+      : 720;
+  const dogDodgeStartX =
+    Math.abs(rawDodgeStartX - geom.cx) < 150
+      ? geom.dir === 1
+        ? 250
+        : 710
+      : Math.max(85, Math.min(875, rawDodgeStartX));
+  const dogDodgeX =
+    phase === "THROW"
+      ? dogDodgeStartX + (dogSafeEndX - dogDodgeStartX) * easeOutCubic(dogWalkT)
+      : dogSafeEndX;
+  const dogDodgeFaceScaleX = dogSafeEndX < dogDodgeStartX ? 1 : -1;
+  const dogDodgeHopY =
+    phase === "THROW"
+      ? -Math.abs(Math.sin(dogWalkT * Math.PI * 5)) * 12
+      : phase === "IMPACT"
+      ? -Math.abs(Math.sin(impactT * Math.PI * 2)) * 16
+      : 0;
 
   // Impact squash-and-stretch on the puppy under the mud mound
   let dogImpactScaleX = 1;
@@ -1326,6 +1368,56 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
               </g>
             )}
 
+            {/* 1C. DOG MODE DODGED (×2!): PUPPY SCAMPERS SAFELY OUT OF THE DROP ZONE AND CHEERS! */}
+            {isDogDodged && (
+              <g transform={`translate(${dogDodgeX.toFixed(1)}, ${(geom.cy + 16).toFixed(1)})`}>
+                <ellipse
+                  cx="0"
+                  cy="16"
+                  rx="54"
+                  ry="12"
+                  fill="rgba(26, 9, 2, 0.30)"
+                />
+                <g
+                  transform={`translate(0, ${dogDodgeHopY.toFixed(1)}) scale(${
+                    phase === "THROW" ? dogDodgeFaceScaleX : geom.dir === 1 ? -1 : 1
+                  }, 1)`}
+                >
+                  <image
+                    href={PHAO_DAT_SPRITES.dogWalk}
+                    x="-74"
+                    y="-112"
+                    width="148"
+                    height="122"
+                    preserveAspectRatio="xMidYMax meet"
+                  />
+                </g>
+                {phase !== "THROW" && (
+                  <g transform="translate(0, -126)">
+                    <rect
+                      x="-54"
+                      y="-28"
+                      width="108"
+                      height="30"
+                      rx="12"
+                      fill="#fef08a"
+                      stroke="#78350f"
+                      strokeWidth="2.8"
+                    />
+                    <text
+                      x="0"
+                      y="-8"
+                      textAnchor="middle"
+                      fill="#7c2d12"
+                      style={{ fontSize: 15, fontWeight: 900, fontFamily: "system-ui, sans-serif" }}
+                    >
+                      Safe! ×2!
+                    </text>
+                  </g>
+                )}
+              </g>
+            )}
+
             {/* 2. MID-AIR FALLING HOLLOW-RIMMED PHÁO ĐẤT CLAY SAUCER */}
             {phase === "THROW" && mudReleased && (
               <g>
@@ -1430,42 +1522,155 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
                     strokeLinecap="round"
                   />
 
-                  {/* Hollow-rimmed Pháo Đất saucer inverted for slam: domed clay back + thick rolled clay side-rim! */}
-                  <path
-                    d="M -84,6 C -84,-24 -44,-34 0,-34 C 44,-34 84,-24 84,6 C 84,22 46,28 0,28 C -46,28 -84,22 -84,6 Z"
-                    fill="url(#claySaucerOuter)"
-                    stroke="#241005"
-                    strokeWidth="4.2"
-                  />
-                  {/* Thick rolled clay side-rim ("dây pháo") wrapping the bottom edge */}
-                  <ellipse
-                    cx="0"
-                    cy="8"
-                    rx="80"
-                    ry="17"
-                    fill="none"
-                    stroke={outcome.mud.colors.dark}
-                    strokeWidth="8"
-                  />
-                  <ellipse
-                    cx="0"
-                    cy="6"
-                    rx="76"
-                    ry="14"
-                    fill="none"
-                    stroke={outcome.mud.colors.rim}
-                    strokeWidth="3.6"
-                    opacity="0.72"
-                  />
-                  {/* Smooth sculpted top highlight */}
-                  <path
-                    d="M -48,-18 C -20,-26 20,-26 48,-18"
-                    fill="none"
-                    stroke={outcome.mud.colors.rim}
-                    strokeWidth="4.5"
-                    strokeLinecap="round"
-                    opacity="0.6"
-                  />
+                  {/* Pháo Đất Mud in Mid-Air — Exact Consistency Match (25% Incomplete Lumpy Mud -> 100% Perfect Saucer!) */}
+                  <g transform={`scale(${mudBodyScale})`}>
+                    {mudTier === "raw" || mudTier === "incomplete" ? (
+                      /* INCOMPLETE / RAW MUD (e.g. 25%): Asymmetric jagged lump with missing right wall, deep cracks & falling clay crumbs! */
+                      <g>
+                        {/* Trailing loose mud crumbs crumbling off in mid-air */}
+                        <circle cx="-48" cy="-34" r="5" fill={outcome.mud.colors.dark} stroke="#241005" strokeWidth="2.2" />
+                        <circle cx="38" cy="-42" r="4.5" fill={outcome.mud.colors.primary} stroke="#241005" strokeWidth="2" />
+                        <circle cx="-12" cy="-52" r="4" fill={outcome.mud.colors.dark} stroke="#241005" strokeWidth="1.8" />
+                        <circle cx="56" cy="-18" r="5.5" fill={outcome.mud.colors.primary} stroke="#241005" strokeWidth="2.2" />
+                        <circle cx="-66" cy="-12" r="3.8" fill={outcome.mud.colors.dark} stroke="#241005" strokeWidth="1.8" />
+
+                        {/* Asymmetric incomplete half-shaped clay body with missing broken bite on right side */}
+                        <path
+                          d="M -78,6 C -80,-22 -42,-36 -4,-34 C 24,-33 44,-24 54,-12 L 66,-18 C 78,-10 82,4 72,16 L 56,10 L 44,24 C 12,30 -44,29 -78,6 Z"
+                          fill="url(#claySaucerOuter)"
+                          stroke="#241005"
+                          strokeWidth="4.6"
+                          strokeLinejoin="round"
+                        />
+                        {/* Lumpy unfinished clay bulge on top */}
+                        <path
+                          d="M 10,-22 Q 30,-34 50,-20 Q 54,-4 30,2 Q 10,0 10,-22 Z"
+                          fill={outcome.mud.colors.primary}
+                          stroke="#241005"
+                          strokeWidth="3.2"
+                        />
+                        {/* Broken ragged incomplete rim (only partial left side formed) */}
+                        <path
+                          d="M -72,9 C -56,22 -14,26 26,21"
+                          fill="none"
+                          stroke={outcome.mud.colors.dark}
+                          strokeWidth="7.5"
+                          strokeLinecap="round"
+                        />
+                        {/* Deep dark cracks splitting across the incomplete mud */}
+                        <path
+                          d="M -42,-16 L -22,2 L -30,20 M 6,-18 L 16,4 L 2,22 M 40,-10 L 48,8"
+                          fill="none"
+                          stroke="#241005"
+                          strokeWidth="3.8"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </g>
+                    ) : mudTier === "half" ? (
+                      /* HALF-FORMED MUD (35%..64%, e.g. 50%): Bumpy uneven saucer with hairline cracks & rough rim */
+                      <g>
+                        <circle cx="-42" cy="-36" r="4" fill={outcome.mud.colors.primary} stroke="#241005" strokeWidth="1.8" />
+                        <circle cx="34" cy="-42" r="3.6" fill={outcome.mud.colors.dark} stroke="#241005" strokeWidth="1.8" />
+                        <path
+                          d="M -82,6 C -84,-22 -46,-35 -4,-33 C 38,-35 80,-22 82,4 C 82,20 44,28 0,27 C -46,28 -82,22 -82,6 Z"
+                          fill="url(#claySaucerOuter)"
+                          stroke="#241005"
+                          strokeWidth="4.4"
+                        />
+                        {/* Patchy uneven side-rim */}
+                        <ellipse
+                          cx="0"
+                          cy="8"
+                          rx="78"
+                          ry="16"
+                          fill="none"
+                          stroke={outcome.mud.colors.dark}
+                          strokeWidth="7"
+                          strokeDasharray="46 8 34 6"
+                        />
+                        <path
+                          d="M -36,-14 L -22,4 L -28,18 M 24,-12 L 34,6"
+                          fill="none"
+                          stroke="#241005"
+                          strokeWidth="3.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          opacity="0.88"
+                        />
+                      </g>
+                    ) : (
+                      /* FORMED (75%) & PERFECT (90%..100%): Full symmetrical Pháo Đất saucer — Perfect glows with golden sparkles! */
+                      <g>
+                        {mudTier === "perfect" && (
+                          <ellipse
+                            cx="0"
+                            cy="-2"
+                            rx="92"
+                            ry="38"
+                            fill="rgba(250, 204, 21, 0.16)"
+                            stroke="#fde047"
+                            strokeWidth="2.8"
+                            strokeDasharray="12 8"
+                            opacity="0.85"
+                          />
+                        )}
+                        <path
+                          d="M -84,6 C -84,-24 -44,-34 0,-34 C 44,-34 84,-24 84,6 C 84,22 46,28 0,28 C -46,28 -84,22 -84,6 Z"
+                          fill="url(#claySaucerOuter)"
+                          stroke="#241005"
+                          strokeWidth="4.2"
+                        />
+                        {/* Thick rolled clay side-rim ("dây pháo") wrapping the bottom edge */}
+                        <ellipse
+                          cx="0"
+                          cy="8"
+                          rx="80"
+                          ry="17"
+                          fill="none"
+                          stroke={outcome.mud.colors.dark}
+                          strokeWidth="8"
+                        />
+                        <ellipse
+                          cx="0"
+                          cy="6"
+                          rx="76"
+                          ry="14"
+                          fill="none"
+                          stroke={mudTier === "perfect" ? "#fde68a" : outcome.mud.colors.rim}
+                          strokeWidth={mudTier === "perfect" ? "4.2" : "3.6"}
+                          opacity={mudTier === "perfect" ? "0.9" : "0.72"}
+                        />
+                        {/* Smooth sculpted top highlight */}
+                        <path
+                          d="M -48,-18 C -20,-26 20,-26 48,-18"
+                          fill="none"
+                          stroke={mudTier === "perfect" ? "#fef9c3" : outcome.mud.colors.rim}
+                          strokeWidth={mudTier === "perfect" ? "5.2" : "4.5"}
+                          strokeLinecap="round"
+                          opacity={mudTier === "perfect" ? "0.85" : "0.6"}
+                        />
+                        {mudTier === "perfect" && (
+                          <g>
+                            {[
+                              { x: -64, y: -36, s: 0.9 },
+                              { x: 0, y: -46, s: 1.05 },
+                              { x: 64, y: -34, s: 0.85 },
+                            ].map((st, idx) => (
+                              <path
+                                key={idx}
+                                d="M 0,-10 L 2.8,-2.8 L 10,0 L 2.8,2.8 L 0,10 L -2.8,2.8 L -10,0 L -2.8,-2.8 Z"
+                                transform={`translate(${st.x}, ${st.y}) scale(${st.s})`}
+                                fill="#fef9c3"
+                                stroke="#ca8a04"
+                                strokeWidth="1.4"
+                              />
+                            ))}
+                          </g>
+                        )}
+                      </g>
+                    )}
+                  </g>
 
                   {isWindShield && (
                     <g>
@@ -2163,7 +2368,7 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
                     {isDogHit
                       ? "0.0 m"
                       : formatMeters(
-                          phase === "CERTIFIED" && outcome.multiplier === 2
+                          phase === "CERTIFIED" && outcome.multiplier > 1
                             ? outcome.totalMetersAwarded
                             : displayMeters
                         )}

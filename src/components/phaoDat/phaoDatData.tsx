@@ -190,40 +190,52 @@ export function rollMudQualityPercent(options?: {
   const deficit = Math.max(0, options?.deficitFromLeader ?? 0);
   const r = Math.random();
 
-  // Rare 0% dog interception (never twice in a row, and skipped when already trailing by 5+ m)
-  if (lastPct !== 0 && deficit < 5 && r < 0.07) {
+  // Fun Dog Mode surprise (~11%, never twice in a row for the same team) — hit dog = 0.0 m, dodge dog = x2!
+  if (lastPct !== 0 && r < 0.11) {
     return 0;
   }
 
   // Gentle comeback boost if trailing far behind the leader
   if (deficit >= 6) {
-    const comebackPool = [50, 60, 70, 80, 90, 100];
+    const comebackPool = [50, 60, 70, 75, 80, 90, 100];
     return comebackPool[Math.floor(Math.random() * comebackPool.length)];
   }
   if (deficit >= 3) {
-    const catchupPool = [30, 40, 50, 60, 70, 80, 90];
+    const catchupPool = [25, 30, 40, 50, 60, 70, 75, 80, 90];
     return catchupPool[Math.floor(Math.random() * catchupPool.length)];
   }
 
   // Anti-streak: avoid back-to-back 90-100% jackpots for the same team
   if (lastPct !== null && lastPct >= 90) {
-    const cooledPool = [20, 30, 40, 50, 60, 70, 80];
+    const cooledPool = [20, 25, 30, 40, 50, 60, 70, 75, 80];
     return cooledPool[Math.floor(Math.random() * cooledPool.length)];
   }
 
-  if (r < 0.27) {
-    // Low-mid percentage (10%, 20%, 30%)
-    const lows = [10, 20, 30];
+  if (r < 0.30) {
+    // Low incomplete percentage (10%, 20%, 25%, 30%)
+    const lows = [10, 20, 25, 30];
     return lows[Math.floor(Math.random() * lows.length)];
   }
   if (r < 0.72) {
-    // Core balanced percentage (40%, 50%, 60%, 70%)
+    // Core mid percentage (40%, 50%, 60%, 70%)
     const mids = [40, 50, 60, 70];
     return mids[Math.floor(Math.random() * mids.length)];
   }
-  // High percentage (80%, 90%, 100%)
-  const highs = [80, 90, 100];
+  // High / perfect percentage (75%, 80%, 90%, 100%)
+  const highs = [75, 80, 90, 100];
   return highs[Math.floor(Math.random() * highs.length)];
+}
+
+export type MudConsistencyTier = "raw" | "incomplete" | "half" | "formed" | "perfect";
+
+/** Maps shaping % (0..100) to a consistent visual clay stage shared across shaping, holding, and throwing. */
+export function getMudConsistencyTier(percent: number): MudConsistencyTier {
+  const p = Math.max(0, Math.min(100, Math.round(percent)));
+  if (p <= 0) return "raw";
+  if (p <= 34) return "incomplete";
+  if (p <= 64) return "half";
+  if (p <= 89) return "formed";
+  return "perfect";
 }
 
 export type ClayBreakPattern =
@@ -239,8 +251,18 @@ export interface ClayDropOutcome {
   windDir: 1 | -1;
   mud: MudType;
   moldQuality: number; // 0..100
-  /** True when rolled 0%: village puppy wanders under the throw and gets hit (0.0 m, no mud pop!) */
+  /** Effective mud consistency used for throwing visuals (matches moldQuality, or 75 when dog was dodged) */
+  effectiveMoldQuality?: number;
+  /** True when Dog Mode (0% slot) was active for this throw (either hit for 0m or dodged for x2!) */
+  dogEvent?: boolean;
+  /** True when the village puppy gets hit by the falling mud (0.0 m, no mud pop!) */
   dogHit: boolean;
+  /** True when Dog Mode was active and the player missed the puppy, winning a x2 double measurement! */
+  dogDodged?: boolean;
+  /** Puppy horizontal position (-1..1) when throw launched, used for continuous safe-dodge animation */
+  dogStartPosX?: number;
+  /** Puppy travel direction (-1 = left, 1 = right) when throw launched */
+  dogWalkDir?: 1 | -1;
   /** Authentic Pháo Đất breakage pattern: unbroken (0 detached), 1, 2, 3, or scattered detached pieces */
   breakPattern: ClayBreakPattern;
   /** Number of detached/broken pieces (never included in measurement!) */
@@ -496,6 +518,10 @@ export function simulateClayDrop(params: {
   specialEvent?: SpecialClayEvent | null;
   activePowerUp?: ThrowPowerUp | null;
   allowBonus?: boolean;
+  /** Live horizontal position (-1..1) of the roaming puppy when THROW! was clicked */
+  dogPosX?: number;
+  /** Live travel direction (-1 = left, 1 = right) of the roaming puppy when THROW! was clicked */
+  dogWalkDir?: 1 | -1;
 }): ClayDropOutcome {
   const {
     height,
@@ -506,37 +532,85 @@ export function simulateClayDrop(params: {
     specialEvent,
     activePowerUp = null,
     allowBonus = true,
+    dogPosX,
+    dogWalkDir,
   } = params;
   const clampedHeight = Math.max(1, Math.min(10, Math.round(height)));
   const clampedQuality = Math.max(0, Math.min(100, Math.round(moldQuality)));
 
-  // 0% SPECIAL EVENT: A village puppy trots right under the throw and gets hit — NO mud pops out (0.0 m)!
-  if (clampedQuality <= 0) {
-    return {
-      height: clampedHeight,
-      windSpeed,
-      windDir,
-      mud,
-      moldQuality: 0,
-      dogHit: true,
-      breakPattern: "unbroken",
-      detachedCount: 0,
-      driftAmount: 0,
-      isStraight: false,
-      measuredMeters: 0,
-      bonusMeters: 0,
-      activePowerUp: null,
-      multiplier: 1,
-      totalMetersAwarded: 0,
-      verdictTitle: "PUPPY GOT HIT!!",
-      verdictSubtitle: "0% — The puppy walked right under the mud! No mud popped out (0.0 m).",
-      straightnessScore: 0,
-      curveSeed: Math.random() * 100,
-    };
+  // DOG MODE (0% roll): The village puppy is walking around the courtyard!
+  // Depending on where the puppy trots when the mud drops, it might get hit (0.0 m!)
+  // OR if the throw misses the puppy, the player scores a real throw with a x2 DOUBLE bonus!
+  const isDogEvent = clampedQuality <= 0;
+  let isDogDodged = false;
+  const startDogX =
+    typeof dogPosX === "number" && Number.isFinite(dogPosX)
+      ? Math.max(-1, Math.min(1, dogPosX))
+      : (Math.random() * 2 - 1) * 0.85;
+  const startDogDir: 1 | -1 = dogWalkDir === -1 ? -1 : 1;
+
+  if (isDogEvent) {
+    // Predict puppy's position after the saucer's flight time (with edge bounce + playful wander jitter)
+    const flightSec = 0.42 + clampedHeight * 0.045;
+    const puppySpeed = 0.56;
+    let simX = startDogX;
+    let simDir: number = startDogDir;
+    const steps = 12;
+    const dt = flightSec / steps;
+    for (let i = 0; i < steps; i++) {
+      simX += simDir * puppySpeed * dt;
+      if (simX > 1) {
+        simX = 2 - simX;
+        simDir = -1;
+      } else if (simX < -1) {
+        simX = -2 - simX;
+        simDir = 1;
+      }
+    }
+    const wanderJitter = (Math.random() - 0.5) * 0.28;
+    const landingX = windDir * 0.2;
+    const predictedDogX = Math.max(-1, Math.min(1, simX + wanderJitter));
+    const hitTheDog = Math.abs(predictedDogX - landingX) <= 0.37;
+
+    if (hitTheDog) {
+      return {
+        height: clampedHeight,
+        windSpeed,
+        windDir,
+        mud,
+        moldQuality: 0,
+        effectiveMoldQuality: 0,
+        dogEvent: true,
+        dogHit: true,
+        dogDodged: false,
+        dogStartPosX: startDogX,
+        dogWalkDir: startDogDir,
+        breakPattern: "unbroken",
+        detachedCount: 0,
+        driftAmount: 0,
+        isStraight: false,
+        measuredMeters: 0,
+        bonusMeters: 0,
+        activePowerUp: null,
+        multiplier: 1,
+        totalMetersAwarded: 0,
+        verdictTitle: "PUPPY GOT HIT!!",
+        verdictSubtitle: "0.0 m — The puppy walked right under the mud! No mud popped out.",
+        straightnessScore: 0,
+        curveSeed: Math.random() * 100,
+      };
+    }
+
+    // Missed the puppy! Award a full throw measurement with x2 DOUBLE score!
+    isDogDodged = true;
   }
 
   const hFactor = clampedHeight / 10;
-  const qualityRatio = clampedQuality / 100; // 0.10 .. 1.00
+  // When Dog Mode misses the puppy, give the clay a strong live quality (60%..90%) so height & wind determine a real x2 score!
+  const effectiveQuality = isDogDodged
+    ? 60 + Math.floor(Math.random() * 4) * 10
+    : clampedQuality;
+  const qualityRatio = effectiveQuality / 100; // 0.10 .. 1.00
 
   const hasPowerThrow = activePowerUp?.id === "power-throw";
   const hasWindShield = activePowerUp?.id === "wind-shield";
@@ -692,13 +766,16 @@ export function simulateClayDrop(params: {
       ? specialEvent.bonusMeters
       : 0;
 
-  const multiplier: 1 | 1.5 | 2 = hasDoublePoints ? 1.5 : 1;
+  const multiplier: 1 | 1.5 | 2 = isDogDodged ? 2 : hasDoublePoints ? 1.5 : 1;
   const totalMetersAwarded = Math.round((measured + bonusMeters) * multiplier * 10) / 10;
 
   let verdictTitle = "GOOD CLAY LINE!";
   let verdictSubtitle = "Clean drop with a steady straight mud strip.";
 
-  if (!isStraight) {
+  if (isDogDodged) {
+    verdictTitle = "MISSED THE PUPPY! ×2!!";
+    verdictSubtitle = `Puppy stayed safe! ${formatMeters(measured)} doubled into +${formatMeters(totalMetersAwarded)}!`;
+  } else if (!isStraight) {
     verdictTitle = "WIND CURLED THE MUD!";
     verdictSubtitle = `Strong ${windSpeed} km/h wind bent the mud at Height ${clampedHeight}/10.`;
   } else if (hasDoublePoints) {
@@ -736,7 +813,12 @@ export function simulateClayDrop(params: {
     windDir,
     mud,
     moldQuality: clampedQuality,
+    effectiveMoldQuality: effectiveQuality,
+    dogEvent: isDogEvent,
     dogHit: false,
+    dogDodged: isDogDodged,
+    dogStartPosX: isDogEvent ? startDogX : undefined,
+    dogWalkDir: isDogEvent ? startDogDir : undefined,
     breakPattern,
     detachedCount,
     driftAmount,

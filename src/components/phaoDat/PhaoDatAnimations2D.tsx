@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Wind } from "lucide-react";
 import {
+  getMudConsistencyTier,
   getWindProfile,
   MudType,
   PHAO_DAT_SPRITES,
@@ -424,28 +425,223 @@ export const RealCharacterPatting2D: React.FC<RealCharacterPatting2DProps> = ({
           className={`${imgHeightClass} w-auto object-contain opacity-0 pointer-events-none block`}
         />
 
-        {/* LAYER 1 (z-10): ONLY THE PHÁO ĐẤT MUD SAUCER — GLOWING & MOVING! */}
-        <img
-          src={character.patMudImg}
-          alt=""
-          aria-hidden="true"
-          referrerPolicy="no-referrer"
-          style={{
-            transformOrigin: "50% 82%",
-            animation: isZeroMold
-              ? undefined
-              : `${
-                  isActiveMode ? "pd-mud-only-active" : "pd-mud-only-standby"
-                } ${isActiveMode ? "0.78s" : isHighlighted ? "1.25s" : "1.65s"} ease-in-out ${animDelaySec.toFixed(
-                  2
-                )}s infinite`,
-            filter: isZeroMold ? "saturate(0.75) brightness(0.88)" : undefined,
-            willChange: "transform, filter",
-          }}
-          className={`absolute inset-0 w-full h-full object-contain z-10 pointer-events-none transition-transform duration-100 ${
-            patPulse && !isZeroMold ? "scale-x-[1.04] scale-y-[0.95]" : ""
-          }`}
-        />
+        {/* LAYER 1 (z-10): PHÁO ĐẤT MUD — MATCHES EXACT SHAPING CONSISTENCY (25% INCOMPLETE -> 100% PERFECT!) */}
+        {(() => {
+          const tier = isActiveMode ? getMudConsistencyTier(moldPercent) : "perfect";
+          const showIncompleteVector =
+            isActiveMode && (tier === "raw" || tier === "incomplete");
+          const scaleByProgress = !isActiveMode
+            ? 1
+            : tier === "half"
+            ? 0.84 + ((moldPercent - 35) / 30) * 0.08
+            : tier === "formed"
+            ? 0.93 + ((moldPercent - 65) / 25) * 0.05
+            : 1;
+
+          return (
+            <>
+              {/* Real Pháo Đất Saucer Layer (shown in standby and from Half-Formed -> Perfect in active mode) */}
+              {!showIncompleteVector && (
+                <img
+                  src={character.patMudImg}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  style={{
+                    transformOrigin: "50% 82%",
+                    transform: isActiveMode
+                      ? `scale(${scaleByProgress.toFixed(3)}, ${Math.min(1, scaleByProgress + 0.02).toFixed(3)})`
+                      : undefined,
+                    animation: isZeroMold
+                      ? undefined
+                      : `${
+                          isActiveMode ? "pd-mud-only-active" : "pd-mud-only-standby"
+                        } ${isActiveMode ? "0.78s" : isHighlighted ? "1.25s" : "1.65s"} ease-in-out ${animDelaySec.toFixed(
+                          2
+                        )}s infinite`,
+                    filter: isActiveMode
+                      ? tier === "half"
+                        ? "saturate(0.84) brightness(0.92)"
+                        : tier === "perfect"
+                        ? "saturate(1.12) brightness(1.06) drop-shadow(0 0 12px rgba(250,204,21,0.55))"
+                        : undefined
+                      : undefined,
+                    willChange: "transform, filter",
+                  }}
+                  className={`absolute inset-0 w-full h-full object-contain z-10 pointer-events-none transition-transform duration-150 ${
+                    patPulse && !isZeroMold ? "scale-x-[1.04] scale-y-[0.95]" : ""
+                  }`}
+                />
+              )}
+
+              {/* Active Shaping Incomplete / Raw Mud Mound (0%..34%, e.g. 25% — visibly unfinished & lumpy under hands!) */}
+              {showIncompleteVector && (
+                <svg
+                  viewBox="0 0 360 360"
+                  className={`absolute inset-0 w-full h-full pointer-events-none z-10 overflow-visible transition-transform duration-150 ${
+                    patPulse && !isZeroMold ? "scale-x-[1.05] scale-y-[0.94]" : ""
+                  }`}
+                  style={{ transformOrigin: "50% 84%" }}
+                  aria-hidden="true"
+                >
+                  <defs>
+                    <radialGradient id="pdIncompleteClayGrad" cx="44%" cy="38%" r="62%">
+                      <stop offset="0%" stopColor="#b07b50" />
+                      <stop offset="55%" stopColor="#85532f" />
+                      <stop offset="100%" stopColor="#4f2d14" />
+                    </radialGradient>
+                  </defs>
+                  {(() => {
+                    const grow = tier === "raw" ? 0.68 : 0.72 + (Math.min(34, moldPercent) / 34) * 0.24;
+                    return (
+                      <g
+                        transform={`translate(180, 304) scale(${grow.toFixed(3)}) translate(-180, -304)`}
+                      >
+                        {/* Ground shadow under incomplete mud lump */}
+                        <ellipse cx="180" cy="322" rx="112" ry="26" fill="rgba(35,14,3,0.34)" />
+
+                        {/* Scattered raw mud scraps & broken bits around the unfinished base */}
+                        <path
+                          d="M 64,316 Q 74,308 86,314 Q 82,324 68,324 Z"
+                          fill="#7c4a26"
+                          stroke="#291206"
+                          strokeWidth="2.8"
+                        />
+                        <path
+                          d="M 270,312 Q 286,304 298,314 Q 290,324 274,321 Z"
+                          fill="#6e4020"
+                          stroke="#291206"
+                          strokeWidth="2.8"
+                        />
+                        <ellipse
+                          cx="116"
+                          cy="332"
+                          rx="11"
+                          ry="5"
+                          fill="#8a5630"
+                          stroke="#291206"
+                          strokeWidth="2.4"
+                        />
+                        <ellipse
+                          cx="248"
+                          cy="331"
+                          rx="9"
+                          ry="4.5"
+                          fill="#7c4a26"
+                          stroke="#291206"
+                          strokeWidth="2.2"
+                        />
+
+                        {tier === "raw" ? (
+                          /* 0% Raw Untouched Wet Mud Pile */
+                          <g>
+                            <path
+                              d="M 102,316 C 96,286 124,262 162,256 C 186,252 204,264 226,268 C 254,274 266,294 258,314 C 244,328 118,330 102,316 Z"
+                              fill="url(#pdIncompleteClayGrad)"
+                              stroke="#291206"
+                              strokeWidth="4.5"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M 134,278 L 154,296 L 146,312 M 208,274 L 194,294 L 212,306"
+                              fill="none"
+                              stroke="#291206"
+                              strokeWidth="3.2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </g>
+                        ) : (
+                          /* 10%..34% (e.g. 25%) Incomplete Half-Built Lumpy Mud — Jagged Missing Side & Cracks! */
+                          <g>
+                            {/* Asymmetric incomplete saucer body with jagged missing right-rear wall */}
+                            <path
+                              d="M 74,306 C 70,276 108,256 164,254 C 194,253 218,262 230,272 L 244,264 C 266,268 282,284 278,302 L 264,296 L 254,316 C 220,330 112,330 74,306 Z"
+                              fill="url(#pdIncompleteClayGrad)"
+                              stroke="#291206"
+                              strokeWidth="4.5"
+                              strokeLinejoin="round"
+                            />
+                            {/* Partial unfinished hollow depression on the left half only */}
+                            <path
+                              d="M 96,292 C 102,272 146,264 192,269 C 208,271 220,279 214,290 C 194,304 114,306 96,292 Z"
+                              fill="#6d4122"
+                              stroke="#3b1e0c"
+                              strokeWidth="3"
+                            />
+                            {/* Lumpy unsmoothed clay bumps on the right side */}
+                            <path
+                              d="M 210,278 Q 228,264 248,274 Q 258,288 238,296 Q 214,298 210,278 Z"
+                              fill="#96613a"
+                              stroke="#291206"
+                              strokeWidth="3"
+                            />
+                            {/* Deep visible cracks showing incomplete consistency */}
+                            <path
+                              d="M 118,298 L 134,311 L 126,321 M 176,296 L 186,312 L 198,320 M 230,280 L 222,294 L 236,308"
+                              fill="none"
+                              stroke="#291206"
+                              strokeWidth="3.2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            {/* Subtle earthy highlight on left half */}
+                            <path
+                              d="M 92,280 Q 126,265 164,266"
+                              fill="none"
+                              stroke="#c79568"
+                              strokeWidth="3.2"
+                              strokeLinecap="round"
+                              opacity="0.6"
+                            />
+                          </g>
+                        )}
+                      </g>
+                    );
+                  })()}
+                </svg>
+              )}
+
+              {/* Half-Formed Surface Flaws / Cracks Overlay (35%..64%, sits under hands at z-15!) */}
+              {isActiveMode && tier === "half" && (
+                <svg
+                  viewBox="0 0 360 360"
+                  className="absolute inset-0 w-full h-full pointer-events-none z-[15] overflow-visible"
+                  aria-hidden="true"
+                >
+                  {/* Uneven hairline cracks & rough clay dents on the half-shaped rim */}
+                  <path
+                    d="M 112,294 L 126,306 L 120,318 M 228,288 L 242,302 L 234,314 M 174,314 L 184,324"
+                    fill="none"
+                    stroke="#2b1306"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    opacity="0.82"
+                  />
+                  <ellipse
+                    cx="92"
+                    cy="320"
+                    rx="10"
+                    ry="4.5"
+                    fill="#7d4c28"
+                    stroke="#291206"
+                    strokeWidth="2.2"
+                  />
+                  <ellipse
+                    cx="268"
+                    cy="318"
+                    rx="9"
+                    ry="4"
+                    fill="#7d4c28"
+                    stroke="#291206"
+                    strokeWidth="2.2"
+                  />
+                </svg>
+              )}
+            </>
+          );
+        })()}
 
         {/* LAYER 2 (z-20): STATIC CHARACTER ONLY — ZERO GLOW, ZERO MOVEMENT! */}
         <img
@@ -455,22 +651,22 @@ export const RealCharacterPatting2D: React.FC<RealCharacterPatting2DProps> = ({
           className="absolute inset-0 w-full h-full object-contain z-20 pointer-events-none drop-shadow-[0_10px_14px_rgba(45,18,5,0.34)]"
         />
 
-        {/* Active Shaping Mode: Golden Clay-Rim Ripple & Wet Clay Shimmer strictly over the mud saucer */}
+        {/* Active Shaping Mode: Golden Clay-Rim Ripple & Wet Clay Shimmer (scales cleanly with consistency!) */}
         {isActiveMode && !isZeroMold && (
           <svg
             viewBox="0 0 360 360"
             className="absolute inset-0 w-full h-full pointer-events-none z-30 overflow-visible"
-            style={{ opacity: Math.max(0.35, Math.min(1, moldPercent / 100)) }}
+            style={{ opacity: Math.max(0.32, Math.min(1, moldPercent / 100)) }}
           >
             {/* Glowing golden ring hugging the oval Pháo Đất mud saucer */}
             <ellipse
               cx="180"
               cy="296"
-              rx="142"
-              ry="42"
+              rx={moldPercent <= 34 ? 96 : moldPercent <= 64 ? 122 : 142}
+              ry={moldPercent <= 34 ? 28 : moldPercent <= 64 ? 36 : 42}
               fill="none"
-              stroke="#fef08a"
-              strokeWidth="4"
+              stroke={moldPercent >= 90 ? "#fef08a" : "#fbbf24"}
+              strokeWidth={moldPercent >= 90 ? "4.8" : "3.5"}
               strokeDasharray="16 12"
               style={{
                 transformOrigin: "180px 296px",
@@ -501,6 +697,27 @@ export const RealCharacterPatting2D: React.FC<RealCharacterPatting2DProps> = ({
                 }}
               />
             ))}
+
+            {/* 90%-100% PERFECT MUD: Gleaming 4-point Golden Perfection Sparkles! */}
+            {moldPercent >= 90 && (
+              <g>
+                {[
+                  { x: 102, y: 272, s: 1.0 },
+                  { x: 184, y: 260, s: 1.15 },
+                  { x: 262, y: 276, s: 0.95 },
+                  { x: 224, y: 316, s: 0.85 },
+                ].map((st, idx) => (
+                  <path
+                    key={idx}
+                    d="M 0,-11 L 3,-3 L 11,0 L 3,3 L 0,11 L -3,3 L -11,0 L -3,-3 Z"
+                    transform={`translate(${st.x}, ${st.y}) scale(${st.s})`}
+                    fill="#fef9c3"
+                    stroke="#ca8a04"
+                    strokeWidth="1.4"
+                  />
+                ))}
+              </g>
+            )}
           </svg>
         )}
       </div>
@@ -519,6 +736,7 @@ interface RealCharacterThrowPose2DProps {
   character: PhaoDatCharacterOption;
   mud: MudType;
   heightLevel: number; // 1..10
+  moldQuality?: number; // 0..100
   windSpeed?: number;
   windDir?: 1 | -1;
   teamName?: string;
@@ -528,12 +746,14 @@ interface RealCharacterThrowPose2DProps {
 export const RealCharacterThrowPose2D: React.FC<RealCharacterThrowPose2DProps> = ({
   character,
   heightLevel,
+  moldQuality = 100,
   windSpeed = 12,
   windDir = 1,
   teamName = "Champion",
   activePowerUp = null,
 }) => {
   const h = Math.max(1, Math.min(10, Math.round(heightLevel)));
+  const mudTier = getMudConsistencyTier(moldQuality);
   const poseImgSrc =
     character.poseImgs?.[h - 1] || character.actionImg || character.avatarImg;
 
@@ -649,6 +869,114 @@ export const RealCharacterThrowPose2D: React.FC<RealCharacterThrowPose2DProps> =
           height={spriteH}
           preserveAspectRatio="xMidYMax meet"
         />
+
+        {/* Held Mud Consistency Overlay (Matches Exact 25% Incomplete / 50% Rough / 100% Perfect Mud!) */}
+        {(() => {
+          const heldAnchorByLevel: Record<number, { x: number; y: number; rx: number; ry: number }> = {
+            1: { x: 244, y: 316, rx: 38, ry: 12 },
+            2: { x: 238, y: 292, rx: 38, ry: 12 },
+            3: { x: 232, y: 266, rx: 40, ry: 12 },
+            4: { x: 224, y: 230, rx: 42, ry: 13 },
+            5: { x: 246, y: 202, rx: 40, ry: 13 },
+            6: { x: 264, y: 170, rx: 38, ry: 12 },
+            7: { x: 266, y: 138, rx: 40, ry: 13 },
+            8: { x: 262, y: 106, rx: 42, ry: 13 },
+            9: { x: 210, y: 62, rx: 52, ry: 15 },
+            10: { x: 208, y: 36, rx: 56, ry: 17 },
+          };
+          const a = heldAnchorByLevel[h] || heldAnchorByLevel[6];
+
+          if (mudTier === "incomplete") {
+            return (
+              <g pointerEvents="none" transform={`translate(${a.x}, ${a.y})`}>
+                {/* Raw lumpy clay mound patches + jagged dark cracks on the held incomplete mud */}
+                <path
+                  d={`M ${-a.rx * 0.55},${-a.ry * 0.35} Q ${-a.rx * 0.1},${-a.ry * 1.15} ${a.rx * 0.25},${-a.ry * 0.2} Q ${a.rx * 0.55},${-a.ry * 0.8} ${a.rx * 0.72},${a.ry * 0.15} Q ${a.rx * 0.2},${a.ry * 0.55} ${-a.rx * 0.45},${a.ry * 0.35} Z`}
+                  fill="#7c4a26"
+                  stroke="#291206"
+                  strokeWidth="2.4"
+                  opacity="0.92"
+                />
+                {/* Deep jagged incomplete cracks */}
+                <path
+                  d={`M ${-a.rx * 0.52},${-a.ry * 0.1} L ${-a.rx * 0.22},${a.ry * 0.35} L ${-a.rx * 0.34},${a.ry * 0.88} M ${a.rx * 0.08},${-a.ry * 0.45} L ${a.rx * 0.24},${a.ry * 0.22} L ${a.rx * 0.05},${a.ry * 0.82} M ${a.rx * 0.45},${-a.ry * 0.25} L ${a.rx * 0.58},${a.ry * 0.42}`}
+                  fill="none"
+                  stroke="#240e04"
+                  strokeWidth="2.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                {/* Crumbling mud flakes dropping down from the incomplete edge */}
+                <circle cx={-a.rx * 0.38} cy={a.ry + 11} r="3.6" fill="#7c4a26" stroke="#291206" strokeWidth="1.5" />
+                <circle cx={a.rx * 0.12} cy={a.ry + 18} r="4.2" fill="#8b552c" stroke="#291206" strokeWidth="1.5" />
+                <circle cx={a.rx * 0.48} cy={a.ry + 13} r="3.2" fill="#6b3d1e" stroke="#291206" strokeWidth="1.4" />
+                <circle cx={-a.rx * 0.12} cy={a.ry + 27} r="2.6" fill="#7c4a26" stroke="#291206" strokeWidth="1.2" />
+              </g>
+            );
+          }
+
+          if (mudTier === "half") {
+            return (
+              <g pointerEvents="none" transform={`translate(${a.x}, ${a.y})`}>
+                {/* Hairline cracks & slight bumpy edge on half-formed mud */}
+                <path
+                  d={`M ${-a.rx * 0.35},${-a.ry * 0.15} L ${-a.rx * 0.12},${a.ry * 0.32} L ${-a.rx * 0.2},${a.ry * 0.72} M ${a.rx * 0.24},${-a.ry * 0.2} L ${a.rx * 0.36},${a.ry * 0.42}`}
+                  fill="none"
+                  stroke="#291206"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity="0.82"
+                />
+                <circle cx={-a.rx * 0.18} cy={a.ry + 11} r="2.8" fill="#7c4a26" stroke="#291206" strokeWidth="1.3" />
+                <circle cx={a.rx * 0.32} cy={a.ry + 14} r="2.4" fill="#8b552c" stroke="#291206" strokeWidth="1.2" />
+              </g>
+            );
+          }
+
+          if (mudTier === "perfect") {
+            return (
+              <g pointerEvents="none" transform={`translate(${a.x}, ${a.y})`}>
+                {/* Glossy golden perfection sheen + twinkling 4-point sparkles on 100% Perfect Mud! */}
+                <ellipse
+                  cx="0"
+                  cy="0"
+                  rx={a.rx + 8}
+                  ry={a.ry + 7}
+                  fill="none"
+                  stroke="#fde047"
+                  strokeWidth="2.5"
+                  strokeDasharray="10 8"
+                  opacity="0.72"
+                />
+                <path
+                  d={`M ${-a.rx * 0.55},${-a.ry * 0.3} Q 0,${-a.ry * 0.85} ${a.rx * 0.55},${-a.ry * 0.3}`}
+                  fill="none"
+                  stroke="#fef9c3"
+                  strokeWidth="3.2"
+                  strokeLinecap="round"
+                  opacity="0.85"
+                />
+                {[
+                  { x: -a.rx - 4, y: -a.ry - 4, s: 0.72 },
+                  { x: a.rx + 5, y: -a.ry - 2, s: 0.82 },
+                  { x: 0, y: -a.ry - 13, s: 0.68 },
+                ].map((st, idx) => (
+                  <path
+                    key={idx}
+                    d="M 0,-10 L 2.8,-2.8 L 10,0 L 2.8,2.8 L 0,10 L -2.8,2.8 L -10,0 L -2.8,-2.8 Z"
+                    transform={`translate(${st.x}, ${st.y}) scale(${st.s})`}
+                    fill="#fef9c3"
+                    stroke="#ca8a04"
+                    strokeWidth="1.3"
+                  />
+                ))}
+              </g>
+            );
+          }
+
+          return null;
+        })()}
       </g>
 
       {/* Active Power-Up Aura Overlay on the Held Mud / Character */}
@@ -864,7 +1192,7 @@ function getPercentTone(mudPercent: number) {
   };
 }
 
-const SLOT_PERCENT_STEPS = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+const SLOT_PERCENT_STEPS = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];
 const SLOT_ROW_HEIGHT = 48; // px height of each reel item
 
 export const PowerUpRevealBanner: React.FC<{
@@ -872,9 +1200,12 @@ export const PowerUpRevealBanner: React.FC<{
   powerUp?: ThrowPowerUp | null;
   rollKey?: number | string;
 }> = ({ mudPercent, powerUp = null, rollKey }) => {
-  const safeTarget = Math.max(0, Math.min(100, Math.round(mudPercent / 10) * 10));
+  const clampedTarget = Math.max(0, Math.min(100, Math.round(mudPercent)));
+  const safeTarget = SLOT_PERCENT_STEPS.reduce((best, step) =>
+    Math.abs(step - clampedTarget) < Math.abs(best - clampedTarget) ? step : best
+  );
   const targetIdx = SLOT_PERCENT_STEPS.indexOf(safeTarget);
-  const resolvedTargetIdx = targetIdx >= 0 ? targetIdx : 5;
+  const resolvedTargetIdx = targetIdx >= 0 ? targetIdx : 6;
 
   // Build 3 full spin cycles ending cleanly on the exact target percentage
   const reelStrip = useMemo(() => {
@@ -1001,6 +1332,15 @@ export const PowerUpRevealBanner: React.FC<{
           <div className="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 w-1.5 h-3 bg-yellow-300 rounded-r-full shadow" />
           <div className="pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 w-1.5 h-3 bg-yellow-300 rounded-l-full shadow" />
         </div>
+
+        {/* Dog Mode high-risk high-reward badge: Hit Dog = 0m, Dodge Dog = ×2! */}
+        {settled && safeTarget <= 0 && (
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-950/75 border-2 border-yellow-300 shadow shrink-0">
+            <span className="text-sm sm:text-base font-black text-yellow-300 leading-none">×2</span>
+            <span className="text-xs font-black text-rose-200 leading-none">/</span>
+            <span className="text-sm sm:text-base font-black text-rose-300 leading-none">0m</span>
+          </div>
+        )}
       </div>
 
       {/* Optional Paired Power-Up (Mystified while spinning, reveals on lock!) */}
@@ -1051,9 +1391,17 @@ export const ActivePowerUpTag: React.FC<{
             className="w-8 h-8 object-contain drop-shadow shrink-0"
           />
         )}
-        <span className={`text-xl sm:text-2xl font-black tabular-nums leading-none ${tone.numColor}`}>
-          {mudPercent}%
-        </span>
+        {mudPercent <= 0 ? (
+          <div className="flex items-center gap-1 leading-none">
+            <span className="text-lg sm:text-xl font-black text-yellow-300 drop-shadow">×2</span>
+            <span className="text-xs font-black text-rose-200">/</span>
+            <span className="text-lg sm:text-xl font-black text-rose-200 drop-shadow">0m</span>
+          </div>
+        ) : (
+          <span className={`text-xl sm:text-2xl font-black tabular-nums leading-none ${tone.numColor}`}>
+            {mudPercent}%
+          </span>
+        )}
       </div>
 
       {powerUp && (
@@ -1072,7 +1420,138 @@ export const ActivePowerUpTag: React.FC<{
 };
 
 // ==========================================
-// 6. REAL-CHARACTER HEIGHT STANCE HELPER (1 = LOW -> 10 = HIGH)
+// 6. ROAMING COURTYARD DOG (WALKS AROUND WHILE PLAYER PICKS 1..10 IN DOG MODE!)
+// ==========================================
+export const CourtyardRoamingDog: React.FC<{
+  posRef: React.MutableRefObject<{ x: number; dir: 1 | -1 }>;
+}> = ({ posRef }) => {
+  const [renderState, setRenderState] = React.useState<{
+    x: number;
+    dir: 1 | -1;
+    hopY: number;
+    tilt: number;
+    bark: boolean;
+  }>(() => ({
+    x: posRef.current.x,
+    dir: posRef.current.dir,
+    hopY: 0,
+    tilt: 0,
+    bark: false,
+  }));
+
+  React.useEffect(() => {
+    // Start puppy near one side of the courtyard walking across the bricks
+    let x = Math.random() > 0.5 ? -0.78 : 0.78;
+    let dir: 1 | -1 = x < 0 ? 1 : -1;
+    let walkPhase = 0;
+    let pauseLeft = 0;
+    let nextPauseAt = 2.1 + Math.random() * 1.6;
+    let elapsedTotal = 0;
+    let barkUntil = 0.9;
+    let speed = 0.54;
+    let lastTime = performance.now();
+    let rafId = 0;
+
+    posRef.current = { x, dir };
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+      elapsedTotal += dt;
+
+      if (pauseLeft > 0) {
+        pauseLeft -= dt;
+      } else {
+        if (elapsedTotal >= nextPauseAt && Math.abs(x) < 0.72) {
+          // Brief playful sniff / look-around pause, occasionally reversing direction!
+          pauseLeft = 0.25 + Math.random() * 0.28;
+          nextPauseAt = elapsedTotal + 2.2 + Math.random() * 2.0;
+          speed = 0.46 + Math.random() * 0.22;
+          if (Math.random() < 0.35) {
+            dir = dir === 1 ? -1 : 1;
+          }
+          barkUntil = elapsedTotal + 0.65;
+        } else {
+          x += dir * speed * dt;
+          walkPhase += dt * (9.5 + speed * 4.5);
+          if (x >= 0.94) {
+            x = 0.94;
+            dir = -1;
+            speed = 0.48 + Math.random() * 0.2;
+          } else if (x <= -0.94) {
+            x = -0.94;
+            dir = 1;
+            speed = 0.48 + Math.random() * 0.2;
+          }
+        }
+      }
+
+      posRef.current = { x, dir };
+
+      const isMoving = pauseLeft <= 0;
+      const hopY = isMoving ? -Math.abs(Math.sin(walkPhase)) * 11 : -Math.abs(Math.sin(elapsedTotal * 6)) * 2.5;
+      const tilt = isMoving ? Math.sin(walkPhase) * 6 : Math.sin(elapsedTotal * 8) * 3;
+      const bark = elapsedTotal < barkUntil;
+
+      setRenderState({ x, dir, hopY, tilt, bark });
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [posRef]);
+
+  // Map normalized x (-1..+1) across 10%..90% of the courtyard stage width
+  const leftPercent = 50 + renderState.x * 40;
+  // dog-walk.png naturally faces LEFT; flip horizontally when walking RIGHT (dir === 1)
+  const scaleX = renderState.dir === 1 ? -1 : 1;
+
+  return (
+    <div
+      className="pointer-events-none absolute inset-x-0 bottom-[132px] sm:bottom-[146px] md:bottom-[152px] h-32 z-[25] overflow-visible select-none"
+      aria-hidden="true"
+    >
+      <div
+        className="absolute bottom-0 will-change-transform"
+        style={{
+          left: `${leftPercent.toFixed(2)}%`,
+          transform: "translateX(-50%)",
+        }}
+      >
+        {/* Soft brick-floor contact shadow directly under the trotting paws */}
+        <div
+          className="mx-auto w-24 sm:w-28 h-4 rounded-full bg-[#240d02]/40 blur-[2px] -mb-3 transition-transform duration-75"
+          style={{
+            transform: `scale(${(1 - Math.abs(renderState.hopY) * 0.015).toFixed(3)})`,
+          }}
+        />
+
+        {/* Cheerful comic bark bubble */}
+        {renderState.bark && (
+          <div className="absolute -top-8 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-xl bg-amber-50 border-2 border-amber-900 text-amber-800 font-black text-xs whitespace-nowrap shadow-md">
+            Arf!
+          </div>
+        )}
+
+        {/* Bouncy walking village puppy sprite */}
+        <img
+          src={PHAO_DAT_SPRITES.dogWalk}
+          alt="Village puppy walking around courtyard"
+          referrerPolicy="no-referrer"
+          className="w-24 sm:w-28 md:w-32 h-auto object-contain drop-shadow-[0_6px_8px_rgba(35,14,3,0.4)]"
+          style={{
+            transform: `translate3d(0, ${renderState.hopY.toFixed(1)}px, 0) rotate(${(
+              renderState.tilt * scaleX
+            ).toFixed(1)}deg) scaleX(${scaleX})`,
+          }}
+        />
+      </div>
+    </div>
+  );
+};
+
+// ==========================================
+// 7. REAL-CHARACTER HEIGHT STANCE HELPER (1 = LOW -> 10 = HIGH)
 // ==========================================
 export function getFormationPoseLabel(heightLevel: number): string {
   const h = Math.max(1, Math.min(10, Math.round(heightLevel)));
@@ -1090,4 +1569,5 @@ export function getFormationPoseLabel(heightLevel: number): string {
   ];
   return labels[h - 1];
 }
+
 
