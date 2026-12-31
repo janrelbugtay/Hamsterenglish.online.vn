@@ -69,12 +69,15 @@ import {
 } from "./ClassRecord";
 import { ViewState } from "../types";
 import {
+  adaptCardsToHamScanQuestions,
   AnswerChoice,
+  balanceHamScanQuestions,
   DetectedCardBox,
   HamScanClass,
   HamScanQuestion,
   HamScanStudent,
   INITIAL_HAMSCAN_QUESTIONS,
+  isCollapsedFlashcardFallback,
   QuestionSessionResult,
   ScannedResponse,
   scanCanvasForHamTags,
@@ -1135,6 +1138,29 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
   // Import custom questions if launched from Universal Game Creator / Library / GameModeModal
   useEffect(() => {
     const rawCustom = initialGame?.customQuestions || initialGame?.questions;
+    const rawCards = Array.isArray(initialGame?.cards) ? initialGame.cards : [];
+    const topicTitle = String(
+      initialGame?.title || initialGame?.name || initialGame?.topic || "Custom"
+    );
+
+    if (
+      rawCards.length > 0 &&
+      (!Array.isArray(rawCustom) ||
+        rawCustom.length === 0 ||
+        isCollapsedFlashcardFallback(rawCustom, rawCards))
+    ) {
+      const fromCards = adaptCardsToHamScanQuestions(
+        rawCards,
+        topicTitle,
+        String(initialGame?.id || "cards")
+      );
+      if (fromCards.length > 0) {
+        setQuestions(fromCards);
+        setCurrentQuestionIndex(0);
+        return;
+      }
+    }
+
     if (Array.isArray(rawCustom) && rawCustom.length > 0) {
       const converted: HamScanQuestion[] = rawCustom
         .map((q: any, idx: number) => {
@@ -1237,7 +1263,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
             correctAnswer: corr,
             explanation: "",
             difficulty: "Medium" as const,
-            topic: String(initialGame?.title || initialGame?.name || initialGame?.topic || "Custom"),
+            topic: topicTitle,
             cefr: "B1" as const,
             timeLimit: 30,
             points: 100,
@@ -1246,7 +1272,7 @@ export const HamScan: React.FC<HamScanProps> = ({ onViewChange, initialGame }) =
         .filter(Boolean) as HamScanQuestion[];
 
       if (converted.length > 0) {
-        setQuestions(converted);
+        setQuestions(balanceHamScanQuestions(converted));
         setCurrentQuestionIndex(0);
       }
     }

@@ -26,10 +26,13 @@ import {
 } from "../lib/gameStore";
 import { getAllLocalUserGames } from "../utils/platformCache";
 import {
+  adaptCardsToHamScanQuestions,
   AnswerChoice,
+  balanceHamScanQuestions,
   HamScanClass,
   HamScanQuestion,
   HamScanStudent,
+  isCollapsedFlashcardFallback,
 } from "../utils/hamscanEngine";
 import {
   ExpandableSearchBar,
@@ -112,10 +115,19 @@ export function adaptStudioGameToHamScanQuestions(game: any): HamScanQuestion[] 
       ? game.questions
       : [];
 
-  if (rawList.length === 0) return [];
-
   const topicTitle = String(game.topic || game.title || game.name || "Saved Game").trim();
   const gameId = String(game.id || "game");
+
+  if (
+    Array.isArray(game.cards) &&
+    game.cards.length > 0 &&
+    (rawList.length === 0 || isCollapsedFlashcardFallback(rawList, game.cards))
+  ) {
+    return adaptCardsToHamScanQuestions(game.cards, topicTitle, gameId);
+  }
+
+  if (rawList.length === 0) return [];
+
   const letters: AnswerChoice[] = ["A", "B", "C", "D"];
   const adapted: HamScanQuestion[] = [];
 
@@ -224,7 +236,7 @@ export function adaptStudioGameToHamScanQuestions(game: any): HamScanQuestion[] 
     });
   });
 
-  return adapted;
+  return balanceHamScanQuestions(adapted);
 }
 
 function mergeHamScanDeckEntries(entries: LoadedHamScanDeckEntry[]): HamScanQuestion[] {
@@ -232,7 +244,9 @@ function mergeHamScanDeckEntries(entries: LoadedHamScanDeckEntry[]): HamScanQues
   const seen = new Set<string>();
   entries.forEach((entry, eIdx) => {
     entry.questions.forEach((q, qIdx) => {
-      const sig = `${(q.text || "").trim().toLowerCase()}|${q.imageUrl || ""}|${q.options.A}|${q.options.B}|${q.correctAnswer}`;
+      const correctText = (q.options?.[q.correctAnswer] || "").trim().toLowerCase();
+      const correctImg = (q.optionImages?.[q.correctAnswer] || "").trim();
+      const sig = `${(q.text || "").trim().toLowerCase()}|${q.imageUrl || ""}|${correctText}|${correctImg}`;
       if (seen.has(sig)) return;
       seen.add(sig);
       merged.push({

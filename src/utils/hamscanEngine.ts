@@ -2022,3 +2022,290 @@ export const WEEKLY_ACTIVITY_SERIES = [
   { day: "Sat", responses: 118, accuracy: 90 },
   { day: "Sun", responses: 164, accuracy: 91 },
 ];
+
+export interface BalancedSlotBag {
+  bagsByCount: Record<number, number[]>;
+  lastSlot: number | null;
+}
+
+export function createBalancedSlotBag(): BalancedSlotBag {
+  return { bagsByCount: {}, lastSlot: null };
+}
+
+function fisherYatesShuffle<T>(arr: T[]): T[] {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+/**
+ * Returns true when option order is semantically fixed and must not be shuffled
+ * (e.g. True/False pairs or "All of the above" / "None of the above" choices).
+ */
+export function shouldKeepMcqOptionOrder(texts: string[]): boolean {
+  const cleaned = texts.map((t) => (t || "").trim().toLowerCase()).filter(Boolean);
+  if (cleaned.length < 2) return true;
+  if (
+    cleaned.length === 2 &&
+    cleaned.includes("true") &&
+    cleaned.includes("false")
+  ) {
+    return true;
+  }
+  return cleaned.some((t) =>
+    /\b(all|none)\s+of\s+the\s+(above|these)\b|\bboth\s+[a-d]\s+and\s+[a-d]\b|\b[a-d]\s+and\s+[a-d]\b/i.test(
+      t
+    )
+  );
+}
+
+/**
+ * Draws the next balanced target slot index in [0..optionCount-1] so that
+ * correct answers are evenly distributed across A, B, C, and D without
+ * repeating the same letter back-to-back.
+ */
+function drawBalancedSlot(optionCount: number, bagState: BalancedSlotBag): number {
+  if (optionCount <= 1) return 0;
+  let bag = bagState.bagsByCount[optionCount];
+  if (!bag || bag.length === 0) {
+    bag = fisherYatesShuffle(Array.from({ length: optionCount }, (_, i) => i));
+    if (bagState.lastSlot !== null && bag.length > 1 && bag[bag.length - 1] === bagState.lastSlot) {
+      [bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]];
+    }
+    bagState.bagsByCount[optionCount] = bag;
+  }
+  const slot = bag.pop() as number;
+  bagState.lastSlot = slot;
+  return slot;
+}
+
+/**
+ * Reorders an MCQ's option entries so the correct entry lands in a balanced
+ * random position (A/B/C/D) while distractors are shuffled into the rest.
+ * Preserves any metadata attached to each item (e.g. optionImages).
+ */
+export function shuffleMcqEntriesBalanced<T>(
+  items: T[],
+  correctIndex: number,
+  getText: (item: T) => string,
+  bagState?: BalancedSlotBag
+): { items: T[]; correctIndex: number } {
+  if (items.length < 2) {
+    return { items: [...items], correctIndex: 0 };
+  }
+  if (shouldKeepMcqOptionOrder(items.map(getText))) {
+    const safeIdx = Math.max(0, Math.min(correctIndex, items.length - 1));
+    return { items: [...items], correctIndex: safeIdx };
+  }
+  const safeIdx = Math.max(0, Math.min(correctIndex, items.length - 1));
+  const correctItem = items[safeIdx];
+  const distractors = fisherYatesShuffle(items.filter((_, i) => i !== safeIdx));
+  const targetSlot = bagState
+    ? drawBalancedSlot(items.length, bagState)
+    : Math.floor(Math.random() * items.length);
+
+  const placed: T[] = new Array(items.length);
+  let dIdx = 0;
+  for (let i = 0; i < items.length; i++) {
+    if (i === targetSlot) {
+      placed[i] = correctItem;
+    } else {
+      placed[i] = distractors[dIdx++];
+    }
+  }
+  return { items: placed, correctIndex: targetSlot };
+}
+
+function splitEmbeddedCardMedia(raw: any): { text: string; media: string } {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  if (!s) return { text: "", media: "" };
+  if (s.includes("|||")) {
+    const parts = s.split("|||").map((p) => p.trim());
+    const mediaPart = parts.find((p) => /^(https?:\/\/|data:image\/|\/)/i.test(p)) || "";
+    const textPart = parts.find((p) => p !== mediaPart) || "";
+    return { text: textPart, media: mediaPart };
+  }
+  if (/^(data:image\/|https?:\/\/\S+\.(?:png|jpe?g|gif|webp|svg)(?:\?\S*)?$|\/assets\/\S+)/i.test(s)) {
+    return { text: "", media: s };
+  }
+  const urlMatch = s.match(/(https?:\/\/\S+\.(?:png|jpe?g|gif|webp|svg)(?:\?\S*)?|data:image\/\S+)/i);
+  if (urlMatch) {
+    const media = urlMatch[0];
+    return { text: s.replace(media, "").trim(), media };
+  }
+  return { text: s, media: "" };
+}
+
+/**
+ * Converts a pure flashcard deck (`game.cards`) into 4-option HamScan MCQs
+ * using other cards' backs (text + image paired together) as distractors.
+ */
+export function adaptCardsToHamScanQuestions(
+  cards: any[],
+  topicTitle: string,
+  gameId: string
+): HamScanQuestion[] {
+  if (!Array.isArray(cards) || cards.length === 0) return [];
+  const letters: AnswerChoice[] = ["A", "B", "C", "D"];
+
+  const normalized = cards
+    .map((c: any, idx: number) => {
+      if (!c || typeof c !== "object") return null;
+      const parsedFront = splitEmbeddedCardMedia(c.frontText ?? c.front ?? c.text ?? c.prompt ?? "");
+      const parsedBack = splitEmbeddedCardMedia(c.backText ?? c.back ?? c.answer ?? "");
+      const frontImg =
+        (typeof c.frontMedia === "string" && c.frontMedia.trim()) ||
+        (typeof c.frontImage === "string" && c.frontImage.trim()) ||
+        (typeof c.image === "string" && c.image.trim()) ||
+        (typeof c.imageUrl === "string" && c.imageUrl.trim()) ||
+        parsedFront.media ||
+        "";
+      const backImg =
+        (typeof c.backMedia === "string" && c.backMedia.trim()) ||
+        (typeof c.backImage === "string" && c.backImage.trim()) ||
+        parsedBack.media ||
+        "";
+      const frontText = parsedFront.text || (frontImg ? `Card ${idx + 1}` : "");
+      const backText = parsedBack.text || "";
+      if (!frontText && !frontImg) return null;
+      if (!backText && !backImg) return null;
+      return { frontText, frontImg, backText, backImg };
+    })
+    .filter(Boolean) as { frontText: string; frontImg: string; backText: string; backImg: string }[];
+
+  if (normalized.length === 0) return [];
+
+  const questions: HamScanQuestion[] = normalized.map((card, idx) => {
+    const correctKey = `${card.backText.trim().toLowerCase()}|${card.backImg.trim()}`;
+    const seen = new Set<string>([correctKey]);
+    const distractorCandidates = fisherYatesShuffle(
+      normalized.filter((_, otherIdx) => otherIdx !== idx)
+    );
+    const distractors: { text: string; image: string }[] = [];
+    for (const cand of distractorCandidates) {
+      const key = `${cand.backText.trim().toLowerCase()}|${cand.backImg.trim()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      distractors.push({ text: cand.backText, image: cand.backImg });
+      if (distractors.length >= 3) break;
+    }
+
+    const fallbackPool = ["Option B", "Option C", "Option D"];
+    let fIdx = 0;
+    while (distractors.length < 3 && fIdx < fallbackPool.length) {
+      const fb = fallbackPool[fIdx++];
+      if (!seen.has(`${fb.toLowerCase()}|`)) {
+        seen.add(`${fb.toLowerCase()}|`);
+        distractors.push({ text: fb, image: "" });
+      }
+    }
+
+    const allEntries = [
+      { text: card.backText, image: card.backImg },
+      ...distractors.slice(0, 3),
+    ];
+
+    const optionsMap: Record<AnswerChoice, string> = { A: "", B: "", C: "", D: "" };
+    const optionImagesMap: Partial<Record<AnswerChoice, string>> = {};
+    letters.forEach((letter, i) => {
+      const entry = allEntries[i];
+      if (!entry) return;
+      optionsMap[letter] = entry.text;
+      if (entry.image) optionImagesMap[letter] = entry.image;
+    });
+
+    return {
+      id: `hs-card-${gameId}-${idx}`,
+      folderId: "General",
+      type: "Multiple Choice",
+      text: card.frontText,
+      imageUrl: card.frontImg || undefined,
+      options: optionsMap,
+      optionImages: Object.keys(optionImagesMap).length > 0 ? optionImagesMap : undefined,
+      correctAnswer: "A",
+      explanation: "",
+      difficulty: "Medium",
+      topic: topicTitle,
+      cefr: "B1",
+      timeLimit: 30,
+      points: 100,
+    };
+  });
+
+  return balanceHamScanQuestions(questions);
+}
+
+/**
+ * Redistributes correct answers evenly across A, B, C, and D for every question
+ * in a HamScan deck while keeping each option's image locked to its option text.
+ */
+export function balanceHamScanQuestions(questions: HamScanQuestion[]): HamScanQuestion[] {
+  const letters: AnswerChoice[] = ["A", "B", "C", "D"];
+  const bagState = createBalancedSlotBag();
+
+  return questions.map((q) => {
+    const filledEntries: { text: string; image: string; isCorrect: boolean }[] = [];
+    letters.forEach((letter) => {
+      const text = (q.options?.[letter] || "").trim();
+      const image = (q.optionImages?.[letter] || "").trim();
+      if (text || image) {
+        filledEntries.push({ text, image, isCorrect: letter === q.correctAnswer });
+      }
+    });
+
+    if (filledEntries.length < 2) return q;
+
+    let origCorrectIdx = filledEntries.findIndex((e) => e.isCorrect);
+    if (origCorrectIdx < 0) origCorrectIdx = 0;
+
+    const { items: shuffled, correctIndex: nextCorrectIdx } = shuffleMcqEntriesBalanced(
+      filledEntries,
+      origCorrectIdx,
+      (e) => e.text,
+      bagState
+    );
+
+    const nextOptions: Record<AnswerChoice, string> = { A: "", B: "", C: "", D: "" };
+    const nextOptionImages: Partial<Record<AnswerChoice, string>> = {};
+    letters.forEach((letter, i) => {
+      const entry = shuffled[i];
+      if (!entry) return;
+      nextOptions[letter] = entry.text;
+      if (entry.image) nextOptionImages[letter] = entry.image;
+    });
+
+    return {
+      ...q,
+      options: nextOptions,
+      optionImages: Object.keys(nextOptionImages).length > 0 ? nextOptionImages : undefined,
+      correctAnswer: letters[nextCorrectIdx] || "A",
+    };
+  });
+}
+
+/**
+ * Returns true when raw customQuestions look like GameModeModal's 1-option or
+ * `[answer, "No"]` fallback wrappers generated from a pure flashcard deck.
+ */
+export function isCollapsedFlashcardFallback(rawQuestions: any[], cards: any[]): boolean {
+  if (!Array.isArray(cards) || cards.length < 2) return false;
+  if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) return true;
+  const twoOrFewerWithNoCount = rawQuestions.filter((q) => {
+    const opts = Array.isArray(q?.rawOptions) && q.rawOptions.length > 0
+      ? q.rawOptions
+      : Array.isArray(q?.options)
+      ? q.options
+      : [];
+    if (opts.length <= 1) return true;
+    if (opts.length === 2) {
+      const second = String(typeof opts[1] === "string" ? opts[1] : opts[1]?.text || "").trim().toLowerCase();
+      return second === "no";
+    }
+    return false;
+  }).length;
+  return twoOrFewerWithNoCount >= Math.ceil(rawQuestions.length * 0.6);
+}
+

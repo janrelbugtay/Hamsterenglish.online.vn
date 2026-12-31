@@ -1,4 +1,5 @@
 import { parseOptionContent, formatOptionContent } from './mediaAndPresets';
+import { createBalancedSlotBag, shuffleMcqEntriesBalanced } from './hamscanEngine';
 
 export type UniversalQuestionType =
   | 'multiple-choice'
@@ -718,6 +719,36 @@ export function compileUniversalGamePayload(
     return result;
   };
 
+  // Precompute flashcard back pairs (label + media) so distractor cards keep their images paired
+  const flashcardBackPool = validItems
+    .filter((it) => it.type === 'flashcard')
+    .map((it) => {
+      const backText = (it.backText ?? it.correctAnswer ?? '').trim();
+      const backMedia = it.backMedia || '';
+      const frontText = (it.frontText ?? it.prompt ?? '').trim();
+      const label = backText || (backMedia ? 'Picture Match' : frontText || 'Answer');
+      return { label, media: backMedia };
+    });
+
+  const slotBag = createBalancedSlotBag();
+
+  const shuffleCompiledOptions = (
+    entries: { opt: string; img: string }[],
+    correctIdx: number = 0
+  ) => {
+    const { items, correctIndex } = shuffleMcqEntriesBalanced(
+      entries,
+      correctIdx,
+      (e) => parseOptionContent(e.opt).text || e.opt,
+      slotBag
+    );
+    return {
+      options: items.map((e) => e.opt),
+      optionImages: items.map((e) => e.img || ''),
+      answerIndex: correctIndex,
+    };
+  };
+
   const compiledQuestions = validItems.map((it, idx) => {
     const qId = it.id || `q_${idx + 1}`;
     const type = it.type;
@@ -773,7 +804,10 @@ export function compileUniversalGamePayload(
         .map((o) => (o || '').trim())
         .filter((o) => o && o.toLowerCase() !== targetWord.toLowerCase());
       const distractors = pickDeckDistractors(targetWord, 3, customDistractors);
-      const finalOptions = [targetWord, ...distractors].slice(0, 4);
+      const shuffled = shuffleCompiledOptions(
+        [targetWord, ...distractors].slice(0, 4).map((opt) => ({ opt, img: '' })),
+        0
+      );
 
       return {
         id: qId,
@@ -786,10 +820,10 @@ export function compileUniversalGamePayload(
         targetWord,
         text: blankSentence,
         question: blankSentence,
-        options: finalOptions,
-        optionImages: ['', '', '', ''],
-        answerIndex: 0,
-        correct: 0,
+        options: shuffled.options,
+        optionImages: shuffled.optionImages,
+        answerIndex: shuffled.answerIndex,
+        correct: shuffled.answerIndex,
         correctAnswerText: targetWord,
         image: it.image || '',
         imageUrl: it.image || '',
@@ -812,7 +846,10 @@ export function compileUniversalGamePayload(
           : '';
       const displayPrompt = `${cluePrefix}Unscramble: ${scrambledDisplay}`;
       const distractors = makeAnagramDistractors(targetWord, deckAnswerPool);
-      const finalOptions = [targetWord, ...distractors].slice(0, 4);
+      const shuffled = shuffleCompiledOptions(
+        [targetWord, ...distractors].slice(0, 4).map((opt) => ({ opt, img: '' })),
+        0
+      );
 
       return {
         id: qId,
@@ -824,10 +861,10 @@ export function compileUniversalGamePayload(
         scrambledLetters,
         text: displayPrompt,
         question: displayPrompt,
-        options: finalOptions,
-        optionImages: ['', '', '', ''],
-        answerIndex: 0,
-        correct: 0,
+        options: shuffled.options,
+        optionImages: shuffled.optionImages,
+        answerIndex: shuffled.answerIndex,
+        correct: shuffled.answerIndex,
         correctAnswerText: targetWord,
         image: it.image || '',
         imageUrl: it.image || '',
@@ -848,7 +885,10 @@ export function compileUniversalGamePayload(
           : '';
       const displayPrompt = `${cluePrefix}Arrange: ${scrambledWords.map((w) => `[${w}]`).join(' ')}`;
       const distractors = makeSentenceOrderDistractors(targetSentence, deckAnswerPool);
-      const finalOptions = [targetSentence, ...distractors].slice(0, 4);
+      const shuffled = shuffleCompiledOptions(
+        [targetSentence, ...distractors].slice(0, 4).map((opt) => ({ opt, img: '' })),
+        0
+      );
 
       return {
         id: qId,
@@ -859,10 +899,10 @@ export function compileUniversalGamePayload(
         scrambledWords,
         text: displayPrompt,
         question: displayPrompt,
-        options: finalOptions,
-        optionImages: ['', '', '', ''],
-        answerIndex: 0,
-        correct: 0,
+        options: shuffled.options,
+        optionImages: shuffled.optionImages,
+        answerIndex: shuffled.answerIndex,
+        correct: shuffled.answerIndex,
         correctAnswerText: targetSentence,
         image: it.image || '',
         imageUrl: it.image || '',
@@ -877,11 +917,40 @@ export function compileUniversalGamePayload(
       const backMedia = it.backMedia || '';
 
       const ansLabel = backText || (backMedia ? 'Picture Match' : frontText || 'Answer');
-      const distractors = pickDeckDistractors(ansLabel, 3);
-      const finalOptions = [
-        formatOptionContent(ansLabel, backMedia),
-        ...distractors,
-      ].slice(0, 4);
+      const seenKeys = new Set<string>([`${ansLabel.trim().toLowerCase()}|${backMedia.trim()}`]);
+      const cardDistractors: { opt: string; img: string }[] = [];
+      for (const cand of flashcardBackPool) {
+        const key = `${cand.label.trim().toLowerCase()}|${cand.media.trim()}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        cardDistractors.push({
+          opt: formatOptionContent(cand.label, cand.media),
+          img: cand.media,
+        });
+        if (cardDistractors.length >= 3) break;
+      }
+      if (cardDistractors.length < 3) {
+        const fallbackDistractors = pickDeckDistractors(
+          ansLabel,
+          3 - cardDistractors.length,
+          cardDistractors.map((d) => parseOptionContent(d.opt).text || d.opt)
+        );
+        for (const d of fallbackDistractors) {
+          const key = `${d.trim().toLowerCase()}|`;
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          cardDistractors.push({ opt: d, img: '' });
+          if (cardDistractors.length >= 3) break;
+        }
+      }
+
+      const shuffled = shuffleCompiledOptions(
+        [
+          { opt: formatOptionContent(ansLabel, backMedia), img: backMedia },
+          ...cardDistractors,
+        ].slice(0, 4),
+        0
+      );
 
       return {
         id: qId,
@@ -894,10 +963,10 @@ export function compileUniversalGamePayload(
         backMedia,
         text: frontText || 'Match this card',
         question: frontText || 'Match this card',
-        options: finalOptions,
-        optionImages: [backMedia, '', '', ''],
-        answerIndex: 0,
-        correct: 0,
+        options: shuffled.options,
+        optionImages: shuffled.optionImages,
+        answerIndex: shuffled.answerIndex,
+        correct: shuffled.answerIndex,
         correctAnswerText: ansLabel,
         image: frontMedia,
         imageUrl: frontMedia,
@@ -912,7 +981,15 @@ export function compileUniversalGamePayload(
         (it.correctAnswer || '').trim() ||
         it.options?.[0]?.trim() ||
         'Answer';
+      const ansImg = it.backMedia || '';
       const distractors = pickDeckDistractors(ansText, 3);
+      const shuffled = shuffleCompiledOptions(
+        [
+          { opt: ansText, img: ansImg },
+          ...distractors.map((opt) => ({ opt, img: '' })),
+        ].slice(0, 4),
+        0
+      );
       return {
         id: qId,
         type: 'single-answer',
@@ -920,10 +997,10 @@ export function compileUniversalGamePayload(
         rawPrompt: promptText,
         text: promptText,
         question: promptText,
-        options: [ansText, ...distractors],
-        optionImages: [it.backMedia || '', '', '', ''],
-        answerIndex: 0,
-        correct: 0,
+        options: shuffled.options,
+        optionImages: shuffled.optionImages,
+        answerIndex: shuffled.answerIndex,
+        correct: shuffled.answerIndex,
         correctAnswerText: ansText,
         singleAnswerOnly: true,
         image: it.image || '',

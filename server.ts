@@ -4599,18 +4599,73 @@ async function startServer() {
     }
     const targetCount = Math.min(30, Math.max(5, count || 30));
 
+    const shuffleMysteryMcqBatch = (items: any[]) => {
+      let bag: number[] = [];
+      let lastSlot = -1;
+      const drawSlot = (len: number) => {
+        if (len <= 1) return 0;
+        if (bag.length === 0 || bag.some((v) => v >= len)) {
+          bag = Array.from({ length: len }, (_, i) => i);
+          for (let i = bag.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [bag[i], bag[j]] = [bag[j], bag[i]];
+          }
+          if (lastSlot >= 0 && bag.length > 1 && bag[bag.length - 1] === lastSlot) {
+            [bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]];
+          }
+        }
+        const slot = bag.pop() as number;
+        lastSlot = slot;
+        return slot;
+      };
+      return items.map((item) => {
+        if (!item || item.type !== "mcq" || !Array.isArray(item.options) || item.options.length < 2) {
+          return item;
+        }
+        const opts = item.options.map((o: any) => String(o ?? ""));
+        const lowerOpts = opts.map((o) => o.trim().toLowerCase());
+        const keepOrder =
+          (lowerOpts.length === 2 && lowerOpts.includes("true") && lowerOpts.includes("false")) ||
+          lowerOpts.some((t) =>
+            /\b(all|none)\s+of\s+the\s+(above|these)\b|\bboth\s+[a-d]\s+and\s+[a-d]\b/i.test(t)
+          );
+        if (keepOrder) return item;
+        const origIdx =
+          typeof item.correctOptionIndex === "number" &&
+          item.correctOptionIndex >= 0 &&
+          item.correctOptionIndex < opts.length
+            ? item.correctOptionIndex
+            : 0;
+        const correctOpt = opts[origIdx];
+        const distractors = opts.filter((_, i) => i !== origIdx);
+        for (let i = distractors.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [distractors[i], distractors[j]] = [distractors[j], distractors[i]];
+        }
+        const targetIdx = drawSlot(opts.length);
+        const reordered: string[] = [];
+        let dIdx = 0;
+        for (let i = 0; i < opts.length; i++) {
+          reordered.push(i === targetIdx ? correctOpt : distractors[dIdx++]);
+        }
+        return { ...item, options: reordered, correctOptionIndex: targetIdx };
+      });
+    };
+
     const buildMysteryFallback = () =>
-      Array.from({ length: targetCount }, (_, i) => ({
-        type: "mcq",
-        question: `Question ${i + 1}: Which statement best relates to ${topic} (${level})?`,
-        options: [
-          `A key fact or vocabulary item about ${topic}`,
-          `An unrelated idea`,
-          `An opposite meaning`,
-          `None of the above`,
-        ],
-        correctOptionIndex: 0,
-      }));
+      shuffleMysteryMcqBatch(
+        Array.from({ length: targetCount }, (_, i) => ({
+          type: "mcq",
+          question: `Question ${i + 1}: Which statement best relates to ${topic} (${level})?`,
+          options: [
+            `A key fact or vocabulary item about ${topic}`,
+            `An unrelated idea`,
+            `An opposite meaning`,
+            `A misleading example`,
+          ],
+          correctOptionIndex: 0,
+        }))
+      );
 
     if (!isGeminiAvailable()) {
       return res.json({ questions: buildMysteryFallback() });
@@ -4622,12 +4677,12 @@ async function startServer() {
 
       Respond ONLY with a valid JSON array of exactly ${targetCount} objects. Do not wrap in markdown tags like \`\`\`json.
       
-      If the type is Multiple Choice (mcq), use this format:
+      If the type is Multiple Choice (mcq), use this format (vary correctOptionIndex evenly across 0, 1, 2, and 3):
       {
         "type": "mcq",
         "question": "The question text?",
         "options": ["Option 1", "Option 2", "Option 3", "Option 4"],
-        "correctOptionIndex": 0
+        "correctOptionIndex": 2
       }
       
       If the type is Fill in the Blanks (fib), use this format:
@@ -4660,7 +4715,7 @@ async function startServer() {
             questions.push({ ...questions[questions.length - 1] });
           }
         }
-        return res.json({ questions: questions.slice(0, 30) });
+        return res.json({ questions: shuffleMysteryMcqBatch(questions.slice(0, 30)) });
       }
       return res.json({ questions: buildMysteryFallback() });
     } catch (err: any) {
