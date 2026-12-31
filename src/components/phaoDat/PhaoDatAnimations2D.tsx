@@ -1,9 +1,10 @@
-import React from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Wind } from "lucide-react";
 import {
   getWindProfile,
   MudType,
   PHAO_DAT_SPRITES,
+  phaoDatSfx,
   PhaoDatCharacterOption,
   ThrowPowerUp,
   ThrowPowerUpId,
@@ -552,7 +553,7 @@ export const RealCharacterThrowPose2D: React.FC<RealCharacterThrowPose2DProps> =
     activePowerUp?.id !== "lucky-breeze";
   const windLean = isWindShaking ? windDir * (h - 7) * 1.4 : 0;
 
-  // Consistent standing ground baseline (feet planted at y = 374) while crouch -> tall reach rises naturally!
+  // Consistent standing ground baseline (feet planted firmly at y = 368) while crouch -> tall reach rises naturally!
   const spriteHeightByLevel: Record<number, number> = {
     1: 278,
     2: 290,
@@ -562,47 +563,56 @@ export const RealCharacterThrowPose2D: React.FC<RealCharacterThrowPose2DProps> =
     6: 324,
     7: 332,
     8: 344,
-    9: 356,
-    10: 368,
+    9: 354,
+    10: 364,
   };
   const auraCenterYByLevel: Record<number, number> = {
-    1: 316,
-    2: 296,
-    3: 278,
-    4: 242,
-    5: 220,
-    6: 196,
-    7: 162,
-    8: 126,
-    9: 74,
-    10: 58,
+    1: 310,
+    2: 290,
+    3: 272,
+    4: 236,
+    5: 214,
+    6: 190,
+    7: 156,
+    8: 120,
+    9: 70,
+    10: 54,
   };
 
+  const groundY = 368;
   const spriteH = spriteHeightByLevel[h] || 320;
   const spriteW = 340;
-  const spriteY = 374 - spriteH;
-  const auraY = auraCenterYByLevel[h] || 200;
+  const spriteY = groundY - spriteH;
+  const auraY = auraCenterYByLevel[h] || 196;
 
   return (
     <svg
-      viewBox="0 0 420 390"
-      className="h-[275px] sm:h-[345px] md:h-[395px] w-auto select-none overflow-visible drop-shadow-[0_14px_18px_rgba(45,18,5,0.45)]"
+      viewBox="0 0 420 378"
+      className="h-[285px] sm:h-[360px] md:h-[415px] w-auto select-none overflow-visible drop-shadow-[0_10px_14px_rgba(45,18,5,0.38)]"
       role="img"
       aria-label={`${teamName} holding mud at height ${h} of 10`}
     >
-      {/* Floor Ground Shadow (wider on deep crouch 1-3, compact on tall overhead reach 9-10) */}
+      {/* Layered Brick-Floor Ground Contact Shadow (anchors both bare feet firmly onto the courtyard) */}
       <ellipse
         cx="210"
-        cy="374"
-        rx={h <= 3 ? 116 : h >= 9 ? 84 : 102}
-        ry={h >= 9 ? 12 : 15}
-        fill="rgba(35, 14, 3, 0.42)"
+        cy={groundY - 1}
+        rx={h <= 3 ? 114 : h >= 9 ? 84 : 100}
+        ry={h >= 9 ? 10 : 12}
+        fill="rgba(42, 16, 4, 0.38)"
+        style={{ transition: "all 180ms cubic-bezier(0.22, 1, 0.36, 1)" }}
+      />
+      <ellipse
+        cx="210"
+        cy={groundY}
+        rx={h <= 3 ? 86 : h >= 9 ? 62 : 76}
+        ry={h >= 9 ? 5 : 6.5}
+        fill="rgba(26, 9, 2, 0.45)"
         style={{ transition: "all 180ms cubic-bezier(0.22, 1, 0.36, 1)" }}
       />
 
       {/* Real Generated Character Pose Sprite (1 = Deep Low Crouch -> 10 = Full Hands Up!) */}
       <g
-        transform={`translate(210, 374) rotate(${windLean}) translate(-210, -374)`}
+        transform={`translate(210, ${groundY}) rotate(${windLean}) translate(-210, -${groundY})`}
         style={{ transition: "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)" }}
       >
         {/* Subtle upward energy lines on Height 9 & 10 */}
@@ -854,47 +864,164 @@ function getPercentTone(mudPercent: number) {
   };
 }
 
+const SLOT_PERCENT_STEPS = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+const SLOT_ROW_HEIGHT = 48; // px height of each reel item
+
 export const PowerUpRevealBanner: React.FC<{
   mudPercent: number;
   powerUp?: ThrowPowerUp | null;
-}> = ({ mudPercent, powerUp = null }) => {
-  const tone = getPercentTone(mudPercent);
+  rollKey?: number | string;
+}> = ({ mudPercent, powerUp = null, rollKey }) => {
+  const safeTarget = Math.max(0, Math.min(100, Math.round(mudPercent / 10) * 10));
+  const targetIdx = SLOT_PERCENT_STEPS.indexOf(safeTarget);
+  const resolvedTargetIdx = targetIdx >= 0 ? targetIdx : 5;
+
+  // Build 3 full spin cycles ending cleanly on the exact target percentage
+  const reelStrip = useMemo(() => {
+    const items: number[] = [];
+    for (let cycle = 0; cycle < 3; cycle++) {
+      for (const pct of SLOT_PERCENT_STEPS) {
+        items.push(pct);
+      }
+    }
+    return items;
+  }, []);
+
+  const stopIndex = 2 * SLOT_PERCENT_STEPS.length + resolvedTargetIdx;
+  const startIndex = (resolvedTargetIdx + 4) % SLOT_PERCENT_STEPS.length;
+
+  const [offsetY, setOffsetY] = useState<number>(-startIndex * SLOT_ROW_HEIGHT);
+  const [settled, setSettled] = useState<boolean>(false);
+  const [isBlurring, setIsBlurring] = useState<boolean>(true);
+  const lastRowRef = useRef<number>(-1);
+
+  useEffect(() => {
+    setSettled(false);
+    setIsBlurring(true);
+    setOffsetY(-startIndex * SLOT_ROW_HEIGHT);
+    lastRowRef.current = startIndex;
+
+    const startTime = performance.now();
+    const duration = 1550;
+    const distance = (stopIndex - startIndex) * SLOT_ROW_HEIGHT;
+    let rafId = 0;
+
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / duration);
+      // Smooth slot-machine ease-out-quart with dramatic slow-down on last few stops
+      const eased = 1 - Math.pow(1 - t, 3.6);
+      const currentY = -startIndex * SLOT_ROW_HEIGHT - distance * eased;
+      setOffsetY(currentY);
+      setIsBlurring(t < 0.62);
+
+      const curRow = Math.round(Math.abs(currentY) / SLOT_ROW_HEIGHT);
+      if (curRow !== lastRowRef.current && t < 1) {
+        lastRowRef.current = curRow;
+        try {
+          phaoDatSfx.playHeightTick(Math.min(10, Math.max(1, (curRow % 10) + 1)));
+        } catch {}
+      }
+
+      if (t < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        setOffsetY(-stopIndex * SLOT_ROW_HEIGHT);
+        setIsBlurring(false);
+        setSettled(true);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [rollKey, startIndex, stopIndex]);
+
+  const tone = getPercentTone(settled ? safeTarget : 50);
 
   return (
     <div
       className={`inline-flex items-center gap-3 px-4 py-2 rounded-2xl bg-gradient-to-r ${
-        powerUp ? powerUp.cardBg : tone.bg
+        settled && powerUp ? powerUp.cardBg : settled ? tone.bg : "from-slate-800 via-indigo-900 to-slate-900"
       } border-[3px] ${
-        powerUp ? powerUp.borderColor : tone.border
-      } text-white shadow-[0_5px_0_rgba(39,14,2,0.55)] select-none`}
+        settled && powerUp ? powerUp.borderColor : settled ? tone.border : "border-yellow-300"
+      } text-white shadow-[0_5px_0_rgba(39,14,2,0.55)] select-none transition-all duration-300 ${
+        settled ? "scale-105" : "scale-100"
+      }`}
     >
-      {/* Clean Rolled Percentage (0% to 100%) — Zero Filler Text */}
+      {/* Arcade Slot-Machine % Reel Window */}
       <div className="flex items-center gap-2 shrink-0">
-        {mudPercent <= 0 && (
+        {settled && safeTarget <= 0 && (
           <img
             src={PHAO_DAT_SPRITES.dogWalk}
             alt="Village puppy"
             referrerPolicy="no-referrer"
-            className="w-10 h-10 object-contain drop-shadow shrink-0"
+            className="w-10 h-10 object-contain drop-shadow shrink-0 animate-bounce"
           />
         )}
-        <span
-          className={`text-2xl sm:text-3xl font-black tracking-tight tabular-nums leading-none drop-shadow ${tone.numColor}`}
+
+        <div
+          className="relative w-[108px] sm:w-[122px] rounded-xl bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 border-[3px] border-yellow-300 shadow-[inset_0_4px_10px_rgba(0,0,0,0.85),0_2px_0_rgba(0,0,0,0.5)] overflow-hidden"
+          style={{ height: `${SLOT_ROW_HEIGHT}px` }}
+          aria-label={`Rolled ${safeTarget}%`}
         >
-          {mudPercent}%
-        </span>
+          {/* Moving vertical reel strip */}
+          <div
+            className="w-full will-change-transform"
+            style={{
+              transform: `translate3d(0, ${offsetY}px, 0)`,
+              filter: isBlurring ? "blur(1.2px)" : "none",
+            }}
+          >
+            {reelStrip.map((pct, i) => (
+              <div
+                key={i}
+                className={`flex items-center justify-center font-black tabular-nums leading-none tracking-tight ${
+                  pct === 0
+                    ? "text-rose-400"
+                    : pct >= 80
+                    ? "text-yellow-300"
+                    : pct >= 40
+                    ? "text-emerald-300"
+                    : "text-amber-300"
+                } ${
+                  settled && i === stopIndex ? "text-3xl sm:text-[2rem] scale-105 transition-transform" : "text-2xl sm:text-3xl"
+                }`}
+                style={{ height: `${SLOT_ROW_HEIGHT}px` }}
+              >
+                {pct}%
+              </div>
+            ))}
+          </div>
+
+          {/* Top & Bottom curved reel drum shadows */}
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-3 bg-gradient-to-b from-black/75 to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-3 bg-gradient-to-t from-black/75 to-transparent" />
+
+          {/* Subtle center payline markers */}
+          <div className="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 w-1.5 h-3 bg-yellow-300 rounded-r-full shadow" />
+          <div className="pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 w-1.5 h-3 bg-yellow-300 rounded-l-full shadow" />
+        </div>
       </div>
 
-      {/* Optional Paired Power-Up (Icon + Short Name Only) */}
+      {/* Optional Paired Power-Up (Mystified while spinning, reveals on lock!) */}
       {powerUp && (
         <>
           <span className="text-xl font-black text-yellow-200 leading-none">+</span>
-          <div className="flex items-center gap-2 shrink-0">
-            <PowerUpIcon2D id={powerUp.id} className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 drop-shadow" />
-            <span className="text-base sm:text-lg font-black text-white whitespace-nowrap leading-none">
-              {powerUp.name}
-            </span>
-          </div>
+          {settled ? (
+            <div className="flex items-center gap-2 shrink-0 animate-bounce">
+              <PowerUpIcon2D id={powerUp.id} className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 drop-shadow" />
+              <span className="text-base sm:text-lg font-black text-white whitespace-nowrap leading-none">
+                {powerUp.name}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 shrink-0 px-2.5 py-1.5 rounded-xl bg-white/10 border border-yellow-200/40">
+              <span className="text-xl font-black text-yellow-300 animate-pulse">?</span>
+              <span className="text-sm sm:text-base font-black text-yellow-100/90 whitespace-nowrap leading-none">
+                Rolling...
+              </span>
+            </div>
+          )}
         </>
       )}
     </div>

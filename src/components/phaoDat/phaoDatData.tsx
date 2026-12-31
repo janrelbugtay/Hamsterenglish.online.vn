@@ -1,4 +1,10 @@
 import React from "react";
+import charMinhImg from "../../assets/images/phaodat/char-minh.webp";
+import charNamImg from "../../assets/images/phaodat/char-nam.webp";
+import charLinhImg from "../../assets/images/phaodat/char-linh.webp";
+import charHoaImg from "../../assets/images/phaodat/char-hoa.webp";
+import charTuanImg from "../../assets/images/phaodat/char-tuan.webp";
+import charBinhImg from "../../assets/images/phaodat/char-binh.webp";
 
 // ==========================================
 // 1. TYPES
@@ -141,9 +147,9 @@ export const THROW_POWERUPS: ThrowPowerUp[] = [
   },
   {
     id: "double-points",
-    name: "Double Points",
-    description: "Doubles the meters earned from this throw on the scoreboard!",
-    shortEffect: "2x Throw Score",
+    name: "1.5x Bonus",
+    description: "Adds +50% bonus meters to this throw on the scoreboard!",
+    shortEffect: "1.5x Throw Score",
     cardBg: "from-amber-500 via-orange-500 to-yellow-600",
     borderColor: "border-yellow-200",
     badgeBg: "from-amber-500 to-orange-600",
@@ -152,32 +158,70 @@ export const THROW_POWERUPS: ThrowPowerUp[] = [
 ];
 
 /**
- * Random bonus chance (~48%) after answering a question correctly (when mud % > 0).
+ * Random bonus chance (~45%) after answering a question correctly (when mud % > 0).
  * Returns one of the 4 throw power-ups or null.
  */
-export function rollRandomThrowPowerUp(chance = 0.48): ThrowPowerUp | null {
+export function rollRandomThrowPowerUp(chance = 0.45): ThrowPowerUp | null {
   if (Math.random() > chance) return null;
-  return THROW_POWERUPS[Math.floor(Math.random() * THROW_POWERUPS.length)];
+  // Slightly reduce 1.5x Bonus frequency so scores stay tight and competitive
+  const weighted: ThrowPowerUpId[] = [
+    "power-throw",
+    "power-throw",
+    "wind-shield",
+    "wind-shield",
+    "lucky-breeze",
+    "lucky-breeze",
+    "double-points",
+  ];
+  const pickId = weighted[Math.floor(Math.random() * weighted.length)];
+  return THROW_POWERUPS.find((p) => p.id === pickId) || THROW_POWERUPS[0];
 }
 
 /**
- * Rolls a random mud shaping quality percentage from 0% to 100% (in 10% steps).
- * Mixes 0% (dog interception!), low rolls (10%–30%), mid rolls (40%–70%), and very high rolls (80%–100%).
+ * Rolls a balanced random mud shaping quality percentage from 0% to 100% (in 10% steps).
+ * Keeps 0% (dog interception!) as a fun rare surprise (~7%, never twice in a row for the same team),
+ * and gently narrows extreme streaks so every player stays competitive.
  */
-export function rollMudQualityPercent(): number {
+export function rollMudQualityPercent(options?: {
+  lastPercent?: number | null;
+  deficitFromLeader?: number;
+}): number {
+  const lastPct = options?.lastPercent ?? null;
+  const deficit = Math.max(0, options?.deficitFromLeader ?? 0);
   const r = Math.random();
-  if (r < 0.13) return 0; // ~13% hilarious 0% dog interception!
-  if (r < 0.35) {
-    // ~22% low percentage (10%, 20%, 30%)
+
+  // Rare 0% dog interception (never twice in a row, and skipped when already trailing by 5+ m)
+  if (lastPct !== 0 && deficit < 5 && r < 0.07) {
+    return 0;
+  }
+
+  // Gentle comeback boost if trailing far behind the leader
+  if (deficit >= 6) {
+    const comebackPool = [50, 60, 70, 80, 90, 100];
+    return comebackPool[Math.floor(Math.random() * comebackPool.length)];
+  }
+  if (deficit >= 3) {
+    const catchupPool = [30, 40, 50, 60, 70, 80, 90];
+    return catchupPool[Math.floor(Math.random() * catchupPool.length)];
+  }
+
+  // Anti-streak: avoid back-to-back 90-100% jackpots for the same team
+  if (lastPct !== null && lastPct >= 90) {
+    const cooledPool = [20, 30, 40, 50, 60, 70, 80];
+    return cooledPool[Math.floor(Math.random() * cooledPool.length)];
+  }
+
+  if (r < 0.27) {
+    // Low-mid percentage (10%, 20%, 30%)
     const lows = [10, 20, 30];
     return lows[Math.floor(Math.random() * lows.length)];
   }
-  if (r < 0.68) {
-    // ~33% medium percentage (40%, 50%, 60%, 70%)
+  if (r < 0.72) {
+    // Core balanced percentage (40%, 50%, 60%, 70%)
     const mids = [40, 50, 60, 70];
     return mids[Math.floor(Math.random() * mids.length)];
   }
-  // ~32% very high percentage (80%, 90%, 100%) for a real shot at up to 10.0 m!
+  // High percentage (80%, 90%, 100%)
   const highs = [80, 90, 100];
   return highs[Math.floor(Math.random() * highs.length)];
 }
@@ -209,8 +253,8 @@ export interface ClayDropOutcome {
   bonusMeters: number;
   /** Active turn power-up applied to this throw (if won together with percentage) */
   activePowerUp: ThrowPowerUp | null;
-  /** Score multiplier (2 when Double Points is active, otherwise 1) */
-  multiplier: 1 | 2;
+  /** Score multiplier (1.5 when 1.5x Bonus is active, otherwise 1) */
+  multiplier: 1 | 1.5 | 2;
   /** Total meters awarded to scoreboard (includes multiplier) */
   totalMetersAwarded: number;
   verdictTitle: string;
@@ -500,15 +544,17 @@ export function simulateClayDrop(params: {
   const hasDoublePoints = activePowerUp?.id === "double-points";
 
   // Longest single measurement is strictly 10.0 m!
-  // Both rolled mud shaping percentage (10%..100%) and throw height (1..10) scale the reach smoothly up to 10.0 m.
+  // Smooth, balanced curve so low rolls stay competitive (~2.0-4.0 m), mid rolls shine (~4.5-7.2 m),
+  // and top rolls with good height reach up to 10.0 m.
   const maxCap = 10.0;
-  const heightReachFactor = 0.34 + 0.66 * Math.pow(hFactor, 0.88);
+  const heightReachFactor = 0.48 + 0.52 * Math.pow(hFactor, 0.85);
+  const balancedQuality = 0.28 + 0.72 * Math.pow(qualityRatio, 0.72);
   const basePotentialRaw =
-    0.55 + (mud.maxMeters - 0.55) * Math.pow(qualityRatio, 0.92) * heightReachFactor;
+    1.1 + (mud.maxMeters - 1.1) * balancedQuality * heightReachFactor;
   const basePotential = hasPowerThrow
-    ? basePotentialRaw * 1.22 + 0.55
+    ? basePotentialRaw * 1.14 + 0.4
     : hasLuckyBreeze
-    ? basePotentialRaw + 0.75
+    ? basePotentialRaw + 0.55
     : basePotentialRaw;
 
   // Wind Shield cuts wind interference by 75%; Lucky Breeze keeps wind gentle & favorable
@@ -528,8 +574,8 @@ export function simulateClayDrop(params: {
       (effectiveWind >= 34 && clampedHeight >= 7));
   const windStress = guaranteedCurve ? Math.max(rawStress, 0.56) : rawStress;
 
-  // Subtle natural organic variance (+/- 0.18 m)
-  const organicJitter = (Math.random() - 0.45) * 0.36;
+  // Subtle natural organic variance (+/- 0.14 m)
+  const organicJitter = (Math.random() - 0.5) * 0.28;
 
   let isStraight = true;
   let straightnessScore = 1.0;
@@ -545,14 +591,14 @@ export function simulateClayDrop(params: {
       measured = Math.max(measured, 9.0 + Math.random() * 1.0);
     }
   } else if (guaranteedCurve || windStress >= 0.44) {
-    // Strong wind carries high mud off-axis! It CANNOT form a straight strip—curls & loops on impact!
+    // Strong wind carries high mud off-axis (curled!), while retaining a fair balanced score floor
     isStraight = false;
     const excess = Math.min(1, Math.max(0.15, (windStress - 0.36) / 0.42));
-    straightnessScore = Math.max(0.14, 0.46 - excess * 0.30);
-    driftAmount = Math.min(1, 0.72 + excess * 0.28);
+    straightnessScore = Math.max(0.18, 0.48 - excess * 0.28);
+    driftAmount = Math.min(1, 0.70 + excess * 0.30);
     measured = Math.max(
-      0.5,
-      Math.min(2.6, basePotential * (0.32 - excess * 0.12) + organicJitter)
+      1.8,
+      Math.min(4.6, basePotential * (0.62 - excess * 0.10) + organicJitter)
     );
   } else if (windStress >= 0.30) {
     const wobble = (windStress - 0.30) / 0.14;
@@ -560,14 +606,14 @@ export function simulateClayDrop(params: {
     straightnessScore = 0.85 - wobble * 0.35;
     driftAmount = 0.38 + wobble * 0.30;
     measured = isStraight
-      ? basePotential * (0.86 - wobble * 0.20) + organicJitter
-      : Math.max(0.7, basePotential * (0.48 - wobble * 0.16) + organicJitter);
+      ? basePotential * (0.90 - wobble * 0.14) + organicJitter
+      : Math.max(2.0, basePotential * (0.68 - wobble * 0.12) + organicJitter);
   } else {
     isStraight = true;
     straightnessScore = Math.max(0.92, 1 - windStress * 0.24);
     driftAmount = Math.min(0.24, windStress * 0.75);
     if (clampedHeight === 10 && clampedQuality >= 90 && effectiveWind <= 14) {
-      measured = Math.max(measured, (hasPowerThrow ? 9.6 : 9.1) + Math.random() * 0.9);
+      measured = Math.max(measured, (hasPowerThrow ? 9.5 : 9.0) + Math.random() * 1.0);
     }
   }
 
@@ -639,14 +685,14 @@ export function simulateClayDrop(params: {
     measured *= 0.78;
   }
 
-  measured = Math.round(Math.max(0.5, Math.min(maxCap, measured)) * 10) / 10;
+  measured = Math.round(Math.max(1.2, Math.min(maxCap, measured)) * 10) / 10;
 
   const bonusMeters =
     allowBonus && specialEvent && specialEvent.bonusMeters > 0
       ? specialEvent.bonusMeters
       : 0;
 
-  const multiplier: 1 | 2 = hasDoublePoints ? 2 : 1;
+  const multiplier: 1 | 1.5 | 2 = hasDoublePoints ? 1.5 : 1;
   const totalMetersAwarded = Math.round((measured + bonusMeters) * multiplier * 10) / 10;
 
   let verdictTitle = "GOOD CLAY LINE!";
@@ -656,8 +702,8 @@ export function simulateClayDrop(params: {
     verdictTitle = "WIND CURLED THE MUD!";
     verdictSubtitle = `Strong ${windSpeed} km/h wind bent the mud at Height ${clampedHeight}/10.`;
   } else if (hasDoublePoints) {
-    verdictTitle = "DOUBLE POINTS BONUS!!";
-    verdictSubtitle = `Double Points multiplied ${formatMeters(measured)} × 2 into +${formatMeters(totalMetersAwarded)}!`;
+    verdictTitle = "1.5x BONUS BOOST!!";
+    verdictSubtitle = `1.5x Bonus boosted ${formatMeters(measured)} into +${formatMeters(totalMetersAwarded)}!`;
   } else if (hasPowerThrow) {
     verdictTitle = "POWER THROW BLAST!!";
     verdictSubtitle = `Power Throw blasted the clay straight to ${formatMeters(measured)}!`;
@@ -724,7 +770,7 @@ export const PHAO_DAT_CHARACTERS: PhaoDatCharacterOption[] = [
     color: "#ef4444",
     accent: "#b91c1c",
     swatches: ["#ef4444", "#facc15", "#1e293b", "#7c2d12"],
-    avatarImg: "/images/phaodat/char-minh.png",
+    avatarImg: charMinhImg,
     patImg: "/images/phaodat/pat-minh.png",
     patCharImg: "/images/phaodat/pat-minh-char.png",
     patMudImg: "/images/phaodat/pat-minh-mud.png",
@@ -740,7 +786,7 @@ export const PHAO_DAT_CHARACTERS: PhaoDatCharacterOption[] = [
     color: "#10b981",
     accent: "#047857",
     swatches: ["#10b981", "#facc15", "#1e293b", "#065f46"],
-    avatarImg: "/images/phaodat/char-nam.png",
+    avatarImg: charNamImg,
     patImg: "/images/phaodat/pat-nam.png",
     patCharImg: "/images/phaodat/pat-nam-char.png",
     patMudImg: "/images/phaodat/pat-nam-mud.png",
@@ -756,7 +802,7 @@ export const PHAO_DAT_CHARACTERS: PhaoDatCharacterOption[] = [
     color: "#2563eb",
     accent: "#1d4ed8",
     swatches: ["#38bdf8", "#2563eb", "#facc15", "#1e293b"],
-    avatarImg: "/images/phaodat/char-linh.png",
+    avatarImg: charLinhImg,
     patImg: "/images/phaodat/pat-linh.png",
     patCharImg: "/images/phaodat/pat-linh-char.png",
     patMudImg: "/images/phaodat/pat-linh-mud.png",
@@ -772,7 +818,7 @@ export const PHAO_DAT_CHARACTERS: PhaoDatCharacterOption[] = [
     color: "#ec4899",
     accent: "#be185d",
     swatches: ["#f472b6", "#db2777", "#fde047", "#ffffff"],
-    avatarImg: "/images/phaodat/char-hoa.png",
+    avatarImg: charHoaImg,
     patImg: "/images/phaodat/pat-hoa.png",
     patCharImg: "/images/phaodat/pat-hoa-char.png",
     patMudImg: "/images/phaodat/pat-hoa-mud.png",
@@ -788,7 +834,7 @@ export const PHAO_DAT_CHARACTERS: PhaoDatCharacterOption[] = [
     color: "#eab308",
     accent: "#a16207",
     swatches: ["#facc15", "#ca8a04", "#fef08a", "#1e293b"],
-    avatarImg: "/images/phaodat/char-tuan.png",
+    avatarImg: charTuanImg,
     patImg: "/images/phaodat/pat-tuan.png",
     patCharImg: "/images/phaodat/pat-tuan-char.png",
     patMudImg: "/images/phaodat/pat-tuan-mud.png",
@@ -804,7 +850,7 @@ export const PHAO_DAT_CHARACTERS: PhaoDatCharacterOption[] = [
     color: "#9333ea",
     accent: "#7e22ce",
     swatches: ["#a855f7", "#7e22ce", "#facc15", "#ffffff"],
-    avatarImg: "/images/phaodat/char-binh.png",
+    avatarImg: charBinhImg,
     patImg: "/images/phaodat/pat-binh.png",
     patCharImg: "/images/phaodat/pat-binh-char.png",
     patMudImg: "/images/phaodat/pat-binh-mud.png",
@@ -1667,9 +1713,9 @@ export const SPECIAL_EVENTS: SpecialClayEvent[] = [
 
 export const BAAMBOOZLE_POWERUPS: BaamboozlePowerUp[] = [
   { id: "FREE_METERS", icon: "🎁", title: "+1.5 m FREE BONUS!", desc: "Lucky festival clay! Instantly add +1.5 m to your team total!", color: "from-emerald-400 to-green-600", needsTarget: false },
-  { id: "STEAL_METERS", icon: "🦝", title: "STEAL 1.0 m!", desc: "Pick another team and claim 1.0 m from their total!", color: "from-rose-500 to-red-700", needsTarget: true },
+  { id: "STEAL_METERS", icon: "🦝", title: "STEAL 0.8 m!", desc: "Pick another team and claim 0.8 m from their total!", color: "from-rose-500 to-red-700", needsTarget: true },
   { id: "SWAP_METERS", icon: "🔄", title: "SWAP TOTAL METERS!", desc: "Pick another team and SWAP your total measured meters!", color: "from-purple-500 to-indigo-700", needsTarget: true },
-  { id: "LOSE_METERS", icon: "💨", title: "GUSTY CLAY SPLAT!", desc: "A sudden gust collapsed your clay pile! Lose 0.8 m!", color: "from-slate-600 to-slate-800", needsTarget: false },
+  { id: "LOSE_METERS", icon: "💨", title: "GUSTY CLAY SPLAT!", desc: "A sudden gust collapsed your clay pile! Lose 0.5 m!", color: "from-slate-600 to-slate-800", needsTarget: false },
   { id: "LUCKY_BOOST", icon: "🌟", title: "+2.0 m GOLDEN RIBBON!", desc: "Festival blessing! Instantly boost your team by +2.0 m!", color: "from-amber-400 to-orange-600", needsTarget: false },
   { id: "GIVE_GIFT", icon: "🏮", title: "LANTERN GIFT (+1.0 m)", desc: "Pick another team to gift +1.0 m of festival goodwill!", color: "from-pink-400 to-rose-600", needsTarget: true },
 ];

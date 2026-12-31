@@ -730,6 +730,7 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
   }, []);
 
   const handleCharImgError = (e: React.SyntheticEvent<HTMLImageElement>, baseSrc: string) => {
+    if (!baseSrc || baseSrc.startsWith("data:")) return;
     const img = e.currentTarget;
     const retries = Number(img.dataset.retries || "0");
     if (retries >= 3) return;

@@ -11433,7 +11433,12 @@ Output Euler rotations [rx, ry, rz] in radians (-3.14 to 3.14) for bones: hips, 
               res.setHeader("Content-Type", "image/webp");
               res.setHeader("Vary", "Accept");
               res.setHeader("Cache-Control", "public, max-age=604800, stale-while-revalidate=86400");
-              return res.sendFile(webpFile);
+              return res.sendFile(webpFile, { dotfiles: "allow" }, (err) => {
+                if (err && !res.headersSent) {
+                  res.removeHeader("Content-Type");
+                  return next();
+                }
+              });
             }
           }
         } catch {

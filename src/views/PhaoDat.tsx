@@ -400,6 +400,7 @@ export function PhaoDat({
   // Stage: Choose Mud & Make (Nặn Pháo)
   const [selectedMud, setSelectedMud] = useState<MudType>(MUD_TYPES[1]);
   const [rolledMudPercent, setRolledMudPercent] = useState<number>(100);
+  const lastTeamPercentRef = useRef<Record<number, number>>({});
   const [moldProgress, setMoldProgress] = useState<number>(0);
   const [moldPats, setMoldPats] = useState<number>(0);
   const [patPulse, setPatPulse] = useState<boolean>(false);
@@ -537,6 +538,7 @@ export function PhaoDat({
       };
     });
 
+    lastTeamPercentRef.current = {};
     setTeams(initialTeams);
     setTiles(builtTiles);
     setQuestionQueue(orderedDeck);
@@ -631,10 +633,16 @@ export function PhaoDat({
   const awardQuestionOutcome = (isCorrect: boolean) => {
     if (isCorrect) {
       setAnswerStatus("CORRECT");
-      const rolledPct = rollMudQualityPercent();
+      const curTeamScore = teams[activeTeamIdx]?.score ?? 0;
+      const leaderScore = teams.reduce((mx, t) => Math.max(mx, t.score), 0);
+      const rolledPct = rollMudQualityPercent({
+        lastPercent: lastTeamPercentRef.current[activeTeamIdx] ?? null,
+        deficitFromLeader: Math.max(0, leaderScore - curTeamScore),
+      });
+      lastTeamPercentRef.current[activeTeamIdx] = rolledPct;
       setRolledMudPercent(rolledPct);
-      // In some cases (~48% when rolledPct > 0), players also win a Power-Up together with the %!
-      const wonPowerUp = rolledPct > 0 ? rollRandomThrowPowerUp(0.48) : null;
+      // In some cases (~45% when rolledPct > 0), players also win a Power-Up together with the %!
+      const wonPowerUp = rolledPct > 0 ? rollRandomThrowPowerUp(0.45) : null;
       setActivePowerUp(wonPowerUp);
 
       if (rolledPct === 0) {
@@ -930,10 +938,10 @@ export function PhaoDat({
     } else if (p.id === "LOSE_METERS") {
       phaoDatSfx.playWrong();
       setTeams((prev) =>
-        prev.map((t, i) => (i === currentTeamIdx ? { ...t, score: round1(t.score - 0.8) } : t))
+        prev.map((t, i) => (i === currentTeamIdx ? { ...t, score: round1(t.score - 0.5) } : t))
       );
-      flashScoreDelta(currentTeamIdx, "-0.8 m");
-      setPowerUpResolvedMsg(`SPLAT! ${curTeam.name} lost 0.8 m!`);
+      flashScoreDelta(currentTeamIdx, "-0.5 m");
+      setPowerUpResolvedMsg(`SPLAT! ${curTeam.name} lost 0.5 m!`);
     } else if (p.id === "LUCKY_BOOST") {
       phaoDatSfx.playRecordFanfare();
       setTeams((prev) =>
@@ -944,16 +952,16 @@ export function PhaoDat({
     } else if (p.id === "STEAL_METERS" && targetIdx !== undefined) {
       phaoDatSfx.playCorrect();
       const target = teams[targetIdx];
-      const stolen = Math.min(1.0, target.score);
+      const stolen = Math.min(0.8, target.score);
       setTeams((prev) =>
         prev.map((t, i) => {
-          if (i === currentTeamIdx) return { ...t, score: round1(t.score + 1.0) };
+          if (i === currentTeamIdx) return { ...t, score: round1(t.score + stolen) };
           if (i === targetIdx) return { ...t, score: round1(t.score - stolen) };
           return t;
         })
       );
-      flashScoreDelta(currentTeamIdx, "+1.0 m");
-      setPowerUpResolvedMsg(`${curTeam.name} claimed 1.0 m from ${target.name}!`);
+      flashScoreDelta(currentTeamIdx, `+${formatMeters(stolen)}`);
+      setPowerUpResolvedMsg(`${curTeam.name} claimed ${formatMeters(stolen)} from ${target.name}!`);
     } else if (p.id === "SWAP_METERS" && targetIdx !== undefined) {
       phaoDatSfx.playCorrect();
       const target = teams[targetIdx];
@@ -1549,7 +1557,7 @@ export function PhaoDat({
                       } ${
                         isTurn
                           ? "ring-4 ring-yellow-300 border-white scale-[1.04] shadow-[0_8px_20px_rgba(0,0,0,0.42)] z-10"
-                          : "border-amber-950/85 opacity-90 shadow-[0_5px_12px_rgba(0,0,0,0.3)]"
+                          : "border-amber-950/90 brightness-[0.94] shadow-[0_5px_12px_rgba(0,0,0,0.3)]"
                       } ${isJustScored ? "ring-4 ring-emerald-300" : ""}`}
                       style={{
                         background: `linear-gradient(135deg, ${team.color} 0%, ${char.accent} 100%)`,
@@ -1658,7 +1666,7 @@ export function PhaoDat({
                       className={`group relative flex flex-col items-center justify-end transition-all duration-200 focus:outline-none ${
                         isActive
                           ? "scale-105 z-20 cursor-pointer"
-                          : "opacity-85 z-10 cursor-default"
+                          : "z-10 cursor-default brightness-[0.95]"
                       }`}
                     >
                       {isActive && (
@@ -1810,7 +1818,12 @@ export function PhaoDat({
               <div className="flex flex-col items-center justify-center gap-1.5 pt-2.5 border-t-2 border-amber-200 shrink-0">
                 {answerStatus === "CORRECT" && (
                   <div className="flex flex-wrap items-center justify-center gap-3 w-full">
-                    <PowerUpRevealBanner mudPercent={rolledMudPercent} powerUp={activePowerUp} />
+                    <PowerUpRevealBanner
+                      key={`roll-${questionCursor}-${rolledMudPercent}`}
+                      mudPercent={rolledMudPercent}
+                      powerUp={activePowerUp}
+                      rollKey={`${questionCursor}-${rolledMudPercent}`}
+                    />
                     <button
                       type="button"
                       onClick={handleStartShaping}
@@ -1943,9 +1956,9 @@ export function PhaoDat({
               EVERY DISTINCT POSITION 1 (LOW) -> 10 (FULL HANDS UP)!
           =================================================== */}
           {turnPhase === "AIM_HEIGHT" && (
-            <div className="h-full w-full flex flex-col justify-end items-center py-1 relative overflow-visible">
-              {/* REAL Team Character Holding Mud From 1 (Very Low) -> 10 (Hands All The Way Up!) */}
-              <div className="flex-1 min-h-0 flex flex-col items-center justify-end pb-1 relative z-20">
+            <div className="h-full w-full flex flex-col justify-end items-center pt-1 pb-0.5 relative overflow-visible">
+              {/* REAL Team Character Holding Mud — Feet Planted Firmly on the Courtyard Bricks! */}
+              <div className="flex-1 min-h-0 flex flex-col items-center justify-end relative z-20 -mb-2 sm:-mb-11 md:-mb-12 pointer-events-none">
                 <div
                   className={`relative flex items-end justify-center ${
                     throwHeight >= 8 &&
@@ -1968,24 +1981,118 @@ export function PhaoDat({
                 </div>
               </div>
 
-              {/* OPTIONS 1 (LOW) TO 10 (HIGH) DIRECTLY UNDER CHARACTER + BIG THROW BUTTON */}
-              <div className="shrink-0 w-full max-w-3xl mx-auto flex flex-col items-center gap-2 z-30 pb-1">
-                <div className="w-full flex items-center justify-between px-2 text-[11px] sm:text-xs font-black text-yellow-200 drop-shadow-[0_2px_2px_rgba(0,0,0,0.85)]">
-                  <span>1 · LOW (Beats Strong Wind)</span>
-                  <span>10 · HIGH (Max Distance in Calm Wind)</span>
+              {/* REDESIGNED 1 (LOW) TO 10 (HIGH) GLOSSY ARCADE SELECTOR + BIG THROW! BUTTON */}
+              <div className="shrink-0 w-full max-w-4xl mx-auto flex flex-col items-center gap-2 z-30 pb-1 px-1 sm:px-2">
+                {/* Top Info Badges Row: Royal-Blue 1-LOW (Left) & Crimson 10-HIGH (Right) */}
+                <div className="w-full flex items-center justify-between gap-2 px-0.5">
+                  {/* 1 - LOW Badge */}
+                  <div className="relative overflow-hidden flex items-center gap-2 sm:gap-2.5 pl-2 sm:pl-2.5 pr-3.5 sm:pr-5 py-1 sm:py-1.5 rounded-full bg-gradient-to-b from-[#1e90ff] via-[#0e4ec4] to-[#082c7d] border-[2.5px] border-[#fbbf24] shadow-[0_3px_0_#92400e,0_6px_14px_rgba(0,0,0,0.45)]">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-3 top-0.5 h-[42%] rounded-full bg-gradient-to-b from-white/35 to-transparent"
+                    />
+                    <svg
+                      viewBox="0 0 36 36"
+                      className="w-6 h-6 sm:w-7 sm:h-7 shrink-0 drop-shadow-[0_2px_3px_rgba(0,0,0,0.45)] relative z-10"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <linearGradient id="pdWindBadgeGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#e0f2fe" />
+                          <stop offset="45%" stopColor="#38bdf8" />
+                          <stop offset="100%" stopColor="#0284c7" />
+                        </linearGradient>
+                      </defs>
+                      <path
+                        d="M4 15.5C9 15.5 19.5 16 23.5 12.2C26.5 9.4 24.4 4.8 20.4 4.8C17.2 4.8 15.4 7.1 16.5 9.4"
+                        fill="none"
+                        stroke="url(#pdWindBadgeGrad)"
+                        strokeWidth="4.4"
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d="M3 21.5C11 21.5 24 22 28.5 18.2C32.2 15.1 30.8 10 26.8 10"
+                        fill="none"
+                        stroke="url(#pdWindBadgeGrad)"
+                        strokeWidth="4.2"
+                        strokeLinecap="round"
+                      />
+                      <path
+                        d="M8 27.2C14.5 27.2 21 26.8 23.5 29.3C25.2 31 23.6 33.4 20.8 33.2C18.6 33 17.5 31.3 18.3 29.8"
+                        fill="none"
+                        stroke="url(#pdWindBadgeGrad)"
+                        strokeWidth="3.8"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                    <div className="relative z-10 flex flex-col items-center text-center leading-none">
+                      <span className="text-xs sm:text-[15px] font-black italic tracking-wide text-white drop-shadow-[0_2px_2px_rgba(0,0,0,0.65)]">
+                        1 - LOW
+                      </span>
+                      <span className="text-[9px] sm:text-[11px] font-extrabold text-sky-100 mt-0.5 drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]">
+                        (Beats Strong Wind)
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 10 - HIGH Badge */}
+                  <div className="relative overflow-hidden flex items-center gap-2 sm:gap-2.5 pl-2.5 sm:pl-3 pr-3.5 sm:pr-5 py-1 sm:py-1.5 rounded-full bg-gradient-to-b from-[#ef4444] via-[#b91c1c] to-[#7f1d1d] border-[2.5px] border-[#fbbf24] shadow-[0_3px_0_#92400e,0_6px_14px_rgba(0,0,0,0.45)]">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-3 top-0.5 h-[42%] rounded-full bg-gradient-to-b from-white/30 to-transparent"
+                    />
+                    <svg
+                      viewBox="0 0 36 36"
+                      className="w-6 h-6 sm:w-7 sm:h-7 shrink-0 drop-shadow-[0_2px_3px_rgba(0,0,0,0.45)] relative z-10"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <linearGradient id="pdLeafBadgeGrad" x1="0" y1="0" x2="1" y2="1">
+                          <stop offset="0%" stopColor="#fef08a" />
+                          <stop offset="50%" stopColor="#facc15" />
+                          <stop offset="100%" stopColor="#d97706" />
+                        </linearGradient>
+                      </defs>
+                      <path
+                        d="M7 29C7.5 16.5 15.5 7 30 5.5C28.8 19.5 20.5 27.8 9.2 28.5L5.5 31.5"
+                        fill="url(#pdLeafBadgeGrad)"
+                        stroke="#78350f"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M9.5 27.5C15 21.5 21 15.2 27.2 8.8"
+                        fill="none"
+                        stroke="#92400e"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                    <div className="relative z-10 flex flex-col items-center text-center leading-none">
+                      <span className="text-xs sm:text-[15px] font-black italic tracking-wide text-white drop-shadow-[0_2px_2px_rgba(0,0,0,0.65)]">
+                        10 - HIGH
+                      </span>
+                      <span className="text-[9px] sm:text-[11px] font-extrabold text-amber-100 mt-0.5 drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]">
+                        (Max Distance in Calm Wind)
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <div className="w-full grid grid-cols-5 sm:grid-cols-10 gap-1.5 sm:gap-2 px-1">
+
+                {/* 1 to 10 Glossy Cream-Gold-Blue Tiles (Selected Glows Crimson & Gold) */}
+                <div className="w-full grid grid-cols-5 sm:grid-cols-10 gap-1.5 sm:gap-2 px-0.5">
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((lvl) => {
                     const risk = estimateWindRisk(lvl, windSpeed, selectedMud, activePowerUp);
                     const isSelected = throwHeight === lvl;
-                    const dotColor =
+                    const barClass =
                       risk.level === "DANGER"
-                        ? "bg-red-500"
+                        ? "bg-gradient-to-b from-[#f87171] to-[#dc2626] border-[#7f1d1d]"
                         : risk.level === "RISKY"
-                        ? "bg-orange-400"
+                        ? "bg-gradient-to-b from-[#fb923c] to-[#ea580c] border-[#7c2d12]"
                         : risk.level === "CAUTION"
-                        ? "bg-amber-400"
-                        : "bg-emerald-500";
+                        ? "bg-gradient-to-b from-[#fde047] to-[#d97706] border-[#78350f]"
+                        : "bg-gradient-to-b from-[#34d399] to-[#059669] border-[#064e3b]";
                     return (
                       <button
                         key={lvl}
@@ -1995,16 +2102,35 @@ export function PhaoDat({
                           setThrowHeight(lvl);
                           phaoDatSfx.playHeightTick(lvl);
                         }}
-                        className={`relative flex flex-col items-center justify-center py-2 sm:py-2.5 rounded-2xl border-[3px] font-black text-lg sm:text-xl tabular-nums transition-all cursor-pointer shadow-[0_4px_0_rgba(45,18,5,0.6)] active:translate-y-0.5 ${
+                        className={`group relative overflow-hidden flex flex-col items-center justify-center py-1.5 sm:py-2 rounded-2xl border-[3px] font-black text-xl sm:text-2xl tabular-nums transition-all duration-150 cursor-pointer active:translate-y-0.5 ${
                           isSelected
-                            ? "bg-red-600 text-white border-yellow-300 scale-110 ring-3 ring-amber-950 z-10"
-                            : "bg-amber-50/95 hover:bg-yellow-100 text-amber-950 border-amber-900"
+                            ? "bg-gradient-to-b from-[#ff3b30] via-[#dc2626] to-[#991b1b] text-white border-[#fde047] ring-1 ring-inset ring-yellow-200/80 -translate-y-0.5 scale-[1.06] z-10 shadow-[0_5px_0_#b45309,0_7px_0_#78350f,0_0_20px_rgba(250,204,21,0.75)]"
+                            : "bg-gradient-to-b from-[#fffef6] via-[#fef3d4] to-[#f7dea2] hover:from-[#ffffff] hover:to-[#fde68a] text-[#3c1506] border-[#f59e0b] ring-1 ring-inset ring-yellow-200/90 shadow-[0_5px_0_#1d4ed8,0_7px_0_#0a2566,0_9px_14px_rgba(0,0,0,0.42)]"
                         }`}
                       >
-                        <span className="leading-none">{lvl}</span>
+                        {/* Top Glossy Highlight */}
                         <span
-                          className={`mt-1 w-5 h-1.5 rounded-full ${
-                            isSelected ? "bg-yellow-300" : dotColor
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute inset-x-1.5 top-0.5 h-[38%] rounded-t-xl ${
+                            isSelected
+                              ? "bg-gradient-to-b from-white/30 to-transparent"
+                              : "bg-gradient-to-b from-white/75 to-transparent"
+                          }`}
+                        />
+                        <span
+                          className={`relative z-10 leading-none ${
+                            isSelected
+                              ? "drop-shadow-[0_2px_2px_rgba(127,29,29,0.95)]"
+                              : "drop-shadow-[0_1px_0_rgba(255,255,255,0.8)]"
+                          }`}
+                        >
+                          {lvl}
+                        </span>
+                        <span
+                          className={`relative z-10 mt-1.5 w-7 sm:w-8 h-2 rounded-full border shadow-[inset_0_1px_1px_rgba(255,255,255,0.65)] ${
+                            isSelected
+                              ? "bg-gradient-to-b from-[#fef08a] to-[#facc15] border-[#a16207] shadow-[0_0_8px_rgba(250,204,21,0.9)]"
+                              : barClass
                           }`}
                         />
                       </button>
@@ -2012,15 +2138,47 @@ export function PhaoDat({
                   })}
                 </div>
 
-                <button
-                  type="button"
-                  onMouseEnter={() => phaoDatSfx.playHover()}
-                  onClick={handleLaunchClayDrop}
-                  className="px-12 sm:px-16 py-3 rounded-2xl bg-gradient-to-b from-red-500 to-red-700 hover:from-red-400 hover:to-red-600 text-white font-black text-xl sm:text-2xl border-4 border-yellow-300 shadow-[0_6px_0_#7f1d1d] active:translate-y-0.5 transition-all cursor-pointer flex items-center justify-center gap-2.5"
-                >
-                  <Zap className="w-6 h-6 fill-yellow-300 text-yellow-300" />
-                  <span>THROW!</span>
-                </button>
+                {/* Big Glossy Crimson & Gold THROW! Capsule with Golden Burst Rays */}
+                <div className="relative flex items-center justify-center mt-0.5">
+                  {/* Left Golden Speed-Burst Rays */}
+                  <svg
+                    viewBox="0 0 64 48"
+                    className="hidden sm:block w-14 h-11 -mr-2 pointer-events-none drop-shadow-[0_0_8px_rgba(250,204,21,0.85)]"
+                    aria-hidden="true"
+                  >
+                    <path d="M58 10 L18 4 L54 15 Z" fill="#fef08a" opacity="0.9" />
+                    <path d="M62 24 L6 24 L60 28 Z" fill="#fde047" />
+                    <path d="M58 38 L20 44 L54 33 Z" fill="#facc15" opacity="0.9" />
+                  </svg>
+
+                  <button
+                    type="button"
+                    onMouseEnter={() => phaoDatSfx.playHover()}
+                    onClick={handleLaunchClayDrop}
+                    className="relative overflow-hidden px-12 sm:px-20 py-2.5 sm:py-3 rounded-full bg-gradient-to-b from-[#ff5247] via-[#dc2626] to-[#991b1b] hover:from-[#ff665c] hover:via-[#ef4444] hover:to-[#b91c1c] text-white font-black italic tracking-wider text-2xl sm:text-3xl border-[4px] border-[#fde047] ring-2 ring-[#b45309]/80 shadow-[0_5px_0_#b45309,0_8px_0_#78350f,0_12px_24px_rgba(0,0,0,0.5),0_0_24px_rgba(250,204,21,0.5)] active:translate-y-1 transition-all cursor-pointer flex items-center justify-center gap-2.5"
+                  >
+                    {/* Top Specular Gloss Arc */}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-4 top-1 h-[42%] rounded-full bg-gradient-to-b from-white/35 to-transparent"
+                    />
+                    <Zap className="relative z-10 w-6 h-6 sm:w-7 sm:h-7 fill-[#fde047] text-[#fef08a] drop-shadow-[0_2px_4px_rgba(120,53,15,0.95)]" />
+                    <span className="relative z-10 drop-shadow-[0_3px_2px_rgba(127,29,29,0.95)]">
+                      THROW!
+                    </span>
+                  </button>
+
+                  {/* Right Golden Speed-Burst Rays */}
+                  <svg
+                    viewBox="0 0 64 48"
+                    className="hidden sm:block w-14 h-11 -ml-2 pointer-events-none drop-shadow-[0_0_8px_rgba(250,204,21,0.85)]"
+                    aria-hidden="true"
+                  >
+                    <path d="M6 10 L46 4 L10 15 Z" fill="#fef08a" opacity="0.9" />
+                    <path d="M2 24 L58 24 L4 28 Z" fill="#fde047" />
+                    <path d="M6 38 L44 44 L10 33 Z" fill="#facc15" opacity="0.9" />
+                  </svg>
+                </div>
               </div>
             </div>
           )}

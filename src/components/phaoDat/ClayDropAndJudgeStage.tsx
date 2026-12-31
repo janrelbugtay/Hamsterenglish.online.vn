@@ -634,20 +634,31 @@ function buildExplodedMudGeometry(outcome: ClayDropOutcome) {
   }
 
   // AUTHENTIC REAL PHÁO ĐẤT MEASUREMENT RULE:
-  // ONLY measure the SINGLE LONGEST UNBROKEN PIECE from its exact start tip to its exact far tip!
-  // Detached or broken pieces are NEVER bridged across and NEVER added!
-  let measureCurve = primarySampled;
+  // ONLY measure the SINGLE LONGEST UNBROKEN PIECE with a STRICTLY STRAIGHT LINE
+  // from its exact start tip to its exact far tip (never following curves or bridging detached pieces!).
+  let longestCurve = primarySampled;
   let longestPieceId = "primary";
 
   for (const piece of detachedPieces) {
     if (piece.kind === "ribbon" && piece.endPts.length >= 2) {
       const sampled = sampleCurveByArcLength(piece.endPts, 10);
-      if (sampled.totalLen > measureCurve.totalLen) {
-        measureCurve = sampled;
+      if (sampled.totalLen > longestCurve.totalLen) {
+        longestCurve = sampled;
         longestPieceId = piece.id;
       }
     }
   }
+
+  // Build pure straight-line segment between the two extreme tips of the longest unbroken piece
+  const straightStart = longestCurve.pts[0] || { x: stripStartX, y: stripStartY };
+  const straightEnd =
+    longestCurve.pts[longestCurve.pts.length - 1] || { x: stripEndX, y: stripEndY };
+  const straightDist = Math.hypot(straightEnd.x - straightStart.x, straightEnd.y - straightStart.y);
+  const measureCurve = {
+    pts: [straightStart, straightEnd],
+    cumLen: [0, straightDist],
+    totalLen: straightDist,
+  };
 
   return {
     dir,
@@ -1095,15 +1106,11 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
       ? Math.max(0, (impactT - 0.48) / 0.52)
       : 1;
 
-  // Authentic end-to-end live measurement slice along the real clay side-rim!
+  // Authentic strictly STRAIGHT end-to-end live measurement slice!
   const judgeProgress = phase === "CERTIFIED" ? 1 : measureT;
   const liveMeasureSlice = useMemo(
     () => sliceCurveByArcFraction(geom.measureCurve, judgeProgress),
     [geom.measureCurve, judgeProgress]
-  );
-  const liveMeasurePathD = useMemo(
-    () => polylineToSvgPath(liveMeasureSlice.pts),
-    [liveMeasureSlice.pts]
   );
   const measureStartPt = geom.measureCurve.pts[0] || { x: geom.stripStartX, y: geom.stripStartY };
   const measureTipPt = liveMeasureSlice.tip;
@@ -1955,27 +1962,29 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
             {/* 4. REAL GENERATED VILLAGE ELDER JUDGE & ACCURATE END-TO-END LIVE PHÁO ĐẤT MEASUREMENT! */}
             {(phase === "MEASURING" || phase === "CERTIFIED") && (
               <g>
-                {/* Authentic end-to-end measuring line tracing directly along the real clay side-rim (omitted on 0% dog hit!) */}
+                {/* Authentic strictly STRAIGHT end-to-end measuring line (never follows curves, omitted on 0% dog hit!) */}
                 {!isDogHit && (
                   <g>
-                    {/* Soft dark halo underneath measuring tape for crisp contrast on mud & bricks */}
-                    <path
-                      d={liveMeasurePathD}
-                      fill="none"
-                      stroke="rgba(35, 14, 3, 0.72)"
+                    {/* Soft dark halo underneath straight measuring line for crisp contrast on mud & bricks */}
+                    <line
+                      x1={measureStartPt.x.toFixed(1)}
+                      y1={measureStartPt.y.toFixed(1)}
+                      x2={measureTipPt.x.toFixed(1)}
+                      y2={measureTipPt.y.toFixed(1)}
+                      stroke="rgba(35, 14, 3, 0.78)"
                       strokeWidth="9.5"
                       strokeLinecap="round"
-                      strokeLinejoin="round"
                     />
-                    {/* Live stretching bamboo measuring cord hugging the clay end-to-end */}
-                    <path
-                      d={liveMeasurePathD}
-                      fill="none"
+                    {/* Crisp straight bamboo measuring line directly from end tip to end tip */}
+                    <line
+                      x1={measureStartPt.x.toFixed(1)}
+                      y1={measureStartPt.y.toFixed(1)}
+                      x2={measureTipPt.x.toFixed(1)}
+                      y2={measureTipPt.y.toFixed(1)}
                       stroke={outcome.isStraight ? "#fef08a" : "#fda4af"}
                       strokeWidth="5"
                       strokeDasharray="12 7"
                       strokeLinecap="round"
-                      strokeLinejoin="round"
                     />
 
                     {/* True START END bamboo stake */}
@@ -2091,12 +2100,12 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
                         strokeWidth="6"
                         paintOrder="stroke"
                         style={{
-                          fontSize: 28,
+                          fontSize: 21,
                           fontWeight: 900,
                           fontFamily: "system-ui, sans-serif",
                         }}
                       >
-                        ×2
+                        ×{outcome.multiplier}
                       </text>
                     </g>
                   )}
@@ -2159,12 +2168,12 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
                             : displayMeters
                         )}
                   </text>
-                  {!isDogHit && outcome.multiplier === 2 && phase === "CERTIFIED" && (
+                  {!isDogHit && outcome.multiplier > 1 && phase === "CERTIFIED" && (
                     <g transform="translate(114, -18)">
                       <rect
-                        x="-26"
+                        x="-32"
                         y="-20"
-                        width="52"
+                        width="64"
                         height="34"
                         rx="10"
                         fill="#facc15"
@@ -2177,12 +2186,12 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
                         textAnchor="middle"
                         fill="#270e02"
                         style={{
-                          fontSize: 22,
+                          fontSize: 20,
                           fontWeight: 900,
                           fontFamily: "system-ui, sans-serif",
                         }}
                       >
-                        ×2
+                        ×{outcome.multiplier}
                       </text>
                     </g>
                   )}
