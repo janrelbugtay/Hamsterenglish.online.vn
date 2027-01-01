@@ -6,6 +6,20 @@ import charHoaImg from "../../assets/images/phaodat/char-hoa.webp";
 import charTuanImg from "../../assets/images/phaodat/char-tuan.webp";
 import charBinhImg from "../../assets/images/phaodat/char-binh.webp";
 
+// Eagerly bundle all compressed Pháo Đất WebP sprites (~2.1 MB total) into the
+// client build with content-hashed URLs so they never 404 or stall on runtime paths.
+const BUNDLED_PHAO_DAT_SPRITE_MAP = import.meta.glob<string>(
+  "../../assets/images/phaodat/**/*.webp",
+  { eager: true, import: "default" }
+);
+
+const BUNDLED_SPRITE_PREFIX = "../../assets/images/phaodat/";
+
+function resolveBundledPhaoDatSprite(relPath: string, fallback: string = charMinhImg): string {
+  const cleanRel = relPath.replace(/^\/+/, "");
+  return BUNDLED_PHAO_DAT_SPRITE_MAP[`${BUNDLED_SPRITE_PREFIX}${cleanRel}`] || fallback;
+}
+
 // ==========================================
 // 1. TYPES
 // ==========================================
@@ -43,6 +57,8 @@ export interface PhaoDatCharacterOption {
   patImg: string;
   patCharImg: string;
   patMudImg: string;
+  /** Exact natural width / height ratio of patCharImg & patMudImg so layered containers never collapse to 0px */
+  patAspectRatio: number;
   actionImg: string;
   poseImgs: string[];
   slamImg?: string;
@@ -323,17 +339,17 @@ export interface ClayTile {
 }
 
 // ==========================================
-// 2. ACTION SPRITES (TRANSPARENT CUTOUTS)
+// 2. ACTION SPRITES (BUNDLED TRANSPARENT WEBP CUTOUTS)
 // ==========================================
 export const PHAO_DAT_SPRITES = {
-  making: "/images/phaodat/hero-making.png",
-  lifting: "/images/phaodat/hero-lifting.png",
-  slamming: "/images/phaodat/hero-slamming.png",
-  girlChampion: "/images/phaodat/girl-champion.png",
-  judgeElder: "/images/phaodat/judge-elder.png",
-  dogWalk: "/images/phaodat/dog-walk.png",
-  dogHitMud: "/images/phaodat/dog-hit-mud.png",
-  dogWhimper: "/images/phaodat/dog-whimper.png",
+  making: resolveBundledPhaoDatSprite("hero-making.webp"),
+  lifting: resolveBundledPhaoDatSprite("hero-lifting.webp"),
+  slamming: resolveBundledPhaoDatSprite("hero-slamming.webp"),
+  girlChampion: resolveBundledPhaoDatSprite("girl-champion.webp"),
+  judgeElder: resolveBundledPhaoDatSprite("judge-elder.webp"),
+  dogWalk: resolveBundledPhaoDatSprite("dog-walk.webp"),
+  dogHitMud: resolveBundledPhaoDatSprite("dog-hit-mud.webp"),
+  dogWhimper: resolveBundledPhaoDatSprite("dog-whimper.webp"),
 };
 
 // ==========================================
@@ -838,8 +854,10 @@ export function simulateClayDrop(params: {
 // ==========================================
 // 3. MATCHING PHÁO ĐẤT VILLAGE FESTIVAL ROSTER (6 CHAMPIONS)
 // ==========================================
-function buildCharacterPoseImgs(slug: string): string[] {
-  return Array.from({ length: 10 }, (_, idx) => `/images/phaodat/poses/${slug}/pose-${idx + 1}.png`);
+function buildCharacterPoseImgs(slug: string, fallback: string): string[] {
+  return Array.from({ length: 10 }, (_, idx) =>
+    resolveBundledPhaoDatSprite(`poses/${slug}/pose-${idx + 1}.webp`, fallback)
+  );
 }
 
 export const PHAO_DAT_CHARACTERS: PhaoDatCharacterOption[] = [
@@ -853,11 +871,12 @@ export const PHAO_DAT_CHARACTERS: PhaoDatCharacterOption[] = [
     accent: "#b91c1c",
     swatches: ["#ef4444", "#facc15", "#1e293b", "#7c2d12"],
     avatarImg: charMinhImg,
-    patImg: "/images/phaodat/pat-minh.png",
-    patCharImg: "/images/phaodat/pat-minh-char.png",
-    patMudImg: "/images/phaodat/pat-minh-mud.png",
-    actionImg: "/images/phaodat/action-minh.png",
-    poseImgs: buildCharacterPoseImgs("minh"),
+    patImg: resolveBundledPhaoDatSprite("pat-minh.webp", charMinhImg),
+    patCharImg: resolveBundledPhaoDatSprite("pat-minh-char.webp", charMinhImg),
+    patMudImg: resolveBundledPhaoDatSprite("pat-minh-mud.webp", ""),
+    patAspectRatio: 539 / 600,
+    actionImg: resolveBundledPhaoDatSprite("action-minh.webp", charMinhImg),
+    poseImgs: buildCharacterPoseImgs("minh", charMinhImg),
   },
   {
     id: 2,
@@ -869,11 +888,12 @@ export const PHAO_DAT_CHARACTERS: PhaoDatCharacterOption[] = [
     accent: "#047857",
     swatches: ["#10b981", "#facc15", "#1e293b", "#065f46"],
     avatarImg: charNamImg,
-    patImg: "/images/phaodat/pat-nam.png",
-    patCharImg: "/images/phaodat/pat-nam-char.png",
-    patMudImg: "/images/phaodat/pat-nam-mud.png",
-    actionImg: "/images/phaodat/action-nam.png",
-    poseImgs: buildCharacterPoseImgs("nam"),
+    patImg: resolveBundledPhaoDatSprite("pat-nam.webp", charNamImg),
+    patCharImg: resolveBundledPhaoDatSprite("pat-nam-char.webp", charNamImg),
+    patMudImg: resolveBundledPhaoDatSprite("pat-nam-mud.webp", ""),
+    patAspectRatio: 539 / 600,
+    actionImg: resolveBundledPhaoDatSprite("action-nam.webp", charNamImg),
+    poseImgs: buildCharacterPoseImgs("nam", charNamImg),
   },
   {
     id: 3,
@@ -885,11 +905,12 @@ export const PHAO_DAT_CHARACTERS: PhaoDatCharacterOption[] = [
     accent: "#1d4ed8",
     swatches: ["#38bdf8", "#2563eb", "#facc15", "#1e293b"],
     avatarImg: charLinhImg,
-    patImg: "/images/phaodat/pat-linh.png",
-    patCharImg: "/images/phaodat/pat-linh-char.png",
-    patMudImg: "/images/phaodat/pat-linh-mud.png",
-    actionImg: "/images/phaodat/action-linh.png",
-    poseImgs: buildCharacterPoseImgs("linh"),
+    patImg: resolveBundledPhaoDatSprite("pat-linh.webp", charLinhImg),
+    patCharImg: resolveBundledPhaoDatSprite("pat-linh-char.webp", charLinhImg),
+    patMudImg: resolveBundledPhaoDatSprite("pat-linh-mud.webp", ""),
+    patAspectRatio: 526 / 600,
+    actionImg: resolveBundledPhaoDatSprite("action-linh.webp", charLinhImg),
+    poseImgs: buildCharacterPoseImgs("linh", charLinhImg),
   },
   {
     id: 4,
@@ -901,11 +922,12 @@ export const PHAO_DAT_CHARACTERS: PhaoDatCharacterOption[] = [
     accent: "#be185d",
     swatches: ["#f472b6", "#db2777", "#fde047", "#ffffff"],
     avatarImg: charHoaImg,
-    patImg: "/images/phaodat/pat-hoa.png",
-    patCharImg: "/images/phaodat/pat-hoa-char.png",
-    patMudImg: "/images/phaodat/pat-hoa-mud.png",
-    actionImg: "/images/phaodat/action-hoa.png",
-    poseImgs: buildCharacterPoseImgs("hoa"),
+    patImg: resolveBundledPhaoDatSprite("pat-hoa.webp", charHoaImg),
+    patCharImg: resolveBundledPhaoDatSprite("pat-hoa-char.webp", charHoaImg),
+    patMudImg: resolveBundledPhaoDatSprite("pat-hoa-mud.webp", ""),
+    patAspectRatio: 520 / 600,
+    actionImg: resolveBundledPhaoDatSprite("action-hoa.webp", charHoaImg),
+    poseImgs: buildCharacterPoseImgs("hoa", charHoaImg),
   },
   {
     id: 5,
@@ -917,11 +939,12 @@ export const PHAO_DAT_CHARACTERS: PhaoDatCharacterOption[] = [
     accent: "#a16207",
     swatches: ["#facc15", "#ca8a04", "#fef08a", "#1e293b"],
     avatarImg: charTuanImg,
-    patImg: "/images/phaodat/pat-tuan.png",
-    patCharImg: "/images/phaodat/pat-tuan-char.png",
-    patMudImg: "/images/phaodat/pat-tuan-mud.png",
-    actionImg: "/images/phaodat/action-tuan.png",
-    poseImgs: buildCharacterPoseImgs("tuan"),
+    patImg: resolveBundledPhaoDatSprite("pat-tuan.webp", charTuanImg),
+    patCharImg: resolveBundledPhaoDatSprite("pat-tuan-char.webp", charTuanImg),
+    patMudImg: resolveBundledPhaoDatSprite("pat-tuan-mud.webp", ""),
+    patAspectRatio: 540 / 584,
+    actionImg: resolveBundledPhaoDatSprite("action-tuan.webp", charTuanImg),
+    poseImgs: buildCharacterPoseImgs("tuan", charTuanImg),
   },
   {
     id: 6,
@@ -933,11 +956,12 @@ export const PHAO_DAT_CHARACTERS: PhaoDatCharacterOption[] = [
     accent: "#7e22ce",
     swatches: ["#a855f7", "#7e22ce", "#facc15", "#ffffff"],
     avatarImg: charBinhImg,
-    patImg: "/images/phaodat/pat-binh.png",
-    patCharImg: "/images/phaodat/pat-binh-char.png",
-    patMudImg: "/images/phaodat/pat-binh-mud.png",
-    actionImg: "/images/phaodat/action-binh.png",
-    poseImgs: buildCharacterPoseImgs("binh"),
+    patImg: resolveBundledPhaoDatSprite("pat-binh.webp", charBinhImg),
+    patCharImg: resolveBundledPhaoDatSprite("pat-binh-char.webp", charBinhImg),
+    patMudImg: resolveBundledPhaoDatSprite("pat-binh-mud.webp", ""),
+    patAspectRatio: 540 / 597,
+    actionImg: resolveBundledPhaoDatSprite("action-binh.webp", charBinhImg),
+    poseImgs: buildCharacterPoseImgs("binh", charBinhImg),
   },
 ];
 
@@ -952,6 +976,84 @@ export function getCharacterThrowPoseImg(
 ): string {
   const idx = Math.max(0, Math.min(9, Math.round(heightLevel) - 1));
   return character.poseImgs?.[idx] || character.actionImg || character.avatarImg;
+}
+
+// Deduplicated session-level sprite preloader & decoder so courtyard,
+// 1-to-10 throw poses, dog mode, and judge sprites are hot before gameplay starts.
+const PRELOADED_PHAO_DAT_URLS = new Set<string>();
+
+export function preloadPhaoDatSpriteUrls(urls: Array<string | undefined | null>): void {
+  if (typeof window === "undefined") return;
+  for (const url of urls) {
+    if (!url || PRELOADED_PHAO_DAT_URLS.has(url)) continue;
+    PRELOADED_PHAO_DAT_URLS.add(url);
+    const img = new window.Image();
+    img.decoding = "async";
+    img.src = url;
+    if (typeof img.decode === "function") {
+      img.decode().catch(() => {
+        // Ignore decode rejection (e.g. offscreen abort); renderer still has live fallback
+      });
+    }
+  }
+}
+
+export function preloadPhaoDatCharacterSprites(
+  character: PhaoDatCharacterOption,
+  includePoses = true
+): void {
+  preloadPhaoDatSpriteUrls([
+    character.avatarImg,
+    character.patCharImg,
+    character.patMudImg,
+    character.patImg,
+    character.actionImg,
+  ]);
+  if (includePoses && character.poseImgs?.length) {
+    preloadPhaoDatSpriteUrls(character.poseImgs);
+  }
+}
+
+export function preloadPhaoDatRoster(
+  avatarIds: number[],
+  options?: { includePoses?: boolean; includeShared?: boolean }
+): void {
+  const includePoses = options?.includePoses ?? true;
+  const includeShared = options?.includeShared ?? true;
+  const seenCharIds = new Set<number>();
+  const chars: PhaoDatCharacterOption[] = [];
+
+  for (const rawId of avatarIds) {
+    const ch = getPhaoDatCharacter(rawId);
+    if (!seenCharIds.has(ch.id)) {
+      seenCharIds.add(ch.id);
+      chars.push(ch);
+    }
+  }
+
+  // Priority 1: Courtyard patting character + mud layers + avatars + shared dog/judge sprites
+  const primaryUrls: string[] = [];
+  for (const ch of chars) {
+    primaryUrls.push(ch.avatarImg, ch.patCharImg, ch.patMudImg, ch.patImg, ch.actionImg);
+  }
+  if (includeShared) {
+    primaryUrls.push(
+      PHAO_DAT_SPRITES.dogWalk,
+      PHAO_DAT_SPRITES.dogHitMud,
+      PHAO_DAT_SPRITES.dogWhimper,
+      PHAO_DAT_SPRITES.judgeElder
+    );
+  }
+  preloadPhaoDatSpriteUrls(primaryUrls);
+
+  // Priority 2: All 1..10 height throw poses for the selected teams
+  if (includePoses) {
+    const poseUrls: string[] = [];
+    for (const ch of chars) {
+      if (ch.poseImgs?.length) poseUrls.push(...ch.poseImgs);
+    }
+    preloadPhaoDatSpriteUrls(poseUrls);
+  }
 }
 
 // ==========================================

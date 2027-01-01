@@ -53,6 +53,8 @@ import {
   PHAO_DAT_CHARACTERS,
   PhaoDatQuestion,
   phaoDatSfx,
+  preloadPhaoDatRoster,
+  preloadPhaoDatSpriteUrls,
 } from "./phaoDatData";
 import phaoDatLobbyBg from "../../assets/images/phao_dat_lobby_2d_1798724177885.jpg";
 
@@ -717,15 +719,24 @@ export const PhaoDatTreasureLobby: React.FC<PhaoDatTreasureLobbyProps> = ({
     gamesPickerFilter,
   ]);
 
-  // Preload all 6 Pháo Đất character cutouts immediately on Step 1 so Step 2 character cards appear instantly!
+  // Preload all 6 Pháo Đất character portraits immediately on Step 1 so Step 2 character cards appear instantly!
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    PHAO_DAT_CHARACTERS.forEach((c) => {
-      const img = new window.Image();
-      img.decoding = "async";
-      img.src = c.avatarImg;
-    });
+    preloadPhaoDatSpriteUrls(PHAO_DAT_CHARACTERS.map((c) => c.avatarImg));
   }, []);
+
+  // Quietly preload and decode the selected teams' courtyard patting sprites, clay layers,
+  // shared dog & judge sprites, and all 1-to-10 throwing poses while in the lobby.
+  useEffect(() => {
+    const safeCount = Math.min(10, Math.max(1, numPlayers));
+    const selectedAvatarIds = Array.from(
+      { length: safeCount },
+      (_, idx) => teamAvatars[idx] || ((idx % PHAO_DAT_CHARACTERS.length) + 1)
+    );
+    preloadPhaoDatRoster(selectedAvatarIds, {
+      includePoses: true,
+      includeShared: true,
+    });
+  }, [numPlayers, teamAvatars]);
 
   const handleCharImgError = (e: React.SyntheticEvent<HTMLImageElement>, baseSrc: string) => {
     if (!baseSrc || baseSrc.startsWith("data:")) return;

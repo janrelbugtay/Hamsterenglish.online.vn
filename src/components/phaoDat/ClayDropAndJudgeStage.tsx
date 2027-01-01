@@ -8,6 +8,7 @@ import {
   PHAO_DAT_SPRITES,
   phaoDatSfx,
   PhaoDatTeam,
+  preloadPhaoDatSpriteUrls,
 } from "./phaoDatData";
 
 interface ClayDropAndJudgeStageProps {
@@ -820,14 +821,14 @@ export const ClayDropAndJudgeStage: React.FC<ClayDropAndJudgeStageProps> = ({
   const isLuckyBreeze = powerUpId === "lucky-breeze";
   const isDoublePoints = powerUpId === "double-points" || outcome.multiplier >= 2;
 
-  // Preload dog animation sprites so impact swap has zero flicker
+  // Preload dog & judge sprites via the deduplicated decoder so impact & judge swaps have zero flicker
   useEffect(() => {
-    [PHAO_DAT_SPRITES.dogWalk, PHAO_DAT_SPRITES.dogHitMud, PHAO_DAT_SPRITES.dogWhimper].forEach(
-      (src) => {
-        const img = new window.Image();
-        img.src = src;
-      }
-    );
+    preloadPhaoDatSpriteUrls([
+      PHAO_DAT_SPRITES.dogWalk,
+      PHAO_DAT_SPRITES.dogHitMud,
+      PHAO_DAT_SPRITES.dogWhimper,
+      PHAO_DAT_SPRITES.judgeElder,
+    ]);
   }, []);
 
   const stopAllAnimations = () => {

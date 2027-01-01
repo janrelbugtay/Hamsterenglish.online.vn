@@ -7,6 +7,7 @@ import {
   PHAO_DAT_SPRITES,
   phaoDatSfx,
   PhaoDatCharacterOption,
+  preloadPhaoDatCharacterSprites,
   ThrowPowerUp,
   ThrowPowerUpId,
 } from "./phaoDatData";
@@ -335,6 +336,31 @@ export const RealCharacterPatting2D: React.FC<RealCharacterPatting2DProps> = ({
   const isZeroMold = isActiveMode && moldPercent <= 0;
   const imgHeightClass =
     heightClassName || "h-[285px] sm:h-[365px] md:h-[425px]";
+  const aspectRatio = character.patAspectRatio || 539 / 600;
+
+  // Resilient multi-tier fallback: 0 = layered patCharImg, 1 = combined patImg, 2 = bundled avatarImg
+  const [charTier, setCharTier] = useState<0 | 1 | 2>(0);
+  const [mudHidden, setMudHidden] = useState(false);
+
+  useEffect(() => {
+    setCharTier(0);
+    setMudHidden(false);
+    preloadPhaoDatCharacterSprites(character, false);
+  }, [character]);
+
+  const resolvedCharSrc =
+    charTier === 0
+      ? character.patCharImg || character.patImg || character.avatarImg
+      : charTier === 1
+      ? character.patImg || character.avatarImg
+      : character.avatarImg;
+
+  const showSeparateMudImg =
+    charTier === 0 && !mudHidden && Boolean(character.patMudImg);
+
+  const handleCharError = () => {
+    setCharTier((prev) => (prev < 2 ? ((prev + 1) as 0 | 1 | 2) : prev));
+  };
 
   return (
     <div
@@ -411,20 +437,14 @@ export const RealCharacterPatting2D: React.FC<RealCharacterPatting2DProps> = ({
         />
       )}
 
-      {/* Exact pixel-aligned layered sprite stack:
-          - Static invisible spacer sets exact container bounds
+      {/* Exact pixel-aligned layered sprite stack locked by explicit CSS aspect-ratio:
+          - Never collapses to 0px width even before decode finishes
           - Mud saucer layer (z-10) GLOWS & MOVES independently
-          - Character layer (z-20) stays 100% STILL with ZERO glow! */}
-      <div className="relative inline-block">
-        {/* Invisible layout sizer matching exact cropped dimensions */}
-        <img
-          src={character.patImg}
-          alt=""
-          aria-hidden="true"
-          referrerPolicy="no-referrer"
-          className={`${imgHeightClass} w-auto object-contain opacity-0 pointer-events-none block`}
-        />
-
+          - Character layer (z-20) stays 100% STILL with ZERO glow + instant avatar fallback */}
+      <div
+        className={`relative block ${imgHeightClass} w-auto shrink-0`}
+        style={{ aspectRatio: String(aspectRatio) }}
+      >
         {/* LAYER 1 (z-10): PHÁO ĐẤT MUD — MATCHES EXACT SHAPING CONSISTENCY (25% INCOMPLETE -> 100% PERFECT!) */}
         {(() => {
           const tier = isActiveMode ? getMudConsistencyTier(moldPercent) : "perfect";
@@ -441,12 +461,15 @@ export const RealCharacterPatting2D: React.FC<RealCharacterPatting2DProps> = ({
           return (
             <>
               {/* Real Pháo Đất Saucer Layer (shown in standby and from Half-Formed -> Perfect in active mode) */}
-              {!showIncompleteVector && (
+              {!showIncompleteVector && showSeparateMudImg && (
                 <img
                   src={character.patMudImg}
                   alt=""
                   aria-hidden="true"
+                  loading="eager"
+                  decoding="async"
                   referrerPolicy="no-referrer"
+                  onError={() => setMudHidden(true)}
                   style={{
                     transformOrigin: "50% 82%",
                     transform: isActiveMode
@@ -643,11 +666,14 @@ export const RealCharacterPatting2D: React.FC<RealCharacterPatting2DProps> = ({
           );
         })()}
 
-        {/* LAYER 2 (z-20): STATIC CHARACTER ONLY — ZERO GLOW, ZERO MOVEMENT! */}
+        {/* LAYER 2 (z-20): STATIC CHARACTER ONLY — ZERO GLOW, ZERO MOVEMENT, INSTANT FALLBACK! */}
         <img
-          src={character.patCharImg}
+          src={resolvedCharSrc}
           alt={`${teamName} shaping Pháo Đất clay`}
+          loading="eager"
+          decoding="async"
           referrerPolicy="no-referrer"
+          onError={handleCharError}
           className="absolute inset-0 w-full h-full object-contain z-20 pointer-events-none drop-shadow-[0_10px_14px_rgba(45,18,5,0.34)]"
         />
 
@@ -754,17 +780,39 @@ export const RealCharacterThrowPose2D: React.FC<RealCharacterThrowPose2DProps> =
 }) => {
   const h = Math.max(1, Math.min(10, Math.round(heightLevel)));
   const mudTier = getMudConsistencyTier(moldQuality);
-  const poseImgSrc =
+  const primaryPoseSrc =
     character.poseImgs?.[h - 1] || character.actionImg || character.avatarImg;
 
-  // Preload all 10 poses for this character so switching 1..10 is instant with zero flicker
-  React.useEffect(() => {
-    if (!character.poseImgs) return;
-    character.poseImgs.forEach((src) => {
-      const img = new window.Image();
-      img.src = src;
-    });
-  }, [character]);
+  // Resilient pose fallback chain: 0 = height pose -> 1 = action cutout -> 2 = bundled avatar
+  const [poseTier, setPoseTier] = useState<0 | 1 | 2>(0);
+
+  useEffect(() => {
+    setPoseTier(0);
+    preloadPhaoDatCharacterSprites(character, true);
+  }, [character, h]);
+
+  const poseImgSrc =
+    poseTier === 0
+      ? primaryPoseSrc
+      : poseTier === 1
+      ? character.actionImg || character.avatarImg
+      : character.avatarImg;
+
+  // Guard SVG <image> against silent load failures by verifying decode in parallel
+  useEffect(() => {
+    if (typeof window === "undefined" || !poseImgSrc || poseTier >= 2) return;
+    let cancelled = false;
+    const probe = new window.Image();
+    probe.onerror = () => {
+      if (!cancelled) {
+        setPoseTier((prev) => (prev < 2 ? ((prev + 1) as 0 | 1 | 2) : prev));
+      }
+    };
+    probe.src = poseImgSrc;
+    return () => {
+      cancelled = true;
+    };
+  }, [poseImgSrc, poseTier]);
 
   const isWindShaking =
     windSpeed >= 24 &&
@@ -868,6 +916,7 @@ export const RealCharacterThrowPose2D: React.FC<RealCharacterThrowPose2DProps> =
           width={spriteW}
           height={spriteH}
           preserveAspectRatio="xMidYMax meet"
+          onError={() => setPoseTier((prev) => (prev < 2 ? ((prev + 1) as 0 | 1 | 2) : prev))}
         />
 
         {/* Held Mud Consistency Overlay (Matches Exact 25% Incomplete / 50% Rough / 100% Perfect Mud!) */}
@@ -1537,6 +1586,8 @@ export const CourtyardRoamingDog: React.FC<{
         <img
           src={PHAO_DAT_SPRITES.dogWalk}
           alt="Village puppy walking around courtyard"
+          loading="eager"
+          decoding="async"
           referrerPolicy="no-referrer"
           className="w-24 sm:w-28 md:w-32 h-auto object-contain drop-shadow-[0_6px_8px_rgba(35,14,3,0.4)]"
           style={{

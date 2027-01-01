@@ -53,6 +53,7 @@ import {
   PhaoDatQuestion,
   PhaoDatTeam,
   phaoDatSfx,
+  preloadPhaoDatRoster,
   rollMudQualityPercent,
   rollRandomThrowPowerUp,
   simulateClayDrop,
@@ -534,6 +535,11 @@ export function PhaoDat({
         streak: 0,
       };
     });
+
+    preloadPhaoDatRoster(
+      initialTeams.map((t) => t.avatarId),
+      { includePoses: true, includeShared: true }
+    );
 
     const orderedDeck =
       questionOrder === "random"
